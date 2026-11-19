@@ -382,7 +382,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     ["GET", /^\/api\/map$/, (v) => mapPayload(v)],
     ["GET", /^\/api\/plant$/, (v) => plantPayload(v)],
     // boards: thin wrappers over the board actions, which do every check and write (src/actions.mjs)
-    ["POST", /^\/api\/boards$/, async (v, m, url, req) => { const b = await body(req); return ont.get(boardAct(v, "create_board", { originId: b.originId, title: b.title })); }],
+    ["POST", /^\/api\/boards$/, async (v, m, url, req) => { const b = await body(req); return ont.view(v).get(boardAct(v, "create_board", { originId: b.originId, title: b.title })); }],
     ["GET", /^\/api\/boards$/, (v, m, url) => {
       const about = url.searchParams.get("about"), view = ont.view(v);
       if (!about) throw new HttpError(400, "say which object: ?about=<id>");
@@ -597,7 +597,10 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     ["GET", /^\/api\/knowledge$/, (v) => { const view = ont.view(v); return { findings: view.list("Finding"), feedback: view.list("Feedback") }; }],
     ["GET", /^\/api\/compliance$/, (v) => ({ items: dropPackEvidence(ctxFor(v)), submissions: ont.list("Submission") })],
     ["GET", /^\/api\/audit$/, (v) => { if (rank(v.clearance) < rank("supervisor")) throw new HttpError(403, "supervisor clearance needed for the audit log"); // an entry naming an object hidden from the reader (a board above them, its decisions) is left out
-      const view = ont.view(v), hidden = (id) => typeof id === "string" && ont.get(id) && !view.get(id);
+      const view = ont.view(v), gone = new Map();
+      // a deleted board leaves only its id; it stays hidden at the strictest level its levelled decisions still carry
+      const goneLevel = (id) => { if (!gone.has(id)) gone.set(id, ont.list("Decision", (d) => d.objects?.includes(id)).reduce((a, d) => (d.minClearance && rank(d.minClearance) > rank(a) ? d.minClearance : a), "technician")); return gone.get(id); };
+      const hidden = (id) => typeof id === "string" && (ont.get(id) ? !view.get(id) : rank(goneLevel(id)) > rank(v.clearance));
       return { verified: audit.verify(), entries: audit.all().filter((e) => !(e.level && rank(e.level) > rank(v.clearance)) && ![e.ref, ...(e.objects || [])].some(hidden)).slice(-200).reverse() }; }],
     ["POST", /^\/api\/muster$/, async (v, m, url, req) => {
       if (rank(v.clearance) < rank("supervisor")) throw new HttpError(403, "supervisor clearance needed");

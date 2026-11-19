@@ -28,7 +28,7 @@ const labelOf = (c) => (c.kind === "note" ? "Note" : c.kind === "sheet" ? c.ref.
 export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   let b = board, v = { k: 1, tx: 0, ty: 0 }, tool = "select", space = false, gone = false, disposed = false, refetchT = 0, lastClock = 0;
   const cards = new Map(); // card id -> { card, el, body, sig }
-  el.innerHTML = `<div class="board">
+  el.innerHTML = `<div class="bboard">
     <div class="board-top"><button class="btn" data-b="back">Back</button><h1 class="board-title"></h1><span class="pill board-level"></span>
       <span class="btns"><button class="btn" data-b="note">+ Note</button><button class="btn" data-b="record">+ Record</button><button class="btn" data-b="sheet">+ Sheet</button>
       <button class="btn" data-b="history" aria-expanded="false" aria-controls="bhist">History</button><button class="btn" data-b="fit">Fit</button>
@@ -37,12 +37,14 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
         <form data-m="rename"><label class="field">Rename<input name="t" maxlength="120" required></label><button class="btn">Rename</button></form>
         <form data-m="level"><label class="field">Raise level<select name="l"></select></label><button class="btn">Raise</button></form>
         <form data-m="close"><label class="field">Close with conclusion<textarea name="c" maxlength="4000" rows="3" required></textarea></label><button class="btn">Close board</button></form>
-        <button class="btn" type="button" data-m="reopen">Reopen</button><button class="btn" type="button" data-m="delete">Delete board</button></div></details></div>
+        <button class="btn" type="button" data-m="reopen">Reopen</button><button class="btn" type="button" data-m="delete">Remove board</button></div></details></div>
     <p class="board-closed" role="status" hidden></p>
     <div class="board-main"><div class="board-rail" role="toolbar" aria-label="Tools"><button class="btn" data-tool="select" aria-pressed="true">Select</button><button class="btn" data-tool="pan" aria-pressed="false">Pan</button></div>
       <div class="board-vp" aria-label="Board surface"><div class="board-layer"></div></div>
       <aside class="board-hist" id="bhist" aria-label="History" hidden></aside></div>
     <dialog class="board-dlg" id="brm" aria-labelledby="brmh"><form method="dialog"><h3 id="brmh">Remove card</h3><label class="field">Reason (optional)<textarea name="reason" maxlength="500" rows="2"></textarea></label>
+      <div class="btns"><button class="btn primary" value="archive" autofocus>Archive</button><button class="btn" value="delete">Delete for good</button><button class="btn" value="cancel">Cancel</button></div></form></dialog>
+    <dialog class="board-dlg" id="bdel" aria-labelledby="bdelh"><form method="dialog"><h3 id="bdelh">Remove board</h3><p class="sub">Archiving closes the board with a conclusion. It stays readable, and the agent can learn from it.</p>
       <div class="btns"><button class="btn primary" value="archive" autofocus>Archive</button><button class="btn" value="delete">Delete for good</button><button class="btn" value="cancel">Cancel</button></div></form></dialog>
     <dialog class="board-dlg" id="badd" aria-labelledby="baddh"><form method="dialog"><h3 id="baddh"></h3><div class="badd-body"></div><div class="btns"><button class="btn" value="cancel">Cancel</button></div></form></dialog></div>`;
   const $ = (s) => el.querySelector(s), vp = $(".board-vp"), layer = $(".board-layer"), hist = $(".board-hist");
@@ -167,7 +169,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     const closed = $(".board-closed");
     closed.hidden = open();
     closed.textContent = b.conclusion && !open() ? `Closed by ${b.conclusion.by} on ${String(b.conclusion.at).slice(0, 16).replace("T", " ")}: ${b.conclusion.text}` : "Closed";
-    el.querySelector(".board").classList.toggle("closed", !open());
+    el.querySelector(".bboard").classList.toggle("closed", !open());
     for (const k of ["note", "record", "sheet"]) $(`[data-b="${k}"]`).disabled = !open();
     const menu = $(".bmenu"), ups = raiseLevels(b.minClearance, me.clearance), title = menu.querySelector("[name=t]");
     if (document.activeElement !== title) title.value = b.title;
@@ -258,7 +260,15 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     const m = e.target.closest("button[data-m]")?.dataset.m;
     try {
       if (m === "reopen") { update(await post("reopen")); menu.open = false; }
-      if (m === "delete" && confirm(DELETE_ASK)) { await post("delete"); gone = true; onGone(); }
+      if (m === "delete") {
+        // removing a board offers Archive (close with a conclusion) first; Delete for good asks once more (spec §6.9)
+        const dlg = $("#bdel"); menu.open = false; dlg.returnValue = "";
+        dlg.onclose = async () => {
+          if (dlg.returnValue === "archive") { menu.open = true; menu.querySelector('[data-m="close"] textarea')?.focus(); }
+          else if (dlg.returnValue === "delete" && confirm(DELETE_ASK)) { try { await post("delete"); gone = true; onGone(); } catch (err) { toast(err.message); } }
+        };
+        dlg.showModal();
+      }
     } catch (err) { toast(err.message); }
   });
 

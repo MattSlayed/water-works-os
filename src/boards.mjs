@@ -23,6 +23,7 @@ export function checkCard(ont, board, card) {
   for (const id of refIds(card)) {
     const need = typeof id === "string" ? neededLevel(ont, id) : null;
     if (!need) return `no object ${id}`;
+    if (ont.get(id).audience?.length) return `${labelOf(ont.get(id))} is private to the people named on it; it can't go on a board`;
     if (!at.get(id)) return `${labelOf(ont.get(id))} needs ${need}; this board is ${board.minClearance}`;
     if (NOT_CARDS.includes(ont.get(id).type)) return `a ${ont.get(id).type} can't sit on a board`;
     if (card.kind === "trend" && ont.get(id).type !== "Sensor") return `${id} is not a sensor`;
@@ -140,7 +141,7 @@ function plantCards(view, ont, tel, item, skip) {
     ...(sheet ? [{ kind: "sheet", ref: { ids: [focus], sheet } }] : []),
     { kind: "model3d", ref: { ids: [focus] } },
     ...(asset ? tel.sensorsFor(asset.id).filter((s) => view.get(s.id)).slice(0, 3).map((s) => ({ kind: "trend", ref: { ids: [s.id], n: 240 } })) : []),
-    ...(asset ? view.list("WorkOrder", (w) => w.assetId === asset.id && isOpen(w) && w.id !== skip).sort((a, b) => a.id.localeCompare(b.id)).slice(0, 3).map((w) => ({ kind: "record", ref: { ids: [w.id] } })) : [])
+    ...(asset ? view.list("WorkOrder", (w) => w.assetId === asset.id && isOpen(w) && w.id !== skip && !w.audience?.length).sort((a, b) => a.id.localeCompare(b.id)).slice(0, 3).map((w) => ({ kind: "record", ref: { ids: [w.id] } })) : [])
   ];
 }
 
@@ -149,6 +150,8 @@ export function prefill(view, ont, tel, originId) {
   const o = view.get(originId);
   if (!o) throw new Error(`originId ${originId} not found`);
   if (NOT_CARDS.includes(o.type)) throw new Error(`a ${o.type} can't be opened on canvas`);
+  // a board has one level for everyone on it, so a record limited to named people can't be its subject
+  if (o.audience?.length) throw new Error(`${labelOf(o)} is private to the people named on it; it can't go on a board`);
   const record = { kind: "record", ref: { ids: [o.id] } }, asset = o.assetId && view.get(o.assetId);
   const cards = PLANT.includes(o.type) ? plantCards(view, ont, tel, o)
     : ["Alert", "WorkOrder"].includes(o.type) ? [record, ...(asset ? plantCards(view, ont, tel, asset, o.id) : [])]

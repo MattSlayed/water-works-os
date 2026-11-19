@@ -380,21 +380,21 @@ button.srcn:hover { border-color: var(--teal); }
 .drawsel-panel .btns { margin: 6px 0 4px; }
 
 /* Board page (#/board/:id): a dotted surface of cards, panned and zoomed; the layer is the only transformed element */
-.board { display: flex; flex-direction: column; gap: 8px; height: calc(100vh - 150px); min-height: 480px; }
+.bboard { display: flex; flex-direction: column; gap: 8px; height: calc(100vh - 150px); min-height: 480px; }
 .board-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .board-top h1 { margin: 0; font-size: 20px; }
 .board-closed { margin: 0; padding: 6px 10px; border: 1px solid var(--amber); color: var(--amber); background: var(--raise); }
 .board-main { flex: 1; min-height: 0; display: flex; border: 1px solid var(--line); }
 .board-rail { display: flex; flex-direction: column; gap: 4px; padding: 6px; border-right: 1px solid var(--line); background: var(--panel); }
-.board-rail [aria-pressed="true"], .board [aria-expanded="true"] { border-color: var(--teal); color: var(--teal); }
+.board-rail [aria-pressed="true"], .bboard [aria-expanded="true"] { border-color: var(--teal); color: var(--teal); }
 .board-vp { position: relative; flex: 1; overflow: hidden; background-color: var(--bg2); background-image: radial-gradient(var(--line) 1.2px, transparent 1.2px); background-size: 24px 24px; touch-action: none; cursor: default; }
 .board-vp.panning { cursor: grab; }
 .board-layer { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; }
 .bcard { position: absolute; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 4px 14px rgba(0,0,0,.25); }
 .bcard:focus-visible, .bcard:focus-within { outline: 2px solid var(--teal); outline-offset: 2px; }
 .bcard-h { display: flex; align-items: center; gap: 8px; padding: 4px 6px 4px 8px; border-bottom: 1px solid var(--line); background: var(--raise); cursor: move; user-select: none; }
-.board.closed .bcard-h { cursor: default; }
-.board.closed .bx, .board.closed .bcard-rz { display: none; }
+.bboard.closed .bcard-h { cursor: default; }
+.bboard.closed .bx, .bboard.closed .bcard-rz { display: none; }
 .bbadge { font: 600 10px var(--mono); text-transform: uppercase; letter-spacing: .05em; color: var(--teal); border: 1px solid var(--line); padding: 1px 5px; }
 .blabel { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 12px var(--mono); color: var(--ink); }
 .bx { background: none; border: 0; color: var(--muted); cursor: pointer; font-size: 14px; min-width: 28px; min-height: 28px; }
@@ -422,3 +422,27 @@ button.srcn:hover { border-color: var(--teal); }
 .bmenu-pop form[hidden], .bmenu-pop button[hidden] { display: none; }
 .bmenu-pop .field { display: flex; flex-direction: column; gap: 4px; margin: 0 0 4px; }
 .bpanel-boards li { display: flex; gap: 8px; align-items: center; }
+
+/* The board surface reads as a white engineering drawing (P&ID): white paper, black linework, a light grid.
+   Only the surface and its dialogs switch; the top bar stays on the app's own theme. Colours meet 4.5:1 on white. */
+.board-main, .board-dlg { --bg2: #ffffff; --panel: #ffffff; --raise: #f3f4f6; --line: #cbd2db; --ink: #0f172a; --text: #1f2937; --muted: #4b5563; --dim: #4b5563; --teal: #1d4ed8; --teal-d: #1d4ed8; --amber: #b45309; --red: #b91c1c; --green: #15803d; color: var(--text); }
+:is(.board-main, .board-dlg) .btn:not(.primary) { background: #ffffff; color: #1f2937; border-color: #9aa3af; }
+.board-main .btn[aria-pressed="true"] { color: #1d4ed8; border-color: #1d4ed8; }
+.board-vp { background-color: #ffffff; background-image: radial-gradient(#cfd5dd 1.1px, transparent 1.1px); }
+.board-main .bcard { border: 1px solid #1f2937; box-shadow: 0 1px 2px rgba(15,23,42,.10), 0 4px 12px rgba(15,23,42,.08); }
+.board-main .bcard-h { background: #f3f4f6; border-bottom-color: #1f2937; }
+.board-main .bbadge { color: #1f2937; border-color: #1f2937; }
+.board-main .bcard:focus-visible, .board-main .bcard:focus-within { outline-color: #1d4ed8; }
+.board-main :focus-visible { outline-color: #1d4ed8; }
+.board-main .bcard-b.bsheet, .board-main .bsheet svg { background: #ffffff; }
+.board-main .bsheet svg :is(path, rect, circle) { stroke: #111827; }
+.board-main .bsheet svg text { fill: #111827; }
+.board-main .bsheet svg :is(.cl, .lt) { fill: #4b5563; }
+.board-main .bsheet svg .eq rect { fill: #ffffff; }
+.board-main .bsheet svg marker path { fill: #111827 !important; }
+.board-main .bsheet svg .up > :is(rect, path) { stroke: #b45309; stroke-width: 2.6; }
+.board-main .bsheet svg .up text { fill: #b45309; }
+.board-main .bsheet svg .dn > :is(rect, path) { stroke: #0e7490; stroke-width: 2.6; }
+.board-main .bsheet svg .dn text { fill: #0e7490; }
+.board-main .bsheet svg .sel > :is(rect, path) { stroke: #1d4ed8; stroke-width: 3; }
+.board-main .bsheet svg .sel text { fill: #1d4ed8; }

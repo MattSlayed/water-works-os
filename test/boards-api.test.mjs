@@ -130,3 +130,22 @@ test("a board, decision or proposal can't be the origin of a board either", asyn
   const dec = (await call("/api/objects?type=Decision", { as: "P-028" })).json.find((d) => (d.objects || []).includes(a.id));
   for (const id of [a.id, dec.id]) assert.equal((await post("/api/boards", { originId: id }, "P-028")).status, 400);
 });
+test("a deleted board's id stays out of a lower reader's audit, whatever named it and whatever level it had", async () => {
+  const a = (await post("/api/boards", {}, "P-001")).json;
+  await post(`/api/boards/${a.id}/ops`, { op: "set_level", level: "manager", version: 1 }, "P-001");
+  await post("/api/boards", { originId: a.id }, "P-001"); // refused, names a as originId
+  const b = (await post("/api/boards", {}, "P-001")).json;
+  await post(`/api/boards/${b.id}/ops`, { op: "set_level", level: "supervisor", version: 1 }, "P-001");
+  await post(`/api/boards/${b.id}/ops`, { op: "add_card", card: { kind: "nope" }, version: 2 }, "P-001"); // refused at supervisor
+  await post(`/api/boards/${b.id}/ops`, { op: "set_level", level: "manager", version: 2 }, "P-001");
+  for (const x of [a, b]) await post(`/api/boards/${x.id}/delete`, {}, "P-001");
+  const text = JSON.stringify((await call("/api/audit", { as: "P-004" })).json.entries);
+  assert.ok(!text.includes(a.id) && !text.includes(b.id));
+});
+test("a record private to named people can't go on a board, and the creator gets the board back pruned", async () => {
+  const r = await post("/api/boards", { originId: "EXE-H01" }, "P-028");
+  assert.equal(r.status, 400); assert.match(r.json.error, /private to the people named on it/);
+  const t = (await post("/api/boards", {}, "P-028")).json;
+  const c = await post(`/api/boards/${t.id}/ops`, { op: "add_card", card: { kind: "record", ref: { ids: ["EXE-H01"] } }, version: 1 }, "P-028");
+  assert.equal(c.status, 400); assert.match(c.json.error, /private to the people named on it/);
+});
