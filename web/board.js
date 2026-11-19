@@ -24,7 +24,9 @@ export function fitView(cards, w, h) {
 // The tags a sheet card selects: those whose 3D id (the server's tag -> id map) is one of the card's refs.
 export const tagsFor = (tags, ids) => Object.keys(tags).filter((t) => ids.includes(tags[t]));
 // What the add dialogs offer for each kind; a record private to named people never goes on a board.
-export const canPick = (kind, o) => !o.audience?.length && (kind === "spec" ? o.type === "Asset" : !["Board", "Decision", "Proposal"].includes(o.type));
+const PLANT = ["Asset", "Position", "MachinePlacement", "Structure"]; // PLANT in src/boards.mjs
+export const canPick = (kind, o) => !o.audience?.length && (kind === "spec" ? o.type === "Asset" : kind === "model3d" ? PLANT.includes(o.type) : !["Board", "Decision", "Proposal"].includes(o.type));
+const VIEW = { physical: "Physical", blueprint: "Blueprint" };
 const WINDOW = { "4h": "4 h", "24h": "24 h", "7d": "7 d" };
 // A trend's source and window (src/history.mjs); the seeded tags and store are synthetic, and a Historian failure says why.
 export const provenance = (t, win) => `${t.source === "historian" ? "Timebase Historian · synthetic tags" : "WaterOS store · synthetic"} · ${WINDOW[win]}${t.fallback ? ` (Historian unavailable: ${t.fallback})` : ""}`;
@@ -43,7 +45,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   const cards = new Map(); // card id -> { card, el, body, sig }
   el.innerHTML = `<div class="bboard">
     <div class="board-top"><button class="btn" data-b="back">Back</button><h1 class="board-title"></h1><span class="pill board-level"></span>
-      <span class="btns"><button class="btn" data-b="note">+ Note</button><button class="btn" data-b="record">+ Record</button><button class="btn" data-b="sheet">+ Sheet</button><button class="btn" data-b="spec">+ Spec</button>
+      <span class="btns"><button class="btn" data-b="note">+ Note</button><button class="btn" data-b="record">+ Record</button><button class="btn" data-b="sheet">+ Sheet</button><button class="btn" data-b="spec">+ Spec</button><button class="btn" data-b="model3d">+ 3D</button>
       <button class="btn" data-b="history" aria-expanded="false" aria-controls="bhist">History</button><button class="btn" data-b="fit">Fit</button>
       <button class="btn" data-b="in" aria-label="Zoom in">+</button><button class="btn" data-b="out" aria-label="Zoom out">−</button></span>
       <details class="bmenu"><summary class="btn">Board menu</summary><div class="bmenu-pop">
@@ -125,11 +127,27 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   }
   // model3d: one live at a time; the others show a labelled placeholder
   let live = null, plant = null;
+  const viewOf = (c) => c.opts?.view || "physical";
   function renderModel(x) {
     x.body.classList.remove("live3d");
-    x.body.innerHTML = `<button class="btn b3d-show">3D · ${esc(x.card.ref.ids.join(", "))} · Show live</button>`;
+    x.body.innerHTML = `<button class="btn b3d-show"></button>`;
     x.body.querySelector("button").addEventListener("click", () => showLive(x).catch((e) => toast(e.message)));
     x.open = () => showLive(x).catch((e) => toast(e.message));
+    applyView(x);
+  }
+  // The card's view on its header switch, its placeholder label, and the live view (setMode, never a remount).
+  function applyView(x) {
+    const view = viewOf(x.card);
+    x.el.querySelectorAll("[data-view]").forEach((n) => { n.setAttribute("aria-pressed", String(n.dataset.view === view)); n.disabled = !open(); });
+    const show = x.body.querySelector(".b3d-show");
+    if (show) show.textContent = `3D · ${x.card.ref.ids.join(", ")} · ${VIEW[view]} view · Show live`;
+    if (live?.x === x) live.view.setMode(view);
+  }
+  function setView(x, view) {
+    if (!open() || view === viewOf(x.card)) return;
+    x.card = { ...x.card, opts: { ...x.card.opts, view } };
+    applyView(x);
+    send({ op: "set_card_view", id: x.card.id, view }).then((ok) => ok || refetch()); // a refusal puts the board's view back
   }
   async function showLive(x) {
     if (live?.x === x) return;
@@ -141,7 +159,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     const [d, m] = await plant.p;
     if (cards.get(x.card.id) !== x || live) return; // removed, or another went live, meanwhile
     x.body.innerHTML = ""; x.body.classList.add("live3d");
-    const view = mountPlant(x.body, { ...d, zones: m.zones }, { mode: "physical" });
+    const view = mountPlant(x.body, { ...d, zones: m.zones }, { mode: viewOf(x.card) });
     live = { x, view };
     x.dispose = () => { view.dispose(); if (live?.x === x) live = null; x.dispose = null; };
     view.flyTo(x.card.ref.ids[0]); view.highlight(x.card.ref.ids);
@@ -205,7 +223,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     const a = document.createElement("article");
     a.className = "bcard"; a.tabIndex = 0; a.dataset.id = c.id;
     a.setAttribute("role", "group"); a.setAttribute("aria-label", `${BADGE[c.kind]} card: ${labelOf(c)}`);
-    a.innerHTML = `<header class="bcard-h"><span class="bbadge">${esc(BADGE[c.kind])}</span><span class="blabel">${esc(labelOf(c))}</span><button class="bx" aria-label="Remove ${esc(labelOf(c))}">✕</button></header><div class="bcard-b"></div><span class="bcard-rz" aria-hidden="true"></span>`;
+    a.innerHTML = `<header class="bcard-h"><span class="bbadge">${esc(BADGE[c.kind])}</span><span class="blabel">${esc(labelOf(c))}</span>${c.kind === "model3d" ? `<span class="bview" role="group" aria-label="View">${Object.entries(VIEW).map(([k, l]) => `<button class="btn" data-view="${k}" aria-pressed="false">${l}</button>`).join("")}</span>` : ""}<button class="bx" aria-label="Remove ${esc(labelOf(c))}">✕</button></header><div class="bcard-b"></div><span class="bcard-rz" aria-hidden="true"></span>`;
     const x = { card: c, el: a, body: a.querySelector(".bcard-b"), sig: c.kind + JSON.stringify(c.ref) };
     layer.append(a); place(x); render(x);
     return x;
@@ -221,7 +239,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     closed.hidden = open();
     closed.textContent = b.conclusion && !open() ? `Closed by ${b.conclusion.by} on ${String(b.conclusion.at).slice(0, 16).replace("T", " ")}: ${b.conclusion.text}` : "Closed";
     el.querySelector(".bboard").classList.toggle("closed", !open());
-    for (const k of ["note", "record", "sheet", "spec"]) $(`[data-b="${k}"]`).disabled = !open();
+    for (const k of ["note", "record", "sheet", "spec", "model3d"]) $(`[data-b="${k}"]`).disabled = !open();
     const menu = $(".bmenu"), ups = raiseLevels(b.minClearance, me.clearance), title = menu.querySelector("[name=t]");
     if (document.activeElement !== title) title.value = b.title;
     menu.querySelector("[name=l]").innerHTML = ups.map((l) => `<option>${esc(l)}</option>`).join("");
@@ -237,6 +255,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
       const x = cards.get(c.id), sig = c.kind + JSON.stringify(c.ref) + (c.kind === "note" ? "" : b.minClearance);
       if (x && x.sig === sig) {
         if (drag?.x !== x) { x.card = c; place(x); }
+        if (c.kind === "model3d") applyView(x); // a view switched by anyone lands on the live view without a remount
         const ta = x.body.querySelector("textarea");
         if (ta && document.activeElement !== ta) ta.value = c.opts?.text || "";
         if (ta) ta.readOnly = !open();
@@ -274,11 +293,11 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   });
 
   // ---- adding: a note, a record from search, a released sheet ----
-  const centre = (kind) => { const [w, h] = { note: [260, 180], record: [340, 220], sheet: [660, 440], spec: [340, 320] }[kind]; return { x: Math.round((vp.clientWidth / 2 - v.tx) / v.k - w / 2), y: Math.round((vp.clientHeight / 2 - v.ty) / v.k - h / 2) }; };
+  const centre = (kind) => { const [w, h] = { note: [260, 180], record: [340, 220], sheet: [660, 440], spec: [340, 320], model3d: [660, 440] }[kind]; return { x: Math.round((vp.clientWidth / 2 - v.tx) / v.k - w / 2), y: Math.round((vp.clientHeight / 2 - v.ty) / v.k - h / 2) }; };
   const addCard = (card) => send({ op: "add_card", card: { ...card, ...centre(card.kind) } });
   async function addDialog(kind) {
     const dlg = $("#badd"), body = dlg.querySelector(".badd-body");
-    dlg.querySelector("h3").textContent = { record: "Add a record", spec: "Add a spec", sheet: "Add a sheet" }[kind];
+    dlg.querySelector("h3").textContent = { record: "Add a record", spec: "Add a spec", model3d: "Add a 3D view", sheet: "Add a sheet" }[kind];
     if (kind !== "sheet") {
       body.innerHTML = `<label class="field">Search<input type="search" autocomplete="off" maxlength="100"></label><ul class="list badd-res" aria-live="polite"></ul>`;
       const inp = body.querySelector("input"), res = body.querySelector(".badd-res");
@@ -288,7 +307,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
         const list = q ? await api(`/api/objects?q=${enc(q)}&level=${enc(b.minClearance)}`).catch(() => []) : [];
         res.innerHTML = list.filter((o) => canPick(kind, o)).slice(0, 12).map((o) => `<li><button class="linkbtn" value="cancel" data-add="${esc(o.id)}">${esc(o.id)} · ${esc(o.type)} · ${esc(o.name || o.title || o.tag || "")}</button></li>`).join("") || (q ? `<li class="empty">Nothing visible matches.</li>` : "");
       }, 250); });
-      res.addEventListener("click", (e) => { const a = e.target.closest("[data-add]"); if (a) addCard({ kind, ref: { ids: [a.dataset.add] } }); });
+      res.addEventListener("click", (e) => { const a = e.target.closest("[data-add]"); if (a) addCard({ kind, ref: { ids: [a.dataset.add] }, ...(kind === "model3d" ? { opts: { view: "physical" } } : {}) }); });
     } else {
       const list = await api("/api/plant/sheets");
       body.innerHTML = `<label class="field">Sheet<select>${list.map((s) => `<option value="${esc(s.number)}">${esc(s.number)} rev ${esc(s.rev)}</option>`).join("")}</select></label><div class="btns"><button class="btn primary" value="cancel" data-addsheet>Add</button></div>`;
@@ -331,7 +350,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     const k = e.target.closest("[data-b]")?.dataset.b;
     if (k === "back") history.back();
     else if (k === "note") addCard({ kind: "note", ref: { ids: [] }, opts: { text: "" } });
-    else if (k === "record" || k === "sheet" || k === "spec") addDialog(k).catch((err) => toast(err.message));
+    else if (["record", "sheet", "spec", "model3d"].includes(k)) addDialog(k).catch((err) => toast(err.message));
     else if (k === "history") { hist.hidden = !hist.hidden; e.target.setAttribute("aria-expanded", String(!hist.hidden)); if (!hist.hidden) drawHistory(); }
     else if (k === "fit") fit();
     else if (k === "in" || k === "out") { v = zoomAt(v, v.k * (k === "in" ? 1.25 : 0.8), vp.clientWidth / 2, vp.clientHeight / 2); apply(); }
@@ -358,7 +377,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     const bg = e.target === vp || e.target === layer;
     if (bg || tool === "pan" || space) drag = { mode: "pan", sx: e.clientX, sy: e.clientY, v0: { ...v } };
     else if (x && open() && e.target.closest(".bcard-rz")) drag = { mode: "size", x, sx: e.clientX, sy: e.clientY, c0: { ...x.card } };
-    else if (x && open() && e.target.closest(".bcard-h") && !e.target.closest(".bx")) drag = { mode: "move", x, sx: e.clientX, sy: e.clientY, c0: { ...x.card } };
+    else if (x && open() && e.target.closest(".bcard-h") && !e.target.closest("button")) drag = { mode: "move", x, sx: e.clientX, sy: e.clientY, c0: { ...x.card } };
     else return;
     vp.setPointerCapture(e.pointerId); e.preventDefault();
   });
@@ -378,8 +397,9 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   vp.addEventListener("pointerup", endDrag);
   vp.addEventListener("pointercancel", endDrag);
   vp.addEventListener("click", (e) => {
-    const bx = e.target.closest(".bx"), tg = e.target.closest(".bcard-b [data-tag]");
+    const bx = e.target.closest(".bx"), tg = e.target.closest(".bcard-b [data-tag]"), vw = e.target.closest("[data-view]");
     if (bx) remove(bx.closest(".bcard").dataset.id);
+    else if (vw) { const x = cards.get(vw.closest(".bcard").dataset.id); if (x) setView(x, vw.dataset.view); }
     else if (tg) selectTag(tg.closest(".bcard"), tg.dataset.tag);
   });
 

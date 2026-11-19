@@ -210,3 +210,9 @@ test("the add dialogs offer only what the card can hold", async () => {
   assert.ok(canPick("spec", { type: "Asset" }) && !canPick("spec", { type: "Position" }) && !canPick("spec", { type: "Asset", audience: ["P-1"] }));
   assert.ok(canPick("record", { type: "WorkOrder" }) && !canPick("record", { type: "Board" }));
 });
+test("+ 3D offers plant items only", async () => {
+  const { canPick } = await import("../web/board.js");
+  for (const type of ["Asset", "Position", "MachinePlacement", "Structure"]) assert.ok(canPick("model3d", { type }), type);
+  for (const type of ["Person", "WorkOrder", "Sensor"]) assert.ok(!canPick("model3d", { type }), type);
+  assert.ok(!canPick("model3d", { type: "Asset", audience: ["P-1"] }));
+});

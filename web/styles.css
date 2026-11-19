@@ -461,3 +461,8 @@ button.srcn:hover { border-color: var(--teal); }
 .bst { font-weight: 600; }
 .bst.in { color: #15803d; }
 .bst.out { color: #b91c1c; }
+/* the 3D card's Physical / Blueprint switch, in its header */
+.bview { display: inline-flex; gap: 2px; }
+.board-main .bview .btn { min-height: 24px; padding: 0 6px; font-size: 11px; cursor: pointer; }
+.board-main .bview .btn[aria-pressed="true"] { background: #1d4ed8; border-color: #1d4ed8; color: #ffffff; }
+.board-main .bview .btn:disabled { cursor: default; }
