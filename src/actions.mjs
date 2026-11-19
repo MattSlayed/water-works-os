@@ -50,7 +50,7 @@ const ISSUE_STATES = ["open", "triaged", "in_work", "done", "dropped"];
 // The person an action is done by or for: an agent acts for the person who launched it.
 const actorId = (ctx) => ctx.actor.onBehalfOf || ctx.actor.id;
 const boardTitle = (t) => { if (typeof t !== "string" || !t.length || t.length > 120) throw new Error("a title is 1 to 120 characters"); return t; };
-const boardRedact = (p) => ({ boardId: p.boardId ?? null, originId: p.originId ?? null, op: typeof p.op?.op === "string" ? p.op.op.slice(0, 20) : null, id: /^cd{1,6}$/.test(p.op?.id) ? p.op.id : null }); // a card id only: free text here would outlive a delete
+const boardRedact = (p) => ({ boardId: p.boardId ?? null, originId: p.originId ?? null, op: typeof p.op?.op === "string" ? p.op.op.slice(0, 20) : null, id: /^c\d{1,6}$/.test(p.op?.id) ? p.op.id : null }); // a card id only: free text here would outlive a delete
 const atLeast = (ctx, c) => rank(ctx.actor.clearance) >= rank(c);
 const isolatedPermit = (ont, assetId) => {
   const permit = ont.list("Permit", (x) => x.assetId === assetId && x.state === "open")[0] || null;

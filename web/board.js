@@ -234,7 +234,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
       inp.addEventListener("input", () => { clearTimeout(t); t = setTimeout(async () => {
         const q = inp.value.trim();
         const list = q ? await api(`/api/objects?q=${enc(q)}&level=${enc(b.minClearance)}`).catch(() => []) : [];
-        res.innerHTML = list.filter((o) => !["Board", "Decision", "Proposal"].includes(o.type)).slice(0, 12).map((o) => `<li><button class="linkbtn" value="cancel" data-add="${esc(o.id)}">${esc(o.id)} · ${esc(o.type)} · ${esc(o.name || o.title || o.tag || "")}</button></li>`).join("") || (q ? `<li class="empty">Nothing visible matches.</li>` : "");
+        res.innerHTML = list.filter((o) => !["Board", "Decision", "Proposal"].includes(o.type) && !o.audience?.length).slice(0, 12).map((o) => `<li><button class="linkbtn" value="cancel" data-add="${esc(o.id)}">${esc(o.id)} · ${esc(o.type)} · ${esc(o.name || o.title || o.tag || "")}</button></li>`).join("") || (q ? `<li class="empty">Nothing visible matches.</li>` : "");
       }, 250); });
       res.addEventListener("click", (e) => { const a = e.target.closest("[data-add]"); if (a) addCard({ kind: "record", ref: { ids: [a.dataset.add] } }); });
     } else {

@@ -165,3 +165,18 @@ test("a board decision keeps a card id only, and a blank conclusion is refused",
   assert.equal(d.params.id, null);
   assert.equal(sys.actions.invoke({ action: "close_board", params: { boardId: b, conclusion: "   " }, actor: me }).status, "refused");
 });
+test("a card operation's decision keeps which card it was", () => {
+  const sys = createSystem({ seed: 7 }), me = { id: "P-001", kind: "person", clearance: "manager" };
+  const b = sys.actions.invoke({ action: "create_board", params: {}, actor: me }).decision.objects[0];
+  sys.actions.invoke({ action: "update_board", params: { boardId: b, version: 1, op: { op: "add_card", card: { kind: "note", opts: { text: "x" } } } }, actor: me });
+  const d = sys.actions.invoke({ action: "update_board", params: { boardId: b, version: 2, op: { op: "archive_card", id: "c1" } }, actor: me }).decision;
+  assert.deepEqual(d.params, { boardId: b, originId: null, op: "archive_card", id: "c1" });
+});
+test("a card keeps a sheet only when it is a sheet card, and holds at most 20 refs", () => {
+  const sys = createSystem({ seed: 7 }), me = { id: "P-001", kind: "person", clearance: "manager" };
+  const b = sys.actions.invoke({ action: "create_board", params: {}, actor: me }).decision.objects[0];
+  const add = (card, v) => sys.actions.invoke({ action: "update_board", params: { boardId: b, version: v, op: { op: "add_card", card } }, actor: me });
+  assert.equal(add({ kind: "record", ref: { ids: ["AST-85704"], sheet: "x".repeat(90) } }, 1).status, "done");
+  assert.equal(sys.ont.get(b).cards[0].ref.sheet, undefined);
+  assert.match(add({ kind: "record", ref: { ids: Array(21).fill("AST-85704") } }, 2).reason, /at most 20/);
+});

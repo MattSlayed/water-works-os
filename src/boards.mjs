@@ -37,7 +37,8 @@ function cardFrom(c, id) {
   if (!c || typeof c !== "object") throw new Error("add_card needs a card");
   const kind = String(c?.kind), ref = c?.ref || {}, [w, h] = (KINDS.includes(kind) && SIZE[kind]) || [340, 220];
   if (!Array.isArray(ref.ids ?? [])) throw new Error("a card's ref.ids is a list");
-  return { id, kind, ref: { ids: kind === "note" ? [] : [...(ref.ids || [])], ...(ref.sheet != null ? { sheet: String(ref.sheet) } : {}), ...(Number.isFinite(ref.n) ? { n: Math.min(20160, Math.max(1, Math.round(ref.n))) } : {}) },
+  if ((ref.ids || []).length > 20) throw new Error("a card holds at most 20 records");
+  return { id, kind, ref: { ids: kind === "note" ? [] : [...(ref.ids || [])], ...(kind === "sheet" && ref.sheet != null ? { sheet: String(ref.sheet).slice(0, 40) } : {}), ...(Number.isFinite(ref.n) ? { n: Math.min(20160, Math.max(1, Math.round(ref.n))) } : {}) },
     x: Number.isFinite(c.x) ? pos(c.x) : 40, y: Number.isFinite(c.y) ? pos(c.y) : 40, w: Number.isFinite(c.w) ? clamp(c.w) : w, h: Number.isFinite(c.h) ? clamp(c.h) : h,
     opts: kind === "note" ? { text: noteText(c.opts?.text ?? "") } : {} };
 }
@@ -62,6 +63,7 @@ export function applyOp(ont, board, op, { actor, at, version }) {
   };
   switch (o.op) {
     case "add_card": {
+      if (b.cards.length >= 200) throw new Error("a board holds at most 200 cards");
       const card = cardFrom(o.card, `c${(b.cardSeq || 0) + 1}`);
       fits(card);
       b.cards.push(card);
