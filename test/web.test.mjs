@@ -40,7 +40,7 @@ test("static files cannot escape the web folder", async () => {
 
 test("every view the app routes to exists in app.js", async () => {
   const js = await (await fetch(base + "/app.js")).text();
-  for (const v of ["console", "map", "assets", "asset", "work", "agents", "run", "proposals", "knowledge", "compliance", "ontology", "search", "object", "audit", "chat", "issues", "projects", "project", "procedures", "procedure", "mywork", "ask"]) assert.ok(js.includes(`async ${v}(`), v);
+  for (const v of ["console", "map", "assets", "asset", "work", "agents", "run", "proposals", "knowledge", "compliance", "ontology", "search", "object", "audit", "chat", "issues", "projects", "project", "procedures", "procedure", "mywork", "ask", "board"]) assert.ok(js.includes(`async ${v}(`), v);
 });
 
 test("three.js 0.160.0 is vendored: served locally, no CDN in the import map, addon imports resolve", async () => {
@@ -154,4 +154,20 @@ test("a Copilot answer reaches the figure, and an offered reading gets a button"
   const js = await (await fetch(base + "/app.js")).text();
   assert.match(js, /r\.lookHere[\s\S]{0,200}lightFigure/);
   assert.match(js, /r\.confirm/);
+});
+
+test("the board page script is served", async () => {
+  const r = await fetch(base + "/board.js");
+  assert.equal(r.status, 200); assert.match(r.headers.get("content-type"), /javascript/);
+  assert.match(await r.text(), /export function mountBoard\(/);
+});
+test("board surface math: zoom keeps the point under the pointer, clamps to 0.25–2, Fit frames every card", async () => {
+  const { zoomAt, fitView } = await import("../web/board.js");
+  const z = zoomAt({ k: 1, tx: 0, ty: 0 }, 2, 100, 50);
+  assert.deepEqual(z, { k: 2, tx: -100, ty: -50 });
+  assert.equal(zoomAt({ k: 1, tx: 0, ty: 0 }, 9, 0, 0).k, 2);
+  assert.equal(zoomAt({ k: 1, tx: 0, ty: 0 }, 0.01, 0, 0).k, 0.25);
+  const f = fitView([{ x: 0, y: 0, w: 400, h: 200 }, { x: 600, y: 300, w: 400, h: 200 }], 1080, 580);
+  assert.deepEqual([f.k, f.tx, f.ty], [1, 40, 40]);
+  assert.deepEqual(fitView([], 800, 600), { k: 1, tx: 0, ty: 0 });
 });

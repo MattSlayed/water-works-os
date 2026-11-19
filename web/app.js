@@ -759,6 +759,16 @@ const views = {
       show(mc ? { ...mc, kind3d: "machine" } : { ...(d.structures.find(hitOf) || d.valves.find(hitOf)), kind3d: d.structures.some(hitOf) ? "structure" : "valve" });
     }
   },
+  // a board (#/board/:id): the surface and its cards live in web/board.js
+  async board(id) {
+    state.board?.dispose();
+    state.board = null;
+    const gone = () => { state.board?.dispose(); state.board = null; view.innerHTML = `<h1>Not found, or not visible to you</h1><p class="sub">This board was deleted, or you can no longer see it.</p>`; };
+    let b;
+    try { b = await api(`/api/boards/${encodeURIComponent(id)}`); } catch (e) { if (e.status === 404) return gone(); throw e; }
+    const { mountBoard } = await import("/board.js");
+    state.board = mountBoard(view, b, { me: state.me, api, esc, toast, spark, onGone: gone });
+  },
   async refreshPlant() {
     const d = await api("/api/plant");
     if (d.model.id !== state.plantRev) return views.plant();
@@ -1474,7 +1484,7 @@ const views = {
 const SECTIONS = [
   { nav: "ask", tabs: [], also: ["ask", "chat"] },
   { nav: "console", tabs: [], also: ["console"] },
-  { nav: "plant", tabs: [["plant", "Plant"], ["map", "Site"], ["region", "Region"], ["assets", "Assets"]], also: ["plantmodels", "asset"] },
+  { nav: "plant", tabs: [["plant", "Plant"], ["map", "Site"], ["region", "Region"], ["assets", "Assets"]], also: ["plantmodels", "asset", "board"] },
   { nav: "work", tabs: [["mywork", "Mine"], ["work", "Work orders and issues"], ["proposals", "Approvals"], ["procedures", "Procedures"]], also: ["issues", "procedure"] },
   { nav: "projects", tabs: [], also: ["projects", "project"] },
   { nav: "records", tabs: [["intakes", "Documents"], ["knowledge", "Knowledge"], ["compliance", "Compliance"], ["ontology", "Ontology"]], also: ["search", "object"] },
@@ -1489,6 +1499,7 @@ async function route() {
   sub.innerHTML = sec?.tabs.map(([r, label]) => `<a href="#/${r}"${r === name ? ' aria-current="page"' : ""}>${esc(label)}</a>`).join("") || "";
   if (name !== "asset") { state.twin?.dispose(); state.twin = null; state.copilot = null; }
   if (name !== "plant") { state.plant?.dispose(); state.plant = null; state.bloom?.dispose(); state.bloom = null; }
+  if (name !== "board") { state.board?.dispose(); state.board = null; }
   if (name !== "region") { state.region?.dispose(); state.region = null; state.regionRefresh = null; }
   const fn = views[name];
   if (!fn) { view.innerHTML = `<h1>Not found</h1>`; return; }
@@ -1544,6 +1555,7 @@ function connect() {
   es = new EventSource(`/api/events?as=${encodeURIComponent(state.user)}`);
   es.onmessage = (m) => {
     const e = JSON.parse(m.data);
+    state.board?.onEvent(e);
     if (e.kind === "clock") $("#clock").textContent = e.clock.slice(0, 16).replace("T", " ") + " plant";
     clearTimeout(pending);
     // refresh live views only; forms on other views are left alone

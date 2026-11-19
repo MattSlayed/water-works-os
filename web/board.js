@@ -1,0 +1,257 @@
+// The board page (#/board/:id): cards on a pannable, zoomable surface. Every edit is one operation sent with the version
+// the client saw; the server merges it (src/boards.mjs). Helpers come in through mountBoard's options, never app.js.
+const BADGE = { sheet: "sheet", model3d: "3D", trend: "trend", record: "record", note: "note" };
+const DELETE_ASK = "Delete for good? This can't be undone, and it won't be in the agent's memory.";
+const clampK = (k) => Math.min(2, Math.max(0.25, k));
+const enc = encodeURIComponent;
+
+// Zoom to k about the screen point (px, py): the board point under it stays put.
+export function zoomAt(v, k, px, py) {
+  const k2 = clampK(k);
+  return { k: k2, tx: px - ((px - v.tx) * k2) / v.k, ty: py - ((py - v.ty) * k2) / v.k };
+}
+// The view that frames every card in a w × h viewport, with a 40 px margin.
+export function fitView(cards, w, h) {
+  if (!cards.length) return { k: 1, tx: 0, ty: 0 };
+  const x0 = Math.min(...cards.map((c) => c.x)), y0 = Math.min(...cards.map((c) => c.y));
+  const x1 = Math.max(...cards.map((c) => c.x + c.w)), y1 = Math.max(...cards.map((c) => c.y + c.h));
+  const k = clampK(Math.min((w - 80) / (x1 - x0 || 1), (h - 80) / (y1 - y0 || 1)));
+  return { k, tx: (w - (x1 - x0) * k) / 2 - x0 * k, ty: (h - (y1 - y0) * k) / 2 - y0 * k };
+}
+const labelOf = (c) => (c.kind === "note" ? "Note" : c.kind === "sheet" ? c.ref.sheet : c.ref.ids.join(", "));
+
+export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
+  let b = board, v = { k: 1, tx: 0, ty: 0 }, tool = "select", space = false, gone = false, refetchT = 0, lastClock = 0;
+  const cards = new Map(); // card id -> { card, el, body, sig }
+  el.innerHTML = `<div class="board">
+    <div class="board-top"><button class="btn" data-b="back">Back</button><h1 class="board-title"></h1><span class="pill board-level"></span>
+      <span class="btns"><button class="btn" data-b="note">+ Note</button><button class="btn" data-b="record">+ Record</button><button class="btn" data-b="sheet">+ Sheet</button>
+      <button class="btn" data-b="history" aria-expanded="false" aria-controls="bhist">History</button><button class="btn" data-b="fit">Fit</button>
+      <button class="btn" data-b="in" aria-label="Zoom in">+</button><button class="btn" data-b="out" aria-label="Zoom out">−</button></span></div>
+    <p class="board-closed" role="status" hidden></p>
+    <div class="board-main"><div class="board-rail" role="toolbar" aria-label="Tools"><button class="btn" data-tool="select" aria-pressed="true">Select</button><button class="btn" data-tool="pan" aria-pressed="false">Pan</button></div>
+      <div class="board-vp" aria-label="Board surface"><div class="board-layer"></div></div>
+      <aside class="board-hist" id="bhist" aria-label="History" hidden></aside></div>
+    <dialog class="board-dlg" id="brm" aria-labelledby="brmh"><form method="dialog"><h3 id="brmh">Remove card</h3><label class="field">Reason (optional)<textarea name="reason" maxlength="500" rows="2"></textarea></label>
+      <div class="btns"><button class="btn primary" value="archive" autofocus>Archive</button><button class="btn" value="delete">Delete for good</button><button class="btn" value="cancel">Cancel</button></div></form></dialog>
+    <dialog class="board-dlg" id="badd" aria-labelledby="baddh"><form method="dialog"><h3 id="baddh"></h3><div class="badd-body"></div><div class="btns"><button class="btn" value="cancel">Cancel</button></div></form></dialog></div>`;
+  const $ = (s) => el.querySelector(s), vp = $(".board-vp"), layer = $(".board-layer"), hist = $(".board-hist");
+  const open = () => b.status === "open";
+
+  const apply = () => {
+    layer.style.transform = `translate(${v.tx}px, ${v.ty}px) scale(${v.k})`;
+    vp.style.backgroundPosition = `${v.tx}px ${v.ty}px`;
+    vp.style.backgroundSize = `${24 * v.k}px ${24 * v.k}px`;
+  };
+  const place = (x) => Object.assign(x.el.style, { left: `${x.card.x}px`, top: `${x.card.y}px`, width: `${x.card.w}px`, height: `${x.card.h}px` });
+  const fit = () => { v = fitView(b.cards, vp.clientWidth, vp.clientHeight); apply(); };
+
+  async function send(op) {
+    try { update(await api(`/api/boards/${enc(b.id)}/ops`, { method: "POST", body: { ...op, version: b.version } })); return true; }
+    catch (e) { toast(e.message); if (e.status === 409) refetch(); return false; }
+  }
+  async function refetch() {
+    try { update(await api(`/api/boards/${enc(b.id)}`)); }
+    catch (e) { if (e.status === 404 && !gone) { gone = true; onGone(); } }
+  }
+
+  // ---- card bodies ----
+  async function renderRecord(x) {
+    const id = x.card.ref.ids[0];
+    try {
+      const ob = (await api(`/api/objects/${enc(id)}`)).object, st = ob.state || ob.status;
+      x.body.innerHTML = `<p class="meta">${esc(ob.type)}</p><p class="brec-name">${esc(ob.name || ob.title || ob.id)}</p>${st ? `<p>${esc(st)}</p>` : ""}<a href="#/object/${enc(id)}">Open ${esc(id)}</a>`;
+    } catch { x.body.innerHTML = `<p class="meta">${esc(id)} is gone, or not visible to you.</p>`; }
+  }
+  function renderNote(x) {
+    const ta = document.createElement("textarea");
+    ta.setAttribute("aria-label", "Note text"); ta.maxLength = 4000; ta.value = x.card.opts?.text || ""; ta.readOnly = !open();
+    let t = 0;
+    const flush = () => { clearTimeout(t); if (ta.value !== (x.card.opts?.text || "")) send({ op: "note_text", id: x.card.id, text: ta.value }); };
+    ta.addEventListener("input", () => { clearTimeout(t); t = setTimeout(flush, 800); });
+    ta.addEventListener("blur", flush);
+    x.body.replaceChildren(ta);
+  }
+  const RENDER = { record: renderRecord, note: renderNote };
+  const render = (x) => (RENDER[x.card.kind] || ((y) => { y.body.textContent = `${BADGE[y.card.kind]} · ${labelOf(y.card)}`; }))(x);
+  const disposeCard = (x) => { x.dispose?.(); x.el.remove(); };
+
+  function makeCard(c) {
+    const a = document.createElement("article");
+    a.className = "bcard"; a.tabIndex = 0; a.dataset.id = c.id;
+    a.setAttribute("role", "group"); a.setAttribute("aria-label", `${BADGE[c.kind]} card: ${labelOf(c)}`);
+    a.innerHTML = `<header class="bcard-h"><span class="bbadge">${esc(BADGE[c.kind])}</span><span class="blabel">${esc(labelOf(c))}</span><button class="bx" aria-label="Remove ${esc(labelOf(c))}">✕</button></header><div class="bcard-b"></div><span class="bcard-rz" aria-hidden="true"></span>`;
+    const x = { card: c, el: a, body: a.querySelector(".bcard-b"), sig: c.kind + JSON.stringify(c.ref) };
+    layer.append(a); place(x); render(x);
+    return x;
+  }
+
+  // Re-render by card id: a card whose kind and ref are unchanged keeps its DOM (a live 3D view is not remounted).
+  function update(next) {
+    const wasOpen = b.status, first = !cards.size && next === board;
+    b = next;
+    $(".board-title").textContent = b.title;
+    $(".board-level").textContent = b.minClearance;
+    const closed = $(".board-closed");
+    closed.hidden = open();
+    closed.textContent = b.conclusion && !open() ? `Closed by ${b.conclusion.by} on ${String(b.conclusion.at).slice(0, 16).replace("T", " ")}: ${b.conclusion.text}` : "Closed";
+    el.querySelector(".board").classList.toggle("closed", !open());
+    for (const k of ["note", "record", "sheet"]) $(`[data-b="${k}"]`).disabled = !open();
+    const ids = new Set(b.cards.map((c) => c.id));
+    for (const [id, x] of cards) if (!ids.has(id)) { disposeCard(x); cards.delete(id); }
+    for (const c of b.cards) {
+      const x = cards.get(c.id), sig = c.kind + JSON.stringify(c.ref);
+      if (x && x.sig === sig) {
+        if (drag?.x !== x) { x.card = c; place(x); }
+        const ta = x.body.querySelector("textarea");
+        if (ta && document.activeElement !== ta) ta.value = c.opts?.text || "";
+        if (ta) ta.readOnly = !open();
+      } else { if (x) disposeCard(x); cards.set(c.id, makeCard(c)); }
+    }
+    if (wasOpen !== b.status) for (const x of cards.values()) { const ta = x.body.querySelector("textarea"); if (ta) ta.readOnly = !open(); }
+    if (!hist.hidden) drawHistory();
+    if (first) requestAnimationFrame(fit);
+  }
+
+  // ---- remove: Archive (default) or Delete for good ----
+  function remove(id) {
+    if (!open()) return;
+    const dlg = $("#brm");
+    dlg.querySelector("textarea").value = "";
+    dlg.onclose = async () => {
+      const how = dlg.returnValue, reason = dlg.querySelector("textarea").value.trim();
+      if (how === "archive") { const x = cards.get(id); if (x) x.dispose?.(); send({ op: "archive_card", id, ...(reason ? { reason } : {}) }); }
+      else if (how === "delete" && confirm(DELETE_ASK)) send({ op: "delete_card", id });
+      else cards.get(id)?.el.focus();
+    };
+    dlg.showModal();
+  }
+  function drawHistory() {
+    const rows = b.archived.slice().reverse();
+    hist.innerHTML = `<h2>History</h2>${rows.length ? `<ul class="list">${rows.map((a) => `<li><span class="bbadge">${esc(BADGE[a.item.kind] || a.item.kind)}</span> <b>${esc(labelOf(a.item))}</b>
+      <div class="meta">archived by ${esc(a.by)} · ${esc(String(a.at).slice(0, 16).replace("T", " "))}${a.reason ? ` · ${esc(a.reason)}` : ""}</div>
+      ${open() ? `<div class="btns"><button class="btn" data-restore="${esc(a.item.id)}">Restore</button><button class="btn" data-del="${esc(a.item.id)}">Delete for good</button></div>` : ""}</li>`).join("")}</ul>` : `<p class="empty">Nothing archived.</p>`}`;
+  }
+  hist.addEventListener("click", (e) => {
+    const r = e.target.closest("[data-restore]"), d = e.target.closest("[data-del]");
+    if (r) send({ op: "restore_card", id: r.dataset.restore });
+    if (d && confirm(DELETE_ASK)) send({ op: "delete_card", id: d.dataset.del });
+  });
+
+  // ---- adding: a note, a record from search, a released sheet ----
+  const centre = (kind) => { const [w, h] = { note: [260, 180], record: [340, 220], sheet: [660, 440] }[kind]; return { x: Math.round((vp.clientWidth / 2 - v.tx) / v.k - w / 2), y: Math.round((vp.clientHeight / 2 - v.ty) / v.k - h / 2) }; };
+  const addCard = (card) => send({ op: "add_card", card: { ...card, ...centre(card.kind) } });
+  async function addDialog(kind) {
+    const dlg = $("#badd"), body = dlg.querySelector(".badd-body");
+    dlg.querySelector("h3").textContent = kind === "record" ? "Add a record" : "Add a sheet";
+    if (kind === "record") {
+      body.innerHTML = `<label class="field">Search<input type="search" autocomplete="off" maxlength="100"></label><ul class="list badd-res" aria-live="polite"></ul>`;
+      const inp = body.querySelector("input"), res = body.querySelector(".badd-res");
+      let t = 0;
+      inp.addEventListener("input", () => { clearTimeout(t); t = setTimeout(async () => {
+        const q = inp.value.trim();
+        const list = q ? await api(`/api/objects?q=${enc(q)}`).catch(() => []) : [];
+        res.innerHTML = list.filter((o) => o.type !== "Board").slice(0, 12).map((o) => `<li><button class="linkbtn" value="cancel" data-add="${esc(o.id)}">${esc(o.id)} · ${esc(o.type)} · ${esc(o.name || o.title || o.tag || "")}</button></li>`).join("") || (q ? `<li class="empty">Nothing visible matches.</li>` : "");
+      }, 250); });
+      res.addEventListener("click", (e) => { const a = e.target.closest("[data-add]"); if (a) addCard({ kind: "record", ref: { ids: [a.dataset.add] } }); });
+    } else {
+      const list = await api("/api/plant/sheets");
+      body.innerHTML = `<label class="field">Sheet<select>${list.map((s) => `<option value="${esc(s.number)}">${esc(s.number)} rev ${esc(s.rev)}</option>`).join("")}</select></label><div class="btns"><button class="btn primary" value="cancel" data-addsheet>Add</button></div>`;
+      body.querySelector("[data-addsheet]").addEventListener("click", () => addCard({ kind: "sheet", ref: { ids: [], sheet: body.querySelector("select").value } }));
+    }
+    dlg.showModal();
+  }
+
+  // ---- top bar and rail ----
+  el.querySelector(".board-top").addEventListener("click", (e) => {
+    const k = e.target.closest("[data-b]")?.dataset.b;
+    if (k === "back") history.back();
+    else if (k === "note") addCard({ kind: "note", ref: { ids: [] }, opts: { text: "" } });
+    else if (k === "record" || k === "sheet") addDialog(k).catch((err) => toast(err.message));
+    else if (k === "history") { hist.hidden = !hist.hidden; e.target.setAttribute("aria-expanded", String(!hist.hidden)); if (!hist.hidden) drawHistory(); }
+    else if (k === "fit") fit();
+    else if (k === "in" || k === "out") { v = zoomAt(v, v.k * (k === "in" ? 1.25 : 0.8), vp.clientWidth / 2, vp.clientHeight / 2); apply(); }
+  });
+  $(".board-rail").addEventListener("click", (e) => {
+    const t = e.target.closest("[data-tool]");
+    if (!t) return;
+    tool = t.dataset.tool;
+    el.querySelectorAll("[data-tool]").forEach((x) => x.setAttribute("aria-pressed", String(x === t)));
+    vp.classList.toggle("panning", tool === "pan");
+  });
+
+  // ---- pointer: pan the surface, drag a card by its header, resize by its corner ----
+  let drag = null;
+  vp.addEventListener("wheel", (e) => {
+    if (e.target.closest(".live3d")) return; // the live 3D view zooms itself
+    e.preventDefault();
+    const r = vp.getBoundingClientRect();
+    v = zoomAt(v, v.k * Math.exp(-e.deltaY * 0.0015), e.clientX - r.left, e.clientY - r.top); apply();
+  }, { passive: false });
+  vp.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    const a = e.target.closest(".bcard"), x = a && cards.get(a.dataset.id);
+    const bg = e.target === vp || e.target === layer;
+    if (bg || tool === "pan" || space) drag = { mode: "pan", sx: e.clientX, sy: e.clientY, v0: { ...v } };
+    else if (x && open() && e.target.closest(".bcard-rz")) drag = { mode: "size", x, sx: e.clientX, sy: e.clientY, c0: { ...x.card } };
+    else if (x && open() && e.target.closest(".bcard-h") && !e.target.closest(".bx")) drag = { mode: "move", x, sx: e.clientX, sy: e.clientY, c0: { ...x.card } };
+    else return;
+    vp.setPointerCapture(e.pointerId); e.preventDefault();
+  });
+  vp.addEventListener("pointermove", (e) => {
+    if (!drag) return;
+    const dx = e.clientX - drag.sx, dy = e.clientY - drag.sy;
+    if (drag.mode === "pan") { v = { ...drag.v0, tx: drag.v0.tx + dx, ty: drag.v0.ty + dy }; apply(); return; }
+    const c = drag.x.card = { ...drag.x.card };
+    if (drag.mode === "move") { c.x = Math.round(drag.c0.x + dx / v.k); c.y = Math.round(drag.c0.y + dy / v.k); }
+    else { c.w = Math.max(120, Math.round(drag.c0.w + dx / v.k)); c.h = Math.max(120, Math.round(drag.c0.h + dy / v.k)); }
+    place(drag.x);
+  });
+  const endDrag = () => {
+    const d = drag; drag = null;
+    if (d && d.mode !== "pan") { const { id, x, y, w, h } = d.x.card; if (x !== d.c0.x || y !== d.c0.y || w !== d.c0.w || h !== d.c0.h) send({ op: "move_card", id, x, y, w, h }); }
+  };
+  vp.addEventListener("pointerup", endDrag);
+  vp.addEventListener("pointercancel", endDrag);
+  vp.addEventListener("click", (e) => { const bx = e.target.closest(".bx"); if (bx) remove(bx.closest(".bcard").dataset.id); });
+
+  // ---- keyboard: arrows move (Shift 50), Delete removes, Enter opens ----
+  let keyT = 0;
+  vp.addEventListener("keydown", (e) => {
+    const a = e.target.classList?.contains("bcard") ? e.target : null, x = a && cards.get(a.dataset.id);
+    if (!x) return;
+    const step = e.shiftKey ? 50 : 10, d = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
+    if (d && open()) {
+      e.preventDefault();
+      x.card = { ...x.card, x: x.card.x + d[0], y: x.card.y + d[1] }; place(x);
+      clearTimeout(keyT); keyT = setTimeout(() => { const { id, x: cx, y, w, h } = x.card; send({ op: "move_card", id, x: cx, y, w, h }); }, 400);
+    } else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); remove(x.card.id); }
+    else if (e.key === "Enter") { e.preventDefault(); x.open?.(); if (x.card.kind === "record") location.hash = `#/object/${enc(x.card.ref.ids[0])}`; }
+  });
+  const typing = (t) => t && (t.tagName === "TEXTAREA" || t.tagName === "INPUT" || t.tagName === "SELECT");
+  const onKey = (e) => { if (e.key === " " && !typing(e.target)) { space = e.type === "keydown"; vp.classList.toggle("panning", space || tool === "pan"); if (space && e.target === document.body) e.preventDefault(); } };
+  document.addEventListener("keydown", onKey); document.addEventListener("keyup", onKey);
+
+  update(b);
+  apply();
+  return {
+    get id() { return b.id; },
+    update,
+    onEvent(e) {
+      if (e.id === b.id) { clearTimeout(refetchT); refetchT = setTimeout(refetch, 300); return; }
+      if (e.kind === "clock") {
+        if (Date.now() - lastClock < 10000) return;
+        lastClock = Date.now();
+        for (const x of cards.values()) if (x.card.kind === "trend") render(x);
+        return;
+      }
+      if (e.id) for (const x of cards.values()) if (x.card.kind === "record" && x.card.ref.ids.includes(e.id)) render(x);
+    },
+    dispose() {
+      clearTimeout(refetchT); clearTimeout(keyT);
+      document.removeEventListener("keydown", onKey); document.removeEventListener("keyup", onKey);
+      for (const x of cards.values()) x.dispose?.();
+      cards.clear();
+    }
+  };
+}
