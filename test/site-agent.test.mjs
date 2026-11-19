@@ -3,12 +3,12 @@ import assert from "node:assert/strict";
 import { createSystem } from "../src/system.mjs";
 import { createServer } from "../src/server.mjs";
 import { readFileSync } from "node:fs";
-import { createSiteAgent, plantFocus } from "../src/site-agent.mjs";
+import { createSiteAgent, plantFocus, citationsIn } from "../src/site-agent.mjs";
 import { MODEL } from "../src/llm.mjs";
 import { createKgTools } from "../src/kg/tools.mjs";
 import { createMemoryBackend } from "../src/kg/backend-memory.mjs";
 
-for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WWOS_LLM"]) delete process.env[k]; // the alert brief, never a live call
+for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WWOS_LLM", "WWOS_LLM_PROVIDER"]) delete process.env[k]; // the alert brief, never a live call
 
 const sys = createSystem({ seed: 7 });
 const as = (id) => ({ id, clearance: sys.ont.get(id).clearance });
@@ -208,4 +208,21 @@ test("site agent: every answer is written back as an Answer citing its sources, 
   assert.deepEqual(r.sources.map((x) => [x.n, x.id]), r.citations.map((c, k) => [k + 1, c.id]));
   assert.deepEqual(r.sources.map((x) => [x.id.split("@")[0], x.status]), [["PRJ-RES2", "red"], ["PTW-PRJ-2", "red"], ["SEN-RAW-turb", "none"]]);
   assert.equal(s.ont.view({ id: "P-028", clearance: "technician" }).get(a.id), null);
+});
+
+test("site agent on a board: the preface goes before the question, nothing is recorded, and the prompt knows boards", async () => {
+  const calls = [], client = { beta: { messages: { create: async (req) => { calls.push(req); return { stop_reason: "end_turn", content: [{ type: "text", text: "Check intake [SEN-RAW-turb]." }] }; } } } };
+  const n0 = [sys.ont.list("Answer").length, sys.ont.list("ProjectSnapshot").length];
+  const r = await createSiteAgent({ ont: sys.ont, tel: sys.tel, tools: [], client }).ask({ question: "What next?", viewer: { id: null, clearance: "technician" }, preface: "Board ZEBRA-PREFACE", record: false });
+  assert.equal(calls[0].messages[0].content, "Board ZEBRA-PREFACE\n\nQuestion: What next?");
+  assert.match(calls[0].system, /a conclusion is what the people on that board decided/);
+  assert.deepEqual([r.citations.map((c) => c.id), r.answerId, r.sources], [["SEN-RAW-turb"], undefined, undefined]);
+  const off = await createSiteAgent({ ont: sys.ont, tel: sys.tel, tools: [] }).ask({ question: "turbidity?", viewer: { id: null, clearance: "technician" }, record: false });
+  assert.equal(off.model, false);
+  assert.deepEqual([sys.ont.list("Answer").length, sys.ont.list("ProjectSnapshot").length], n0);
+});
+
+test("site agent: citationsIn keeps visible, non-person cites, labelled", () => {
+  const view = sys.ont.view(tech);
+  assert.deepEqual(citationsIn(view, "[SEN-RAW-turb] [NOPE] [P-008] [SEN-RAW-turb]").map((c) => c.id), ["SEN-RAW-turb"]);
 });

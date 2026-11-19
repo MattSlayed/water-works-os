@@ -36,7 +36,7 @@ export function plantFocus(ont, viewer, ids = []) {
 }
 
 // [cite] ids in the answer that resolve for the viewer, labelled for the UI; never a person (POPIA)
-function citationsIn(view, text) {
+export function citationsIn(view, text) {
   const ids = [...new Set([...String(text).matchAll(/\[([^\]\s]+)\]/g)].map((x) => x[1]))];
   return ids.filter((c) => { const o = view.get(c.split(/[@#]/)[0]); return o && !PEOPLE.has(o.type); }).map((c) => { const o = view.get(c.split(/[@#]/)[0]); return { id: c, label: o.title || o.name || o.heading || o.type }; });
 }
@@ -100,9 +100,10 @@ Call show_on_map once with the ids of the place it concerns (assets, positions, 
 Then brief the operator: what happened, where, what the readings show, and what to check first. At most six short sentences.
 For a question about a maintenance project: call project_status and read its latest progress report with documents (aboutId = the project), call show_on_map with the project's assets or zones, then brief: progress against milestones, each area that is not green, and what to check first. At most eight sentences.
 Cite every fact in square brackets with the cite field of the tool item it came from, for example [SEN-RAW-turb]. Cite only what the tools returned.
-If a few searches find nothing, stop and say you cannot find it among what you can see; do not guess.`;
+If a few searches find nothing, stop and say you cannot find it among what you can see; do not guess.
+Boards are where people worked a problem together: documents also finds a board's conclusion [<boardId>#conclusion], its notes [<boardId>#<cardId>] and its comments [<commentId>]; a conclusion is what the people on that board decided, and anything marked archived is history (tried or dropped), not the current state.`;
 
-  async function claudeBrief(question, viewer) {
+  async function claudeBrief(question, viewer, preface) {
     // an injected client (tests) is first-party shaped; otherwise the configured provider's
     const c = client ? { client, model: llmModel(), provider: "anthropic" } : await claudeClient();
     if (!c) return null;
@@ -110,7 +111,7 @@ If a few searches find nothing, stop and say you cannot find it among what you c
     let shown = [], project = null;
     const defs = [...mine.map(({ name, description, inputSchema }) => ({ name, description, input_schema: inputSchema })),
       { name: "show_on_map", description: "Fly the 3D view to these objects: ids of assets, positions, sensors, zones or plant items.", input_schema: { type: "object", properties: { ids: { type: "array", items: { type: "string" } } }, required: ["ids"], additionalProperties: false } }];
-    const messages = [{ role: "user", content: question }];
+    const messages = [{ role: "user", content: preface ? `${preface}\n\nQuestion: ${question}` : question }];
     for (let turn = 0; turn < MAX_TURNS; turn++) {
       // the last turn must answer with what it has, never end on a tool call
       const last = turn === MAX_TURNS - 1;
@@ -142,13 +143,15 @@ If a few searches find nothing, stop and say you cannot find it among what you c
     return null;
   }
 
-  async function ask({ question, viewer }) {
+  // record: false (a board ask) writes no snapshot, Answer or evidence: the caller stores the answer itself
+  async function ask({ question, viewer, preface = null, record = true }) {
     let r = null;
     if (client || llmEnabled()) {
-      try { r = await claudeBrief(question, viewer); }
+      try { r = await claudeBrief(question, viewer, preface); }
       catch (e) { console.warn(`[site-agent] ${e?.status ? `API error ${e.status}` : e?.message}; using the fallback brief`); }
     }
     r ??= projectBrief(ont, tel, viewer, question) || alertBrief(ont, tel, viewer, question);
+    if (!record) return r;
     if (r.project) r.changed = writeSnapshot(ont, viewer, r.project, { brief: r.answer, citations: r.citations, model: r.model ? llmModel() : null, at: tel.now() }).changed;
     r.answerId = writeAnswer(ont, viewer, { answer: r.answer, citations: r.citations, model: r.model ? llmModel() : null }, tel.now()).id;
     r.sources = answerEvidence(ont, tel, viewer, r.citations);
