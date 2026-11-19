@@ -481,13 +481,17 @@ const views = {
         <section class="panel" id="psel" aria-live="polite"></section></aside></div>
       <button class="drawtab" id="drawtab" aria-expanded="false" aria-controls="pdraw">Drawings</button>
       <aside class="drawer" id="pdraw" aria-label="P&amp;ID drawings" hidden><div class="row"><h2>P&amp;ID drawings</h2><button class="btn" id="drawclose">Close</button></div>
-        <label class="field">Sheet <select id="drawsel"></select></label><p class="meta" id="drawmeta"></p><div class="sheet" id="drawsvg"></div></aside>`;
+        <label class="field">Sheet <select id="drawsel"></select></label><p class="meta" id="drawmeta"></p>
+        <section class="drawsel-panel" id="drawpanel" aria-live="polite"></section><div class="sheet" id="drawsvg"></div></aside>`;
     const stage = $(".stage3d.plant"), graphEl = $("#pgraph"), side = $("#psel"), stageHtml = stage.innerHTML;
     // ---- P&ID drawer: the released model's sheets, drawn and pruned server-side (src/drawings/sheet.mjs) ----
-    const drawtab = $("#drawtab"), drawer = $("#pdraw"), drawsel = $("#drawsel");
+    const drawtab = $("#drawtab"), drawer = $("#pdraw"), drawsel = $("#drawsel"), sheetEl = $("#drawsvg"), panel = $("#drawpanel");
+    let sheetTags = {}; // tag -> 3D id, for what this viewer may see (server-built)
     const loadSheet = async (n) => {
       const s = await api(`/api/plant/sheets/${enc(n)}`);
-      $("#drawsvg").innerHTML = s.svg; // our own SVG, every value escaped by the renderer
+      sheetEl.innerHTML = s.svg; // our own SVG, every value escaped by the renderer
+      sheetTags = s.tags || {};
+      panel.innerHTML = ""; delete panel.dataset.tag; // a new sheet starts with nothing selected
       $("#drawmeta").textContent = `${s.title} · rev ${s.rev} · laid out from the sheet's connections · showing only what you may see`;
       store.set("wwos.sheet", n);
     };
@@ -507,6 +511,41 @@ const views = {
     $("#drawclose").addEventListener("click", () => drawOpen(false));
     drawsel.addEventListener("change", () => loadSheet(drawsel.value).catch((e) => toast(e.message)));
     drawer.addEventListener("keydown", (e) => { if (e.key === "Escape") drawOpen(false); });
+    // select a tag: it turns white, the panel says what it is and offers 3D, upstream and downstream
+    const mark = (cls, tags = []) => {
+      sheetEl.querySelectorAll(`.${cls}`).forEach((el) => el.classList.remove(cls));
+      for (const t of tags) sheetEl.querySelectorAll(`[data-tag="${CSS.escape(t)}"]`).forEach((el) => el.classList.add(cls));
+    };
+    const selectTag = async (el) => {
+      const tag = el.dataset.tag, id = sheetTags[tag];
+      mark("up"); mark("dn"); mark("sel", [tag]);
+      panel.dataset.tag = tag;
+      panel.innerHTML = `<h3>${esc(tag)}</h3><p class="meta" id="dpwhat"></p>${id ? `<div class="btns"><button class="btn" data-dp="3d">Show in 3D</button>
+        <button class="btn" data-dp="upstream">Upstream</button><button class="btn" data-dp="downstream">Downstream</button></div><p class="meta" id="dpwalk"></p>` : ""}`;
+      const what = $("#dpwhat");
+      if (!id) { what.textContent = "Drawn here only: no single plant object to show in 3D."; return; }
+      const o = await api(`/api/objects/${enc(id)}`).catch(() => null);
+      if (panel.dataset.tag === tag && o) what.textContent = `${o.object.type} · ${o.object.name || o.object.title || id}`;
+    };
+    sheetEl.addEventListener("click", (e) => { const el = e.target.closest("[data-tag]"); if (el) selectTag(el).catch((err) => toast(err.message)); });
+    sheetEl.addEventListener("keydown", (e) => {
+      if ((e.key === "Enter" || e.key === " ") && e.target.matches?.("[data-tag]")) { e.preventDefault(); selectTag(e.target).catch((err) => toast(err.message)); }
+    });
+    panel.addEventListener("click", async (e) => {
+      const b = e.target.closest("[data-dp]"), tag = panel.dataset.tag, id = tag && sheetTags[tag];
+      if (!b || !id) return;
+      try {
+        if (b.dataset.dp === "3d") { drawOpen(false); await setTab("3d"); state.plant?.flyTo(id); state.plant?.highlight([id]); return; }
+        const dir = b.dataset.dp, w = await api(`/api/plant/graph/${dir}/${enc(id)}`);
+        if (panel.dataset.tag !== tag) return; // the selection moved on while the walk was loading
+        const items = w.items.filter((i) => i.id !== id), here = items.filter((i) => i.tag && sheetEl.querySelector(`[data-tag="${CSS.escape(i.tag)}"]`));
+        mark("up"); mark("dn"); mark(dir === "upstream" ? "up" : "dn", here.map((i) => i.tag));
+        const away = {};
+        for (const i of items.filter((x) => !here.includes(x))) (away[i.sheet || "not on a sheet"] ||= []).push(i.tag || i.id);
+        $("#dpwalk").textContent = !items.length ? `Nothing ${dir} of ${tag} in the released model.`
+          : `${here.length} ${dir} on this sheet${Object.keys(away).length ? `. Also ${dir}: ${Object.entries(away).map(([s, t]) => `${s}: ${[...new Set(t)].join(", ")}`).join(" · ")}` : ""}.`;
+      } catch (err) { toast(err.message); }
+    });
     let tab = null;
 
     // ---- graph (Bloom): the KG the agents query, through the same MCP door, as the acting person ----

@@ -374,3 +374,7 @@ button.srcn:hover { border-color: var(--teal); }
 .drawer .sheet { flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--line); background: #0b2545; }
 .drawer .sheet svg { display: block; }
 @keyframes drawin { from { transform: translateX(40px); opacity: 0; } }
+.drawsel-panel:empty { display: none; }
+.drawsel-panel { border: 1px solid var(--line); padding: 8px 10px; background: var(--raise); }
+.drawsel-panel h3 { margin: 0 0 2px; font: 600 14px var(--mono); color: var(--ink); }
+.drawsel-panel .btns { margin: 6px 0 4px; }
