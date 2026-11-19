@@ -364,3 +364,13 @@ button.srcn:hover { border-color: var(--teal); }
 .convos a { padding: 4px 10px; border: 1px solid var(--line); font-size: 13px; color: var(--muted); }
 .convos a[aria-current="page"] { color: var(--ink); border-color: var(--teal); }
 .sect { margin: 18px 0 8px; }
+
+/* P&ID drawer on the plant page: a tab on the right edge pulls the sheets out over the 3D view */
+.drawtab { position: fixed; right: 0; top: 40%; z-index: 31; writing-mode: vertical-rl; padding: 14px 8px; background: var(--raise); color: var(--ink); border: 1px solid var(--line); border-right: 0; font: 600 12px var(--mono); letter-spacing: .08em; cursor: pointer; }
+.drawtab:hover { color: var(--amber); }
+.drawtab[aria-expanded="true"] { right: min(760px, 92vw); }
+.drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(760px, 92vw); z-index: 30; display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; background: var(--panel); border-left: 1px solid var(--line); box-shadow: -12px 0 30px rgba(0,0,0,.35); animation: drawin .25s var(--ease) both; }
+.drawer[hidden] { display: none; }
+.drawer .sheet { flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--line); background: #0b2545; }
+.drawer .sheet svg { display: block; }
+@keyframes drawin { from { transform: translateX(40px); opacity: 0; } }

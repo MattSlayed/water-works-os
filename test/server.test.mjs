@@ -356,3 +356,15 @@ test("GET /api/projects/:id/snapshots lists newest first and hides a manager sna
   assert.deepEqual((await call("/api/projects/PRJ-SLG/snapshots", { as: "P-028" })).json.map((s) => s.id), [a.id]);
   assert.equal((await call("/api/projects/PRJ-NOPE/snapshots")).status, 404);
 });
+
+test("P&ID sheets: listed from the released model, drawn per viewer, chlorine house pruned for a technician", async () => {
+  const list = await call("/api/plant/sheets");
+  assert.deepEqual(list.json.map((s) => s.number), ["01", "02", "03", "04", "05", "06", "07", "08"].map((n) => `RB-PID-${n}`));
+  const mgr = (await call("/api/plant/sheets/RB-PID-07")).json, tech = (await call("/api/plant/sheets/RB-PID-07", { as: techId() })).json;
+  assert.match(mgr.svg, /data-tag="16UHC01"/);
+  for (const t of ["16UHC01", "CHL-A", "CHL-B"]) assert.ok(!tech.svg.includes(t), `${t} reached a technician`);
+  assert.match(tech.svg, /data-tag="16UGH01"/);
+  assert.match((await call("/api/plant/sheets/RB-PID-05", { as: techId() })).json.svg, /data-tag="15HFA##"/, "the typical filter shows while its filters do");
+  assert.equal((await call("/api/plant/sheets/..%2F..%2Fpackage.json")).status, 404);
+  assert.equal((await call("/api/plant/sheets/RB-GA-001")).status, 404, "only P&IDs");
+});

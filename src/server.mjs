@@ -15,7 +15,8 @@ import { rank } from "./ontology.mjs";
 import { llmEnabled } from "./llm.mjs";
 import { dueStudioAgents, screen, planFromText, composeWithClaude, validateStatement, statementFromSentences, replay } from "./studio.mjs";
 import { currentProcedure, isStale, performanceFor, projectStatus, graphFrom, upstreamOf, downstreamOf, processPaths, travelWindow } from "./functions.mjs";
-import { currentPlantModel } from "./plant.mjs";
+import { currentPlantModel, plantId } from "./plant.mjs";
+import { sheetSvg } from "./drawings/sheet.mjs";
 import { siteBounds, toLocal, toLonLat, CAPACITY_MLD } from "./layout.mjs";
 import { regionPayload, sinceYouLeft, supplyRisks, focusOf, projectPanel } from "./regionview.mjs";
 import { sceneGrid } from "./scenes.mjs";
@@ -250,6 +251,14 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
   // a remote zone covers several yards, so it has rects (site metres) instead of one rect
   const hiddenRects = (v) => hiddenZones(v).flatMap((z) => z.rects || [z.rect]);
   const currentModel = () => { const m = currentPlantModel(ont); if (!m) throw new HttpError(404, "no released plant model"); return m; };
+  const pidSheets = () => currentModel().sources.filter((s) => s.kind === "pid").sort((a, b) => a.number.localeCompare(b.number));
+  // a sheet tag is seen if its structure or machine position is; a typical (15HFA##) if any of its instances is
+  const sheetSeen = (v) => {
+    const m = currentModel(), view = ont.view(v);
+    return (tag) => (tag.includes("##")
+      ? ont.list("Structure", (o) => o.modelId === m.id && String(o.tag).startsWith(tag.split("##")[0])).some((o) => view.get(o.id))
+      : !!(view.get(plantId(m.id, "structure", tag)) || view.get(`POS-${tag}`)));
+  };
   const modelSummary = (m) => {
     const open = {};
     for (const c of m.cells) if (!c.reviewed) open[c.grade] = (open[c.grade] || 0) + 1;
@@ -356,6 +365,13 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     ["GET", /^\/api\/console$/, (v) => consolePayload(v)],
     ["GET", /^\/api\/map$/, (v) => mapPayload(v)],
     ["GET", /^\/api\/plant$/, (v) => plantPayload(v)],
+    // the released model's P&ID sheets, drawn and pruned to the viewer like the 3D view (src/drawings/sheet.mjs)
+    ["GET", /^\/api\/plant\/sheets$/, () => pidSheets().map((s) => ({ number: s.number, rev: s.rev }))],
+    ["GET", /^\/api\/plant\/sheets\/([^/]+)$/, (v, m) => {
+      const s = pidSheets().find((x) => x.number === decodeURIComponent(m[1])); // matched against the model's own list, never a path
+      if (!s) throw new HttpError(404, "no such sheet in the released model");
+      return sheetSvg(fs.readFileSync(new URL(`../data/drawings/${s.file}`, import.meta.url), "utf8"), sheetSeen(v));
+    }],
     ["GET", /^\/api\/plant\/models$/, () => ont.list("PlantModel").sort((a, b) => a.rev.localeCompare(b.rev)).map(modelSummary)],
     ["GET", /^\/api\/plant\/models\/([^/]+)$/, (v, m) => modelDetail(v, decodeURIComponent(m[1]))],
     ["POST", /^\/api\/plant\/ingest$/, async (v, m, url, req) => {

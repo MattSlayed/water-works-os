@@ -478,8 +478,35 @@ const views = {
         <aside class="side"><section class="panel" id="pagent"><h2>Site Agent</h2>
           <form id="pask" class="btns" style="flex-wrap:nowrap"><label class="sr" for="pq">Ask the Site Agent</label><input id="pq" maxlength="500" placeholder="What is happening with the turbidity alert?" style="flex:1;background:var(--bg2);border:1px solid var(--line);padding:8px"><button class="btn primary">Ask</button></form>
           <div id="pans" aria-live="polite"></div></section>
-        <section class="panel" id="psel" aria-live="polite"></section></aside></div>`;
+        <section class="panel" id="psel" aria-live="polite"></section></aside></div>
+      <button class="drawtab" id="drawtab" aria-expanded="false" aria-controls="pdraw">Drawings</button>
+      <aside class="drawer" id="pdraw" aria-label="P&amp;ID drawings" hidden><div class="row"><h2>P&amp;ID drawings</h2><button class="btn" id="drawclose">Close</button></div>
+        <label class="field">Sheet <select id="drawsel"></select></label><p class="meta" id="drawmeta"></p><div class="sheet" id="drawsvg"></div></aside>`;
     const stage = $(".stage3d.plant"), graphEl = $("#pgraph"), side = $("#psel"), stageHtml = stage.innerHTML;
+    // ---- P&ID drawer: the released model's sheets, drawn and pruned server-side (src/drawings/sheet.mjs) ----
+    const drawtab = $("#drawtab"), drawer = $("#pdraw"), drawsel = $("#drawsel");
+    const loadSheet = async (n) => {
+      const s = await api(`/api/plant/sheets/${enc(n)}`);
+      $("#drawsvg").innerHTML = s.svg; // our own SVG, every value escaped by the renderer
+      $("#drawmeta").textContent = `${s.title} · rev ${s.rev} · laid out from the sheet's connections · showing only what you may see`;
+      store.set("wwos.sheet", n);
+    };
+    const drawOpen = async (open) => {
+      drawer.hidden = !open; drawtab.setAttribute("aria-expanded", String(open));
+      if (!open) return drawtab.focus();
+      if (!drawsel.options.length) {
+        const list = await api("/api/plant/sheets");
+        drawsel.innerHTML = list.map((s) => `<option value="${esc(s.number)}">${esc(s.number)} rev ${esc(s.rev)}</option>`).join("");
+        const last = store.get("wwos.sheet", null);
+        if (list.some((s) => s.number === last)) drawsel.value = last;
+        await loadSheet(drawsel.value);
+      }
+      drawsel.focus();
+    };
+    drawtab.addEventListener("click", () => drawOpen(drawer.hidden).catch((e) => toast(e.message)));
+    $("#drawclose").addEventListener("click", () => drawOpen(false));
+    drawsel.addEventListener("change", () => loadSheet(drawsel.value).catch((e) => toast(e.message)));
+    drawer.addEventListener("keydown", (e) => { if (e.key === "Escape") drawOpen(false); });
     let tab = null;
 
     // ---- graph (Bloom): the KG the agents query, through the same MCP door, as the acting person ----
