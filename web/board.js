@@ -1,6 +1,6 @@
 // The board page (#/board/:id): cards on a pannable, zoomable surface. Every edit is one operation sent with the version
 // the client saw; the server merges it (src/boards.mjs). Helpers come in through mountBoard's options, never app.js.
-const BADGE = { sheet: "sheet", model3d: "3D", trend: "trend", record: "record", note: "note", spec: "spec", cad: "CAD", assessment: "assessment" };
+const BADGE = { sheet: "sheet", model3d: "3D", trend: "trend", record: "record", note: "note", spec: "spec", cad: "CAD", assessment: "assessment", figure: "figure" };
 const DELETE_ASK = "Delete for good? This can't be undone, and it won't be in the agent's memory.";
 const LEVELS = ["technician", "operator", "supervisor", "engineer", "manager"]; // CLEARANCES in src/ontology.mjs
 // The levels a board may be raised to: above its own, up to the viewer's (the server refuses anything else too).
@@ -25,10 +25,10 @@ export function fitView(cards, w, h) {
 export const tagsFor = (tags, ids) => Object.keys(tags).filter((t) => ids.includes(tags[t]));
 // What the add dialogs offer for each kind; a record private to named people never goes on a board.
 const PLANT = ["Asset", "Position", "MachinePlacement", "Structure"]; // PLANT in src/boards.mjs
-export const canPick = (kind, o) => !o.audience?.length && (kind === "spec" ? o.type === "Asset" : kind === "model3d" ? PLANT.includes(o.type) : !["Board", "Decision", "Proposal"].includes(o.type));
+export const canPick = (kind, o) => !o.audience?.length && (kind === "spec" || kind === "figure" ? o.type === "Asset" : kind === "model3d" ? PLANT.includes(o.type) : !["Board", "Decision", "Proposal"].includes(o.type));
 const VIEW = { physical: "Physical", blueprint: "Blueprint" };
 const DRAWN = ["sheet", "cad"]; // drawing cards: their SVG items carry data-tag
-const FOOTED = [...DRAWN, "model3d"]; // a drawing or 3D body has no room for a source line: it sits under the body
+const FOOTED = [...DRAWN, "model3d", "figure"]; // a drawing, 3D or figure body has no room for a source line: it sits under the body
 const WINDOW = { "4h": "4 h", "24h": "24 h", "7d": "7 d" };
 const SRC = { historian: "Timebase Historian · synthetic tags", wateros: "WaterOS store · synthetic", field: "field record · synthetic", spec: "spec band · synthetic" };
 const when = (at) => String(at).slice(0, 16).replace("T", " ");
@@ -50,6 +50,7 @@ export function cardSource(kind, d = {}) {
   if (kind === "sheet" || kind === "cad") return `${kind === "cad" ? "CAD drawing" : "P&ID sheet"} ${d.number} rev ${d.rev} · released plant model · synthetic`;
   if (kind === "spec") return `Sources: ${d.sources?.length ? d.sources.join(" · ") : "none on record"} · bands seeded, synthetic · readings: WaterOS field records · synthetic`;
   if (kind === "trend") return provenance(d.t, d.win);
+  if (kind === "figure") return "Anatomy figure · template drawing, not the OEM's · synthetic";
   return "";
 }
 // Whether a scroller n can move by (dx, dy): if so the wheel scrolls the card, else it zooms the board.
@@ -114,7 +115,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   const cards = new Map(); // card id -> { card, el, body, sig }
   el.innerHTML = `<div class="bboard">
     <div class="board-top"><button class="btn" data-b="back">Back</button><h1 class="board-title"></h1><span class="pill board-level"></span>
-      <span class="btns"><button class="btn" data-b="note">+ Note</button><button class="btn" data-b="record">+ Record</button><button class="btn" data-b="sheet">+ Sheet</button><button class="btn" data-b="cad">+ CAD</button><button class="btn" data-b="spec">+ Spec</button><button class="btn" data-b="model3d">+ 3D</button>
+      <span class="btns"><button class="btn" data-b="note">+ Note</button><button class="btn" data-b="record">+ Record</button><button class="btn" data-b="sheet">+ Sheet</button><button class="btn" data-b="cad">+ CAD</button><button class="btn" data-b="spec">+ Spec</button><button class="btn" data-b="model3d">+ 3D</button><button class="btn" data-b="figure">+ Figure</button>
       <button class="btn" data-b="history" aria-expanded="false" aria-controls="bhist">History</button><button class="btn" data-b="fit">Fit</button>
       <button class="btn" data-b="in" aria-label="Zoom in">+</button><button class="btn" data-b="out" aria-label="Zoom out">−</button></span>
       <details class="bmenu"><summary class="btn">Board menu</summary><div class="bmenu-pop">
@@ -196,8 +197,10 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     for (const x of cards.values()) if (DRAWN.includes(x.card.kind) && x.body.querySelector(`[data-tag="${CSS.escape(tag)}"]`)) mark(x, [tag]);
     if (live && id) { live.view.highlight([id]); live.view.flyTo(id); }
   }
-  // model3d: one live at a time; the others show a labelled placeholder
+  // model3d: one live at a time; the others show a labelled placeholder, and under it a still of what the card showed when
+  // it was last live, while its view is unchanged (ruling 18: in this tab's memory only, never sent or saved)
   let live = null, plant = null;
+  const stills = new Map(); // card id -> { url, view }
   const viewOf = (c) => c.opts?.view || "physical";
   // the plant reply at the board's level, shared by the live view and every 3D card's source line
   const plantData = () => {
@@ -210,6 +213,9 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   function renderModel(x) {
     x.body.classList.remove("live3d");
     x.body.innerHTML = `<button class="btn b3d-show"></button>`;
+    const s = stills.get(x.card.id);
+    if (s) x.body.append(Object.assign(document.createElement("img"), { className: "b3d-still", alt: `3D still of ${x.card.ref.ids.join(", ")}, ${s.view} view`, src: s.url }),
+      Object.assign(document.createElement("p"), { className: "bprov b3d-cap", textContent: "Still from this session" }));
     x.src.textContent = cardSource("model3d");
     plantData().then(([d]) => { x.src.textContent = cardSource("model3d", d.model); }, () => {});
     x.body.querySelector("button").addEventListener("click", () => showLive(x).catch((e) => toast(e.message)));
@@ -219,6 +225,8 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   // The card's view on its header switch, its placeholder label, and the live view (setMode, never a remount).
   function applyView(x) {
     const view = viewOf(x.card);
+    // a still shows the view it was taken in: once the card's view changes, the placeholder stands alone
+    if (stills.get(x.card.id)?.view !== view && stills.delete(x.card.id)) x.body.querySelectorAll(".b3d-still, .b3d-cap").forEach((n) => n.remove());
     x.el.querySelectorAll("[data-view]").forEach((n) => { n.setAttribute("aria-pressed", String(n.dataset.view === view)); n.disabled = !open(); });
     const show = x.body.querySelector(".b3d-show");
     if (show) show.textContent = `3D · ${x.card.ref.ids.join(", ")} · ${VIEW[view]} view · Show live`;
@@ -232,7 +240,11 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   }
   async function showLive(x) {
     if (live?.x === x) return;
-    if (live) { const y = live.x; y.dispose(); if (cards.get(y.card.id) === y) renderModel(y); }
+    if (live) {
+      const y = live.x, url = live.view.still();
+      if (url) stills.set(y.card.id, { url, view: live.view.mode });
+      y.dispose(); if (cards.get(y.card.id) === y) renderModel(y);
+    }
     const { mountPlant, webglAvailable } = await import("/plant.js");
     if (!webglAvailable()) { x.body.textContent = "3D isn't available on this device"; return; }
     x.body.textContent = "Loading 3D…";
@@ -379,7 +391,22 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
       (x.body.querySelector("[data-addev]") || x.body.querySelector("[data-show]"))?.focus();
     }
   }
-  const RENDER = { record: renderRecord, note: renderNote, sheet: renderSheet, cad: renderSheet, model3d: renderModel, trend: renderTrend, spec: renderSpec, assessment: renderAssessment };
+  // figure: the asset's anatomy page read at the board's level, sandboxed as in the Asset Workbench (allow-scripts without
+  // allow-same-origin: an opaque origin, so the page can't reach the app's DOM, cookies or API). Part picks aren't wired.
+  async function renderFigure(x) {
+    const id = x.card.ref.ids[0];
+    x.body.classList.add("bfigb");
+    x.src.textContent = cardSource("figure");
+    try {
+      const m = await api(`/api/assets/${enc(id)}/model?level=${enc(b.minClearance)}`);
+      if (!m.figure?.page?.startsWith("/figures/")) throw new Error("no figure");
+      const f = Object.assign(document.createElement("iframe"), { className: "bfig", title: `${m.asset.positionTag || id} figure` });
+      f.setAttribute("sandbox", "allow-scripts"); f.setAttribute("loading", "lazy");
+      f.src = m.figure.page;
+      x.body.replaceChildren(f);
+    } catch { x.body.innerHTML = `<p class="meta">${esc(id)} is gone, has no figure, or is not visible to you.</p>`; }
+  }
+  const RENDER = { record: renderRecord, note: renderNote, sheet: renderSheet, cad: renderSheet, model3d: renderModel, trend: renderTrend, spec: renderSpec, assessment: renderAssessment, figure: renderFigure };
   const render = (x) => (RENDER[x.card.kind] || ((y) => { y.body.textContent = `${BADGE[y.card.kind]} · ${labelOf(y.card)}`; }))(x);
   const disposeCard = (x) => { x.dispose?.(); x.el.remove(); };
 
@@ -403,7 +430,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     closed.hidden = open();
     closed.textContent = b.conclusion && !open() ? `Closed by ${b.conclusion.by} on ${String(b.conclusion.at).slice(0, 16).replace("T", " ")}: ${b.conclusion.text}` : "Closed";
     el.querySelector(".bboard").classList.toggle("closed", !open());
-    for (const k of ["note", "record", "sheet", "cad", "spec", "model3d"]) $(`[data-b="${k}"]`).disabled = !open();
+    for (const k of ["note", "record", "sheet", "cad", "spec", "model3d", "figure"]) $(`[data-b="${k}"]`).disabled = !open();
     const menu = $(".bmenu"), ups = raiseLevels(b.minClearance, me.clearance), title = menu.querySelector("[name=t]");
     if (document.activeElement !== title) title.value = b.title;
     menu.querySelector("[name=l]").innerHTML = ups.map((l) => `<option>${esc(l)}</option>`).join("");
@@ -413,7 +440,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     menu.querySelector('[data-m="reopen"]').hidden = open();
     menu.querySelector('[data-m="delete"]').hidden = !(me.id === b.createdBy || LEVELS.indexOf(me.clearance) >= LEVELS.indexOf("supervisor"));
     const ids = new Set(b.cards.map((c) => c.id));
-    for (const [id, x] of cards) if (!ids.has(id)) { disposeCard(x); cards.delete(id); }
+    for (const [id, x] of cards) if (!ids.has(id)) { disposeCard(x); cards.delete(id); stills.delete(id); }
     for (const c of b.cards) {
       // a raise redraws data cards at the new level
       const x = cards.get(c.id), sig = sigOf(c, b.minClearance);
@@ -464,12 +491,12 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   });
 
   // ---- adding: a note, a record from search, a released sheet ----
-  const centre = (kind) => { const [w, h] = { note: [260, 180], record: [340, 220], sheet: [660, 440], cad: [660, 440], spec: [340, 320], model3d: [660, 440], trend: [340, 200] }[kind]; return freeSpot([...cards.values()].map((x) => x.card), { x: Math.round((vp.clientWidth / 2 - v.tx) / v.k - w / 2), y: Math.round((vp.clientHeight / 2 - v.ty) / v.k - h / 2), w, h }); };
+  const centre = (kind) => { const [w, h] = { note: [260, 180], record: [340, 220], sheet: [660, 440], cad: [660, 440], spec: [340, 320], model3d: [660, 440], trend: [340, 200], figure: [480, 380] }[kind]; return freeSpot([...cards.values()].map((x) => x.card), { x: Math.round((vp.clientWidth / 2 - v.tx) / v.k - w / 2), y: Math.round((vp.clientHeight / 2 - v.ty) / v.k - h / 2), w, h }); };
   const addCard = (card) => send({ op: "add_card", card: { ...card, ...centre(card.kind) } });
   async function addDialog(kind) {
     const dlg = $("#badd"), body = dlg.querySelector(".badd-body");
-    dlg.querySelector("h3").textContent = { record: "Add a record", spec: "Add a spec", model3d: "Add a 3D view", sheet: "Add a sheet", cad: "Add a CAD drawing" }[kind];
-    if (!DRAWN.includes(kind)) {
+    dlg.querySelector("h3").textContent = { record: "Add a record", spec: "Add a spec", model3d: "Add a 3D view", sheet: "Add a sheet", cad: "Add a CAD drawing", figure: "Add a figure" }[kind];
+    if (!DRAWN.includes(kind) && kind !== "figure") {
       body.innerHTML = `<label class="field">Search<input type="search" autocomplete="off" maxlength="100"></label><ul class="list badd-res" aria-live="polite"></ul>`;
       const inp = body.querySelector("input"), res = body.querySelector(".badd-res");
       let t = 0;
@@ -480,10 +507,12 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
       }, 250); });
       res.addEventListener("click", (e) => { const a = e.target.closest("[data-add]"); if (a) addCard({ kind, ref: { ids: [a.dataset.add] }, ...(kind === "model3d" ? { opts: { view: "physical" } } : {}) }); });
     } else {
-      // the released model's own lists: P&ID sheets, or its DXF drawings (GA, hydraulic profile)
-      const list = await api(kind === "cad" ? "/api/plant/cad" : "/api/plant/sheets");
-      body.innerHTML = `<label class="field">${kind === "cad" ? "Drawing" : "Sheet"}<select>${list.map((s) => `<option value="${esc(s.number)}">${esc(s.number)} rev ${esc(s.rev)}</option>`).join("")}</select></label><div class="btns"><button class="btn primary" value="cancel" data-addsheet>Add</button></div>`;
-      body.querySelector("[data-addsheet]").addEventListener("click", () => addCard({ kind, ref: { ids: [], sheet: body.querySelector("select").value } }));
+      // the released model's own lists (P&ID sheets, or its DXF drawings: GA, hydraulic profile), or the anatomy figures
+      // (web/figures/index.json, technician-level assets only; the server checks the board's level on add)
+      const opts = kind === "figure" ? Object.entries(await api("/figures/index.json")).map(([id, g]) => [id, `${g.positionTag} · ${id}`]).sort((p, q) => p[1].localeCompare(q[1]))
+        : (await api(kind === "cad" ? "/api/plant/cad" : "/api/plant/sheets")).map((s) => [s.number, `${s.number} rev ${s.rev}`]);
+      body.innerHTML = `<label class="field">${{ cad: "Drawing", sheet: "Sheet", figure: "Figure" }[kind]}<select>${opts.map(([val, l]) => `<option value="${esc(val)}">${esc(l)}</option>`).join("")}</select></label><div class="btns"><button class="btn primary" value="cancel" data-addsheet>Add</button></div>`;
+      body.querySelector("[data-addsheet]").addEventListener("click", () => { const val = body.querySelector("select").value; addCard(kind === "figure" ? { kind, ref: { ids: [val] } } : { kind, ref: { ids: [], sheet: val } }); });
     }
     dlg.showModal();
   }
@@ -522,7 +551,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     const k = e.target.closest("[data-b]")?.dataset.b;
     if (k === "back") history.back();
     else if (k === "note") addCard({ kind: "note", ref: { ids: [] }, opts: { text: "" } });
-    else if (["record", "sheet", "cad", "spec", "model3d"].includes(k)) addDialog(k).catch((err) => toast(err.message));
+    else if (["record", "sheet", "cad", "spec", "model3d", "figure"].includes(k)) addDialog(k).catch((err) => toast(err.message));
     else if (k === "history") { hist.hidden = !hist.hidden; e.target.setAttribute("aria-expanded", String(!hist.hidden)); if (!hist.hidden) drawHistory(); }
     else if (k === "fit") fit();
     else if (k === "in" || k === "out") { v = zoomAt(v, v.k * (k === "in" ? 1.25 : 0.8), vp.clientWidth / 2, vp.clientHeight / 2); apply(); }

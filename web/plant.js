@@ -698,6 +698,18 @@ export function mountPlant(container, data, { mode = "physical", quality = "medi
       mLight.instanceColor && (mLight.instanceColor.needsUpdate = true);
       invalidate();
     },
+    // A JPEG data URL of the view as it stands (the CSS2D labels are DOM, so not in it), at most maxWidth wide, or null if
+    // the context is lost. Rendered and read in one task, so no preserveDrawingBuffer: the live frame rate is untouched.
+    still(maxWidth = 640) {
+      const src = renderer.domElement;
+      if (renderer.getContext().isContextLost() || !src.width || !src.height) return null;
+      if (fade) { applyMode(fade.to); fade = null; } // mid cross-fade: the still shows where it was going
+      renderer.setRenderTarget(null); renderer.render(scene, camera);
+      const k = Math.min(1, maxWidth / src.width), c = document.createElement("canvas");
+      c.width = Math.round(src.width * k); c.height = Math.round(src.height * k);
+      c.getContext("2d").drawImage(src, 0, 0, c.width, c.height);
+      return c.toDataURL("image/jpeg", 0.8);
+    },
     dispose() {
       cancelAnimationFrame(raf); ro.disconnect(); controls.dispose();
       for (const p of proxies) p.geometry.dispose();

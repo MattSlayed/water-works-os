@@ -482,3 +482,7 @@ button.srcn:hover { border-color: var(--teal); }
 .board-main .bcard-b .linkbtn { color: #1d4ed8; text-decoration: underline; } /* 6.7:1 on white, and underlined */
 .board-main .bcard-b .linkbtn:disabled { color: #4b5563; text-decoration: none; cursor: default; }
 .bmark { margin: 6px 0 0; font-weight: 700; color: #1d4ed8; } /* says "Evidence:" in words, not by colour alone */
+/* phase 3: a 3D card's still from this session, under Show live, framed and captioned in words; the figure card's page */
+.b3d-still { display: block; margin-top: 6px; max-width: 100%; max-height: calc(100% - 64px); object-fit: contain; border: 1px solid #1f2937; }
+.bcard-b.bfigb { padding: 0; overflow: hidden; }
+.bfig { display: block; width: 100%; height: 100%; border: 0; }

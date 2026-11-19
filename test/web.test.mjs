@@ -307,6 +307,13 @@ test("every card kind names its source, and synthetic data says so", async () =>
   for (const [k, [text, src]] of Object.entries(cases)) { assert.match(text, src, k); assert.match(text, /synthetic/i, k); }
   assert.match(cardSource("spec", { sources: [] }), /bands[^·]*synthetic · readings[^·]*· synthetic/, "bands and readings each say synthetic");
 });
+test("the live 3D view can give a still, and a figure card names its source", async () => {
+  assert.match(await (await fetch(base + "/plant.js")).text(), /still\(maxWidth = 640\)/);
+  const { cardSource, canPick } = await import("../web/board.js");
+  assert.equal(cardSource("figure"), "Anatomy figure · template drawing, not the OEM's · synthetic");
+  assert.equal(canPick("figure", { type: "Asset" }), true);
+  assert.equal(canPick("figure", { type: "WorkOrder" }), false);
+});
 test("the wheel scrolls a card that can scroll that way, and zooms the board otherwise", async () => {
   const { canScroll } = await import("../web/board.js");
   const n = (top, left = 0) => ({ scrollTop: top, clientHeight: 100, scrollHeight: 300, scrollLeft: left, clientWidth: 100, scrollWidth: 100 });
