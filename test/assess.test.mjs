@@ -82,6 +82,7 @@ test("POST /api/boards/:id/assess lands a server-made card with inputs, source, 
   const r = await post(`/api/boards/${b.id}/assess`, { kind: "failure_risk", subjectId: "AST-85704", window: "24h" }, "P-001");
   assert.equal(r.status, 200, JSON.stringify(r.json));
   const card = r.json.cards.at(-1), res = card.opts.result;
+  assert.equal(r.json.cardId, card.id, "the reply names the card it made");
   assert.deepEqual([card.kind, card.ref.ids, res.kind, res.subjectId, res.by, res.at], ["assessment", ["AST-85704"], "failure_risk", "AST-85704", "P-001", sys.tel.now()]);
   assert.deepEqual(res.numbers, failureRisk({ vib: await vals("SEN-HLP-B-vib_de", "24h"), temp: await vals("SEN-HLP-B-temp_de", "24h") }));
   assert.deepEqual(pick(res.inputs)[0], ["SEN-HLP-B-vib_de", "24h", "wateros"]);
@@ -147,4 +148,17 @@ test("SSE and audit: the assess's decision is levelled with the board and keeps 
   assert.ok(!JSON.stringify(sys.audit.all()).includes(verdict), "the audit chain keeps no result");
   assert.ok(JSON.stringify((await call("/api/audit", { as: "P-001" })).json.entries).includes(s.id));
   assert.ok(!JSON.stringify((await call("/api/audit", { as: "P-008" })).json.entries).includes(s.id));
+});
+test("a Historian series that drops repeated values gives the horizon of the full series", async () => {
+  // vibration rising 2.0 -> 3.0 mm/s over a day, logged every minute at 0.05 resolution; a Historian keeps only changes
+  const full = Array.from({ length: 1441 }, (_, i) => Math.round((2 + i / 1440) * 20) / 20);
+  const thin = full.filter((x, i) => i === 0 || x !== full[i - 1]);
+  const at = (values) => ({ ...deps(tech), read: async (id, window) => ({ source: "historian", from: "2026-10-13T06:00:00.000Z", to: "2026-10-14T06:00:00.000Z", values: /vib/.test(id) ? values : [], window }) });
+  const a = await assess("failure_risk", at(full), "AST-85704", "24h"), b = await assess("failure_risk", at(thin), "AST-85704", "24h");
+  assert.ok(a.numbers.horizonDays > 3, JSON.stringify(a.numbers));
+  assert.ok(Math.abs(a.numbers.horizonDays - b.numbers.horizonDays) <= 0.15, `${a.numbers.horizonDays} vs ${b.numbers.horizonDays}`);
+  const turb = Array.from({ length: 241 }, (_, i) => Math.round((0.2 + i / 480) * 100) / 100);
+  const tt = (values) => ({ ...deps(tech), read: async (id) => ({ source: "historian", from: "2026-10-14T02:00:00.000Z", to: "2026-10-14T06:00:00.000Z", values: /turb/.test(id) ? values : [] }) });
+  const c = await assess("breakthrough_risk", tt(turb), "AST-FLT-F01"), d = await assess("breakthrough_risk", tt(turb.filter((x, i) => i === 0 || x !== turb[i - 1])), "AST-FLT-F01");
+  assert.ok(Math.abs(c.numbers.hoursToLimit - d.numbers.hoursToLimit) <= 0.15, `${c.numbers.hoursToLimit} vs ${d.numbers.hoursToLimit}`);
 });

@@ -452,6 +452,7 @@ button.srcn:hover { border-color: var(--teal); }
 .board-main .bsheet svg .sel text { fill: #1d4ed8; }
 /* phase 2b: provenance under every data card; the trend window switch; the spec datasheet. On white: text 4.5:1, lines 3:1. */
 .bprov { margin: 2px 0 0; font-size: 11px; color: #4b5563; }
+.bcard-src { padding: 2px 16px 4px 10px; border-top: 1px solid var(--line); }
 .bwin { display: flex; gap: 4px; margin-bottom: 6px; }
 .board-main .bwin .btn { min-height: 26px; padding: 0 8px; font-size: 12px; }
 .board-main .bwin .btn[aria-pressed="true"] { background: #1d4ed8; border-color: #1d4ed8; color: #ffffff; } /* filled, not hue alone */

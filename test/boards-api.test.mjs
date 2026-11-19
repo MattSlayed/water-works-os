@@ -172,3 +172,9 @@ test("a spec carries its measure's latest field reading at the viewer's level; a
   assert.equal(sleeve((await call("/api/assets/AST-85704/specs", { as: "P-001" })).json).latest.value, 99);
   assert.ok(t.specs.some((s) => s.latest === null), "a measure with no reading says so");
 });
+test("a spec card's latest reading skips a non-numeric one, as band_check does", async () => {
+  sys.ont.upsert({ id: "RDG-ZZNAN", type: "Reading", minClearance: "technician", targetId: "PRT-HLP-B-09", assetId: "AST-85704", measure: "Sleeve OD", value: "n/a", unit: "mm", at: "2099-06-01T00:00:00Z", source: "field" });
+  const sleeve = (await call("/api/assets/AST-85704/specs?level=technician", { as: "P-001" })).json.specs.find((s) => s.measure === "Sleeve OD");
+  assert.ok(Number.isFinite(Number(sleeve.latest.value)), JSON.stringify(sleeve.latest));
+  assert.notEqual(sleeve.latest.id, "RDG-ZZNAN");
+});

@@ -28,13 +28,29 @@ const PLANT = ["Asset", "Position", "MachinePlacement", "Structure"]; // PLANT i
 export const canPick = (kind, o) => !o.audience?.length && (kind === "spec" ? o.type === "Asset" : kind === "model3d" ? PLANT.includes(o.type) : !["Board", "Decision", "Proposal"].includes(o.type));
 const VIEW = { physical: "Physical", blueprint: "Blueprint" };
 const DRAWN = ["sheet", "cad"]; // drawing cards: their SVG items carry data-tag
+const FOOTED = [...DRAWN, "model3d"]; // a drawing or 3D body has no room for a source line: it sits under the body
 const WINDOW = { "4h": "4 h", "24h": "24 h", "7d": "7 d" };
-const SRC = { historian: "Timebase Historian · synthetic tags", wateros: "WaterOS store · synthetic", field: "field record", spec: "spec band" };
+const SRC = { historian: "Timebase Historian · synthetic tags", wateros: "WaterOS store · synthetic", field: "field record · synthetic", spec: "spec band · synthetic" };
 const when = (at) => String(at).slice(0, 16).replace("T", " ");
 // A trend's source and window (src/history.mjs); the seeded tags and store are synthetic, and a Historian failure says why.
 export const provenance = (t, win) => `${SRC[t.source === "historian" ? "historian" : "wateros"]} · ${WINDOW[win]}${t.fallback ? ` (Historian unavailable: ${t.fallback})` : ""}`;
 // One input of an assessment (src/assess.mjs): what it read, from where, over what window, in the trend card's words.
 export const inputLine = (i) => `${i.id} · ${SRC[i.source] || `${i.source} record`}${WINDOW[i.window] ? ` · ${WINDOW[i.window]}` : i.window === "latest" ? " · latest" : ""}${i.at ? ` · ${when(i.at)}` : ""}${i.fallback ? ` (Historian unavailable: ${i.fallback})` : ""}`;
+// What every card's values come from (spec §6.10: provenance on every card; synthetic data is labelled synthetic).
+// model3d uses the server's own disclosure (disclosureFor in src/server.mjs) once the plant reply is in.
+export function cardSource(kind, d = {}) {
+  if (kind === "record") return "WaterOS record · synthetic";
+  if (kind === "model3d") return d.disclosure || "Released plant model · template geometry · synthetic";
+  if (kind === "sheet" || kind === "cad") return `${kind === "cad" ? "CAD drawing" : "P&ID sheet"} ${d.number} rev ${d.rev} · released plant model · synthetic`;
+  if (kind === "spec") return `Sources: ${d.sources?.length ? d.sources.join(" · ") : "none on record"} · bands seeded, synthetic · readings: WaterOS field records · synthetic`;
+  if (kind === "trend") return provenance(d.t, d.win);
+  return "";
+}
+// Whether a scroller n can move by (dx, dy): if so the wheel scrolls the card, else it zooms the board.
+export const canScroll = (n, dx, dy) => (dy < 0 && n.scrollTop > 0) || (dy > 0 && n.scrollTop + n.clientHeight < n.scrollHeight - 1)
+  || (dx < 0 && n.scrollLeft > 0) || (dx > 0 && n.scrollLeft + n.clientWidth < n.scrollWidth - 1);
+// Whether an ontology event changes a spec card: a Spec or Reading of its asset (an event with no asset may be any).
+export const specHit = (e, c) => c.kind === "spec" && ["Spec", "Reading"].includes(e.type) && (!e.assetId || c.ref.ids.includes(e.assetId));
 
 // ---- assessments (plan 2b.6): what fits a card, the card's body, and the evidence Show on board offers ----
 export const KIND_LABEL = { rca: "Root cause (RCA)", failure_risk: "Failure risk", anomaly: "Anomaly", band_check: "Band check", breakthrough_risk: "Filter breakthrough risk", consequence: "Consequence" };
@@ -82,7 +98,8 @@ export function freeSpot(cards, { x, y, w, h }) {
 const ASSESSABLE = ["record", "spec", "model3d", "trend"]; // cards that can carry an Assess menu
 
 export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
-  let b = board, v = { k: 1, tx: 0, ty: 0 }, tool = "select", space = false, gone = false, disposed = false, refetchT = 0, lastClock = 0;
+  let b = board, v = { k: 1, tx: 0, ty: 0 }, tool = "select", space = false, gone = false, disposed = false, refetchT = 0, lastClock = 0, specT = 0;
+  const specDue = new Set(); // spec cards waiting for their debounced refresh
   const cards = new Map(); // card id -> { card, el, body, sig }
   el.innerHTML = `<div class="bboard">
     <div class="board-top"><button class="btn" data-b="back">Back</button><h1 class="board-title"></h1><span class="pill board-level"></span>
@@ -134,7 +151,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     try {
       const ob = (await api(`/api/objects/${enc(id)}?level=${enc(b.minClearance)}`)).object, st = ob.state || ob.status;
       x.el.querySelector("[data-ask]").hidden = !assessKinds(ob).length;
-      x.body.innerHTML = `<p class="meta">${esc(ob.type)}</p><p class="brec-name">${esc(ob.name || ob.title || ob.id)}</p>${st ? `<p>${esc(st)}</p>` : ""}<a href="#/object/${enc(id)}">Open ${esc(id)}</a>`;
+      x.body.innerHTML = `<p class="meta">${esc(ob.type)}</p><p class="brec-name">${esc(ob.name || ob.title || ob.id)}</p>${st ? `<p>${esc(st)}</p>` : ""}<a href="#/object/${enc(id)}">Open ${esc(id)}</a><p class="bprov">${esc(cardSource("record"))}</p>`;
     } catch { x.body.innerHTML = `<p class="meta">${esc(id)} is gone, or not visible to you.</p>`; }
   }
   function renderNote(x) {
@@ -159,6 +176,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
       x.body.innerHTML = sh.svg; // our own SVG, every value escaped by the renderer
       x.tags = sh.tags || {};
       mark(x, tagsFor(x.tags, x.card.ref.ids));
+      x.src.textContent = cardSource(x.card.kind, sh);
     } catch (e) { x.body.textContent = e.message; }
   }
   // a tag picked on one sheet or CAD card is selected on every drawing card that draws it, and shown in the live 3D card
@@ -170,9 +188,19 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   // model3d: one live at a time; the others show a labelled placeholder
   let live = null, plant = null;
   const viewOf = (c) => c.opts?.view || "physical";
+  // the plant reply at the board's level, shared by the live view and every 3D card's source line
+  const plantData = () => {
+    if (plant?.level === b.minClearance) return plant.p;
+    const p = Promise.all([api(`/api/plant?level=${enc(b.minClearance)}`), api(`/api/map?level=${enc(b.minClearance)}`)]);
+    p.catch(() => { if (plant?.p === p) plant = null; }); // a failed read is tried again, not cached
+    plant = { level: b.minClearance, p };
+    return p;
+  };
   function renderModel(x) {
     x.body.classList.remove("live3d");
     x.body.innerHTML = `<button class="btn b3d-show"></button>`;
+    x.src.textContent = cardSource("model3d");
+    plantData().then(([d]) => { x.src.textContent = cardSource("model3d", d.model); }, () => {});
     x.body.querySelector("button").addEventListener("click", () => showLive(x).catch((e) => toast(e.message)));
     x.open = () => showLive(x).catch((e) => toast(e.message));
     applyView(x);
@@ -197,8 +225,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     const { mountPlant, webglAvailable } = await import("/plant.js");
     if (!webglAvailable()) { x.body.textContent = "3D isn't available on this device"; return; }
     x.body.textContent = "Loading 3D…";
-    if (plant?.level !== b.minClearance) plant = { level: b.minClearance, p: Promise.all([api(`/api/plant?level=${enc(b.minClearance)}`), api(`/api/map?level=${enc(b.minClearance)}`)]) };
-    const [d, m] = await plant.p;
+    const [d, m] = await plantData();
     if (cards.get(x.card.id) !== x || live) return; // removed, or another went live, meanwhile
     x.body.innerHTML = ""; x.body.classList.add("live3d");
     const view = mountPlant(x.body, { ...d, zones: m.zones }, { mode: viewOf(x.card) });
@@ -232,7 +259,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
         const t = await api(`/api/telemetry/${enc(id)}?window=${win}&source=auto&level=${enc(b.minClearance)}`), last = t.values.at(-1);
         const alarm = last != null && ((o.alarmHi != null && last > o.alarmHi) || (o.alarmLo != null && last < o.alarmLo));
         const step = Math.ceil(t.values.length / 360) || 1; // a week is 10 080 points; the spark needs a few hundred
-        return `<div class="btrend"><div class="row"><span>${esc(o.name || id)}</span><b>${esc(last ?? "—")} ${esc(o.unit || "")}${alarm ? " · alarm" : ""}</b></div>${spark(t.values.filter((_, i) => i % step === 0), alarm)}<p class="bprov">${esc(provenance(t, win))}</p></div>`;
+        return `<div class="btrend"><div class="row"><span>${esc(o.name || id)}</span><b>${esc(last ?? "—")} ${esc(o.unit || "")}${alarm ? " · alarm" : ""}</b></div>${spark(t.values.filter((_, i) => i % step === 0), alarm)}<p class="bprov">${esc(cardSource("trend", { t, win }))}</p></div>`;
       } catch { return `<p class="meta">${esc(id)} is not visible to you.</p>`; }
     }));
     if (seq !== x.seq) return; // a newer window was picked meanwhile
@@ -252,7 +279,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
       }).join("");
       const srcs = [...new Set(d.specs.flatMap((s) => [...(s.sourceRefs || []).map((r) => `${r.title}${r.at ? ` (${String(r.at).slice(0, 10)})` : ""}`), ...(s.sources || []).map((c) => c.title)]))];
       x.body.innerHTML = `<p class="meta">${esc(d.asset.positionTag || id)}${d.asset.template ? ` · ${esc(d.asset.template.replace(/_/g, " "))}` : ""}</p>${rows ? `<table class="bspec"><thead><tr><th scope="col">Part · measure · step</th><th scope="col">Band lo / target / hi</th><th scope="col">Latest</th></tr></thead><tbody>${rows}</tbody></table>` : `<p class="empty">No specs for this asset.</p>`}
-        <p class="bprov">Sources: ${esc(srcs.join(" · ") || "none on record")} · readings: WaterOS field records</p>`;
+        <p class="bprov">${esc(cardSource("spec", { sources: srcs }))}</p>`;
     } catch { x.body.innerHTML = `<p class="meta">${esc(id)} is gone, or not visible to you.</p>`; }
   }
   // ---- assessments: the Assess menu on a card, the assessment card, and Show on board ----
@@ -284,14 +311,13 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     pane.querySelectorAll("button").forEach((n) => { n.disabled = true; });
     pane.append(st);
     try {
-      const before = new Set(b.cards.map((c) => c.id));
       // a trend card's anomaly runs over the window the card shows
       const next = await api(`/api/boards/${enc(b.id)}/assess`, { method: "POST", body: { kind, subjectId: subject, ...(x.card.kind === "trend" && x.win ? { window: x.win } : {}) } });
       if (disposed) return;
       update(next);
       pane.hidden = true; x.el.querySelector("[data-ask]").setAttribute("aria-expanded", "false");
       // the server lands the card at the board's corner; it goes beside the card it was run from
-      const made = next.cards.find((c) => !before.has(c.id) && c.kind === "assessment");
+      const made = next.cards.find((c) => c.id === next.cardId);
       if (made) { const at = freeSpot([...cards.values()].map((c) => c.card).filter((c) => c.id !== made.id), { x: x.card.x + x.card.w + 20, y: x.card.y, w: made.w, h: made.h }); await send({ op: "move_card", id: made.id, ...at, w: made.w, h: made.h }); cards.get(made.id)?.el.focus(); }
     } catch (e) {
       if (disposed) return;
@@ -344,8 +370,8 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     const a = document.createElement("article");
     a.className = "bcard"; a.tabIndex = 0; a.dataset.id = c.id;
     a.setAttribute("role", "group"); a.setAttribute("aria-label", `${BADGE[c.kind]} card: ${labelOf(c)}`);
-    a.innerHTML = `<header class="bcard-h"><span class="bbadge">${esc(BADGE[c.kind])}</span><span class="blabel">${esc(labelOf(c))}</span>${c.kind === "model3d" ? `<span class="bview" role="group" aria-label="View">${Object.entries(VIEW).map(([k, l]) => `<button class="btn" data-view="${k}" aria-pressed="false">${l}</button>`).join("")}</span>` : ""}${ASSESSABLE.includes(c.kind) ? `<button class="btn bask-b" data-ask aria-expanded="false" aria-controls="bask-${esc(c.id)}"${c.kind === "record" ? " hidden" : ""}>Assess</button>` : ""}<button class="bx" aria-label="Remove ${esc(labelOf(c))}">✕</button></header>${ASSESSABLE.includes(c.kind) ? `<div class="bask" id="bask-${esc(c.id)}" role="group" aria-label="Assess" hidden></div>` : ""}<div class="bcard-b"></div><span class="bcard-rz" aria-hidden="true"></span>`;
-    const x = { card: c, el: a, body: a.querySelector(".bcard-b"), sig: c.kind + JSON.stringify(c.ref) };
+    a.innerHTML = `<header class="bcard-h"><span class="bbadge">${esc(BADGE[c.kind])}</span><span class="blabel">${esc(labelOf(c))}</span>${c.kind === "model3d" ? `<span class="bview" role="group" aria-label="View">${Object.entries(VIEW).map(([k, l]) => `<button class="btn" data-view="${k}" aria-pressed="false">${l}</button>`).join("")}</span>` : ""}${ASSESSABLE.includes(c.kind) ? `<button class="btn bask-b" data-ask aria-expanded="false" aria-controls="bask-${esc(c.id)}"${c.kind === "record" ? " hidden" : ""}>Assess</button>` : ""}<button class="bx" aria-label="Remove ${esc(labelOf(c))}">✕</button></header>${ASSESSABLE.includes(c.kind) ? `<div class="bask" id="bask-${esc(c.id)}" role="group" aria-label="Assess" hidden></div>` : ""}<div class="bcard-b"></div>${FOOTED.includes(c.kind) ? `<p class="bprov bcard-src"></p>` : ""}<span class="bcard-rz" aria-hidden="true"></span>`;
+    const x = { card: c, el: a, body: a.querySelector(".bcard-b"), src: a.querySelector(".bcard-src"), sig: c.kind + JSON.stringify(c.ref) };
     layer.append(a); place(x); render(x);
     return x;
   }
@@ -495,6 +521,8 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   let drag = null;
   vp.addEventListener("wheel", (e) => {
     if (e.target.closest(".live3d")) return; // the live 3D view zooms itself
+    const sc = e.target.closest(".bcard-b textarea, .bcard-b");
+    if (sc && !e.ctrlKey && canScroll(sc, e.deltaX, e.deltaY)) return; // a card with more to show scrolls first; a pinch (ctrl) still zooms
     e.preventDefault();
     const r = vp.getBoundingClientRect();
     v = zoomAt(v, v.k * Math.exp(-e.deltaY * 0.0015), e.clientX - r.left, e.clientY - r.top); apply();
@@ -568,11 +596,17 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
         for (const x of cards.values()) if (x.card.kind === "trend") renderTrend(x, true);
         return;
       }
-      if (e.id) for (const x of cards.values()) if ((x.card.kind === "record" && x.card.ref.ids.includes(e.id)) || (x.card.kind === "spec" && ["Spec", "Reading"].includes(e.type))) render(x);
+      if (!e.id) return;
+      for (const x of cards.values()) {
+        if (x.card.kind === "record" && x.card.ref.ids.includes(e.id)) render(x);
+        else if (specHit(e, x.card)) specDue.add(x.card.id);
+      }
+      // a burst of readings (a work order's execution) re-fetches each spec card once
+      if (specDue.size) { clearTimeout(specT); specT = setTimeout(() => { for (const id of specDue) { const x = cards.get(id); if (x) render(x); } specDue.clear(); }, 1000); }
     },
     dispose() {
       // leaving keeps typed note text and the last keyboard move; their answers are then ignored
-      clearTimeout(refetchT); clearTimeout(keyT); keyMove?.();
+      clearTimeout(refetchT); clearTimeout(specT); clearTimeout(keyT); keyMove?.();
       for (const x of cards.values()) x.flush?.();
       disposed = true;
       document.removeEventListener("keydown", onKey); document.removeEventListener("keyup", onKey);

@@ -16,7 +16,7 @@ export const refIds = (card) => (card.kind === "note" ? [] : card.ref?.ids || []
 export const neededLevel = (ont, id) => CLEARANCES.find((clearance) => ont.view({ id: null, clearance }).get(id)) ?? null;
 const labelOf = (o) => o.positionTag || o.tag || o.title || o.id;
 const sheets = (ont) => (currentPlantModel(ont)?.sources || []).filter((s) => s.kind === "pid").map((s) => s.number);
-const dxfs = (ont) => (currentPlantModel(ont)?.sources || []).filter((s) => /.dxf$/i.test(s.file)).map((s) => s.number);
+const dxfs = (ont) => (currentPlantModel(ont)?.sources || []).filter((s) => /\.dxf$/i.test(s.file)).map((s) => s.number);
 
 // The first reason a card can't sit on this board, or null.
 export function checkCard(ont, board, card) {

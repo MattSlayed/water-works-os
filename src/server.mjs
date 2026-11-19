@@ -224,8 +224,8 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
   function specsPayload(v, assetId) {
     const view = ont.view(v), asset = view.get(assetId);
     if (!asset) throw new HttpError(404, "not found");
-    // each measure's latest field reading the viewer may see, matched as band_check matches it (src/assess.mjs)
-    const readings = view.list("Reading", (r) => r.assetId === assetId).sort((a, b) => String(b.at).localeCompare(String(a.at)));
+    // each measure's latest numeric field reading the viewer may see, matched and filtered as band_check does (src/assess.mjs)
+    const readings = view.list("Reading", (r) => r.assetId === assetId && Number.isFinite(Number(r.value))).sort((a, b) => String(b.at).localeCompare(String(a.at)));
     const latestOf = (m) => { const r = readings.find((x) => String(x.measure).toLowerCase() === String(m).toLowerCase()); return r ? { id: r.id, value: r.value, unit: r.unit, at: r.at, source: r.source || "field" } : null; };
     const specs = view.list("Spec", (x) => x.assetId === assetId).map((sp) => {
       const p = ont.list("Proposal", (x) => x.action === "update_spec" && x.state === "open" && x.params.specId === sp.id).sort((a, b) => String(b.created).localeCompare(String(a.created)))[0];
@@ -424,7 +424,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       const card = { kind: "assessment", ref: { ids: [b.subjectId] }, opts: { result: { ...result, by: v.id, at: tel.now() } } };
       const r = actions.invoke({ action: "update_board", params: { boardId: board.id, version: ont.get(board.id).version, op: { op: "add_card", card } }, actor, serverMade: true });
       if (r.status !== "done") throw new HttpError(boardStatus(r.reason), r.reason);
-      return ont.view(v).get(board.id);
+      return { ...ont.view(v).get(board.id), cardId: r.decision.params.id }; // the card it made, so the client moves that one
     }],
     // the released model's P&ID sheets, drawn and pruned to the viewer like the 3D view (src/drawings/sheet.mjs)
     ["GET", /^\/api\/plant\/sheets$/, () => pidSheets().map((s) => ({ number: s.number, rev: s.rev }))],

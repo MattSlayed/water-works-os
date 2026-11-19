@@ -69,7 +69,7 @@ export function createOntology({ objects = [], links = [] } = {}) {
     const prev = byId.get(obj.id);
     const next = { ...(prev || {}), ...obj, prov: obj.prov || (prev && prev.prov) || appProv(obj.id) };
     byId.set(obj.id, next);
-    emit({ kind: "upsert", id: obj.id, type: next.type, at: nowIso() });
+    emit({ kind: "upsert", id: obj.id, type: next.type, ...(next.assetId ? { assetId: next.assetId } : {}), at: nowIso() }); // assetId: a board refreshes only its own spec card
     return next;
   };
   const link = (from, rel, to, props, prov) => {

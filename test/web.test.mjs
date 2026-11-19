@@ -243,9 +243,9 @@ test("an assessment card shows its verdict, numbers, inputs with source and wind
   assert.ok(h.includes('href="#/object/DRF-1%22x"'));
   assert.ok(h.includes("by P-001 · 2026-11-19 10:00"));
   assert.ok(!assessHtml({ ...r, lacking: undefined, draftId: undefined }, esc).includes("Lacking"));
-  assert.equal(inputLine({ id: "RDG-1", window: "latest", source: "field", at: "2026-11-19T07:05:00Z" }), "RDG-1 · field record · latest · 2026-11-19 07:05");
+  assert.equal(inputLine({ id: "RDG-1", window: "latest", source: "field", at: "2026-11-19T07:05:00Z" }), "RDG-1 · field record · synthetic · latest · 2026-11-19 07:05");
   assert.equal(inputLine({ id: "SEN-1", window: "4h", source: "wateros", fallback: "timeout" }), "SEN-1 · WaterOS store · synthetic · 4 h (Historian unavailable: timeout)");
-  assert.equal(inputLine({ id: "SPC-1", window: null, source: "spec" }), "SPC-1 · spec band");
+  assert.equal(inputLine({ id: "SPC-1", window: null, source: "spec" }), "SPC-1 · spec band · synthetic");
 });
 test("Show on board offers each cited sensor's trend and the asset's spec when they are not on the board", async () => {
   const { missingEvidence } = await import("../web/board.js");
@@ -261,4 +261,38 @@ test("a new card lands in a free spot, not on top of another card", async () => 
   const at = freeSpot(cards, { x: 100, y: 100, w: 660, h: 440 });
   assert.ok(!cards.some((c) => at.x < c.x + c.w && c.x < at.x + 660 && at.y < c.y + c.h && c.y < at.y + 440), JSON.stringify(at));
   assert.deepEqual(freeSpot([], { x: 5, y: 6, w: 10, h: 10 }), { x: 5, y: 6 });
+});
+// review fixes 2b: provenance on every card (spec §6.10), wheel over a scrolling card, spec refreshes
+test("every card kind names its source, and synthetic data says so", async () => {
+  const { cardSource } = await import("../web/board.js");
+  const { disclosureFor } = await import("../src/server.mjs");
+  const cases = {
+    record: [cardSource("record"), /WaterOS record/],
+    model3d: [cardSource("model3d", { disclosure: disclosureFor("B") }), /plant model rev B/],
+    "model3d before the plant loads": [cardSource("model3d"), /plant model/],
+    sheet: [cardSource("sheet", { number: "RB-PID-08", rev: "C" }), /RB-PID-08 rev C/],
+    cad: [cardSource("cad", { number: "RB-GA-01", rev: "A" }), /RB-GA-01 rev A/],
+    spec: [cardSource("spec", { sources: ["KSB datasheet (2026-01-02)"] }), /KSB datasheet \(2026-01-02\).*bands.*readings: WaterOS field records/],
+    "spec, no source": [cardSource("spec", { sources: [] }), /none on record/],
+    trend: [cardSource("trend", { t: { source: "historian" }, win: "4h" }), /Timebase Historian/],
+  };
+  for (const [k, [text, src]] of Object.entries(cases)) { assert.match(text, src, k); assert.match(text, /synthetic/i, k); }
+  assert.match(cardSource("spec", { sources: [] }), /bands[^·]*synthetic · readings[^·]*· synthetic/, "bands and readings each say synthetic");
+});
+test("the wheel scrolls a card that can scroll that way, and zooms the board otherwise", async () => {
+  const { canScroll } = await import("../web/board.js");
+  const n = (top, left = 0) => ({ scrollTop: top, clientHeight: 100, scrollHeight: 300, scrollLeft: left, clientWidth: 100, scrollWidth: 100 });
+  assert.ok(canScroll(n(0), 0, 10) && !canScroll(n(0), 0, -10));
+  assert.ok(canScroll(n(200), 0, -10) && !canScroll(n(200), 0, 10));
+  assert.ok(!canScroll({ ...n(0), scrollHeight: 100 }, 0, 10), "nothing to scroll");
+  assert.ok(canScroll({ ...n(0), scrollWidth: 400 }, 10, 0) && !canScroll({ ...n(0), scrollWidth: 400 }, -10, 0));
+});
+test("a spec or reading change refreshes only the spec card of its asset", async () => {
+  const { specHit } = await import("../web/board.js");
+  const spec = { kind: "spec", ref: { ids: ["AST-1"] } };
+  assert.ok(specHit({ type: "Reading", assetId: "AST-1" }, spec));
+  assert.ok(!specHit({ type: "Reading", assetId: "AST-2" }, spec));
+  assert.ok(specHit({ type: "Spec" }, spec), "no asset on the event: refresh to be safe");
+  assert.ok(!specHit({ type: "WorkOrder", assetId: "AST-1" }, spec));
+  assert.ok(!specHit({ type: "Reading", assetId: "AST-1" }, { kind: "record", ref: { ids: ["AST-1"] } }));
 });
