@@ -1,6 +1,7 @@
 // The board page (#/board/:id): cards on a pannable, zoomable surface. Every edit is one operation sent with the version
 // the client saw; the server merges it (src/boards.mjs). Helpers come in through mountBoard's options, never app.js.
 import { DELETE_ASK, mountComments } from "./board-comments.js";
+import { createUndo, inverseOp, redoOf } from "./undo.js";
 const BADGE = { sheet: "sheet", model3d: "3D", trend: "trend", record: "record", note: "note", spec: "spec", cad: "CAD", assessment: "assessment", figure: "figure" };
 const LEVELS = ["technician", "operator", "supervisor", "engineer", "manager"]; // CLEARANCES in src/ontology.mjs
 // The levels a board may be raised to: above its own, up to the viewer's (the server refuses anything else too).
@@ -140,7 +141,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   const cards = new Map(); // card id -> { card, el, body, sig }
   el.innerHTML = `<div class="bboard">
     <div class="board-top"><button class="btn" data-b="back">Back</button><h1 class="board-title"></h1><span class="pill board-level"></span><span class="bppl" role="group" aria-label="On this board"></span>
-      <span class="btns"><button class="btn" data-b="share">Share</button><button class="btn" data-b="boardroom" aria-pressed="false">Boardroom</button><button class="btn" data-b="present" aria-pressed="false">Present</button><button class="btn" data-b="note">+ Note</button><button class="btn" data-b="record">+ Record</button><button class="btn" data-b="sheet">+ Sheet</button><button class="btn" data-b="cad">+ CAD</button><button class="btn" data-b="spec">+ Spec</button><button class="btn" data-b="model3d">+ 3D</button><button class="btn" data-b="figure">+ Figure</button>
+      <span class="btns"><button class="btn" data-b="share">Share</button><button class="btn" data-b="boardroom" aria-pressed="false">Boardroom</button><button class="btn" data-b="present" aria-pressed="false">Present</button><button class="btn" data-b="undo" aria-disabled="true" aria-keyshortcuts="Control+Z">Undo</button><button class="btn" data-b="redo" aria-disabled="true" aria-keyshortcuts="Control+Shift+Z Control+Y">Redo</button><button class="btn" data-b="note">+ Note</button><button class="btn" data-b="record">+ Record</button><button class="btn" data-b="sheet">+ Sheet</button><button class="btn" data-b="cad">+ CAD</button><button class="btn" data-b="spec">+ Spec</button><button class="btn" data-b="model3d">+ 3D</button><button class="btn" data-b="figure">+ Figure</button>
       <button class="btn" data-b="comments" aria-expanded="false" aria-controls="bcmt">Comments</button><button class="btn" data-b="history" aria-expanded="false" aria-controls="bhist">History</button><button class="btn" data-b="fit">Fit</button>
       <button class="btn" data-b="in" aria-label="Zoom in">+</button><button class="btn" data-b="out" aria-label="Zoom out">−</button></span>
       <details class="bmenu"><summary class="btn">Board menu</summary><div class="bmenu-pop">
@@ -173,14 +174,38 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   const place = (x) => { Object.assign(x.el.style, { left: `${x.card.x}px`, top: `${x.card.y}px`, width: `${x.card.w}px`, height: `${x.card.h}px` }); drawSoon(); };
   const fit = () => { v = fitView(b.cards, vp.clientWidth, vp.clientHeight); apply(); };
 
-  async function send(op) {
-    try { const next = await api(`/api/boards/${enc(b.id)}/ops`, { method: "POST", body: { ...op, version: b.version } }); if (!disposed) update(next); return true; }
-    catch (e) {
+  // One operation, sent with the version the client saw; the reply, or false. record: a success with an inverse becomes an
+  // undo step (ruling 17). An undo or redo sends the version its step was last applied at, so a card someone else has
+  // removed since gets the server's 409 "no longer on the board" rather than "no card".
+  async function send(op, { record = true, version = b.version, verb = "" } = {}) {
+    const before = b;
+    try {
+      const next = await api(`/api/boards/${enc(b.id)}/ops`, { method: "POST", body: { ...op, version } });
+      if (disposed) return next;
+      update(next);
+      const inv = record && inverseOp(before, op, next);
+      if (inv) { undo.push({ undo: inv, redo: redoOf(op, next), version: next.version }); undoSay(); }
+      return next;
+    } catch (e) {
       if (disposed) return false;
       // 404: the board was deleted or raised above me while open, so it leaves the screen
       if (e.status === 404) { if (!gone) { gone = true; onGone(); } return false; }
-      toast(e.message); if (e.status === 409) refetch(); return false;
+      toast(verb ? `Can't ${verb}: ${e.message}` : e.message); if (e.status === 409) refetch(); return false;
     }
+  }
+  // ---- undo and redo of my own edits: 50 steps, this tab only, each sent as an ordinary operation ----
+  const undo = createUndo(50);
+  function undoSay() {
+    for (const [k, can] of [["undo", undo.canUndo()], ["redo", undo.canRedo()]]) $(`[data-b="${k}"]`).setAttribute("aria-disabled", String(!can || !open()));
+  }
+  async function step(redo) {
+    if (!open()) return;
+    const s = redo ? undo.redo() : undo.undo();
+    if (!s) return;
+    undoSay();
+    const next = await send(redo ? s.redo : s.undo, { record: false, version: s.version, verb: redo ? "redo" : "undo" });
+    if (next) s.version = next.version; else undo.drop(s); // refused: toasted (and refetched on a 409), and gone
+    undoSay();
   }
   async function refetch() {
     try { const next = await api(`/api/boards/${enc(b.id)}`); if (!disposed) update(next); }
@@ -377,7 +402,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
       pane.hidden = true; x.el.querySelector("[data-ask]").setAttribute("aria-expanded", "false");
       // the server lands the card at the board's corner; it goes beside the card it was run from
       const made = next.cards.find((c) => c.id === next.cardId);
-      if (made) { const at = freeSpot([...cards.values()].map((c) => c.card).filter((c) => c.id !== made.id), { x: x.card.x + x.card.w + 20, y: x.card.y, w: made.w, h: made.h }); await send({ op: "move_card", id: made.id, ...at, w: made.w, h: made.h }); cards.get(made.id)?.el.focus(); }
+      if (made) { const at = freeSpot([...cards.values()].map((c) => c.card).filter((c) => c.id !== made.id), { x: x.card.x + x.card.w + 20, y: x.card.y, w: made.w, h: made.h }); await send({ op: "move_card", id: made.id, ...at, w: made.w, h: made.h }, { record: false }); cards.get(made.id)?.el.focus(); } // part of the assessment, which isn't undoable
     } catch (e) {
       if (disposed) return;
       // 404: the board may be gone (refetch leaves the screen, as send does), or only the subject is
@@ -493,7 +518,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
       if (ask) { ask.disabled = !open(); if (!open()) { x.el.querySelector(".bask").hidden = true; ask.setAttribute("aria-expanded", "false"); } }
       if (x.miss) drawMissing(x);
     }
-    cm.update(b); showCounts();
+    cm.update(b); showCounts(); undoSay();
     if (!hist.hidden) drawHistory();
     drawSoon(); pickSay();
     if (first) requestAnimationFrame(fit);
@@ -751,6 +776,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     else if (k === "share") navigator.clipboard.writeText(location.href).then(() => toast(`Link copied. Only people at ${b.minClearance} or above can open this board.`), () => toast(`Couldn't copy the link: ${location.href}. Only people at ${b.minClearance} or above can open this board.`));
     else if (k === "boardroom") boardroom(!bb.classList.contains("boardroom"));
     else if (k === "present") present();
+    else if (k === "undo" || k === "redo") step(k === "redo");
     else if (k === "in" || k === "out") { v = zoomAt(v, v.k * (k === "in" ? 1.25 : 0.8), vp.clientWidth / 2, vp.clientHeight / 2); apply(); }
   });
   $(".board-rail").addEventListener("click", (e) => {
@@ -832,7 +858,12 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     else if (e.key === "Enter") { e.preventDefault(); x.open?.(); if (x.card.kind === "record") location.hash = `#/object/${enc(x.card.ref.ids[0])}`; }
   });
   const typing = (t) => t && (t.tagName === "TEXTAREA" || t.tagName === "INPUT" || t.tagName === "SELECT");
-  const onKey = (e) => { if (e.key === " " && !typing(e.target)) { space = e.type === "keydown"; vp.classList.toggle("panning", space || tool === "pan"); if (space && e.target === document.body) e.preventDefault(); } };
+  const onKey = (e) => {
+    if (e.key === " " && !typing(e.target)) { space = e.type === "keydown"; vp.classList.toggle("panning", space || tool === "pan"); if (space && e.target === document.body) e.preventDefault(); }
+    // Ctrl+Z undoes, Ctrl+Shift+Z or Ctrl+Y redoes; in a text field (a note) the browser's own undo of the typing runs
+    const k = e.key.toLowerCase();
+    if (e.type === "keydown" && (e.ctrlKey || e.metaKey) && !e.altKey && (k === "z" || k === "y") && !typing(e.target) && !e.target.closest?.("dialog")) { e.preventDefault(); step(k === "y" || e.shiftKey); }
+  };
   document.addEventListener("keydown", onKey); document.addEventListener("keyup", onKey);
 
   const cmtEl = $(".board-cmt");
@@ -867,7 +898,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
       clearTimeout(refetchT); clearTimeout(specT); clearTimeout(keyT); clearTimeout(cmT); cancelAnimationFrame(arrowRaf); keyMove?.();
       cm.dispose();
       // leaving the board leaves its room (and its presenter's seat) at once; keepalive lets it go out as the page unloads
-      clearInterval(beatT); clearTimeout(viewT); ro.disconnect(); boardroom(false);
+      clearInterval(beatT); clearTimeout(viewT); ro.disconnect(); boardroom(false); undo.clear();
       document.removeEventListener("visibilitychange", onVis); document.removeEventListener("fullscreenchange", onFs);
       if (!gone) api(`/api/boards/${enc(b.id)}/presence`, { method: "POST", body: { leave: true }, keepalive: true }).catch(() => {});
       for (const x of cards.values()) x.flush?.();

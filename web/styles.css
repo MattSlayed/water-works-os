@@ -530,3 +530,5 @@ button.srcn:hover { border-color: var(--teal); }
 .bboard.boardroom .bav { width: 38px; height: 38px; font-size: 14px; }
 .bboard.boardroom .bav-pres { font-size: 15px; }
 .toast { z-index: 50; } /* above the boardroom */
+/* phase 3: Undo and Redo stay focusable when there is nothing to take (aria-disabled), and look it */
+.board-top .btn[aria-disabled="true"] { opacity: .6; cursor: not-allowed; }
