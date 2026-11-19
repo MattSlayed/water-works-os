@@ -22,7 +22,7 @@ test("a card above the board's level is refused with a reason; at the level it l
   assert.deepEqual([b.cards[0].id, b.cards[0].w, b.version, b.cardSeq], ["c1", 340, 4, 1]);
   assert.throws(() => op(B(), { op: "add_card", card: { kind: "trend", ref: { ids: ["AST-85704"] } } }), /not a sensor/);
   assert.throws(() => op(B(), { op: "add_card", card: { kind: "sheet", ref: { ids: [], sheet: "RB-PID-99" } } }), /no sheet RB-PID-99/);
-  assert.throws(() => op(B(), { op: "add_card", card: { kind: "figure", ref: { ids: [] } } }), /figure cards are not available yet/);
+  assert.throws(() => op(B(), { op: "add_card", card: { kind: "answer", ref: { ids: [] } } }), /answer cards are not available yet/);
 });
 test("two people moving different cards both land; the same card is last-write-wins", () => {
   let b = B([rec("AST-85704", "c1"), rec("WO-26043", "c2")]);
@@ -252,4 +252,44 @@ test("set_card_view and add_card decisions keep only the card id", () => {
   const d = run({ op: "set_card_view", id: "c1", view: "blueprint" }, 2);
   assert.deepEqual(d.params, { boardId: b, originId: null, op: "set_card_view", id: "c1" });
   assert.equal(sys.actions.invoke({ action: "update_board", params: { boardId: b, version: 3, op: { op: "add_card", card: { kind: "assessment", ref: { ids: ["AST-85704"] }, opts: { result: {} } } } }, actor: me }).status, "refused");
+});
+
+// phase 3: the figure card and arrows
+test("a figure card is one asset that has a figure", () => {
+  const b = op(B(), { op: "add_card", card: { kind: "figure", ref: { ids: ["AST-85704"] } } });
+  assert.deepEqual([b.cards[0].kind, b.cards[0].w, b.cards[0].h], ["figure", 480, 380]);
+  assert.throws(() => op(B(), { op: "add_card", card: { kind: "figure", ref: { ids: ["AST-FLT-F01"] } } }), /F01 has no figure/);
+  assert.throws(() => op(B(), { op: "add_card", card: { kind: "figure", ref: { ids: ["WO-26043"] } } }), /WO-26043 is not an asset/);
+  assert.throws(() => op(B(), { op: "add_card", card: { kind: "figure", ref: { ids: ["AST-85704", "AST-94421"] } } }), /a figure card is one asset/);
+  assert.throws(() => op(B(), { op: "add_card", card: { kind: "answer", ref: { ids: [] } } }), /answer cards are not available yet/);
+});
+test("arrows join two live cards, once per pair, and go with their cards", () => {
+  let b = B([rec("AST-85704", "c1"), rec("WO-26043", "c2")]);
+  b = op(b, { op: "add_arrow", from: "c1", to: "c2", label: "ZEBRA-ARROW feeds" });
+  assert.deepEqual([b.arrows[0], b.arrowSeq], [{ id: "a1", from: "c1", to: "c2", label: "ZEBRA-ARROW feeds" }, 1]);
+  assert.throws(() => op(b, { op: "add_arrow", from: "c1", to: "c1" }), /an arrow joins two different cards/);
+  assert.throws(() => op(b, { op: "add_arrow", from: "c1", to: "c9" }), /no card c9/);
+  assert.throws(() => op(b, { op: "add_arrow", from: "c1", to: "c2" }), /c1 → c2 already has an arrow/);
+  assert.throws(() => op(b, { op: "add_arrow", from: "c2", to: "c1", label: "x".repeat(81) }), /80/);
+  const a = op(b, { op: "archive_card", id: "c1" });
+  assert.deepEqual([a.arrows.length, a.archived.find((x) => x.item.id === "a1").reason], [0, "with c1"]);
+  assert.throws(() => op(a, { op: "restore_arrow", id: "a1" }), /card c1 is not on the board/);
+  assert.equal(op(op(a, { op: "restore_card", id: "c1" }), { op: "restore_arrow", id: "a1" }).arrows[0].id, "a1");
+  const gone = op(b, { op: "archive_arrow", id: "a1" });
+  assert.throws(() => op(gone, { op: "archive_arrow", id: "a1" }, tech, b.version), /arrow a1 is no longer on the board/);
+  assert.ok(!JSON.stringify(op(gone, { op: "delete_card", id: "c2" })).includes("ZEBRA-ARROW"));
+  assert.equal(op(op(b, { op: "delete_arrow", id: "a1" }), { op: "add_arrow", from: "c2", to: "c1" }).arrows[0].id, "a2");
+});
+test("card ops never act on an archived arrow, arrows don't count as cards, and a board stops at 400 arrows", () => {
+  const b = op(op(B([rec("AST-85704", "c1"), rec("WO-26043", "c2")]), { op: "add_arrow", from: "c1", to: "c2" }), { op: "archive_arrow", id: "a1" });
+  assert.throws(() => op(b, { op: "restore_card", id: "a1" }), /no card a1/);
+  assert.throws(() => op(b, { op: "delete_card", id: "a1" }), /no card a1/);
+  assert.throws(() => op(b, { op: "delete_arrow", id: "c1" }), /no arrow c1/);
+  assert.equal(op(b, { op: "delete_arrow", id: "a1" }).archived.length, 0);
+  const note = (i) => ({ id: `c${i}`, kind: "note", ref: { ids: [] }, x: 0, y: 0, w: 260, h: 180, opts: { text: "" } });
+  const arrow = (i) => ({ id: `a${i}`, from: "c1", to: "c2", label: null });
+  const full = B([note(1), note(2)], { archived: Array.from({ length: 399 }, (_, i) => ({ item: arrow(i + 1), by: "P-008", at, reason: null })), arrowSeq: 399 });
+  assert.equal(op(full, { op: "add_card", card: { kind: "note", opts: { text: "" } } }).cards.length, 3);
+  const last = op(full, { op: "add_arrow", from: "c1", to: "c2" });
+  assert.throws(() => op(last, { op: "add_arrow", from: "c2", to: "c1" }), /a board holds at most 400 arrows/);
 });

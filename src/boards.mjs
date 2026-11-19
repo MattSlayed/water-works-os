@@ -4,10 +4,11 @@ import { CLEARANCES, rank } from "./ontology.mjs";
 import { currentPlantModel } from "./plant.mjs";
 import { sheetOf } from "./drawings/make.mjs";
 import { WINDOWS } from "./history.mjs";
+import { figureFor } from "./figures.mjs";
 
-export const KINDS = ["sheet", "model3d", "trend", "record", "note", "spec", "cad", "assessment"];
-export const SIZE = { sheet: [660, 440], model3d: [660, 440], trend: [340, 200], record: [340, 220], note: [260, 180], spec: [340, 320], cad: [660, 440], assessment: [340, 260] };
-const LATER = ["figure", "answer"];
+export const KINDS = ["sheet", "model3d", "trend", "record", "note", "spec", "cad", "assessment", "figure"];
+export const SIZE = { sheet: [660, 440], model3d: [660, 440], trend: [340, 200], record: [340, 220], note: [260, 180], spec: [340, 320], cad: [660, 440], assessment: [340, 260], figure: [480, 380] };
+const LATER = ["answer"];
 // their level can rise after they land on a lower board, which would leave their id behind
 export const NOT_CARDS = ["Board", "Decision", "Proposal"];
 const PLANT = ["Asset", "Position", "MachinePlacement", "Structure"];
@@ -31,10 +32,11 @@ export function checkCard(ont, board, card) {
     if (!at.get(id)) return `${labelOf(ont.get(id))} needs ${need}; this board is ${board.minClearance}`;
     if (NOT_CARDS.includes(ont.get(id).type)) return `a ${ont.get(id).type} can't sit on a board`;
     if (card.kind === "trend" && ont.get(id).type !== "Sensor") return `${id} is not a sensor`;
-    if (card.kind === "spec" && ont.get(id).type !== "Asset") return `${id} is not an asset`;
+    if ((card.kind === "spec" || card.kind === "figure") && ont.get(id).type !== "Asset") return `${id} is not an asset`;
     if (card.kind === "model3d" && !PLANT.includes(ont.get(id).type)) return `${id} is not a plant item`;
   }
-  if (card.kind === "spec" && refIds(card).length !== 1) return "a spec card is one asset";
+  if ((card.kind === "spec" || card.kind === "figure") && refIds(card).length !== 1) return `a ${card.kind} card is one asset`;
+  if (card.kind === "figure" && !figureFor(refIds(card)[0])) return `${labelOf(ont.get(refIds(card)[0]))} has no figure`;
   if (card.kind === "sheet" && !sheets(ont).includes(card.ref.sheet)) return `no sheet ${card.ref.sheet}`;
   if (card.kind === "cad" && !dxfs(ont).includes(card.ref.sheet)) return `no drawing ${card.ref.sheet}`;
   return null;
@@ -66,16 +68,26 @@ export function applyOp(ont, board, op, { actor, at, version, serverMade = false
     if (c) return c;
     throw new Error(version < board.version ? `card ${id} is no longer on the board` : `no card ${id}`);
   };
+  // archived holds cards and arrows; an arrow is the one with a from
+  const isArrow = (x) => x.item.from !== undefined, archivedCards = () => b.archived.filter((x) => !isArrow(x));
+  const arrows = () => [...b.arrows, ...b.archived.filter(isArrow).map((x) => x.item)];
+  const missingArrow = (id) => (version < board.version ? `arrow ${id} is no longer on the board` : `no arrow ${id}`);
+  const liveArrow = (id) => {
+    const a = b.arrows.find((x) => x.id === id);
+    if (a) return a;
+    throw new Error(missingArrow(id));
+  };
   // a ref the actor can't see is "no object", as if it didn't exist, so a refusal never names what is hidden from them
   const fits = (card) => {
     const hidden = refIds(card).find((id) => !ont.view(actor).get(id));
     const why = hidden !== undefined ? `no object ${hidden}` : checkCard(ont, b, card);
     if (why) throw new Error(why);
   };
+  b.arrows ||= [];
   switch (o.op) {
     case "add_card": {
       if (b.cards.length >= 200) throw new Error("a board holds at most 200 cards");
-      if (b.cards.length + b.archived.length >= 400) throw new Error("this board holds 400 cards with its archive; delete some archived cards for good first");
+      if (b.cards.length + archivedCards().length >= 400) throw new Error("this board holds 400 cards with its archive; delete some archived cards for good first");
       const card = cardFrom(o.card, `c${(b.cardSeq || 0) + 1}`);
       // a client can't forge a result; restore still brings an archived one back
       if (card.kind === "assessment" && !serverMade) throw new Error("an assessment card is made by running an assessment");
@@ -93,10 +105,13 @@ export function applyOp(ont, board, op, { actor, at, version, serverMade = false
       const c = live(o.id);
       b.cards = b.cards.filter((x) => x !== c);
       b.archived.push({ item: c, by: actor.id, at, reason: o.reason == null ? null : String(o.reason).slice(0, 500) });
+      // its arrows go with it, and come back one by one with restore_arrow
+      for (const a of b.arrows.filter((x) => x.from === c.id || x.to === c.id)) b.archived.push({ item: a, by: actor.id, at, reason: `with ${c.id}` });
+      b.arrows = b.arrows.filter((x) => x.from !== c.id && x.to !== c.id);
       break;
     }
     case "restore_card": {
-      const a = b.archived.find((x) => x.item.id === o.id);
+      const a = archivedCards().find((x) => x.item.id === o.id);
       if (!a) throw new Error(version < board.version ? `card ${o.id} is no longer on the board` : `no card ${o.id}`);
       if (b.cards.length >= 200) throw new Error("a board holds at most 200 cards");
       fits(a.item);
@@ -105,10 +120,43 @@ export function applyOp(ont, board, op, { actor, at, version, serverMade = false
       break;
     }
     case "delete_card": {
-      const n = b.cards.length + b.archived.length;
+      if (!b.cards.some((x) => x.id === o.id) && !archivedCards().some((x) => x.item.id === o.id)) live(o.id);
+      // the card and every arrow touching it, live or archived, so no label outlives it
+      const gone = (x) => x.id === o.id || x.from === o.id || x.to === o.id;
       b.cards = b.cards.filter((x) => x.id !== o.id);
-      b.archived = b.archived.filter((x) => x.item.id !== o.id);
-      if (b.cards.length + b.archived.length === n) live(o.id);
+      b.arrows = b.arrows.filter((x) => !gone(x));
+      b.archived = b.archived.filter((x) => !gone(x.item));
+      break;
+    }
+    case "add_arrow": {
+      if (arrows().length >= 400) throw new Error("a board holds at most 400 arrows");
+      if (o.from === o.to) throw new Error("an arrow joins two different cards");
+      live(o.from); live(o.to);
+      if (b.arrows.some((x) => x.from === o.from && x.to === o.to)) throw new Error(`${o.from} → ${o.to} already has an arrow`);
+      if (o.label != null && (typeof o.label !== "string" || o.label.length > 80)) throw new Error("an arrow's label is text of at most 80 characters");
+      b.arrowSeq = (b.arrowSeq || 0) + 1;
+      b.arrows.push({ id: `a${b.arrowSeq}`, from: o.from, to: o.to, label: o.label || null });
+      break;
+    }
+    case "archive_arrow": {
+      const a = liveArrow(o.id);
+      b.arrows = b.arrows.filter((x) => x !== a);
+      b.archived.push({ item: a, by: actor.id, at, reason: o.reason == null ? null : String(o.reason).slice(0, 500) });
+      break;
+    }
+    case "restore_arrow": {
+      const a = b.archived.find((x) => isArrow(x) && x.item.id === o.id);
+      if (!a) throw new Error(missingArrow(o.id));
+      for (const end of [a.item.from, a.item.to]) if (!b.cards.some((x) => x.id === end)) throw new Error(`card ${end} is not on the board`);
+      if (b.arrows.some((x) => x.from === a.item.from && x.to === a.item.to)) throw new Error(`${a.item.from} → ${a.item.to} already has an arrow`);
+      b.archived = b.archived.filter((x) => x !== a);
+      b.arrows.push(a.item);
+      break;
+    }
+    case "delete_arrow": {
+      if (!arrows().some((x) => x.id === o.id)) throw new Error(missingArrow(o.id));
+      b.arrows = b.arrows.filter((x) => x.id !== o.id);
+      b.archived = b.archived.filter((x) => !(isArrow(x) && x.item.id === o.id));
       break;
     }
     case "set_title":
