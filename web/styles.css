@@ -449,7 +449,7 @@ button.srcn:hover { border-color: var(--teal); }
 .board-main .bsheet svg .dn > :is(rect, path) { stroke: #0e7490; stroke-width: 2.6; }
 .board-main .bsheet svg .dn text { fill: #0e7490; }
 .board-main .bsheet svg .sel > :is(rect, path) { stroke: #1d4ed8; stroke-width: 3; }
-.board-main .bsheet svg .sel text { fill: #1d4ed8; }
+.board-main .bsheet svg .sel text { fill: #1d4ed8; font-weight: 700; text-decoration: underline; } /* not colour alone */
 /* phase 2b: provenance under every data card; the trend window switch; the spec datasheet. On white: text 4.5:1, lines 3:1. */
 .bprov { margin: 2px 0 0; font-size: 11px; color: #4b5563; }
 .bcard-src { padding: 2px 16px 4px 10px; border-top: 1px solid var(--line); }
