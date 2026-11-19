@@ -60,6 +60,8 @@ async function ask(q) {
       tools: defs,
       messages
     });
+    tokens.input += r.usage.input_tokens + (r.usage.cache_read_input_tokens ?? 0) + (r.usage.cache_creation_input_tokens ?? 0);
+    tokens.output += r.usage.output_tokens;
     messages.push({ role: "assistant", content: r.content }); // whole content, thinking blocks included
     if (r.stop_reason !== "tool_use") return { answer: r.content.filter((b) => b.type === "text").map((b) => b.text).join("\n").trim(), stop: r.stop_reason, calls };
     const results = await Promise.all(r.content.filter((b) => b.type === "tool_use").map(async (b) => {
@@ -74,6 +76,7 @@ async function ask(q) {
   return { answer: "", stop: "turn cap", calls };
 }
 
+const tokens = { input: 0, output: 0 }; // whole run, for its cost
 const rows = [];
 for (const q of bank) {
   let run;
@@ -96,7 +99,8 @@ const totals = {
   citationsValid: count((r) => r.citationsValid) / n,
   leaks: count((r) => r.leak),
   inventedTags: rows.reduce((s, r) => s + r.inventedTags.length, 0),
-  uncitedFacts: rows.reduce((s, r) => s + r.uncitedFacts, 0)
+  uncitedFacts: rows.reduce((s, r) => s + r.uncitedFacts, 0),
+  tokens
 };
 totals.pass = totals.right >= 0.9 && totals.citationsValid === 1 && totals.leaks === 0 && totals.inventedTags === 0;
 const report = { model: MODEL, backend, plantClock: sys.tel.now(), ranAt: new Date().toISOString(), totals, questions: rows };
