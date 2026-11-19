@@ -69,7 +69,7 @@ export function sheetSvg(xml, visible = () => true) {
     parts.push(`${item("eq", t, `${t} ${String(e.cls).replace(/_/g, " ")}`)}<rect x="${x}" y="${y}" width="${W}" height="${h - (n.inst.length ? BUB : 0)}" rx="3"/>` +
       `<text x="${x + 8}" y="${y + 15}" class="tg">${esc(t)}</text><text x="${x + 8}" y="${y + 28}" class="cl">${esc(String(e.cls).replace(/_/g, " "))}</text>` +
       n.machines.map((m, i) => `${item("eq m", m, `${m} machine`)}<text x="${x + 16}" y="${y + HEAD + 13 + i * ROW}">▸ ${esc(m)}</text></g>`).join("") +
-      n.inst.map((m, i) => `<g class="in" data-tag="${esc(m)}"><circle cx="${x + 18 + i * 40}" cy="${y + h - 14}" r="17"/><text x="${x + 18 + i * 40}" y="${y + h - 11}" text-anchor="middle" class="it">${esc(m)}</text><title>${esc(m)}</title></g>`).join("") + `</g>`);
+      n.inst.map((m, i) => `${item("in", m, `${m} instrument`)}<circle cx="${x + 18 + i * 40}" cy="${y + h - 14}" r="17"/><text x="${x + 18 + i * 40}" y="${y + h - 11}" text-anchor="middle" class="it">${esc(m)}</text><title>${esc(m)}</title></g>`).join("") + `</g>`);
   }
 
   const rows = Object.entries(d.tagTable).filter(([f, r]) => visible(r.kks));
@@ -77,7 +77,7 @@ export function sheetSvg(xml, visible = () => true) {
   let h = Math.max(...colY.filter(Boolean), PAD + 80) + 10;
   if (rows.length) {
     parts.push(`<g class="tt"><text x="${PAD}" y="${h + 14}" class="tg">Tag table (typical)</text>` + rows.map(([f, r], i) =>
-      `<text x="${PAD}" y="${h + 34 + i * 16}" data-tag="${esc(f)}">${esc(f)}  ${esc(r.kks)}  in ${esc(r.inlet)}  out ${esc(r.outlet)}${r.filterToWaste ? "  filter-to-waste" : ""}</text>`).join("") + `</g>`);
+      `<text x="${PAD}" y="${h + 34 + i * 16}" data-tag="${esc(f)}" tabindex="0" role="button" aria-label="${esc(f)} filter">${esc(f)}  ${esc(r.kks)}  in ${esc(r.inlet)}  out ${esc(r.outlet)}${r.filterToWaste ? "  filter-to-waste" : ""}</text>`).join("") + `</g>`);
     h += 44 + rows.length * 16;
   }
   if (legend.length) { parts.push(`<text x="${PAD}" y="${h + 14}" class="cl">Instruments: ${esc(legend.join(", "))}</text>`); h += 24; }
@@ -85,7 +85,7 @@ export function sheetSvg(xml, visible = () => true) {
   parts.push(`<g class="tb"><rect x="${w - 300}" y="${h + 6}" width="${300 - PAD / 2}" height="44"/><text x="${w - 290}" y="${h + 24}" class="tg">${esc(m.Number)} rev ${esc(m.Revision)}</text><text x="${w - 290}" y="${h + 40}" class="cl">${esc(m.Title)} · synthetic</text></g>`);
   h += 60;
 
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" role="img" aria-label="${esc(m.Number)} ${esc(m.Title)}">` +
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" role="group" aria-label="${esc(m.Number)} ${esc(m.Title)}">` +
     `<style>svg{background:#0b2545}path,rect,circle{fill:none;stroke:#cfe3ff;stroke-width:1.4}.off path{stroke-dasharray:4 3}text{fill:#cfe3ff;font:11px ui-monospace,monospace}.tg{font-weight:700;font-size:12px}.cl,.lt{fill:#8fb3e0;font-size:10px}.it{font-size:8px}.eq rect{fill:#0f2e57}.eq{cursor:pointer}.eq:focus{outline:none}.eq:focus>rect,.eq:focus>path{stroke-dasharray:3 2;stroke-width:2.4}.m:focus text{text-decoration:underline}.up>rect,.up>path{stroke:#fbbf24;stroke-width:2.6}.up text{fill:#fbbf24}.dn>rect,.dn>path{stroke:#22d3ee;stroke-width:2.6}.dn text{fill:#22d3ee}.sel>rect,.sel>path{stroke:#fff;stroke-width:3}.sel text{fill:#fff}</style>` +
     `<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:#cfe3ff;stroke:none"/></marker></defs>${parts.join("")}</svg>`;
   // what was drawn as a selectable plant item: equipment, its machines, off-sheet ends (not instruments or table rows)

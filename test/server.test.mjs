@@ -383,6 +383,13 @@ test("sheet tags map to 3D ids for what the viewer may see; walks carry tags and
   const pump = up.items.find((i) => i.id === `${mid}:STR-10UPA01`);
   assert.equal(pump.tag, "10UPA01");
   assert.equal(pump.sheet, "RB-PID-01");
-  const tup = (await call(`/api/plant/graph/downstream/${encodeURIComponent(`${mid}:STR-15UFB01`)}`, { as: techId() })).json;
-  assert.ok(!tup.items.some((i) => ["16UHC01", "CHL-A", "CHL-B"].includes(i.tag)), "a technician's walk names nothing hidden");
+  // a walk through hidden plant: the manager's names the chlorine house and dosing, the technician's names none of it
+  const hidden = ["16UHC01", "CHL-A", "CHL-B", "12UHB01"], cw = `/api/plant/graph/upstream/${encodeURIComponent(`${mid}:STR-16UGH01`)}`;
+  const mw = (await call(cw)).json, tw = (await call(cw, { as: techId() })).json;
+  for (const t of ["16UHC01", "CHL-A", "12UHB01"]) assert.ok(mw.items.some((i) => i.tag === t), `manager's walk has ${t}`);
+  assert.ok(!JSON.stringify(tw).match(new RegExp(hidden.join("|"))), "a technician's walk names nothing hidden, in id, tag or sheet");
+  // a structure's own machines say they are inside it, and a machine is listed on its structure's sheet
+  const own = (await call(`/api/plant/graph/upstream/${encodeURIComponent(`${mid}:STR-10UPA01`)}`)).json.items.find((i) => i.tag === "RWP-A");
+  assert.equal(own.host, `${mid}:STR-10UPA01`);
+  assert.equal(own.sheet, "RB-PID-01");
 });

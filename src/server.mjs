@@ -396,9 +396,14 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     ["GET", /^\/api\/plant\/graph\/(upstream|downstream)\/([^/]+)$/, (v, m, url) => {
       const g = plantGraph(v), id = nodeOf(g, decodeURIComponent(m[2])), mode = url.searchParams.get("mode") === "backwash" ? "backwash" : "normal";
       // each item also says its tag and the P&ID sheet it is drawn on, so the drawer can mark it or list it by sheet
+      // a machine also names its host structure (the drawer leaves a structure's own machines out of its walk) and is
+      // listed on its host's sheet, since sheets are indexed by structure
+      const model = currentModel();
       const items = (m[1] === "upstream" ? upstreamOf : downstreamOf)(id, g, { mode }).map((x) => {
-        const o = ont.get(x.id), tag = o?.tag ?? o?.positionTag ?? null, n = tag && sheetOf(tag);
-        return { ...x, tag, sheet: n ? `RB-PID-${n}` : null };
+        const o = ont.get(x.id), tag = o?.tag ?? o?.positionTag ?? null;
+        const host = x.id.startsWith("POS-") ? ont.list("MachinePlacement", (p) => p.modelId === model.id && p.positionId === x.id)[0]?.structureId ?? null : null;
+        const n = (tag && sheetOf(tag)) || (host && sheetOf(ont.get(host)?.tag));
+        return { ...x, tag, host, sheet: n ? `RB-PID-${n}` : null };
       });
       // where the walk starts in the works: structures with no flow in and a main-stream flow out (not a recycle or a dose)
       const flowIn = (n) => (g.in.get(n) || []).some((e) => e.kind === "flow" && (mode === "backwash" || e.mode !== "intermittent"));

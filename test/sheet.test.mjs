@@ -49,3 +49,9 @@ test("tags are keyboard-focusable buttons with labels, and the sheet styles sel/
   for (const c of [".sel", ".up", ".dn"]) assert.ok(s.includes(c), c);
   assert.doesNotThrow(() => parseXml(s));
 });
+
+test("instruments and tag-table rows are focusable too, inside an SVG exposed as a group", () => {
+  assert.match(sheetSvg(xml("01")).svg, /<g class="in" data-tag="11CF01" tabindex="0" role="button" aria-label="11CF01 instrument">/);
+  assert.match(sheetSvg(xml("05")).svg, /<text [^>]*data-tag="F01" tabindex="0" role="button" aria-label="F01 filter"/);
+  assert.match(sheetSvg(xml("01")).svg, /^<svg [^>]*role="group"/);
+});

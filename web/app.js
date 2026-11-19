@@ -529,17 +529,24 @@ const views = {
     };
     sheetEl.addEventListener("click", (e) => { const el = e.target.closest("[data-tag]"); if (el) selectTag(el).catch((err) => toast(err.message)); });
     sheetEl.addEventListener("keydown", (e) => {
-      if ((e.key === "Enter" || e.key === " ") && e.target.matches?.("[data-tag]")) { e.preventDefault(); selectTag(e.target).catch((err) => toast(err.message)); }
+      // from the keyboard, focus moves to the panel's first button (the panel sits above the sheet)
+      if ((e.key === "Enter" || e.key === " ") && e.target.matches?.("[data-tag]")) { e.preventDefault(); selectTag(e.target).then(() => panel.querySelector("button")?.focus(), (err) => toast(err.message)); }
     });
     panel.addEventListener("click", async (e) => {
       const b = e.target.closest("[data-dp]"), tag = panel.dataset.tag, id = tag && sheetTags[tag];
       if (!b || !id) return;
       try {
-        if (b.dataset.dp === "3d") { drawOpen(false); await setTab("3d"); state.plant?.flyTo(id); state.plant?.highlight([id]); return; }
+        if (b.dataset.dp === "3d") {
+          drawOpen(false); await setTab("3d");
+          if (!state.plant) return toast("The 3D view isn't available on this device.");
+          state.plant.flyTo(id); state.plant.highlight([id]); return;
+        }
         const dir = b.dataset.dp, w = await api(`/api/plant/graph/${dir}/${enc(id)}`);
         if (panel.dataset.tag !== tag) return; // the selection moved on while the walk was loading
-        const items = w.items.filter((i) => i.id !== id), here = items.filter((i) => i.tag && sheetEl.querySelector(`[data-tag="${CSS.escape(i.tag)}"]`));
-        mark("up"); mark("dn"); mark(dir === "upstream" ? "up" : "dn", here.map((i) => i.tag));
+        // the tag an item is drawn under here: itself, or the typical (15HFA##) that stands for it
+        const drawnAs = (t) => t && (sheetEl.querySelector(`[data-tag="${CSS.escape(t)}"]`) ? t : [...sheetEl.querySelectorAll('[data-tag$="##"]')].map((el) => el.dataset.tag).find((d) => t.startsWith(d.slice(0, -2))));
+        const items = w.items.filter((i) => i.id !== id && i.host !== id), here = items.filter((i) => drawnAs(i.tag)); // a structure's own machines are not its upstream
+        mark("up"); mark("dn"); mark(dir === "upstream" ? "up" : "dn", here.map((i) => drawnAs(i.tag)));
         const away = {};
         for (const i of items.filter((x) => !here.includes(x))) (away[i.sheet || "not on a sheet"] ||= []).push(i.tag || i.id);
         $("#dpwalk").textContent = !items.length ? `Nothing ${dir} of ${tag} in the released model.`
