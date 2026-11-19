@@ -179,11 +179,10 @@ test("tags are keyboard-focusable buttons with labels, and the sheet styles sel/
 
 - **Phase 2, boards core:** detailed below, in "Phase 2 — detailed tasks" (Tasks 2.1–2.7).
 - **Phase 2b, card sources and assessments (§6.10):** detailed below, in "Phase 2b — detailed tasks" (Tasks 2b.1–2b.8).
-- **Phase 3, people (§6.6):**
-  - `BoardComment` with `comment_on_board`, `archive_comment` and `delete_comment`; @mention autocomplete limited to
-    the board's level, and `notify`.
-  - Presence heartbeat and avatars, boardroom mode, the `figure` card, arrows, undo/redo, and a captured still for
-    inactive 3D cards. (Close with conclusion and Delete board moved to phase 2.)
+- **Phase 3, people (§6.6):** detailed below, in "Phase 3 — detailed tasks" (Tasks 3.1–3.11). Comments with archive
+  and delete, @mentions notified at the board's level, presence avatars, boardroom mode, the `figure` card, arrows,
+  undo/redo, a captured still for inactive 3D cards, and the four 2b leftovers. (Close with conclusion and Delete board
+  moved to phase 2.)
 - **Phase 4, agent (§6.7):**
   - `/api/boards/:id/ask` with the board as context, capped at the board's level, and the 30-per-person cap.
   - `answer` cards with Add to board, and the agent drafting a conclusion.
@@ -994,3 +993,976 @@ what is wrong with a pump or a part of the plant, by RCA or another assessment. 
 - Run the browser checks above in Chrome as P-001 and P-028, with screenshots.
 - Then the phase review loop: a fresh reviewer each round, fix Critical and Important findings test-first, and repeat
   until PASS.
+
+---
+
+## Phase 3 — detailed tasks
+
+**Goal:** People work on a board together. They:
+- comment on the board or on a card, and @mention a colleague, who is told (only someone who may open the board);
+- see who else is here, and follow one presenter in a boardroom;
+- draw arrows between cards, and add an anatomy `figure` card;
+- undo and redo their own edits;
+- see a still of each 3D card that is not live.
+
+The four leftover minors from 2b are closed first.
+
+**Architecture:**
+- **Model.** `src/boards.mjs` gains the `figure` kind, the arrow operations and `set_card_window`. It stays pure.
+- **Comments.** Three human-only actions in `src/actions.mjs` (`comment_on_board`, `archive_comment` and
+  `delete_comment`) write `BoardComment` objects at the board's level. `comment_on_board` also writes the mention
+  `Notification`s in the same action, so one audited, redacted, levelled Decision covers the comment and whom it told.
+- **Presence and boardroom.** A new `src/presence.mjs` holds who is on each board and who presents, in memory only,
+  with a heartbeat and expiry. `src/server.mjs` serves it and broadcasts `board.presence` and `board.view` events,
+  pruned by the board like ontology events. None of this is an action, saved or audited.
+- **The page:**
+  - `web/board.js` adds the figure card, arrows, presence avatars, Share, boardroom and follow, and undo/redo (a pure
+    stack in a new `web/undo.js`).
+  - The comments panel and mention autocomplete live in a new `web/board-comments.js`.
+  - `web/plant.js` gains `still()`.
+  - My work (`web/app.js`) lists my notifications.
+
+**Spec:**
+- §6.2.
+- §6.3 (`figure`).
+- §6.4 (one level per board, mentions).
+- §6.6 (the page, comments, presence, boardroom).
+- §6.8 (API).
+- §6.9 (archive or delete).
+- §6.10 (the trend window is part of the ref).
+- §7 item 3.
+
+§6.7 (the agent) is phase 4. It bounds what is left out here.
+
+**Rulings (where the spec is silent, or this plan narrows it):**
+1. **2b leftovers come first (Task 3.1):**
+   - the trend window is saved on the card ref;
+   - Historian fallback replies are throttled like Historian replies;
+   - a Position record card offers *Assess* through its installed asset;
+   - assess on a deleted board says the board is gone.
+
+   *Why:* they touch the same files later tasks build on.
+2. **The trend window is shared.**
+   - `ref.window` is `4h`, `24h` or `7d`. An absent window reads as `24h`, today's default.
+   - A new operation sets it: `set_card_window { id, window }`. It applies to trend cards only, and is
+     last-write-wins like `set_card_view`.
+   - On a closed board the switch is local to the viewer.
+
+   *Why:* §6.10 makes the window part of the ref, so it belongs to the board, not to one viewer.
+3. **A comment:**
+   - It is `BoardComment { id: "BCM-…", boardId, cardId | null, authorId, text, mentions, at, minClearance,
+     archived: null | { by, at } }`, linked `ON` its board.
+   - Its text is 1–2000 characters.
+   - A board holds at most 1000 comments, live and archived.
+   - There is no edit and no restore.
+
+   *Why:* the spec names no comment edit or restore, and archive keeps history readable.
+4. **Who may:** any member comments, and archives a comment. Only the author, or a supervisor and above, deletes one
+   (`"only the comment's author or a supervisor deletes a comment"` → 403). *Why:* it mirrors `delete_board`, so
+   someone can remove a comment posted in error.
+5. **Closed boards:** commenting and archiving are refused (`"<id> is closed; reopen it to edit"` → 409). An author
+   may still delete their own comment. *Why:* deleting your own words is a privacy right, not an edit.
+6. **Mentions are explicit ids.** The client sends `mentions: [personId]`; the server never parses names from the text,
+   because names repeat. The server:
+   - refuses more than 10 (`"at most 10 mentions"`);
+   - refuses a non-person (`"<id> is not a person"`);
+   - refuses anyone below the board's level (`"<name> can't see this board; it is <level>"`);
+   - drops duplicates and the author;
+   - creates nothing on a refusal.
+
+   *Why:* §6.4 accepts mentions only at or above the level, and ids are unambiguous.
+7. **Mention notifications are written by `comment_on_board`,** not by a separate `notify` call.
+   - Each is `Notification { to: [id], audience: [id], minClearance: <board level>, message, aboutId: boardId,
+     commentId, cardId }`.
+   - The message is `<author name> mentioned you on the board "<title>"`. It never holds the comment's text.
+
+   *Why:* `notify` writes an unlevelled Decision holding the whole message. Also, a crafted comment must not land
+   without its notifications, or with them above the level.
+8. **`notify` about a board is levelled too.** This applies when `aboutId` names a Board, or a BoardComment (through its
+   board). Then `notify`:
+   - requires the actor to see that board;
+   - refuses a recipient below its level, with the wording of ruling 6;
+   - stamps the board's `minClearance` on the Notification and on the Decision.
+
+   *Why:* nothing may leak by any path, and agents call `notify` in phase 4.
+9. **Levels follow the board.** A raise re-levels the board's comments and notifications, as it already does its
+   Decisions and Proposals. *Why:* the old level must lose them too.
+10. **Delete leaves ids only.**
+    - `delete_comment` first upserts a tombstone (text `""`, `mentions: []`), so permitted SSE clients refetch. Then it
+      removes the comment and that comment's notifications.
+    - `delete_board` also removes the board's comments and notifications.
+    - Comment Decisions keep only `{ boardId, commentId, cardId }`.
+
+    *Why:* §6.9.
+11. **Comment actions are human-only in phase 3** (ceiling `"human"`). *Why:* a Proposal keeps its full params, so an
+    agent's proposed comment text would outlive a delete. Phase 4 revisits this with @agent.
+12. **A comment on a card that is later archived or deleted keeps its `cardId`.** The panel says "on an archived card"
+    or "on a removed card". *Why:* deleting a card must not delete other people's words.
+13. **The figure card:**
+    - It holds one Asset that has an entry in `web/figures/index.json` (`figureFor`). Otherwise it is refused with
+      `"<tag> has no figure"`.
+    - It renders the figure page in a sandboxed iframe, as the Asset Workbench does.
+    - *+ Figure* lists the `index.json` entries.
+    - Part picks inside the figure are not wired (YAGNI).
+
+    *Why:* `src/figures.mjs` syncs only technician-level assets, so a static figure page holds nothing above any board.
+    The level check still runs.
+14. **Arrows:**
+    - Operations: `add_arrow { from, to, label? }`, `archive_arrow { id, reason? }`, `restore_arrow { id }` and
+      `delete_arrow { id }`. There is no relabel; archive and re-add instead.
+    - Ids are `a<n>` from `arrowSeq`, never reused.
+    - Both ends must be live cards, and two different ones (`"an arrow joins two different cards"`).
+    - A pair has at most one arrow (`"c1 → c2 already has an arrow"`).
+    - A label is at most 80 characters, and a board holds at most 400 arrows.
+    - Archiving a card archives its arrows with the reason `"with <cardId>"`.
+    - Deleting a card deletes its arrows, live and archived.
+    - Restoring an arrow needs both ends live (`"card <id> is not on the board"`).
+
+    *Why:* §6.9 applies to arrows, and an arrow to nothing means nothing.
+15. **Presence:**
+    - It is held in memory (`src/presence.mjs`) on the wall clock.
+    - The heartbeat is every 20 s and the expiry (`TTL`) is 50 s. Expired entries are swept on every beat and on the
+      server's `tick`.
+    - Beats pause while the tab is hidden.
+    - It is allowed on a closed board, and is a 404 for anyone who can't see the board.
+    - Every read keeps only people who can still see the board, so a raise drops them at once.
+    - It is not an action, and is neither audited nor saved.
+
+    *Why:* §6.6 specifies a heartbeat and an in-memory map, and presence is not content.
+16. **Boardroom:**
+    - One presenter per board, held in `src/presence.mjs`.
+    - A second presenter is refused while the first is here (`"<name> is presenting this board"` → 409).
+    - The presenter is cleared when they stop, leave or expire.
+    - Only the presenter sends views (`"you are not presenting this board"` → 403).
+    - A view is the centre and zoom in board coordinates, `{ cx, cy, k }`, so screens of any size frame the same area.
+    - `sel` keeps only ids visible at the board's level, at most 20. `card` keeps only a live card id.
+    - Followers follow by default, and may stop and rejoin.
+    - Nothing is saved or audited.
+
+    *Why:* §6.6 boardroom, and "one person driving".
+17. **Undo/redo:**
+    - Per person, in client memory, 50 steps deep, cleared on leaving the board.
+    - Each step is sent as a normal op.
+    - Not undoable: `delete_card`, `delete_arrow`, `set_level`, comments, assessments, close and reopen.
+    - Redo of an add is a restore, so the id is kept.
+    - A refused step toasts `"Can't undo: <reason>"` and is dropped.
+    - The keys are Ctrl+Z to undo, and Ctrl+Shift+Z or Ctrl+Y to redo, outside text fields.
+
+    *Why:* §6.6 asks for "the client's own edits this session", and §9 leaves the depth to us.
+18. **Captured still:**
+    - `mountPlant(...).still(maxWidth = 640)` renders one frame and reads the canvas in the same task, returning a JPEG
+      data URL. There is no `preserveDrawingBuffer`, so the live frame rate is untouched.
+    - The still is taken when a live card goes inactive. It is shown behind *Show live* while the card's view
+      (physical or blueprint) is unchanged.
+    - It is kept in the client only, never sent or saved.
+    - A card not yet live this session keeps the labelled placeholder.
+
+    *Why:* this replaces phase-2 ruling 7 at no cost to the 60 fps anti-goal, and adds no stored content to level or
+    delete.
+19. **Notifications UI:** a *Notifications* panel on My work (`#/mywork`, under Work), from `GET /api/me/notifications`,
+    and a toast when one addressed to me arrives over SSE. No menu item is added. *Why:* lean UI, and the 7-item menu.
+20. **Share** copies the link and says who can open it: "Link copied. Only people at <level> or above can open this
+    board."
+
+## Global Constraints (phase 3)
+
+- Zero new dependencies. Tests run with `node --test`. Vanilla ES modules, no build step. The 7-item menu stays
+  unchanged.
+- **One clearance level per board.** Nothing above a viewer's clearance, or above the board's level, reaches anyone by
+  any path: HTTP, SSE, audit, decisions, notifications or saved state.
+  - Mention autocomplete offers only people whose clearance is at least the board's level.
+  - A notification about a board carries the board's level, and never the comment's text.
+- **Removal.** Every removal (comment, arrow, card) offers **Archive** (the default, with autofocus) and **Delete for
+  good**.
+  - Delete asks: "Delete for good? This can't be undone, and it won't be in the agent's memory."
+  - Delete leaves only who, when and which id.
+  - Archived content stays readable in History.
+- Comments and mentions are audited actions, with redacted and levelled Decisions. Comment text is content, and goes
+  with a delete.
+- Presence and boardroom are ephemeral: not saved, not audited, and pruned to the people who can see the board.
+- Undo and redo are sent as normal ops, so they meet every check and every 409 rule.
+- One live 3D card at a time still holds.
+- **Look:**
+  - the white P&ID board look;
+  - on white, text is at least 4.5:1 and lines at least 3:1;
+  - a mark is never colour alone: it also has text, an outline or a pattern;
+  - every control is reachable and usable by keyboard;
+  - API text reaches the DOM only through `esc()` or `textContent`.
+- Refusal wording is pinned as in the rulings. `boardStatus` maps `/only the /` to 403, `/is presenting/` to 409, and
+  `/not presenting/` to 403.
+
+## Review Focus (phase 3)
+
+1. **Comment text or a mention reaching someone below the board's level,** through any of:
+   - `GET /comments`;
+   - `/api/objects?type=BoardComment` and `/api/objects/BCM-…`;
+   - `/api/objects?q=` search (comments carry `text`);
+   - Notification objects;
+   - SSE: comment upserts, which now carry `boardId`; `board.presence`; `board.view`;
+   - `/api/audit` or Decisions.
+
+   This includes after a raise while the page is open. Tests: Tasks 3.3 and 3.5.
+2. **Delete leaving traces.** After `delete_comment`, `delete_card` (with an arrow label) and `delete_board`, the text,
+   label, mention ids and notification message appear nowhere in `snapshotOf(sys)`. The audit keeps the id. Tests:
+   Tasks 3.2 and 3.3.
+3. **A crafted mention below the level:** `POST /api/actions/comment_on_board` with `mentions: ["P-028"]` on a
+   supervisor board is refused, and leaves no comment and no notification. A crafted `notify` about the board is refused
+   the same way. Tests: Tasks 3.3 and 3.5.
+4. **Presence and boardroom across levels.**
+   - A supervisor board's `board.presence` never reaches a technician's stream.
+   - After a raise, a technician's earlier heartbeat is not listed.
+   - A presenter's `sel` naming CHL-A on a technician board is dropped.
+
+   Tests: Tasks 3.4 and 3.5.
+5. **Undo after someone else's edit.** Undoing a move of a card that another person has since archived gets a 409. The
+   client toasts, drops the step and refetches. Undo never brings back a deleted card (`inverseOp` of a delete is
+   `null`). Tests: Task 3.10 (pure functions), plus its browser check.
+
+**Parallel waves** (tasks on different files run together):
+
+| Wave | Tasks | Waits for |
+|---|---|---|
+| 1 | 3.1 | — |
+| 2 | 3.2 and 3.4, in parallel | 3.1 |
+| 3 | 3.3 and 3.6, in parallel | 3.2 |
+| 4 | 3.5 | 3.3 and 3.4 |
+| 5 | 3.7, then 3.8, then 3.9, then 3.10, one at a time | 3.6 and 3.5 |
+| 6 | 3.11 | all |
+
+- Every UI task edits `web/board.js` and `web/styles.css`, so 3.7–3.10 run one at a time.
+- `web/undo.js` and its tests (the first half of 3.10) may be written at any time after 3.2. Only its wiring into
+  `web/board.js` waits for 3.9.
+
+**Browser checks:** run `node src/server.mjs 8841` and use Chrome (Browser 1 reaches localhost). Sign in as P-001, P-008
+and P-028, in two tabs where a check needs two people.
+
+---
+
+### Task 3.1: The 2b leftovers — trend window on the ref, fallback throttle, Position Assess, assess on a deleted board
+
+**Files:**
+- Modify: `src/boards.mjs`:
+  - `cardFrom` keeps `ref.window` on a trend card when it is a `WINDOWS` key from `./history.mjs`;
+  - add the `set_card_window` operation.
+- Modify: `src/server.mjs`: the assess route's two board-missing checks throw
+  `HttpError(404, "This board was deleted, or you can no longer see it.")`.
+- Modify: `web/board.js`:
+  - `trendDue` treats a reply with `fallback` like a Historian reply, and `x.reply` carries `fallback`;
+  - the trend card reads and sends `ref.window`;
+  - a new exported `canAssess(p)`, used by `renderRecord` and `openAssess`;
+  - `runAssess` handles a 404 the way `send` does.
+- Test: `test/boards.test.mjs`, `test/boards-api.test.mjs`, `test/web.test.mjs`
+
+**Interfaces:**
+- Produces: the op `set_card_window { id, window }`. Its errors:
+  - `"<id> is not a trend card"`;
+  - `"a window is 4h, 24h or 7d"`;
+  - the stale 409 reason, as for other ops.
+- Produces: `canAssess(p) → boolean`, where `p` is an `/api/objects/:id` reply. It is true when any of these holds:
+  - `assessKinds(p.object)` is non-empty;
+  - `p.object` is a Position and `subjectId(p)` is non-null;
+  - `p.object` is a MachinePlacement with a `positionId`.
+
+**Tests first:**
+```js
+// test/boards.test.mjs
+test("a trend card's window is part of its ref, set by set_card_window", () => {
+  let b = op(B(), { op: "add_card", card: { kind: "trend", ref: { ids: ["SEN-HLP-B-vib_de"], window: "7d" } } });
+  assert.equal(b.cards[0].ref.window, "7d");
+  assert.equal(op(B(), { op: "add_card", card: { kind: "trend", ref: { ids: ["SEN-HLP-B-vib_de"], window: "1y" } } }).cards[0].ref.window, undefined);
+  b = op(b, { op: "set_card_window", id: "c1", window: "4h" });
+  assert.equal(b.cards[0].ref.window, "4h");
+  assert.throws(() => op(b, { op: "set_card_window", id: "c1", window: "2h" }), /a window is 4h, 24h or 7d/);
+  const n = op(B(), { op: "add_card", card: { kind: "note", ref: { ids: [] }, opts: { text: "" } } });
+  assert.throws(() => op(n, { op: "set_card_window", id: "c1", window: "4h" }), /c1 is not a trend card/);
+  const a = op(b, { op: "archive_card", id: "c1" });
+  assert.throws(() => op(a, { op: "set_card_window", id: "c1", window: "7d" }, tech, b.version), /card c1 is no longer on the board/);
+});
+// test/boards-api.test.mjs
+test("assess on a deleted board says the board is gone", async () => {
+  const b = (await post("/api/boards", { originId: "AST-85704" }, "P-028")).json;
+  await post(`/api/boards/${b.id}/delete`, {}, "P-028");
+  const r = await post(`/api/boards/${b.id}/assess`, { kind: "failure_risk", subjectId: "AST-85704" }, "P-028");
+  assert.deepEqual([r.status, r.json.error], [404, "This board was deleted, or you can no longer see it."]);
+});
+// test/web.test.mjs
+test("a Historian fallback reply is re-read at most once a minute; a Position record offers Assess via its asset", async () => {
+  const { trendDue, canAssess } = await import("../web/board.js");
+  const fb = { at: 0, source: "wateros", fallback: "timeout", held: false };
+  assert.equal(trendDue(fb, "2026-10-14T06:00", 30000), false);
+  assert.equal(trendDue(fb, "2026-10-14T06:00", 60000), true);
+  assert.equal(trendDue({ at: 0, source: "wateros", held: false }, "2026-10-14T06:00", 1), true);
+  const pos = (asset) => ({ object: { id: "POS-HLP-B", type: "Position" }, links: asset ? [{ rel: "INSTALLED_AT", dir: "in", other: { id: "AST-85704", type: "Asset" } }] : [] });
+  assert.deepEqual([canAssess(pos(true)), canAssess(pos(false))], [true, false]);
+  assert.equal(canAssess({ object: { id: "PM-RB-A:MCH-HLP-B", type: "MachinePlacement", positionId: "POS-HLP-B" }, links: [] }), true);
+  assert.equal(canAssess({ object: { id: "WO-26043", type: "WorkOrder" }, links: [] }), false);
+});
+```
+
+**Implement:**
+- The trend card's `x.win` starts from `x.card.ref.window || "24h"`.
+- Picking a window on an open board sends `set_card_window` and updates its buttons at once. A refusal refetches, as
+  `setView` does. On a closed board the pick re-renders locally only.
+- `runAssess`, on a 404, calls `refetch()`. It then toasts only if the board is still there (`!gone`).
+
+**Browser check:**
+- As P-001, pick 7 d on a trend card. P-028's open tab shows 7 d within 2 s.
+- Stop the Historian, or run outside hybrid mode, and pass `source=historian`. The card says "Historian unavailable: …"
+  and re-reads at most once a minute (check the Network tab).
+- A `POS-HLP-B` record card shows *Assess*.
+- Delete a board in tab A while tab B runs an RCA on it. Tab B shows the deleted-board message, not a bare
+  "not found".
+
+**Commit:** `Boards 3.1: trend window saved on the card; fallback throttled; Position Assess; assess on a deleted board`
+
+### Task 3.2: Board model — the figure card and arrows
+
+**Files:**
+- Modify: `src/boards.mjs`:
+  - `KINDS` gains `figure`, with `SIZE.figure = [480, 380]`, and `LATER` becomes `["answer"]`;
+  - `checkCard` gets the figure rules (ruling 13), using `figureFor` from `./figures.mjs`. It checks the type before
+    the figure;
+  - `applyOp` gains the four arrow ops and `arrowSeq`;
+  - `archive_card` and `delete_card` carry their arrows with them (ruling 14).
+- Test: `test/boards.test.mjs`. Change the existing "figure cards are not available yet" assertion to `answer`.
+
+**Interfaces:**
+- Produces: a Board's `arrows: [{ id: "a<n>", from: "c<n>", to: "c<n>", label: string | null }]` and
+  `arrowSeq: number`.
+  - An archived arrow sits in `archived` as `{ item: <arrow>, by, at, reason }`. Tell it from a card by `item.from`.
+- Produces: the ops `add_arrow { from, to, label? }`, `archive_arrow { id, reason? }`, `restore_arrow { id }` and
+  `delete_arrow { id }`. For a missing arrow they throw:
+  - `"arrow <id> is no longer on the board"` when `version < board.version`;
+  - `"no arrow <id>"` otherwise.
+
+**Tests first:**
+```js
+test("a figure card is one asset that has a figure", () => {
+  const b = op(B(), { op: "add_card", card: { kind: "figure", ref: { ids: ["AST-85704"] } } });
+  assert.deepEqual([b.cards[0].kind, b.cards[0].w, b.cards[0].h], ["figure", 480, 380]);
+  assert.throws(() => op(B(), { op: "add_card", card: { kind: "figure", ref: { ids: ["AST-FLT-F01"] } } }), /F01 has no figure/);
+  assert.throws(() => op(B(), { op: "add_card", card: { kind: "figure", ref: { ids: ["WO-26043"] } } }), /WO-26043 is not an asset/);
+  assert.throws(() => op(B(), { op: "add_card", card: { kind: "figure", ref: { ids: ["AST-85704", "AST-94421"] } } }), /a figure card is one asset/);
+  assert.throws(() => op(B(), { op: "add_card", card: { kind: "answer", ref: { ids: [] } } }), /answer cards are not available yet/);
+});
+test("arrows join two live cards, once per pair, and go with their cards", () => {
+  let b = B([rec("AST-85704", "c1"), rec("WO-26043", "c2")]);
+  b = op(b, { op: "add_arrow", from: "c1", to: "c2", label: "ZEBRA-ARROW feeds" });
+  assert.deepEqual([b.arrows[0], b.arrowSeq], [{ id: "a1", from: "c1", to: "c2", label: "ZEBRA-ARROW feeds" }, 1]);
+  assert.throws(() => op(b, { op: "add_arrow", from: "c1", to: "c1" }), /an arrow joins two different cards/);
+  assert.throws(() => op(b, { op: "add_arrow", from: "c1", to: "c9" }), /no card c9/);
+  assert.throws(() => op(b, { op: "add_arrow", from: "c1", to: "c2" }), /c1 → c2 already has an arrow/);
+  assert.throws(() => op(b, { op: "add_arrow", from: "c2", to: "c1", label: "x".repeat(81) }), /80/);
+  const a = op(b, { op: "archive_card", id: "c1" });
+  assert.deepEqual([a.arrows.length, a.archived.find((x) => x.item.id === "a1").reason], [0, "with c1"]);
+  assert.throws(() => op(a, { op: "restore_arrow", id: "a1" }), /card c1 is not on the board/);
+  assert.equal(op(op(a, { op: "restore_card", id: "c1" }), { op: "restore_arrow", id: "a1" }).arrows[0].id, "a1");
+  const gone = op(b, { op: "archive_arrow", id: "a1" });
+  assert.throws(() => op(gone, { op: "archive_arrow", id: "a1" }, tech, b.version), /arrow a1 is no longer on the board/);
+  assert.ok(!JSON.stringify(op(gone, { op: "delete_card", id: "c2" })).includes("ZEBRA-ARROW"));
+  assert.equal(op(op(b, { op: "delete_arrow", id: "a1" }), { op: "add_arrow", from: "c2", to: "c1" }).arrows[0].id, "a2");
+});
+```
+
+**Implement:**
+- The arrow ops live in `applyOp`'s switch, beside the card ops. `structuredClone` already covers `arrows`.
+- `aboutIds` is unchanged: an arrow's `refIds` is `[]`.
+
+**Browser check:** none (model only).
+
+**Commit:** `Boards 3.2: figure cards and arrows in the board model`
+
+### Task 3.3: Comment actions, and mention notifications levelled and deleted with the board
+
+**Files:**
+- Modify: `src/actions.mjs`:
+  - the three comment actions, each with ceiling `"human"`;
+  - `TARGET_TYPES.commentId = ["BoardComment"]`;
+  - `commentRedact`;
+  - `boardRedact` also keeps arrow ids (`/^[ca]\d{1,6}$/`), and `update_board` returns `arrowId` for `add_arrow`;
+  - the raise loop in `update_board` also re-levels `BoardComment` (matched by `boardId`) and `Notification` (matched
+    by `aboutId`);
+  - `delete_board` removes the board's comments and their notifications;
+  - `notify` is levelled for boards (ruling 8).
+- Modify: `src/ontology.mjs`: the `upsert` event carries `boardId` when the object has one. This is one line, like
+  `assetId`.
+- Test: `test/comments.test.mjs` (new, with its own `createSystem({ seed: 7 })`)
+
+**Interfaces:**
+- Produces:
+  - `comment_on_board { boardId, text, cardId?, mentions? }` → objects `[BCM-id, ...NTF-ids]`, with `commentId` and
+    `minClearance`.
+  - `archive_comment { boardId, commentId }` and `delete_comment { boardId, commentId }` → objects `[commentId]`.
+  - A `commentId` whose comment is on another board throws `"commentId <id> not found"` → 404.
+- Produces: `commentRedact(p, res) → { boardId, commentId, cardId }`. Each value is kept only when it matches its
+  pattern; otherwise it is `null`:
+  - `boardId`: `/^BRD-\d+$/`;
+  - `commentId`: `/^BCM-\d+$/`;
+  - `cardId`: `/^c\d{1,6}$/`.
+- Produces: an `ontology.upsert` event `{ …, boardId }` for a BoardComment. Task 3.8 refetches on it.
+
+**Tests first** (`test/comments.test.mjs`):
+```js
+const sys = createSystem({ seed: 7 }), { ont } = sys;
+const as = (id) => ({ kind: "person", id, clearance: ont.get(id).clearance });
+const act = (action, params, who) => sys.actions.invoke({ action, params, actor: as(who) });
+const board = (who, originId) => ont.get(act("create_board", originId ? { originId } : {}, who).decision.objects[0]);
+const say = (b, who, text, x = {}) => act("comment_on_board", { boardId: b.id, text, ...x }, who);
+
+test("a comment is a BoardComment at the board's level, ON the board, with a redacted levelled decision", () => {
+  const b = board("P-028", "AST-85704"), r = say(b, "P-029", "DE bearing hot", { cardId: "c1" }), c = ont.get(r.decision.objects[0]);
+  assert.match(c.id, /^BCM-\d{5}$/);
+  assert.deepEqual([c.boardId, c.cardId, c.authorId, c.text, c.minClearance, c.archived], [b.id, "c1", "P-029", "DE bearing hot", "technician", null]);
+  assert.deepEqual(ont.links(c.id, { rel: "ON", dir: "out" }).map((l) => l.to), [b.id]);
+  assert.deepEqual([r.decision.params, r.decision.minClearance], [{ boardId: b.id, commentId: c.id, cardId: "c1" }, "technician"]);
+});
+test("comment refusals: empty, too long, unknown card, hidden board, an agent, a closed board", () => {
+  const b = board("P-028", "AST-85704");
+  assert.match(say(b, "P-028", "").reason, /missing params: text/);
+  assert.match(say(b, "P-028", "x".repeat(2001)).reason, /a comment is 1 to 2000 characters/);
+  assert.match(say(b, "P-028", "x", { cardId: "c99" }).reason, /no card c99/);
+  assert.match(say(board("P-008", "AST-50676"), "P-028", "x").reason, /boardId BRD-\d+ not found/);
+  assert.match(sys.actions.invoke({ action: "comment_on_board", params: { boardId: b.id, text: "x" }, actor: { kind: "agent", id: "Asset Watch", clearance: "technician", onBehalfOf: "P-028" } }).reason, /human-only/);
+  act("close_board", { boardId: b.id, conclusion: "done" }, "P-028");
+  assert.match(say(b, "P-028", "x").reason, /is closed; reopen it to edit/);
+});
+test("a mention is told at the board's level, without the text; below the level nothing is written", () => {
+  const b = board("P-008", "AST-85704");                     // a technician board
+  const r = say(b, "P-008", "ZEBRA-MENTION-1 have a look", { mentions: ["P-028", "P-028", "P-008"] });
+  const n = ont.list("Notification", (x) => x.commentId === r.decision.objects[0]);
+  assert.equal(n.length, 1);                                  // duplicates and the author dropped
+  assert.deepEqual([n[0].to, n[0].audience, n[0].minClearance, n[0].aboutId, n[0].message], [["P-028"], ["P-028"], "technician", b.id, 'Werner Jacobs mentioned you on the board "HLP-B"']);
+  assert.ok(!JSON.stringify(n[0]).includes("ZEBRA-MENTION-1") && ont.view(as("P-028")).get(n[0].id));
+  const s = board("P-008", "AST-50676"), c0 = ont.list("BoardComment").length, n0 = ont.list("Notification").length;
+  assert.match(say(s, "P-008", "x", { mentions: ["P-028"] }).reason, /Nomsa Dlamini can't see this board; it is supervisor/);
+  assert.deepEqual([ont.list("BoardComment").length, ont.list("Notification").length], [c0, n0]);
+  assert.match(say(b, "P-008", "x", { mentions: ["AST-85704"] }).reason, /AST-85704 is not a person/);
+  assert.match(say(b, "P-008", "x", { mentions: Array(11).fill("P-028") }).reason, /at most 10 mentions/);
+});
+test("a raise hides the board's comments, their decisions and its notifications from the old level", () => {
+  const b = board("P-008", "AST-85704"), r = say(b, "P-008", "ZEBRA-RAISE", { mentions: ["P-028"] });
+  act("update_board", { boardId: b.id, version: 1, op: { op: "set_level", level: "supervisor" } }, "P-008");
+  const t = ont.view(as("P-028"));
+  assert.deepEqual([t.get(r.decision.objects[0]), t.get(r.decision.id), t.list("Notification", (x) => x.aboutId === b.id).length], [null, null, 0]);
+});
+test("archive keeps a comment; delete is the author's or a supervisor's and leaves only ids", () => {
+  const b = board("P-028", "AST-85704"), cid = say(b, "P-028", "ZEBRA-DEL-2", { mentions: ["P-029"] }).decision.objects[0];
+  act("archive_comment", { boardId: b.id, commentId: cid }, "P-029");
+  assert.deepEqual([ont.get(cid).archived.by, ont.get(cid).text], ["P-029", "ZEBRA-DEL-2"]);
+  assert.match(act("delete_comment", { boardId: b.id, commentId: cid }, "P-029").reason, /only the comment's author or a supervisor deletes a comment/);
+  assert.equal(act("delete_comment", { boardId: b.id, commentId: cid }, "P-028").status, "done");
+  assert.ok(!ont.get(cid) && !JSON.stringify(snapshotOf(sys)).includes("ZEBRA-DEL-2"));
+  assert.ok(!ont.list("Notification").some((n) => n.commentId === cid));
+  assert.ok(sys.audit.all().some((e) => e.action === "delete_comment" && e.objects.includes(cid)));
+  const other = board("P-028"), c2 = say(b, "P-028", "y").decision.objects[0];
+  assert.match(act("archive_comment", { boardId: other.id, commentId: c2 }, "P-028").reason, new RegExp(`commentId ${c2} not found`));
+  act("close_board", { boardId: b.id, conclusion: "done" }, "P-028");
+  assert.match(act("archive_comment", { boardId: b.id, commentId: c2 }, "P-028").reason, /is closed/);
+  assert.equal(act("delete_comment", { boardId: b.id, commentId: c2 }, "P-028").status, "done");   // ruling 5
+});
+test("deleting a board deletes its comments and notifications", () => {
+  const b = board("P-028", "AST-85704"); say(b, "P-028", "ZEBRA-BOARD-3", { mentions: ["P-029"] });
+  act("delete_board", { boardId: b.id }, "P-008");
+  assert.ok(!JSON.stringify(snapshotOf(sys)).includes("ZEBRA-BOARD-3"));
+  assert.deepEqual([ont.list("BoardComment", (c) => c.boardId === b.id).length, ont.list("Notification", (n) => n.aboutId === b.id).length], [0, 0]);
+});
+test("notify about a board is levelled and refuses recipients below it; arrow decisions keep the arrow id only", () => {
+  const s = board("P-008", "AST-50676");
+  assert.match(act("notify", { to: ["P-028"], message: "see", aboutId: s.id }, "P-008").reason, /Nomsa Dlamini can't see this board; it is supervisor/);
+  const r = act("notify", { to: ["P-004"], message: "see", aboutId: s.id }, "P-008");
+  assert.deepEqual([ont.get(r.decision.objects[0]).minClearance, r.decision.minClearance], ["supervisor", "supervisor"]);
+  assert.match(act("notify", { to: ["P-004"], message: "see", aboutId: s.id }, "P-028").reason, /aboutId BRD-\d+ not found/);
+  const b = board("P-028", "AST-85704");
+  const a = act("update_board", { boardId: b.id, version: 1, op: { op: "add_arrow", from: "c1", to: "c2", label: "ZEBRA-ARROW" } }, "P-028");
+  assert.equal(a.decision.params.id, "a1");
+  assert.ok(!JSON.stringify(a.decision).includes("ZEBRA-ARROW"));
+});
+```
+
+**Implement:**
+- `delete_comment` upserts the tombstone, then removes the comment and its notifications (ruling 10).
+- The level check on mentions is `rank(person.clearance) >= rank(board.minClearance)`, the same rule `ont.view` uses.
+
+**Run:** `node --test test/comments.test.mjs test/boards.test.mjs test/actions.test.mjs test/state.test.mjs`.
+
+**Browser check:** none (actions only).
+
+**Commit:** `Boards 3.3: comments, mentions told at the board's level, deleted with the board`
+
+### Task 3.4: Presence and the presenter, in memory
+
+**Files:**
+- Create: `src/presence.mjs`
+- Test: `test/presence.test.mjs` (new)
+
+**Interfaces:**
+- Produces: `TTL = 50000`.
+- Produces: `createPresence({ now = Date.now }) → { beat, leave, here, sweep, present, presenter, drop }`:
+  - `beat(boardId, personId) → boolean`: whether the list changed.
+  - `leave(boardId, personId) → boolean`: whether the list changed. Leaving also clears that person as presenter.
+  - `here(boardId) → personId[]`, in order of arrival.
+  - `sweep() → boardId[]`: the boards whose list or presenter changed through expiry.
+  - `present(boardId, personId, on) → { ok, presenter }`. Turning presenting on works only when nobody else presents
+    and `personId` is here. Turning it off works only for the presenter.
+  - `presenter(boardId) → personId | null`.
+  - `drop(boardId)`: forgets the board.
+
+**Tests first:**
+```js
+import { createPresence, TTL } from "../src/presence.mjs";
+let t = 0; const p = createPresence({ now: () => t });
+test("a heartbeat lists a person once; expiry and leave remove them", () => {
+  assert.deepEqual([p.beat("B1", "P-1"), p.beat("B1", "P-1")], [true, false]);
+  t += 20000; p.beat("B1", "P-2");
+  assert.deepEqual(p.here("B1"), ["P-1", "P-2"]);
+  t += TTL - 20000 + 1;
+  assert.deepEqual([p.sweep(), p.here("B1")], [["B1"], ["P-2"]]);
+  assert.deepEqual([p.leave("B1", "P-2"), p.here("B1"), p.sweep()], [true, [], []]);
+});
+test("one presenter per board, who must be here; cleared on leave and on expiry", () => {
+  p.beat("B2", "P-1"); p.beat("B2", "P-2");
+  assert.deepEqual(p.present("B2", "P-1", true), { ok: true, presenter: "P-1" });
+  assert.deepEqual(p.present("B2", "P-2", true), { ok: false, presenter: "P-1" });
+  assert.equal(p.present("B2", "P-9", true).ok, false);
+  p.leave("B2", "P-1"); assert.equal(p.presenter("B2"), null);
+  p.present("B2", "P-2", true); t += TTL + 1;
+  assert.deepEqual([p.sweep(), p.presenter("B2")], [["B2"], null]);
+  p.beat("B3", "P-1"); p.drop("B3"); assert.deepEqual(p.here("B3"), []);
+});
+```
+
+**Implement:** a `Map<boardId, { people: Map<personId, lastBeatMs>, presenter }>`. An entry has expired when
+`now() - last > TTL`.
+
+**Browser check:** none.
+
+**Commit:** `Boards 3.4: board presence and presenter, in memory with expiry`
+
+### Task 3.5: Routes — comments, people, notifications, presence, boardroom; SSE pruned by board
+
+**Files:**
+- Modify: `src/server.mjs`:
+  - the routes below;
+  - `broadcast` prunes non-ontology events by `e.boardId`. The ref becomes
+    `e.partId || (ontology or message ? e.id : e.boardId || null)`;
+  - `tick` sweeps presence and broadcasts the boards that changed;
+  - the delete route calls `presence.drop`;
+  - `boardStatus` gets the new mappings from Global Constraints.
+- Test: `test/board-people-api.test.mjs` (new, with its own system and server; copy `call` and `post` from
+  `test/boards-api.test.mjs`)
+
+**Interfaces** (consumes Tasks 3.3 and 3.4). Every route below 404s when the viewer can't see the board.
+- `GET /api/boards/:id/comments` → every comment of the board, live and archived, oldest first, each with
+  `authorName`.
+- `POST /api/boards/:id/comments { text, cardId?, mentions? }` → the comment.
+- `POST /api/boards/:id/comments/:cid/(archive|delete)` → `{ archived: cid }` or `{ deleted: cid }`.
+- `GET /api/boards/:id/people?q=` → at most 8 `{ id, name, role, clearance }`:
+  - only Persons whose clearance is at least the board's level;
+  - matching `q` by name or id, case-insensitive;
+  - an empty `q` lists the first 8 by name.
+- `GET /api/me/notifications` → the viewer's own notifications (`to` includes `v.id`), newest first, at most 50, as
+  `{ id, message, aboutId, aboutType, at }`. `aboutType` is the about-object's type if the viewer can see it, else
+  `null`.
+- `GET|POST /api/boards/:id/presence { leave? }` → `{ people: [{ id, name }], presenter: id | null }`.
+  - A POST records a beat, or a leave.
+  - When the list changed, it broadcasts `{ kind: "board.presence", boardId, people, presenter }`.
+  - `people` keeps only people whose own view sees the board.
+- `POST /api/boards/:id/present { on }` → `{ presenter }`. It records a beat first, then 409s as in ruling 16, and
+  broadcasts presence.
+- `POST /api/boards/:id/view { cx, cy, k, sel?, card? }` → `{ ok: true }`.
+  - It 403s for anyone but the presenter, and 400s on numbers that are not finite.
+  - `k` is clamped to 0.25–2.
+  - `sel` is filtered to ids visible at the board's level, at most 20. `card` is kept only if it is a live card id.
+  - It broadcasts `{ kind: "board.view", boardId, by, cx, cy, k, sel, card }`.
+
+**Tests first** (write these in full; the SSE test follows the phase-2 SSE test in `test/boards-api.test.mjs`):
+```js
+test("comments over HTTP; a technician gets 404 on a supervisor board's comments", async () => {
+  const b = (await post("/api/boards", { originId: "AST-85704" }, "P-028")).json;
+  const c = (await post(`/api/boards/${b.id}/comments`, { text: "check DE", cardId: "c1", mentions: ["P-029"] }, "P-028")).json;
+  assert.deepEqual([c.text, c.cardId], ["check DE", "c1"]);
+  assert.equal((await call(`/api/boards/${b.id}/comments`, { as: "P-029" })).json[0].authorName, "Nomsa Dlamini");
+  assert.deepEqual((await post(`/api/boards/${b.id}/comments/${c.id}/archive`, {}, "P-029")).json, { archived: c.id });
+  assert.equal((await post(`/api/boards/${b.id}/comments/${c.id}/delete`, {}, "P-029")).status, 403);
+  assert.deepEqual((await post(`/api/boards/${b.id}/comments/${c.id}/delete`, {}, "P-028")).json, { deleted: c.id });
+  const s = (await post("/api/boards", { originId: "AST-50676" }, "P-008")).json;
+  await post(`/api/boards/${s.id}/comments`, { text: "ZEBRA-SUP" }, "P-008");
+  for (const p of [`/api/boards/${s.id}/comments`, `/api/boards/${s.id}/people`, `/api/boards/${s.id}/presence`]) assert.equal((await call(p, { as: "P-028" })).status, 404, p);
+  for (const p of ["/api/objects?type=BoardComment", "/api/objects?q=ZEBRA-SUP"]) assert.ok(!JSON.stringify((await call(p, { as: "P-028" })).json).includes("ZEBRA-SUP"), p);
+});
+test("mention autocomplete offers only people at or above the board's level", async () => {
+  const s = (await post("/api/boards", { originId: "AST-50676" }, "P-008")).json, t = (await post("/api/boards", { originId: "AST-85704" }, "P-028")).json;
+  const ppl = (await call(`/api/boards/${s.id}/people?q=`, { as: "P-008" })).json;
+  assert.ok(ppl.length && ppl.length <= 8 && ppl.every((p) => ["supervisor", "engineer", "manager"].includes(p.clearance)));
+  assert.deepEqual((await call(`/api/boards/${s.id}/people?q=nomsa`, { as: "P-008" })).json, []);
+  assert.equal((await call(`/api/boards/${t.id}/people?q=nomsa`)).json[0].id, "P-028");
+  const r = await post("/api/actions/comment_on_board", { params: { boardId: s.id, text: "x", mentions: ["P-028"] } }, "P-008");
+  assert.equal(r.status, 400); assert.match(r.json.error, /can't see this board; it is supervisor/);
+});
+test("my notifications: mentions to me, newest first, no comment text", async () => {
+  const b = (await post("/api/boards", { originId: "AST-85704" }, "P-001")).json;
+  await post(`/api/boards/${b.id}/comments`, { text: "ZEBRA-NTF", mentions: ["P-028"] }, "P-001");
+  const n = (await call("/api/me/notifications", { as: "P-028" })).json;
+  assert.deepEqual([n[0].aboutId, n[0].aboutType, n[0].message], [b.id, "Board", 'Precious Sithole mentioned you on the board "HLP-B"']);
+  assert.ok(!JSON.stringify(n).includes("ZEBRA-NTF"));
+  assert.ok(!(await call("/api/me/notifications", { as: "P-029" })).json.some((x) => x.aboutId === b.id));
+});
+test("presence: a heartbeat lists who is here; a raise drops those below at once; leave removes", async () => {
+  const b = (await post("/api/boards", { originId: "AST-85704" }, "P-008")).json;
+  await post(`/api/boards/${b.id}/presence`, {}, "P-028");
+  assert.deepEqual((await post(`/api/boards/${b.id}/presence`, {}, "P-008")).json.people.map((p) => p.id), ["P-028", "P-008"]);
+  await post(`/api/boards/${b.id}/ops`, { op: "set_level", level: "supervisor", version: 1 }, "P-008");
+  assert.deepEqual((await call(`/api/boards/${b.id}/presence`, { as: "P-008" })).json.people.map((p) => p.id), ["P-008"]);
+  assert.deepEqual((await post(`/api/boards/${b.id}/presence`, { leave: true }, "P-008")).json.people, []);
+});
+test("boardroom: one presenter, and only they send a view", async () => {
+  const b = (await post("/api/boards", { originId: "AST-85704" }, "P-001")).json;
+  assert.equal((await post(`/api/boards/${b.id}/present`, { on: true }, "P-001")).json.presenter, "P-001");
+  const busy = await post(`/api/boards/${b.id}/present`, { on: true }, "P-008");
+  assert.deepEqual([busy.status, busy.json.error], [409, "Precious Sithole is presenting this board"]);
+  assert.equal((await post(`/api/boards/${b.id}/view`, { cx: 0, cy: 0, k: 1 }, "P-008")).status, 403);
+  assert.equal((await post(`/api/boards/${b.id}/view`, { cx: "a", cy: 0, k: 1 }, "P-001")).status, 400);
+});
+test("SSE: a technician hears a technician board's comment, presence and view, never a supervisor board's", async () => {
+  /* Open /api/events?as=P-028 and wait 50 ms.
+     On a supervisor board, as P-008: comment "ZEBRA-SSE-S", heartbeat, present on, send a view.
+     On a technician board, as P-001: comment, heartbeat, present on, then a view with
+       { cx: 10, cy: 10, k: 3, sel: ["POS-HLP-B", "AST-50676"], card: "c99" }.
+     Wait 100 ms and abort. Assert the stream's text:
+     - contains the technician board's id in a board.presence event and in a board.view event, and an
+       ontology.upsert with type "BoardComment" and that boardId;
+     - its board.view has k 2, sel ["POS-HLP-B"] and card null;
+     - does not contain the supervisor board's id, "ZEBRA-SSE-S" or "AST-50676". */
+});
+```
+
+**Implement:**
+- The routes are thin wrappers. Comments go through `boardAct`, which returns the comment id as `objects[0]`.
+- Presence and view are not actions. Their reads build `ont.view({ id: personId, clearance: person.clearance })` for
+  each listed person.
+- `tick` calls `presence.sweep()` and broadcasts presence for each board it returns.
+
+**Run:** `node --test test/board-people-api.test.mjs test/boards-api.test.mjs test/server.test.mjs`.
+
+**Browser check:** none. The tests cover the routes; the UI comes in Tasks 3.8 and 3.9.
+
+**Commit:** `Boards 3.5: comment, people, notification, presence and boardroom routes; board events pruned by board`
+
+### Task 3.6: The captured still, and the figure card
+
+**Files:**
+- Modify: `web/plant.js`: `still()` on the returned api.
+- Modify: `web/board.js`:
+  - `showLive` captures a still of the card going inactive, before disposing it;
+  - `renderModel` shows the still;
+  - `renderFigure` and *+ Figure*;
+  - `BADGE.figure = "figure"`, `cardSource("figure")`, and `figure` joins `FOOTED`.
+- Modify: `web/styles.css` (`.b3d-still`, `.bfig`)
+- Test: `test/web.test.mjs`
+
+**Interfaces:**
+- Produces: `still(maxWidth = 640) → string | null`. It:
+  1. calls `renderer.setRenderTarget(null)` and `renderer.render(scene, camera)`;
+  2. draws `renderer.domElement` onto a 2D canvas at most `maxWidth` wide;
+  3. returns `toDataURL("image/jpeg", 0.8)`.
+
+  It returns `null` if the WebGL context is lost.
+- Produces: `cardSource("figure") === "Anatomy figure · template drawing, not the OEM's · synthetic"`.
+
+**Tests first** (`test/web.test.mjs`):
+```js
+test("the live 3D view can give a still, and a figure card names its source", async () => {
+  assert.match(await (await fetch(base + "/plant.js")).text(), /still\(maxWidth = 640\)/);
+  const { cardSource, canPick } = await import("../web/board.js");
+  assert.equal(cardSource("figure"), "Anatomy figure · template drawing, not the OEM's · synthetic");
+  assert.equal(canPick("figure", { type: "Asset" }), true);
+  assert.equal(canPick("figure", { type: "WorkOrder" }), false);
+});
+```
+
+**Implement:**
+- **Stills.** Keep a `stills` Map (card id → `{ url, view }`) in client memory only (ruling 18). An inactive model3d card
+  that has a still for its current view shows `<img class="b3d-still" alt="3D still of <ids>, <view> view">` under its
+  *Show live* button, with the caption "Still from this session" in text.
+- **The figure card.** `renderFigure` reads `/api/assets/<id>/model?level=<board level>` → `figure.page`. It renders
+  `<iframe class="bfig" title="<tag> figure" sandbox="allow-scripts" loading="lazy">`. Set `src` through the property,
+  never through markup.
+- **+ Figure** lists the `/figures/index.json` entries (`positionTag · asset id`) and adds
+  `{ kind: "figure", ref: { ids: [assetId] } }`. A refusal toasts.
+
+**Browser check:**
+- On the HLP-B board, show 3D live, then press *Show live* on a second 3D card. The first card shows a labelled still of
+  what it was showing. Switch that card's view to Blueprint: the still gives way to the placeholder.
+- Panning and zooming stay smooth with one live card and two stills.
+- *+ Figure* HLP-B: the figure renders inside the card on white, and Tab reaches it.
+
+**Commit:** `Boards 3.6: a still for 3D cards that are not live; the figure card`
+
+### Task 3.7: Arrows on the surface
+
+**Files:**
+- Modify: `web/board.js`:
+  - an `<svg class="board-arrows">` inside `.board-layer`, under the cards;
+  - the *Arrow* tool on the rail;
+  - arrows drawn on every `update` and `place`;
+  - the remove dialog extended to arrows;
+  - History lists archived arrows with *Restore* (`restore_arrow`) and *Delete for good*.
+- Modify: `web/styles.css`
+- Test: `test/web.test.mjs`
+
+**Interfaces:**
+- Produces: `arrowLine(a, b) → { x1, y1, x2, y2, mx, my }` (exported, pure). It is the segment between the centres of
+  card rects `a` and `b`, clipped to each rect's edge, with its midpoint.
+- Each arrow is drawn as `<g class="barrow" tabindex="0" role="button" aria-label="Arrow from <label> to <label>:
+  <label text>">`. It holds:
+  - a line with an arrowhead marker, stroke `#374151`, 2 px;
+  - the label as `<text>` on a white halo.
+
+**Tests first:**
+```js
+test("an arrow runs edge to edge between two cards", async () => {
+  const { arrowLine } = await import("../web/board.js");
+  const l = arrowLine({ x: 0, y: 0, w: 100, h: 100 }, { x: 300, y: 0, w: 100, h: 100 });
+  assert.deepEqual([l.x1, l.y1, l.x2, l.y2, l.mx], [100, 50, 300, 50, 200]);
+  const d = arrowLine({ x: 0, y: 0, w: 100, h: 100 }, { x: 0, y: 400, w: 100, h: 100 });
+  assert.deepEqual([d.y1, d.y2], [100, 400]);
+});
+```
+
+**Implement:**
+- **Drawing an arrow.** With the Arrow tool, click card A, then card B.
+  - By keyboard: Enter on a focused card picks it, Enter on a second card finishes, and Escape cancels.
+  - A `role="status"` line says "Arrow from <label>: pick the card it points to".
+- An optional label dialog (80 characters) then sends `add_arrow`.
+- Delete or Enter on a focused arrow opens Archive / Delete for good / Cancel.
+- On a closed board, arrows still show, but the tool is disabled.
+
+**Browser check:**
+- Draw an arrow from the HLP-B sheet to its trend, with a label. It follows both cards as they move.
+- Archive it, restore it from History, then delete it for good.
+- Archive a card: its arrows go to History with "with c<n>".
+- Repeat all of it by keyboard only.
+
+**Commit:** `Boards 3.7: arrows between cards, archived and restored with History`
+
+### Task 3.8: Comments panel, @mention autocomplete, my notifications
+
+**Files:**
+- Create: `web/board-comments.js` (the panel, and its pure helpers)
+- Modify: `web/board.js`:
+  - mount the panel in a right-hand `<aside>` that takes turns with History;
+  - the *Comment* tool on the rail opens the panel on the clicked card;
+  - a header button "<n> comments" on cards that have live comments;
+  - `onEvent` refetches comments, debounced 300 ms, on an upsert with `type === "BoardComment"` and
+    `boardId === b.id`.
+- Modify: `web/app.js`:
+  - a *Notifications* panel in `views.mywork`;
+  - `connect()` toasts a new Notification addressed to me.
+- Modify: `web/styles.css`
+- Test: `test/web.test.mjs`
+
+**Interfaces:**
+- Produces, from `web/board-comments.js`:
+  - `mentionAt(text, caret) → { q, start } | null`: the `@` word being typed. The `@` must be at the start of a line or
+    after whitespace, with no newline after it, and the word at most 30 characters.
+  - `insertMention(text, start, caret, name) → { text, caret }`: replaces `@q` with `@<name> `.
+  - `mentionsIn(text, picked) → string[]`: the ids of the picked people (a `Map` of name → id) whose `@<name>` is still
+    in the text.
+  - `mountComments(el, { board, me, api, esc, toast, labelOf, onCount }) → { update(board), refetch(),
+    focusCard(cardId), dispose() }`.
+- **The thread.** One thread per board, filterable to one card. Each comment shows:
+  - its author, time and text, through `esc`, with the `@Name` of each of its mentions in `<b>`;
+  - "on <card label>", "on an archived card" or "on a removed card";
+  - *Remove*, which opens Archive / Delete for good / Cancel. *Delete for good* is offered only to the author, or a
+    supervisor and above.
+
+  Archived comments leave the thread and appear in History as "archived comment".
+- **Autocomplete.** The textarea is an ARIA combobox, with a `listbox` from `GET /api/boards/:id/people?q=`.
+  - Up and Down move; Enter or Tab picks; Escape closes.
+  - The textarea is disabled on a closed board.
+
+**Tests first:**
+```js
+test("mention helpers find, insert and keep the people picked", async () => {
+  const { mentionAt, insertMention, mentionsIn } = await import("../web/board-comments.js");
+  assert.deepEqual(mentionAt("see @nom", 8), { q: "nom", start: 4 });
+  assert.equal(mentionAt("mail a@b", 8), null);
+  assert.equal(mentionAt("@nom\nx", 6), null);
+  assert.deepEqual(insertMention("see @nom", 4, 8, "Nomsa Dlamini"), { text: "see @Nomsa Dlamini ", caret: 19 });
+  const picked = new Map([["Nomsa Dlamini", "P-028"], ["Werner Jacobs", "P-008"]]);
+  assert.deepEqual(mentionsIn("ask @Nomsa Dlamini today", picked), ["P-028"]);
+});
+test("My work lists notifications", async () => {
+  const js = await (await fetch(base + "/app.js")).text();
+  assert.match(js, /\/api\/me\/notifications/); assert.match(js, /Notifications/);
+});
+```
+
+**Implement:**
+- In `connect()`, an `ontology.upsert` of type `Notification` fetches `/api/me/notifications`. When the newest id equals
+  `e.id`, it toasts its `message`.
+- The My work panel links each notification to `#/board/<id>` when `aboutType` is Board, and to `#/object/<id>`
+  otherwise.
+
+**Browser check:**
+- As P-008 on a technician board, comment on the trend card and type `@Nom…`: the list offers Nomsa Dlamini.
+- On a supervisor board, it does not.
+- P-028's tab toasts the mention, and My work lists it, with a link that opens the board.
+- Archive the comment: it moves to History. Delete it: it is gone from both.
+- Keyboard only: Tab to the comment box, type `@we`, press Down, then Enter, then post.
+
+**Commit:** `Boards 3.8: comments panel with @mentions at the board's level; notifications on My work`
+
+### Task 3.9: Presence avatars, Share, boardroom and following
+
+**Files:**
+- Modify: `web/board.js`:
+  - the heartbeat;
+  - avatars in the top bar;
+  - *Share*;
+  - *Boardroom*: the Fullscreen API, plus a `.boardroom` class;
+  - *Present* and *Stop presenting*;
+  - the follow banner;
+  - `onEvent` for `board.presence` and `board.view`.
+- Modify: `web/styles.css`
+- Test: `test/web.test.mjs`
+
+**Interfaces:**
+- Produces: `viewCentre(v, w, h) → { cx, cy, k }` and `fromCentre({ cx, cy, k }, w, h) → { k, tx, ty }`. Both are
+  exported and pure, and each is the inverse of the other.
+- **The heartbeat:**
+  - `POST /presence` at mount, then every 20 s while `!document.hidden`, and at once on `visibilitychange` to visible;
+  - `dispose()` sends `{ leave: true }` with `keepalive: true`;
+  - a 404 calls `onGone()`.
+- **Avatars:** up to 6 circles, then "+N".
+  - Each shows the person's initials as text, with `title` and `aria-label` set to their name.
+  - The presenter's circle has a 2 px outline, and the word "presenting" next to it.
+- **Presenting:** the presenter sends `/view` from `apply()`, throttled to 200 ms. `sel` comes from the last tag
+  selection (ids), and `card` from the focused card.
+- **Following.** A follower:
+  - applies `fromCentre` to its own viewport;
+  - marks `sel` on the drawing cards and in the live 3D view;
+  - outlines the presented card (`.presented`, 3 px, plus a header label "Presenter").
+
+  The banner reads "Following <name> · Stop following". After stopping, it reads "<name> is presenting · Follow".
+  Panning or zooming by hand does not stop following; only the button does, so there is one clear rule. With reduced
+  motion, a view is applied without a transition.
+- **Boardroom:**
+  - `requestFullscreen` on `.bboard`, with a `.boardroom` class (`font-size: 125%`);
+  - the comments aside collapses behind a toggle;
+  - `fullscreenchange` clears the class when the browser exits full screen;
+  - without the Fullscreen API, the class alone applies, and the app header and nav are hidden.
+- **Share:** `navigator.clipboard.writeText(location.href)`, then the toast from ruling 20.
+
+**Tests first:**
+```js
+test("a presenter's view frames the same board area on any screen", async () => {
+  const { viewCentre, fromCentre } = await import("../web/board.js");
+  const c = viewCentre({ k: 0.5, tx: 100, ty: 40 }, 1200, 800);
+  assert.deepEqual(c, { cx: 1000, cy: 720, k: 0.5 });
+  assert.deepEqual(viewCentre(fromCentre(c, 1920, 1080), 1920, 1080), c);
+});
+```
+
+**Browser check** (two windows, as P-001 and P-008, on one technician board):
+- Each sees the other's avatar within 20 s. Closing one tab removes its avatar within 50 s.
+- P-001 presses *Boardroom*, then *Present*. P-008 follows the pan, the zoom and a tag selection. *Stop following*
+  frees P-008.
+- When P-008 presses *Present*, it gets "Precious Sithole is presenting this board".
+- Raise the board to supervisor while P-028 has it open. P-028 gets the not-visible message, and its avatar leaves
+  P-001's bar.
+- Screenshot boardroom mode at 125%.
+
+**Commit:** `Boards 3.9: presence avatars, Share, boardroom mode and following a presenter`
+
+### Task 3.10: Undo and redo of my own edits
+
+**Files:**
+- Create: `web/undo.js` (pure; `board.js` imports it as `./undo.js`)
+- Modify: `web/board.js`:
+  - `send(op, { record })` records a step on success;
+  - Undo and Redo buttons in the top bar, with `aria-disabled` when there is nothing to undo or redo;
+  - Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y outside text fields;
+  - the stack is cleared in `dispose()`.
+- Test: `test/web.test.mjs`
+
+**Interfaces:**
+- Produces: `inverseOp(before, op, after) → op | null`. `before` is the board as the client held it when sending;
+  `after` is the reply.
+
+  | op | inverse |
+  |---|---|
+  | `add_card` | `archive_card { id: "c" + after.cardSeq }` |
+  | `move_card` | `move_card` back to the card's `x, y, w, h` in `before` |
+  | `archive_card` | `restore_card` |
+  | `restore_card` | `archive_card` |
+  | `note_text` | `note_text` with the old `opts.text` (or `""`) |
+  | `set_title` | `set_title` with the old title |
+  | `set_card_view` | `set_card_view` with the old view (or `physical`) |
+  | `set_card_window` | `set_card_window` with the old window (or `24h`) |
+  | `add_arrow` | `archive_arrow { id: "a" + after.arrowSeq }` |
+  | `archive_arrow` | `restore_arrow` |
+  | `restore_arrow` | `archive_arrow` |
+  | anything else | `null` |
+- Produces: `redoOf(op, after)`:
+  - `add_card` → `restore_card` of the new id;
+  - `add_arrow` → `restore_arrow` of the new id;
+  - otherwise, the op itself.
+- Produces: `createUndo(depth = 50) → { push({ undo, redo }), undo(), redo(), canUndo(), canRedo(), clear() }`:
+  - `push` clears the redo stack, and drops the oldest step beyond `depth`;
+  - `undo()` moves the latest step to the redo stack and returns it;
+  - `redo()` moves it back and returns it;
+  - `undo()` and `redo()` return `null` when there is nothing to take.
+
+**Tests first:**
+```js
+test("undo inverts my own ops; deletes and level raises are not undoable", async () => {
+  const { inverseOp, redoOf, createUndo } = await import("../web/undo.js");
+  const card = { id: "c1", kind: "note", ref: { ids: [] }, x: 0, y: 0, w: 260, h: 180, opts: { text: "old" } };
+  const before = { title: "T", cards: [card], arrows: [], cardSeq: 1, arrowSeq: 0 }, after = { ...before, cardSeq: 2, arrowSeq: 1 };
+  assert.deepEqual(inverseOp(before, { op: "move_card", id: "c1", x: 9, y: 9, w: 260, h: 180 }, after), { op: "move_card", id: "c1", x: 0, y: 0, w: 260, h: 180 });
+  assert.deepEqual(inverseOp(before, { op: "note_text", id: "c1", text: "new" }, after), { op: "note_text", id: "c1", text: "old" });
+  assert.deepEqual(inverseOp(before, { op: "add_card", card: {} }, after), { op: "archive_card", id: "c2" });
+  assert.deepEqual(redoOf({ op: "add_card", card: {} }, after), { op: "restore_card", id: "c2" });
+  assert.deepEqual(inverseOp(before, { op: "add_arrow", from: "c1", to: "c2" }, after), { op: "archive_arrow", id: "a1" });
+  assert.deepEqual(inverseOp(before, { op: "set_title", title: "U" }, after), { op: "set_title", title: "T" });
+  for (const o of ["delete_card", "delete_arrow", "set_level"]) assert.equal(inverseOp(before, { op: o, id: "c1" }, after), null, o);
+  const u = createUndo(2);
+  u.push({ undo: 1, redo: 2 }); u.push({ undo: 3, redo: 4 }); u.push({ undo: 5, redo: 6 });
+  assert.deepEqual([u.undo().undo, u.undo().undo, u.undo()], [5, 3, null]);
+  assert.equal(u.redo().redo, 4); u.push({ undo: 7, redo: 8 }); assert.equal(u.canRedo(), false);
+});
+```
+
+**Implement:**
+- These record a step: drag, resize, keyboard moves, note edits, title, view, window, add, archive, restore, and the
+  arrow ops. A drag records the geometry it started from.
+- Undo and redo themselves never record a step.
+- A refused step toasts as in ruling 17 and is dropped. On a 409 the board is also refetched.
+
+**Browser check:**
+- Move a card, undo (it moves back), then redo.
+- Add a note and undo it: it goes to History as archived. Redo: it is restored with the same id.
+- In two tabs, P-028 archives a card that P-001 moved. P-001's undo toasts "Can't undo: card c3 is no longer on the
+  board".
+- Ctrl+Z inside a note's textarea undoes the typing only.
+
+**Commit:** `Boards 3.10: undo and redo of my own board edits, sent as ordinary operations`
+
+### Task 3.11: Browser pass and review loop
+
+- Run every browser check above in Chrome as P-001, P-008 and P-028. Take screenshots of:
+  - the comments panel with a mention;
+  - a technician board with presence avatars;
+  - boardroom mode, following a presenter;
+  - an arrow;
+  - a figure card;
+  - a 3D still.
+- **Contrast check** on white:
+  - comment text, avatar initials, arrow labels and the follow banner are at least 4.5:1;
+  - arrow lines, avatar outlines and the `.presented` outline are at least 3:1.
+- **Clearance probe:** as P-028 on a supervisor board, try every new route and the SSE stream, before and after a
+  raise.
+- **Full suite:** `node --test`. All pass.
+- **The phase review loop.** A fresh reviewer each round. Fix Critical and Important findings test-first. Record minors
+  in the ledger (`.superpowers/sdd/2026-11-19-industrial-canvas/progress.md`). Repeat until PASS.
