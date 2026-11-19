@@ -87,3 +87,21 @@ test("the audit log leaves out a board above its reader, and that board's decisi
   const has = async (as) => JSON.stringify((await call("/api/audit", { as })).json.entries).includes(m.id);
   assert.deepEqual([await has("P-001"), await has("P-008")], [true, false]);
 });
+test("a refused board edit keeps a hidden board's title out of the audit log, before and after delete", async () => {
+  const m = (await post("/api/boards", { title: "ZZSECRETTITLE" }, "P-001")).json, t = (await post("/api/boards", {}, "P-001")).json;
+  await post(`/api/boards/${m.id}/ops`, { op: "set_level", level: "manager", version: 1 }, "P-001");
+  const r = await post("/api/actions/update_board", { params: { boardId: t.id, version: 1, op: { op: "add_card", card: { kind: "record", ref: { ids: [m.id] } } } } });
+  assert.equal(r.status, 400); assert.match(r.json.error, /ZZSECRETTITLE/, "the person who tried still learns why");
+  const leaks = async () => JSON.stringify((await call("/api/audit", { as: "P-008" })).json.entries).includes("ZZSECRETTITLE");
+  assert.equal(await leaks(), false);
+  await post(`/api/boards/${m.id}/delete`, {}, "P-001");
+  assert.equal(await leaks(), false);
+  assert.ok(!JSON.stringify(sys.audit.all()).includes("ZZSECRETTITLE"), "nor anywhere in the saved chain");
+});
+test("raising a board hides its earlier decisions from the old level", async () => {
+  const b = (await post("/api/boards", {}, "P-028")).json;
+  await post(`/api/boards/${b.id}/ops`, { op: "set_title", title: "x", version: 1 }, "P-028");
+  await post(`/api/boards/${b.id}/ops`, { op: "set_level", level: "manager", version: 2 }, "P-001");
+  assert.ok(!JSON.stringify((await call("/api/objects?type=Decision", { as: "P-028" })).json).includes(b.id));
+  assert.ok(JSON.stringify((await call("/api/objects?type=Decision", { as: "P-001" })).json).includes(b.id));
+});

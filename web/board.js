@@ -26,7 +26,7 @@ export const tagsFor = (tags, ids) => Object.keys(tags).filter((t) => ids.includ
 const labelOf = (c) => (c.kind === "note" ? "Note" : c.kind === "sheet" ? c.ref.sheet : c.ref.ids.join(", "));
 
 export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
-  let b = board, v = { k: 1, tx: 0, ty: 0 }, tool = "select", space = false, gone = false, refetchT = 0, lastClock = 0;
+  let b = board, v = { k: 1, tx: 0, ty: 0 }, tool = "select", space = false, gone = false, disposed = false, refetchT = 0, lastClock = 0;
   const cards = new Map(); // card id -> { card, el, body, sig }
   el.innerHTML = `<div class="board">
     <div class="board-top"><button class="btn" data-b="back">Back</button><h1 class="board-title"></h1><span class="pill board-level"></span>
@@ -57,12 +57,17 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   const fit = () => { v = fitView(b.cards, vp.clientWidth, vp.clientHeight); apply(); };
 
   async function send(op) {
-    try { update(await api(`/api/boards/${enc(b.id)}/ops`, { method: "POST", body: { ...op, version: b.version } })); return true; }
-    catch (e) { toast(e.message); if (e.status === 409) refetch(); return false; }
+    try { const next = await api(`/api/boards/${enc(b.id)}/ops`, { method: "POST", body: { ...op, version: b.version } }); if (!disposed) update(next); return true; }
+    catch (e) {
+      if (disposed) return false;
+      // 404: the board was deleted or raised above me while open, so it leaves the screen
+      if (e.status === 404) { if (!gone) { gone = true; onGone(); } return false; }
+      toast(e.message); if (e.status === 409) refetch(); return false;
+    }
   }
   async function refetch() {
-    try { update(await api(`/api/boards/${enc(b.id)}`)); }
-    catch (e) { if (e.status === 404 && !gone) { gone = true; onGone(); } }
+    try { const next = await api(`/api/boards/${enc(b.id)}`); if (!disposed) update(next); }
+    catch (e) { if (e.status === 404 && !gone && !disposed) { gone = true; onGone(); } }
   }
 
   // ---- card bodies ----
@@ -80,6 +85,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     const flush = () => { clearTimeout(t); if (ta.value !== (x.card.opts?.text || "")) send({ op: "note_text", id: x.card.id, text: ta.value }); };
     ta.addEventListener("input", () => { clearTimeout(t); t = setTimeout(flush, 800); });
     ta.addEventListener("blur", flush);
+    x.flush = flush;
     x.body.replaceChildren(ta);
   }
   // sheet: drawn at the board's level (?level=), so a lower board never shows what is above it
@@ -251,7 +257,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     const m = e.target.closest("button[data-m]")?.dataset.m;
     try {
       if (m === "reopen") { update(await post("reopen")); menu.open = false; }
-      if (m === "delete" && confirm(DELETE_ASK)) { await post("delete"); gone = true; history.back(); }
+      if (m === "delete" && confirm(DELETE_ASK)) { await post("delete"); gone = true; onGone(); }
     } catch (err) { toast(err.message); }
   });
 
@@ -313,7 +319,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   });
 
   // ---- keyboard: arrows move (Shift 50), Delete removes, Enter opens ----
-  let keyT = 0;
+  let keyT = 0, keyMove = null;
   vp.addEventListener("keydown", (e) => {
     if ((e.key === "Enter" || e.key === " ") && e.target.matches?.(".bcard-b [data-tag]")) { e.preventDefault(); selectTag(e.target.closest(".bcard"), e.target.dataset.tag); return; }
     const a = e.target.classList?.contains("bcard") ? e.target : null, x = a && cards.get(a.dataset.id);
@@ -322,7 +328,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     if (d && open()) {
       e.preventDefault();
       x.card = { ...x.card, x: x.card.x + d[0], y: x.card.y + d[1] }; place(x);
-      clearTimeout(keyT); keyT = setTimeout(() => { const { id, x: cx, y, w, h } = x.card; send({ op: "move_card", id, x: cx, y, w, h }); }, 400);
+      clearTimeout(keyT); keyMove = () => { keyMove = null; const { id, x: cx, y, w, h } = x.card; send({ op: "move_card", id, x: cx, y, w, h }); }; keyT = setTimeout(keyMove, 400);
     } else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); remove(x.card.id); }
     else if (e.key === "Enter") { e.preventDefault(); x.open?.(); if (x.card.kind === "record") location.hash = `#/object/${enc(x.card.ref.ids[0])}`; }
   });
@@ -346,7 +352,10 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
       if (e.id) for (const x of cards.values()) if (x.card.kind === "record" && x.card.ref.ids.includes(e.id)) render(x);
     },
     dispose() {
-      clearTimeout(refetchT); clearTimeout(keyT);
+      // leaving keeps typed note text and the last keyboard move; their answers are then ignored
+      clearTimeout(refetchT); clearTimeout(keyT); keyMove?.();
+      for (const x of cards.values()) x.flush?.();
+      disposed = true;
       document.removeEventListener("keydown", onKey); document.removeEventListener("keyup", onKey);
       for (const x of cards.values()) x.dispose?.();
       cards.clear();

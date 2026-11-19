@@ -30,13 +30,14 @@ export function checkCard(ont, board, card) {
 
 // Only the fields a card has, so nothing else rides in on a request.
 function cardFrom(c, id) {
+  if (!c || typeof c !== "object") throw new Error("add_card needs a card");
   const kind = String(c?.kind), ref = c?.ref || {}, [w, h] = SIZE[kind] || [340, 220];
   if (!Array.isArray(ref.ids ?? [])) throw new Error("a card's ref.ids is a list");
-  return { id, kind, ref: { ids: kind === "note" ? [] : [...(ref.ids || [])], ...(ref.sheet != null ? { sheet: String(ref.sheet) } : {}), ...(Number.isFinite(ref.n) ? { n: ref.n } : {}) },
-    x: Number.isFinite(c.x) ? c.x : 40, y: Number.isFinite(c.y) ? c.y : 40, w: Number.isFinite(c.w) ? clamp(c.w) : w, h: Number.isFinite(c.h) ? clamp(c.h) : h,
+  return { id, kind, ref: { ids: kind === "note" ? [] : [...(ref.ids || [])], ...(ref.sheet != null ? { sheet: String(ref.sheet) } : {}), ...(Number.isFinite(ref.n) ? { n: Math.min(20160, Math.max(1, Math.round(ref.n))) } : {}) },
+    x: Number.isFinite(c.x) ? pos(c.x) : 40, y: Number.isFinite(c.y) ? pos(c.y) : 40, w: Number.isFinite(c.w) ? clamp(c.w) : w, h: Number.isFinite(c.h) ? clamp(c.h) : h,
     opts: kind === "note" ? { text: noteText(c.opts?.text ?? "") } : {} };
 }
-const clamp = (n) => Math.min(2400, Math.max(120, n));
+const clamp = (n) => Math.min(2400, Math.max(120, n)), pos = (n) => Math.min(1e6, Math.max(-1e6, n));
 const noteText = (t) => { if (typeof t !== "string" || t.length > 4000) throw new Error("a note is text of at most 4000 characters"); return t; };
 
 // Applies one operation to a copy of the board. Edits to the same card are last-write-wins; an edit to a card that
@@ -65,13 +66,13 @@ export function applyOp(ont, board, op, { actor, at, version }) {
     }
     case "move_card": {
       if (![o.x, o.y, o.w, o.h].every(Number.isFinite)) throw new Error("move_card needs finite x, y, w and h");
-      Object.assign(live(o.id), { x: o.x, y: o.y, w: clamp(o.w), h: clamp(o.h) });
+      Object.assign(live(o.id), { x: pos(o.x), y: pos(o.y), w: clamp(o.w), h: clamp(o.h) });
       break;
     }
     case "archive_card": {
       const c = live(o.id);
       b.cards = b.cards.filter((x) => x !== c);
-      b.archived.push({ item: c, by: actor.id, at, reason: o.reason == null ? null : String(o.reason) });
+      b.archived.push({ item: c, by: actor.id, at, reason: o.reason == null ? null : String(o.reason).slice(0, 500) });
       break;
     }
     case "restore_card": {

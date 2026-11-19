@@ -146,3 +146,15 @@ test("delete is for the creator or a supervisor, and leaves only the id behind",
   assert.ok(snap.ont.removed.includes(b.id) && !snap.ont.links.some((l) => l.from === b.id || l.to === b.id));
   assert.ok(sys.audit.all().some((e) => e.action === "delete_board" && (e.objects || []).includes(b.id)));
 });
+test("bad input is refused or bounded: no card, long reasons, far positions, reopening an open board", () => {
+  const sys = createSystem({ seed: 7 }), me = { id: "P-001", kind: "person", clearance: "manager" };
+  const b = sys.actions.invoke({ action: "create_board", params: {}, actor: me }).decision.objects[0];
+  const op = (o, v) => sys.actions.invoke({ action: "update_board", params: { boardId: b, version: v, op: o }, actor: me });
+  assert.match(op({ op: "add_card" }, 1).reason, /add_card needs a card/);
+  assert.equal(op({ op: "add_card", card: { kind: "note", x: 1e308, y: -1e308, opts: { text: "" } } }, 1).status, "done");
+  const c = sys.ont.get(b).cards[0];
+  assert.deepEqual([c.x, c.y], [1e6, -1e6]);
+  op({ op: "archive_card", id: c.id, reason: "r".repeat(100000) }, 2);
+  assert.equal(sys.ont.get(b).archived[0].reason.length, 500);
+  assert.equal(sys.actions.invoke({ action: "reopen_board", params: { boardId: b }, actor: me }).status, "refused");
+});

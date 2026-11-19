@@ -693,7 +693,10 @@ export const ACTIONS = {
     return { objects: [b.id], minClearance: b.minClearance };
   }), redact: boardRedact },
   update_board: { ...def("act", "act", ["boardId", "version", "op"], (ont, p, ctx) => {
+    const was = ont.get(p.boardId)?.minClearance;
     const next = ont.upsert(applyOp(ont, ont.get(p.boardId), p.op, { actor: { id: actorId(ctx), clearance: ctx.actor.clearance }, at: ctx.now(), version: Number(p.version) }));
+    // the board's decisions and proposals carry its level, so a raise hides its history from the old level too
+    if (next.minClearance !== was) for (const d of [...ont.list("Decision"), ...ont.list("Proposal")]) if (d.params?.boardId === next.id || d.objects?.includes(next.id)) ont.upsert({ ...d, minClearance: next.minClearance });
     return { objects: [next.id], minClearance: next.minClearance };
   }), redact: boardRedact },
   close_board: { ...def("act", "act", ["boardId", "conclusion"], (ont, p, ctx) => {
@@ -705,6 +708,7 @@ export const ACTIONS = {
   }), redact: boardRedact },
   reopen_board: { ...def("act", "act", ["boardId"], (ont, p, ctx) => {
     const b = ont.get(p.boardId), at = ctx.now();
+    if (b.status === "open") throw new Error(`${b.id} is already open`);
     ont.upsert({ id: b.id, type: "Board", status: "open", version: b.version + 1, updatedAt: at });
     return { objects: [b.id], minClearance: b.minClearance };
   }), redact: boardRedact },
@@ -722,8 +726,11 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
   const now = clock;
   const reverts = new Map();
   const log = (entry) => audit && audit.append(entry);
-  const refuse = (action, actor, reason) => {
-    log({ actor: actor && actor.id, actorKind: actor && actor.kind, signedIn: actor?.signedIn ?? null, action, outcome: "refused", reason });
+  // A board refusal can name what the board must not show (a record above its level), so the chain keeps only which board;
+  // the reason still goes back to the person who tried.
+  const refuse = (action, actor, reason, params) => {
+    const r = ACTIONS[action]?.redact, ids = r && params ? [params.boardId, params.originId].filter((x) => typeof x === "string") : [];
+    log({ actor: actor && actor.id, actorKind: actor && actor.kind, signedIn: actor?.signedIn ?? null, action, outcome: "refused", reason: r ? "refused" : reason, ...(ids.length ? { objects: ids } : {}) });
     return { status: "refused", reason };
   };
 
@@ -776,32 +783,32 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
   }
 
   function invoke({ action, params = {}, actor, autonomy, runId, evidence, risk, alternatives }) {
-    const a = ACTIONS[action];
-    if (!a) return refuse(action, actor, `unknown action ${action}`);
-    if (!actor || !actor.id) return refuse(action, actor, "no actor");
+    const a = ACTIONS[action], no = (reason) => refuse(action, actor, reason, params);
+    if (!a) return no(`unknown action ${action}`);
+    if (!actor || !actor.id) return no("no actor");
     const missing = a.required.filter((k) => params[k] === undefined || params[k] === null || params[k] === "");
-    if (missing.length) return refuse(action, actor, `missing params: ${missing.join(", ")}`);
-    if (rank(actor.clearance) < rank(a.minClearance)) return refuse(action, actor, `${action} needs ${a.minClearance} clearance`);
-    if (actor.kind !== "person" && a.ceiling === "human") return refuse(action, actor, `${action} is human-only`);
+    if (missing.length) return no(`missing params: ${missing.join(", ")}`);
+    if (rank(actor.clearance) < rank(a.minClearance)) return no(`${action} needs ${a.minClearance} clearance`);
+    if (actor.kind !== "person" && a.ceiling === "human") return no(`${action} is human-only`);
     const bad = validate(action, params, actor);
-    if (bad) return refuse(action, actor, bad);
+    if (bad) return no(bad);
     try {
       if (actor.kind === "person") {
         // IT's catalogue binds people too: filing and posting through a connector need a role it allows (agents design §7)
         const pl = catalogueLine(ont, action), pc = pl && catalogueAllows(ont, { kind: pl.kind, op: pl.op, role: (ont.get(actor.id) || {}).role });
-        if (pc && !pc.ok) return refuse(action, actor, pc.reason);
+        if (pc && !pc.ok) return no(pc.reason);
         return apply(action, params, actor);
       }
-      if (a.ceiling === "human") return refuse(action, actor, `${action} is human-only`);
+      if (a.ceiling === "human") return no(`${action} is human-only`);
       // the harness: evidence freshness and the inherited hard constraints (agents design §4.3, §4.4)
       // the decision statement's switches and mode bind every agent call, from a run or not (agents design §4.2, §4.6)
       const spec = specFor(ont, actor.id), tool = spec && spec.tools.find((t) => t.action === action);
-      if (spec && ["paused", "retired"].includes(spec.state)) return refuse(action, actor, `${actor.id} is ${spec.state}`);
-      if (tool && !tool.enabled) return refuse(action, actor, "tool turned off");
+      if (spec && ["paused", "retired"].includes(spec.state)) return no(`${actor.id} is ${spec.state}`);
+      if (tool && !tool.enabled) return no("tool turned off");
       // IT's catalogue binds what a studio agent does through a connector, by its builder's role (agents design §7)
       const line = spec && spec.builderId ? catalogueLine(ont, action) : null;
       const cat = line && catalogueAllows(ont, { kind: line.kind, op: line.op, role: (ont.get(spec.builderId) || {}).role });
-      if (cat && !cat.ok) return refuse(action, actor, cat.reason);
+      if (cat && !cat.ok) return no(cat.reason);
       if (spec && spec.mode === "shadow") {
         // a studio agent's shadow actions are its builder's and approver's to see, like its documents
         const shAud = spec.builderId ? [spec.builderId, spec.approver].filter((x) => typeof x === "string") : audienceFor(params);
@@ -809,14 +816,14 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
         log({ actor: actor.id, actorKind: actor.kind, signedIn: actor.signedIn ?? null, action, outcome: "shadowed", ref: sha.id });
         return { status: "shadowed", shadow: sha };
       }
-      if (cat && cat.locked) return refuse(action, actor, `needs IT sign-off: ${line.kind} ${line.op}`);
+      if (cat && cat.locked) return no(`needs IT sign-off: ${line.kind} ${line.op}`);
       // the telemetry an alert names in its own evidence is cited too
       const cited = [...[].concat(evidence || []), ...[].concat(params.evidence || []).filter((x) => typeof x === "string" && x.startsWith("SEN-"))];
       const chk = checkWrite({ ont, tel, actor, action, params, evidence: cited, spec, now: now() });
       let eff = LEVELS[Math.min(lv(autonomy || "propose"), lv(a.ceiling), spec && spec.mode === "assisted" ? lv("propose") : Infinity)];
       // a breach is a write a constraint refused; a cap doing its job (a proposal instead of an act) is not one
       const hits = chk.hits;
-      if (chk.refuse) return { ...refuse(action, actor, chk.refuse), hits };
+      if (chk.refuse) return { ...no(chk.refuse), hits };
       if (chk.level && lv(eff) > lv(chk.level)) eff = chk.level;
       if (cat && lv(eff) > lv(cat.maxLevel)) eff = cat.maxLevel;
       const stamp = { constraintsChecked: chk.checked, evidenceAges: chk.ages };
@@ -831,9 +838,9 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
         log({ actor: actor.id, actorKind: actor.kind, action, outcome: "proposed", ref: prp.id, ...(hits.length ? { constraints: hits } : {}) });
         return { status: "proposed", proposal: prp, hits };
       }
-      return refuse(action, actor, `autonomy ${eff} is below what ${action} needs`);
+      return no(`autonomy ${eff} is below what ${action} needs`);
     } catch (e) {
-      return refuse(action, actor, e.message);
+      return no(e.message);
     }
   }
 
