@@ -151,14 +151,16 @@ test("SSE and audit: the assess's decision is levelled with the board and keeps 
 });
 test("a Historian series that drops repeated values gives the horizon of the full series", async () => {
   // vibration rising 2.0 -> 3.0 mm/s over a day, logged every minute at 0.05 resolution; a Historian keeps only changes
-  const full = Array.from({ length: 1441 }, (_, i) => Math.round((2 + i / 1440) * 20) / 20);
-  const thin = full.filter((x, i) => i === 0 || x !== full[i - 1]);
-  const at = (values) => ({ ...deps(tech), read: async (id, window) => ({ source: "historian", from: "2026-10-13T06:00:00.000Z", to: "2026-10-14T06:00:00.000Z", values: /vib/.test(id) ? values : [], window }) });
-  const a = await assess("failure_risk", at(full), "AST-85704", "24h"), b = await assess("failure_risk", at(thin), "AST-85704", "24h");
+  // the rate comes from the kept points' own first and last timestamps (minute i of the window)
+  const t0 = Date.parse("2026-10-13T06:00:00.000Z"), iso = (i) => new Date(t0 + i * 60000).toISOString();
+  const kept = (v) => v.map((x, i) => [x, i]).filter(([x], i) => i === 0 || x !== v[i - 1]);
+  const full = Array.from({ length: 1441 }, (_, i) => Math.round((2 + i / 1440) * 20) / 20), thin = kept(full);
+  const at = (pts) => ({ ...deps(tech), read: async (id, window) => ({ source: "historian", from: iso(0), to: iso(1440), first: iso(pts[0][1]), last: iso(pts.at(-1)[1]), values: /vib/.test(id) ? pts.map(([x]) => x) : [], window }) });
+  const a = await assess("failure_risk", at(full.map((x, i) => [x, i])), "AST-85704", "24h"), b = await assess("failure_risk", at(thin), "AST-85704", "24h");
   assert.ok(a.numbers.horizonDays > 3, JSON.stringify(a.numbers));
   assert.ok(Math.abs(a.numbers.horizonDays - b.numbers.horizonDays) <= 0.15, `${a.numbers.horizonDays} vs ${b.numbers.horizonDays}`);
   const turb = Array.from({ length: 241 }, (_, i) => Math.round((0.2 + i / 480) * 100) / 100);
-  const tt = (values) => ({ ...deps(tech), read: async (id) => ({ source: "historian", from: "2026-10-14T02:00:00.000Z", to: "2026-10-14T06:00:00.000Z", values: /turb/.test(id) ? values : [] }) });
-  const c = await assess("breakthrough_risk", tt(turb), "AST-FLT-F01"), d = await assess("breakthrough_risk", tt(turb.filter((x, i) => i === 0 || x !== turb[i - 1])), "AST-FLT-F01");
+  const tt = (pts) => ({ ...deps(tech), read: async (id) => ({ source: "historian", from: iso(0), to: iso(240), first: iso(pts[0][1]), last: iso(pts.at(-1)[1]), values: /turb/.test(id) ? pts.map(([x]) => x) : [] }) });
+  const c = await assess("breakthrough_risk", tt(turb.map((x, i) => [x, i])), "AST-FLT-F01"), d = await assess("breakthrough_risk", tt(kept(turb)), "AST-FLT-F01");
   assert.ok(Math.abs(c.numbers.hoursToLimit - d.numbers.hoursToLimit) <= 0.15, `${c.numbers.hoursToLimit} vs ${d.numbers.hoursToLimit}`);
 });

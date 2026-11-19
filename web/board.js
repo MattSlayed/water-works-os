@@ -32,10 +32,15 @@ const FOOTED = [...DRAWN, "model3d"]; // a drawing or 3D body has no room for a 
 const WINDOW = { "4h": "4 h", "24h": "24 h", "7d": "7 d" };
 const SRC = { historian: "Timebase Historian · synthetic tags", wateros: "WaterOS store · synthetic", field: "field record · synthetic", spec: "spec band · synthetic" };
 const when = (at) => String(at).slice(0, 16).replace("T", " ");
+// A window held at the replay's last sample once the plant clock has run past it (src/history.mjs) names its end.
+const heldTo = (t) => (t.held ? ` to ${when(t.to)} (replay end)` : "");
 // A trend's source and window (src/history.mjs); the seeded tags and store are synthetic, and a Historian failure says why.
-export const provenance = (t, win) => `${SRC[t.source === "historian" ? "historian" : "wateros"]} · ${WINDOW[win]}${t.fallback ? ` (Historian unavailable: ${t.fallback})` : ""}`;
+export const provenance = (t, win) => `${SRC[t.source === "historian" ? "historian" : "wateros"]} · ${WINDOW[win]}${heldTo(t)}${t.fallback ? ` (Historian unavailable: ${t.fallback})` : ""}`;
 // One input of an assessment (src/assess.mjs): what it read, from where, over what window, in the trend card's words.
-export const inputLine = (i) => `${i.id} · ${SRC[i.source] || `${i.source} record`}${WINDOW[i.window] ? ` · ${WINDOW[i.window]}` : i.window === "latest" ? " · latest" : ""}${i.at ? ` · ${when(i.at)}` : ""}${i.fallback ? ` (Historian unavailable: ${i.fallback})` : ""}`;
+export const inputLine = (i) => `${i.id} · ${SRC[i.source] || `${i.source} record`}${WINDOW[i.window] ? ` · ${WINDOW[i.window]}${heldTo(i)}` : i.window === "latest" ? " · latest" : ""}${i.at ? ` · ${when(i.at)}` : ""}${i.fallback ? ` (Historian unavailable: ${i.fallback})` : ""}`;
+// Whether a clock tick (clock: the plant clock) re-reads a trend card whose last read r was at ms-time r.at: never while
+// held at the replay end and the clock is still past it, at most once a minute from the Historian, else every tick.
+export const trendDue = (r, clock, ms) => !r || (r.held ? clock < r.to : ms - r.at >= (r.source === "historian" ? 60000 : 0));
 // What every card's values come from (spec §6.10: provenance on every card; synthetic data is labelled synthetic).
 // model3d uses the server's own disclosure (disclosureFor in src/server.mjs) once the plant reply is in.
 export function cardSource(kind, d = {}) {
@@ -253,10 +258,12 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     const win = x.win, seq = (x.seq = (x.seq || 0) + 1);
     x.busy = true;
     if (!tick) x.rows.innerHTML = `<p class="meta" role="status">Loading ${WINDOW[win]}${win === "7d" ? " (a Historian week can take a minute)" : ""}…</p>`;
+    const replies = [];
     const rows = await Promise.all(x.card.ref.ids.map(async (id) => {
       try {
         const o = (x.meta[id] ||= (await api(`/api/objects/${enc(id)}?level=${enc(b.minClearance)}`)).object);
         const t = await api(`/api/telemetry/${enc(id)}?window=${win}&source=auto&level=${enc(b.minClearance)}`), last = t.values.at(-1);
+        replies.push(t);
         const alarm = last != null && ((o.alarmHi != null && last > o.alarmHi) || (o.alarmLo != null && last < o.alarmLo));
         const step = Math.ceil(t.values.length / 360) || 1; // a week is 10 080 points; the spark needs a few hundred
         return `<div class="btrend"><div class="row"><span>${esc(o.name || id)}</span><b>${esc(last ?? "—")} ${esc(o.unit || "")}${alarm ? " · alarm" : ""}</b></div>${spark(t.values.filter((_, i) => i % step === 0), alarm)}<p class="bprov">${esc(cardSource("trend", { t, win }))}</p></div>`;
@@ -265,6 +272,8 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     if (seq !== x.seq) return; // a newer window was picked meanwhile
     x.busy = false;
     x.rows.innerHTML = rows.join("");
+    // what the clock's next tick checks (trendDue): held only if every sensor's window was
+    x.reply = { at: Date.now(), source: replies.some((t) => t.source === "historian") ? "historian" : "wateros", held: replies.length > 0 && replies.every((t) => t.held), to: replies[0]?.to };
   }
   // spec: the asset's datasheet at the board's level, each measure's latest field reading against its band
   async function renderSpec(x) {
@@ -593,7 +602,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
       if (e.kind === "clock") {
         if (Date.now() - lastClock < 10000) return;
         lastClock = Date.now();
-        for (const x of cards.values()) if (x.card.kind === "trend") renderTrend(x, true);
+        for (const x of cards.values()) if (x.card.kind === "trend" && trendDue(x.reply, e.clock, Date.now())) renderTrend(x, true);
         return;
       }
       if (!e.id) return;

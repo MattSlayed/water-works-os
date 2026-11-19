@@ -194,6 +194,23 @@ test("a trend card says where its values came from and over what window", async 
   assert.equal(provenance({ source: "wateros" }, "4h"), "WaterOS store · synthetic · 4 h");
   assert.equal(provenance({ source: "wateros", fallback: "timeout" }, "7d"), "WaterOS store · synthetic · 7 d (Historian unavailable: timeout)");
 });
+test("a window held at the replay end says so, on the trend card and on an assessment's input", async () => {
+  const { provenance, inputLine } = await import("../web/board.js");
+  const to = "2026-10-15T00:00:00.000Z";
+  assert.equal(provenance({ source: "wateros", held: true, to }, "24h"), "WaterOS store · synthetic · 24 h to 2026-10-15 00:00 (replay end)");
+  assert.equal(inputLine({ id: "SEN-1", window: "4h", source: "historian", held: true, to }), "SEN-1 · Timebase Historian · synthetic tags · 4 h to 2026-10-15 00:00 (replay end)");
+  assert.equal(provenance({ source: "wateros", to }, "4h"), "WaterOS store · synthetic · 4 h", "a window at the clock names no end");
+});
+test("a clock tick re-reads a trend card: not while held at the replay end, at most once a minute from the Historian", async () => {
+  const { trendDue } = await import("../web/board.js");
+  const end = "2026-10-15T00:00:00.000Z";
+  assert.equal(trendDue(undefined, end, 0), true, "never read yet");
+  assert.equal(trendDue({ source: "wateros", at: 0 }, end, 10000), true);
+  assert.equal(trendDue({ source: "historian", at: 0 }, end, 59999), false);
+  assert.equal(trendDue({ source: "historian", at: 0 }, end, 60000), true);
+  assert.equal(trendDue({ source: "wateros", held: true, to: end, at: 0 }, "2026-10-15T05:00:00.000Z", 1e9), false, "held, the anchor has not moved");
+  assert.equal(trendDue({ source: "wateros", held: true, to: end, at: 0 }, "2026-10-14T06:00:00.000Z", 1), true, "the clock went back behind the anchor");
+});
 test("a spec card's band state is bandCheck's, and out of band says so in words", async () => {
   const { bandState } = await import("../web/board.js");
   const { bandCheck } = await import("../src/functions.mjs");

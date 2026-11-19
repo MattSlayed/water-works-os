@@ -16,9 +16,10 @@ const sensorsOf = ({ view, tel }, id) => tel.sensorsFor(id).filter((s) => view.g
 // a window of one sensor, and the input line that says where it came from
 async function series(d, id, window) {
   const h = await d.read(id, window);
-  // samples a day over the window: a Historian drops repeated values, so the rate is counted, never assumed one a minute
-  const perDay = (h.values.length - 1) / ((Date.parse(h.to) - Date.parse(h.from)) / 86400000);
-  return { values: h.values, perDay: perDay > 0 ? perDay : undefined, input: { id, window, source: h.source, from: h.from, to: h.to, ...(h.fallback ? { fallback: h.fallback } : {}) } };
+  // samples a day over the series' own span: a Historian drops repeated values and a window held at the replay end can
+  // outrun the data, so the rate is counted from the samples, never assumed one a minute or taken from the window
+  const perDay = (h.values.length - 1) / ((Date.parse(h.last) - Date.parse(h.first)) / 86400000);
+  return { values: h.values, perDay: perDay > 0 && Number.isFinite(perDay) ? perDay : undefined, input: { id, window, source: h.source, from: h.from, to: h.to, ...(h.held ? { held: true } : {}), ...(h.fallback ? { fallback: h.fallback } : {}) } };
 }
 const latest = ({ view, tel }, id) => (view.get(id) ? tel.latest(id) : null);
 const latestInput = (id, l) => ({ id, window: "latest", source: "wateros", at: l.at });
@@ -29,7 +30,8 @@ async function failure_risk(d, id, window = "7d") {
   const vibS = ss.find((s) => s.key.startsWith("vib")), tempS = ss.find((s) => s.key.startsWith("temp"));
   if (!vibS) return notEnough("failure_risk", id, [`a vibration sensor on ${tag}`]);
   const vib = await series(d, vibS.id, window), temp = tempS ? await series(d, tempS.id, window) : null;
-  if (!vib.values.length) return notEnough("failure_risk", id, [`readings of ${vibS.id} over ${window}`]);
+  // a trend needs two readings: one gives no rate and no slope
+  if (vib.values.length < 2) return notEnough("failure_risk", id, [`at least 2 readings of ${vibS.id} over ${window}`]);
   const n = failureRisk({ vib: vib.values, temp: temp ? temp.values : [] }, vib.perDay);
   const verdict = `Failure risk ${Math.round(n.score * 100)}%${n.horizonDays != null ? ` within ${n.horizonDays} days` : ""}: ${n.drivers.join("; ") || "no driver above its threshold"}`;
   return result("failure_risk", id, verdict, n, [vib.input, ...(temp ? [temp.input] : [])], { tags: [tag], sensors: [vibS.id, ...(tempS ? [tempS.id] : [])] },
@@ -72,7 +74,7 @@ async function breakthrough_risk(d, id, window = "4h") {
   const ss = sensorsOf(d, id), turbS = ss.find((s) => s.key === "turb"), hlS = ss.find((s) => s.key === "headloss");
   if (!turbS) return notEnough("breakthrough_risk", id, [`a filtered-turbidity sensor on ${a.positionTag}`]);
   const turb = await series(d, turbS.id, window), hl = hlS ? await series(d, hlS.id, window) : null;
-  if (!turb.values.length) return notEnough("breakthrough_risk", id, [`readings of ${turbS.id} over ${window}`]);
+  if (turb.values.length < 2) return notEnough("breakthrough_risk", id, [`at least 2 readings of ${turbS.id} over ${window}`]);
   const n = breakthroughRisk({ turbidity: turb.values, headloss: hl ? hl.values : [] }, undefined, turb.perDay && turb.perDay / 24);
   const verdict = `Breakthrough risk ${Math.round(n.score * 100)}%${n.hoursToLimit != null ? `; ${n.hoursToLimit} h to 1 NTU` : "; turbidity not rising"}`;
   return result("breakthrough_risk", id, verdict, n, [turb.input, ...(hl ? [hl.input] : [])], { tags: [a.positionTag], sensors: [turbS.id, ...(hlS ? [hlS.id] : [])] },

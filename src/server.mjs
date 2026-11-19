@@ -12,7 +12,7 @@ import { jobBrief, correctionsFor } from "./brief.mjs";
 import { WORKS_MAILBOX } from "./connectors/engineering.mjs";
 import { runEvals } from "./evals.mjs";
 import { rank, CLEARANCES } from "./ontology.mjs";
-import { aboutIds, checkCard } from "./boards.mjs";
+import { aboutIds, applyOp } from "./boards.mjs";
 import { assess, ASSESS_KINDS } from "./assess.mjs";
 import { llmEnabled } from "./llm.mjs";
 import { dueStudioAgents, screen, planFromText, composeWithClaude, validateStatement, statementFromSentences, replay } from "./studio.mjs";
@@ -416,13 +416,16 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       if (b.window != null && !Object.hasOwn(WINDOWS, b.window)) throw new HttpError(400, "window is 4h, 24h or 7d");
       const actor = rank(v.clearance) > rank(board.minClearance) ? { ...v, clearance: board.minClearance } : v, view = ont.view(actor);
       if (typeof b.subjectId !== "string" || !view.get(b.subjectId)) throw new HttpError(404, `no object ${b.subjectId}`);
-      // refused before the run, so an RCA that can't land leaves no Draft
-      const why = checkCard(ont, board, { kind: "assessment", ref: { ids: [b.subjectId] } });
-      if (why) throw new HttpError(400, why);
+      // the add tried on a copy before the run (fit and card cap), so an RCA that can't land leaves no Draft
+      try { applyOp(ont, board, { op: "add_card", card: { kind: "assessment", ref: { ids: [b.subjectId] }, opts: { result: {} } } }, { actor, at: tel.now(), version: board.version, serverMade: true }); } catch (e) { throw new HttpError(boardStatus(e.message), e.message); }
       let result;
       try { result = await assess(b.kind, { view, tel, read: (id, w) => readHistory({ tel, ont, historian: sys.historian }, id, w), runtime, actor }, b.subjectId, b.window); } catch (e) { throw new HttpError(400, e.message); }
+      // the run can be slow (a Historian read): the board may have been deleted or closed meanwhile
+      const still = ont.view(v).get(board.id);
+      if (still?.type !== "Board") throw new HttpError(404, "not found");
+      if (still.status !== "open") throw new HttpError(409, `${board.id} is closed; reopen it to edit`);
       const card = { kind: "assessment", ref: { ids: [b.subjectId] }, opts: { result: { ...result, by: v.id, at: tel.now() } } };
-      const r = actions.invoke({ action: "update_board", params: { boardId: board.id, version: ont.get(board.id).version, op: { op: "add_card", card } }, actor, serverMade: true });
+      const r = actions.invoke({ action: "update_board", params: { boardId: board.id, version: still.version, op: { op: "add_card", card } }, actor, serverMade: true });
       if (r.status !== "done") throw new HttpError(boardStatus(r.reason), r.reason);
       return { ...ont.view(v).get(board.id), cardId: r.decision.params.id }; // the card it made, so the client moves that one
     }],

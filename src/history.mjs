@@ -7,16 +7,18 @@ export const WINDOWS = { "4h": 240, "24h": 1440, "7d": 10080 }; // minutes
 export const SOURCES = ["auto", "historian", "wateros"];
 
 // historian: a connected MCP client (connectMcp) or anything with callTool(name, args); window is a WINDOWS key.
+// The window ends at the plant clock, or at the replay's last sample once the clock has run past it (held: true); the
+// Historian holds the same replayed tags, so both reads use that anchor. first/last are the series' own timestamps.
 export async function readHistory({ tel, ont, historian }, id, window, source = "auto") {
-  const to = tel.now(), from = new Date(Date.parse(to) - WINDOWS[window] * 60000).toISOString();
-  const store = (fallback) => ({ source: "wateros", from, to, values: tel.series(id, from, to).map((p) => p.v), ...(fallback ? { fallback } : {}) });
+  const now = tel.now(), held = now > tel.end, to = held ? tel.end : now, from = new Date(Date.parse(to) - WINDOWS[window] * 60000).toISOString();
+  const reply = (src, pts, fallback) => ({ source: src, from, to, values: pts.map((p) => p.v), first: pts[0]?.t ?? null, last: pts.at(-1)?.t ?? null, ...(held ? { held } : {}), ...(fallback ? { fallback } : {}) });
+  const store = (fallback) => reply("wateros", tel.series(id, from, to), fallback);
   if (source === "wateros" || (source === "auto" && !historian)) return store();
   if (!historian) return store("no Historian connected");
   try {
     const tag = historianTags(ont).find((t) => t.sensorId === id)?.n;
     if (!tag) throw new Error(`no Historian tag for ${id}`);
-    const pts = await HISTORIAN_READ.read((tool, args) => historian.callTool(tool, args), tag, from, to);
-    return { source: "historian", from, to, values: pts.map((p) => p.v) };
+    return reply("historian", await HISTORIAN_READ.read((tool, args) => historian.callTool(tool, args), tag, from, to));
   } catch (e) {
     return store(String(e?.message).slice(0, 120));
   }
