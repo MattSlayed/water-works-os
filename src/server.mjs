@@ -17,6 +17,7 @@ import { dueStudioAgents, screen, planFromText, composeWithClaude, validateState
 import { currentProcedure, isStale, performanceFor, projectStatus, graphFrom, upstreamOf, downstreamOf, processPaths, travelWindow } from "./functions.mjs";
 import { currentPlantModel, plantId } from "./plant.mjs";
 import { sheetSvg } from "./drawings/sheet.mjs";
+import { sheetOf } from "./drawings/make.mjs";
 import { siteBounds, toLocal, toLonLat, CAPACITY_MLD } from "./layout.mjs";
 import { regionPayload, sinceYouLeft, supplyRisks, focusOf, projectPanel } from "./regionview.mjs";
 import { sceneGrid } from "./scenes.mjs";
@@ -259,6 +260,11 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       ? ont.list("Structure", (o) => o.modelId === m.id && String(o.tag).startsWith(tag.split("##")[0])).some((o) => view.get(o.id))
       : !!(view.get(plantId(m.id, "structure", tag)) || view.get(`POS-${tag}`)));
   };
+  const tagId = (v, tag) => {
+    if (tag.includes("##")) return null;
+    const view = ont.view(v), sid = plantId(currentModel().id, "structure", tag);
+    return view.get(sid) ? sid : view.get(`POS-${tag}`) ? `POS-${tag}` : null;
+  };
   const modelSummary = (m) => {
     const open = {};
     for (const c of m.cells) if (!c.reviewed) open[c.grade] = (open[c.grade] || 0) + 1;
@@ -370,7 +376,9 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     ["GET", /^\/api\/plant\/sheets\/([^/]+)$/, (v, m) => {
       const s = pidSheets().find((x) => x.number === decodeURIComponent(m[1])); // matched against the model's own list, never a path
       if (!s) throw new HttpError(404, "no such sheet in the released model");
-      return sheetSvg(fs.readFileSync(new URL(`../data/drawings/${s.file}`, import.meta.url), "utf8"), sheetSeen(v));
+      const { drawn, ...sheet } = sheetSvg(fs.readFileSync(new URL(`../data/drawings/${s.file}`, import.meta.url), "utf8"), sheetSeen(v));
+      // each drawn tag's 3D id, so the drawer never guesses ids; a tag with no visible object (a typical) has none
+      return { ...sheet, tags: Object.fromEntries(drawn.map((t) => [t, tagId(v, t)]).filter(([, id]) => id)) };
     }],
     ["GET", /^\/api\/plant\/models$/, () => ont.list("PlantModel").sort((a, b) => a.rev.localeCompare(b.rev)).map(modelSummary)],
     ["GET", /^\/api\/plant\/models\/([^/]+)$/, (v, m) => modelDetail(v, decodeURIComponent(m[1]))],
@@ -387,7 +395,11 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     }],
     ["GET", /^\/api\/plant\/graph\/(upstream|downstream)\/([^/]+)$/, (v, m, url) => {
       const g = plantGraph(v), id = nodeOf(g, decodeURIComponent(m[2])), mode = url.searchParams.get("mode") === "backwash" ? "backwash" : "normal";
-      const items = (m[1] === "upstream" ? upstreamOf : downstreamOf)(id, g, { mode });
+      // each item also says its tag and the P&ID sheet it is drawn on, so the drawer can mark it or list it by sheet
+      const items = (m[1] === "upstream" ? upstreamOf : downstreamOf)(id, g, { mode }).map((x) => {
+        const o = ont.get(x.id), tag = o?.tag ?? o?.positionTag ?? null, n = tag && sheetOf(tag);
+        return { ...x, tag, sheet: n ? `RB-PID-${n}` : null };
+      });
       // where the walk starts in the works: structures with no flow in and a main-stream flow out (not a recycle or a dose)
       const flowIn = (n) => (g.in.get(n) || []).some((e) => e.kind === "flow" && (mode === "backwash" || e.mode !== "intermittent"));
       const sources = items.filter((x) => !x.recycle && g.nodes.get(x.id)?.type === "Structure" && !flowIn(x.id) && (g.out.get(x.id) || []).some((e) => e.kind === "flow" && !e.recycle)).map((x) => x.id);

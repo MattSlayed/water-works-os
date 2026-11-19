@@ -368,3 +368,21 @@ test("P&ID sheets: listed from the released model, drawn per viewer, chlorine ho
   assert.equal((await call("/api/plant/sheets/..%2F..%2Fpackage.json")).status, 404);
   assert.equal((await call("/api/plant/sheets/RB-GA-001")).status, 404, "only P&IDs");
 });
+
+test("sheet tags map to 3D ids for what the viewer may see; walks carry tags and sheet numbers", async () => {
+  const mid = (await call("/api/plant")).json.model.id;
+  const s = (await call("/api/plant/sheets/RB-PID-01")).json;
+  assert.equal(s.tags["10UPA01"], `${mid}:STR-10UPA01`);
+  assert.equal(s.tags["RWP-A"], "POS-RWP-A");
+  const t = (await call("/api/plant/sheets/RB-PID-07", { as: techId() })).json;
+  assert.ok(!("16UHC01" in t.tags) && !("CHL-A" in t.tags), "hidden tags have no id for a technician");
+  const f = (await call("/api/plant/sheets/RB-PID-05")).json;
+  assert.equal(f.tags["15HFA##"], undefined, "a typical has no single 3D object");
+  assert.equal(f.tags["16UGH01"], `${mid}:STR-16UGH01`, "an off-sheet connector still maps");
+  const up = (await call(`/api/plant/graph/upstream/${encodeURIComponent(`${mid}:STR-14UGE04`)}`)).json;
+  const pump = up.items.find((i) => i.id === `${mid}:STR-10UPA01`);
+  assert.equal(pump.tag, "10UPA01");
+  assert.equal(pump.sheet, "RB-PID-01");
+  const tup = (await call(`/api/plant/graph/downstream/${encodeURIComponent(`${mid}:STR-15UFB01`)}`, { as: techId() })).json;
+  assert.ok(!tup.items.some((i) => ["16UHC01", "CHL-A", "CHL-B"].includes(i.tag)), "a technician's walk names nothing hidden");
+});

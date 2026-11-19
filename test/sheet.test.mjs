@@ -32,3 +32,11 @@ test("what the viewer may not see is left out entirely: equipment, its machines,
   assert.ok(s.includes('data-tag="16UGH01"'), "the rest of the sheet still draws");
   assert.doesNotThrow(() => parseXml(s));
 });
+
+test("drawn lists equipment, machines and off-sheet tags, not instruments", () => {
+  const s = sheetSvg(xml("05"));
+  assert.ok(s.drawn.includes("15UFB01") && s.drawn.includes("16UGH01"), "equipment and off-sheet");
+  const s1 = sheetSvg(xml("01"));
+  assert.ok(s1.drawn.includes("RWP-A"), "machine");
+  assert.ok(!s1.drawn.includes("11CF01"), "instrument");
+});

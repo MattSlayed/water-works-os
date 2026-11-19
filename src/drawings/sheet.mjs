@@ -86,5 +86,7 @@ export function sheetSvg(xml, visible = () => true) {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" role="img" aria-label="${esc(m.Number)} ${esc(m.Title)}">` +
     `<style>svg{background:#0b2545}path,rect,circle{fill:none;stroke:#cfe3ff;stroke-width:1.4}.off path{stroke-dasharray:4 3}text{fill:#cfe3ff;font:11px ui-monospace,monospace}.tg{font-weight:700;font-size:12px}.cl,.lt{fill:#8fb3e0;font-size:10px}.it{font-size:8px}.eq rect{fill:#0f2e57}.hl rect,.hl path,.hl circle{stroke:#fbbf24;stroke-width:2.6}.hl text{fill:#fbbf24}</style>` +
     `<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:#cfe3ff;stroke:none"/></marker></defs>${parts.join("")}</svg>`;
-  return { number: m.Number, rev: m.Revision, title: m.Title, svg };
+  // what was drawn as a selectable plant item: equipment, its machines, off-sheet ends (not instruments or table rows)
+  const drawn = [...nodes.keys(), ...[...nodes.values()].flatMap((n) => n.machines)];
+  return { number: m.Number, rev: m.Revision, title: m.Title, svg, drawn };
 }
