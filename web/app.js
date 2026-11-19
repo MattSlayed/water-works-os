@@ -1558,14 +1558,18 @@ async function loadMe() {
   $("#prop-count").textContent = c.proposals.length || "";
 }
 let es, pending;
+const toasted = new Set();
 function connect() {
+  // notifications already on record when the stream opens are old news
+  api("/api/me/notifications").then((l) => l.forEach((n) => toasted.add(n.id)), () => {});
   es?.close();
   es = new EventSource(`/api/events?as=${encodeURIComponent(state.user)}`);
   es.onmessage = (m) => {
     const e = JSON.parse(m.data);
     state.board?.onEvent(e);
     // a notification addressed to me (the stream carries only those I may see): toast it when it is my newest
-    if (e.kind === "ontology.upsert" && e.type === "Notification") api("/api/me/notifications").then((l) => { if (l[0]?.id === e.id) toast(l[0].message); }, () => {});
+    // once per notification: a board raise re-upserts old ones, which must not toast again
+    if (e.kind === "ontology.upsert" && e.type === "Notification" && !toasted.has(e.id)) api("/api/me/notifications").then((l) => { if (l[0]?.id === e.id && !toasted.has(e.id)) { toasted.add(e.id); toast(l[0].message); } }, () => {});
     if (e.kind === "clock") $("#clock").textContent = e.clock.slice(0, 16).replace("T", " ") + " plant";
     clearTimeout(pending);
     // refresh live views only; forms on other views are left alone
