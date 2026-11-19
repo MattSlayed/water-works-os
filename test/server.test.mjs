@@ -392,4 +392,7 @@ test("sheet tags map to 3D ids for what the viewer may see; walks carry tags and
   const own = (await call(`/api/plant/graph/upstream/${encodeURIComponent(`${mid}:STR-10UPA01`)}`)).json.items.find((i) => i.tag === "RWP-A");
   assert.equal(own.host, `${mid}:STR-10UPA01`);
   assert.equal(own.sheet, "RB-PID-01");
+  // a walk from a machine names the machine's own host, so the drawer can leave out its siblings and its own building
+  for (const dir of ["upstream", "downstream"]) assert.equal((await call(`/api/plant/graph/${dir}/POS-RWP-A`)).json.host, `${mid}:STR-10UPA01`, dir);
+  assert.equal((await call(`/api/plant/graph/upstream/${encodeURIComponent(`${mid}:STR-10UPA01`)}`)).json.host, null, "a structure has no host");
 });

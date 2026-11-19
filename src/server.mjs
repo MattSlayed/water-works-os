@@ -398,17 +398,18 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       // each item also says its tag and the P&ID sheet it is drawn on, so the drawer can mark it or list it by sheet
       // a machine also names its host structure (the drawer leaves a structure's own machines out of its walk) and is
       // listed on its host's sheet, since sheets are indexed by structure
-      const model = currentModel();
+      const model = currentModel(), hostOf = (pid) => pid.startsWith("POS-") ? ont.list("MachinePlacement", (p) => p.modelId === model.id && p.positionId === pid)[0]?.structureId ?? null : null;
       const items = (m[1] === "upstream" ? upstreamOf : downstreamOf)(id, g, { mode }).map((x) => {
         const o = ont.get(x.id), tag = o?.tag ?? o?.positionTag ?? null;
-        const host = x.id.startsWith("POS-") ? ont.list("MachinePlacement", (p) => p.modelId === model.id && p.positionId === x.id)[0]?.structureId ?? null : null;
+        const host = hostOf(x.id);
         const n = (tag && sheetOf(tag)) || (host && sheetOf(ont.get(host)?.tag));
         return { ...x, tag, host, sheet: n ? `RB-PID-${n}` : null };
       });
       // where the walk starts in the works: structures with no flow in and a main-stream flow out (not a recycle or a dose)
       const flowIn = (n) => (g.in.get(n) || []).some((e) => e.kind === "flow" && (mode === "backwash" || e.mode !== "intermittent"));
       const sources = items.filter((x) => !x.recycle && g.nodes.get(x.id)?.type === "Structure" && !flowIn(x.id) && (g.out.get(x.id) || []).some((e) => e.kind === "flow" && !e.recycle)).map((x) => x.id);
-      return { id, mode, items, sources };
+      // host: the start machine's own structure (null for a structure), so the drawer leaves out its siblings and building
+      return { id, host: ont.view(v).get(hostOf(id) ?? "") ? hostOf(id) : null, mode, items, sources };
     }],
     ["GET", /^\/api\/plant\/graph\/paths$/, (v, m, url) => {
       const g = plantGraph(v), from = nodeOf(g, url.searchParams.get("from")), to = nodeOf(g, url.searchParams.get("to"));

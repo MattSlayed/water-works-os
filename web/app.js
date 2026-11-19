@@ -545,7 +545,8 @@ const views = {
         if (panel.dataset.tag !== tag) return; // the selection moved on while the walk was loading
         // the tag an item is drawn under here: itself, or the typical (15HFA##) that stands for it
         const drawnAs = (t) => t && (sheetEl.querySelector(`[data-tag="${CSS.escape(t)}"]`) ? t : [...sheetEl.querySelectorAll('[data-tag$="##"]')].map((el) => el.dataset.tag).find((d) => t.startsWith(d.slice(0, -2))));
-        const items = w.items.filter((i) => i.id !== id && i.host !== id), here = items.filter((i) => drawnAs(i.tag)); // a structure's own machines are not its upstream
+        const own = (i) => i.id === id || i.host === id || (w.host && (i.id === w.host || i.host === w.host)); // itself, its building, its siblings
+        const items = w.items.filter((i) => !own(i)), here = items.filter((i) => drawnAs(i.tag)); // a structure's own machines are not its upstream
         mark("up"); mark("dn"); mark(dir === "upstream" ? "up" : "dn", here.map((i) => drawnAs(i.tag)));
         const away = {};
         for (const i of items.filter((x) => !here.includes(x))) (away[i.sheet || "not on a sheet"] ||= []).push(i.tag || i.id);
