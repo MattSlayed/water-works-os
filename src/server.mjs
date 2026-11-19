@@ -12,7 +12,8 @@ import { jobBrief, correctionsFor } from "./brief.mjs";
 import { WORKS_MAILBOX } from "./connectors/engineering.mjs";
 import { runEvals } from "./evals.mjs";
 import { rank, CLEARANCES } from "./ontology.mjs";
-import { aboutIds } from "./boards.mjs";
+import { aboutIds, checkCard } from "./boards.mjs";
+import { assess, ASSESS_KINDS } from "./assess.mjs";
 import { llmEnabled } from "./llm.mjs";
 import { dueStudioAgents, screen, planFromText, composeWithClaude, validateStatement, statementFromSentences, replay } from "./studio.mjs";
 import { currentProcedure, isStale, performanceFor, projectStatus, graphFrom, upstreamOf, downstreamOf, processPaths, travelWindow } from "./functions.mjs";
@@ -398,6 +399,26 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       const action = { ops: "update_board", close: "close_board", reopen: "reopen_board", delete: "delete_board" }[m[2]];
       boardAct(v, action, m[2] === "ops" ? { boardId, version, op } : m[2] === "close" ? { boardId, conclusion: op.conclusion } : { boardId });
       return m[2] === "delete" ? { deleted: boardId } : ont.get(boardId);
+    }],
+    // an assessment run as the viewer capped at the board's level for every read, landed as a server-made card through
+    // update_board, so it is audited, levelled and redacted like any other op (spec §6.10, plan 2b ruling 3)
+    ["POST", /^\/api\/boards\/([^/]+)\/assess$/, async (v, m, url, req) => {
+      const b = await body(req), board = ont.view(v).get(decodeURIComponent(m[1]));
+      if (!board || board.type !== "Board") throw new HttpError(404, "not found");
+      if (board.status !== "open") throw new HttpError(409, `${board.id} is closed; reopen it to edit`);
+      if (!ASSESS_KINDS.includes(b.kind)) throw new HttpError(400, `kind is one of ${ASSESS_KINDS.join(", ")}`);
+      if (b.window != null && !Object.hasOwn(WINDOWS, b.window)) throw new HttpError(400, "window is 4h, 24h or 7d");
+      const actor = rank(v.clearance) > rank(board.minClearance) ? { ...v, clearance: board.minClearance } : v, view = ont.view(actor);
+      if (typeof b.subjectId !== "string" || !view.get(b.subjectId)) throw new HttpError(404, `no object ${b.subjectId}`);
+      // refused before the run, so an RCA that can't land leaves no Draft
+      const why = checkCard(ont, board, { kind: "assessment", ref: { ids: [b.subjectId] } });
+      if (why) throw new HttpError(400, why);
+      let result;
+      try { result = await assess(b.kind, { view, tel, read: (id, w) => readHistory({ tel, ont, historian: sys.historian }, id, w), runtime, actor }, b.subjectId, b.window); } catch (e) { throw new HttpError(400, e.message); }
+      const card = { kind: "assessment", ref: { ids: [b.subjectId] }, opts: { result: { ...result, by: v.id, at: tel.now() } } };
+      const r = actions.invoke({ action: "update_board", params: { boardId: board.id, version: ont.get(board.id).version, op: { op: "add_card", card } }, actor, serverMade: true });
+      if (r.status !== "done") throw new HttpError(boardStatus(r.reason), r.reason);
+      return ont.view(v).get(board.id);
     }],
     // the released model's P&ID sheets, drawn and pruned to the viewer like the 3D view (src/drawings/sheet.mjs)
     ["GET", /^\/api\/plant\/sheets$/, () => pidSheets().map((s) => ({ number: s.number, rev: s.rev }))],

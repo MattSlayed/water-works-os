@@ -695,7 +695,7 @@ export const ACTIONS = {
   }), redact: boardRedact },
   update_board: { ...def("act", "act", ["boardId", "version", "op"], (ont, p, ctx) => {
     const was = ont.get(p.boardId)?.minClearance;
-    const next = ont.upsert(applyOp(ont, ont.get(p.boardId), p.op, { actor: { id: actorId(ctx), clearance: ctx.actor.clearance }, at: ctx.now(), version: Number(p.version) }));
+    const next = ont.upsert(applyOp(ont, ont.get(p.boardId), p.op, { actor: { id: actorId(ctx), clearance: ctx.actor.clearance }, at: ctx.now(), version: Number(p.version), serverMade: ctx.serverMade === true }));
     // the board's decisions and proposals carry its level, so a raise hides its history from the old level too
     if (next.minClearance !== was) for (const d of [...ont.list("Decision"), ...ont.list("Proposal")]) if (d.params?.boardId === next.id || d.objects?.includes(next.id)) ont.upsert({ ...d, minClearance: next.minClearance });
     return { objects: [next.id], minClearance: next.minClearance, ...(p.op?.op === "add_card" ? { cardId: `c${next.cardSeq}` } : {}) };
@@ -771,7 +771,7 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
   }
 
   function apply(action, params, actor, extra = {}) {
-    const res = ACTIONS[action].apply(ont, params, { actor, now, connectors, tel, approvedBy: extra.approvedBy || null });
+    const res = ACTIONS[action].apply(ont, params, { actor, now, connectors, tel, approvedBy: extra.approvedBy || null, serverMade: extra.serverMade === true });
     const dec = ont.upsert({ zoneId: zoneFor(params), audience: audienceFor(params),
       minClearance: res.minClearance ?? null, id: nextId("DEC"), type: "Decision", action, params: ACTIONS[action].redact ? ACTIONS[action].redact(params, res) : params, actorId: actor.id, actorKind: actor.kind, onBehalfOf: actor.onBehalfOf || null, autonomy: extra.autonomy || null,
       approvedBy: extra.approvedBy || null, proposalId: extra.proposalId || null, runId: extra.runId || null,
@@ -784,7 +784,8 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
     return { status: "done", decision: dec };
   }
 
-  function invoke({ action, params = {}, actor, autonomy, runId, evidence, risk, alternatives }) {
+  // serverMade: set only by the server's own assess route, never from a request; it reaches a person's act alone
+  function invoke({ action, params = {}, actor, autonomy, runId, evidence, risk, alternatives, serverMade = false }) {
     const a = ACTIONS[action], no = (reason) => refuse(action, actor, reason, params);
     if (!a) return no(`unknown action ${action}`);
     if (!actor || !actor.id) return no("no actor");
@@ -799,7 +800,7 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
         // IT's catalogue binds people too: filing and posting through a connector need a role it allows (agents design §7)
         const pl = catalogueLine(ont, action), pc = pl && catalogueAllows(ont, { kind: pl.kind, op: pl.op, role: (ont.get(actor.id) || {}).role });
         if (pc && !pc.ok) return no(pc.reason);
-        return apply(action, params, actor);
+        return apply(action, params, actor, { serverMade });
       }
       if (a.ceiling === "human") return no(`${action} is human-only`);
       // the harness: evidence freshness and the inherited hard constraints (agents design §4.3, §4.4)
