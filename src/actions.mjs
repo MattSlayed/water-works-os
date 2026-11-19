@@ -44,14 +44,28 @@ const create = (ont, obj, linksTo = []) => {
 };
 
 // Parameters that name an object: the type it must be. Every named object must also be visible to the actor.
-const TARGET_TYPES = { sceneId: ["Scene"], aoiId: ["Region"], detectionId: ["GeoDetection"], chemicalId: ["Chemical"], modelId: ["PlantModel"], channelId: ["Channel"], messageId: ["Message"], documentId: ["Draft"], onBehalfOf: ["Person", "Project"], procedureId: ["Procedure"], executionId: ["Execution"], issueId: ["Issue"], noteId: ["KnowledgeNote"], personId: ["Person"], projectId: ["Project"], workOrderId: ["WorkOrder"], assetId: ["Asset"], partIds: ["Part"], partId: ["Part"], alertId: ["Alert"], permitId: ["Permit"], assigneeId: ["Person"], holderId: ["Person"], intakeId: ["DocumentIntake"], suggestionId: ["Suggestion"], itemId: ["Part", "Chemical"], targetId: null, boardId: ["Board"], originId: null };
+const TARGET_TYPES = { sceneId: ["Scene"], aoiId: ["Region"], detectionId: ["GeoDetection"], chemicalId: ["Chemical"], modelId: ["PlantModel"], channelId: ["Channel"], messageId: ["Message"], documentId: ["Draft"], onBehalfOf: ["Person", "Project"], procedureId: ["Procedure"], executionId: ["Execution"], issueId: ["Issue"], noteId: ["KnowledgeNote"], personId: ["Person"], projectId: ["Project"], workOrderId: ["WorkOrder"], assetId: ["Asset"], partIds: ["Part"], partId: ["Part"], alertId: ["Alert"], permitId: ["Permit"], assigneeId: ["Person"], holderId: ["Person"], intakeId: ["DocumentIntake"], suggestionId: ["Suggestion"], itemId: ["Part", "Chemical"], targetId: null, boardId: ["Board"], originId: null, commentId: ["BoardComment"] };
 const PATCHABLE = ["title", "priority", "state", "planned", "hours", "closed"];
 const ISSUE_STATES = ["open", "triaged", "in_work", "done", "dropped"];
 // The person an action is done by or for: an agent acts for the person who launched it.
 const actorId = (ctx) => ctx.actor.onBehalfOf || ctx.actor.id;
 const boardTitle = (t) => { if (typeof t !== "string" || !t.length || t.length > 120) throw new Error("a title is 1 to 120 characters"); return t; };
 // a card id only (the server's own for a new card): free text here would outlive a delete
-const boardRedact = (p, res) => { const id = res?.cardId ?? p.op?.id; return { boardId: p.boardId ?? null, originId: p.originId ?? null, op: typeof p.op?.op === "string" ? p.op.op.slice(0, 20) : null, id: /^c\d{1,6}$/.test(id) ? id : null }; };
+const boardRedact = (p, res) => { const id = res?.cardId ?? res?.arrowId ?? p.op?.id; return { boardId: p.boardId ?? null, originId: p.originId ?? null, op: typeof p.op?.op === "string" ? p.op.op.slice(0, 20) : null, id: /^[ca]\d{1,6}$/.test(id) ? id : null }; };
+// a comment's text and mentions are content that goes with a delete, so its decision keeps only which board, comment and card
+const keep = (v, re) => (typeof v === "string" && re.test(v) ? v : null);
+const commentRedact = (p, res) => ({ boardId: keep(p.boardId, /^BRD-\d+$/), commentId: keep(res?.commentId ?? p.commentId, /^BCM-\d+$/), cardId: keep(p.cardId, /^c\d{1,6}$/) });
+// The board a notification is about: the board itself, or a comment's board (ruling 8), else null.
+const boardAbout = (ont, id) => { const o = typeof id === "string" ? ont.get(id) : null; return o?.type === "Board" ? o : o?.type === "BoardComment" ? ont.get(o.boardId) : null; };
+// Only people at or above the board's level may be told about it (spec §6.4).
+const mayHear = (ont, board, id) => {
+  const who = ont.get(id);
+  if (who?.type !== "Person") throw new Error(`${id} is not a person`);
+  if (rank(who.clearance) < rank(board.minClearance)) throw new Error(`${who.name} can't see this board; it is ${board.minClearance}`);
+};
+const commentOn = (ont, p) => { const c = ont.get(p.commentId); if (c.boardId !== p.boardId) throw new Error(`commentId ${p.commentId} not found`); return c; };
+// a removed comment takes its notifications with it: its mentions, and any notify about it
+const dropNotes = (ont, ids) => { for (const n of ont.list("Notification", (x) => ids.has(x.commentId) || ids.has(x.aboutId))) ont.remove(n.id); };
 const atLeast = (ctx, c) => rank(ctx.actor.clearance) >= rank(c);
 const isolatedPermit = (ont, assetId) => {
   const permit = ont.list("Permit", (x) => x.assetId === assetId && x.state === "open")[0] || null;
@@ -387,9 +401,11 @@ export const ACTIONS = {
   rank_alert: def("act", "act", ["alertId", "consequence"], (ont, p, ctx) => ({ objects: [p.alertId], revert: setProps(ont, p.alertId, { consequence: p.consequence, priority: p.priority || null, rankedAt: ctx.now() }) })),
   acknowledge_alert: def("act", "act", ["alertId"], (ont, p, ctx) => ({ objects: [p.alertId], revert: setProps(ont, p.alertId, { state: "acknowledged" }) })),
   notify: def("notify", "act", ["to", "message"], (ont, p, ctx) => {
-    const to = [].concat(p.to).map(String);
-    const n = create(ont, { id: nextId("NTF"), type: "Notification", audience: to.length ? to : null, minClearance: !to.length && ctx.actor.kind === "agent" ? ctx.actor.clearance : null, to, message: p.message, aboutId: p.aboutId || null, at: ctx.now() });
-    return { objects: [n.id] };
+    const to = [].concat(p.to).map(String), board = boardAbout(ont, p.aboutId);
+    // about a board: levelled like it, told only to people who may open it, and its decision keeps no message (ruling 8)
+    if (board) for (const id of to) mayHear(ont, board, id);
+    const n = create(ont, { id: nextId("NTF"), type: "Notification", audience: to.length ? to : null, minClearance: board ? board.minClearance : !to.length && ctx.actor.kind === "agent" ? ctx.actor.clearance : null, to, message: p.message, aboutId: p.aboutId || null, at: ctx.now() });
+    return { objects: [n.id], ...(board ? { minClearance: board.minClearance, params: { aboutId: p.aboutId } } : {}) };
   }),
   record_reading: def("act", "act", ["targetId", "measure", "value"], (ont, p, ctx) => {
     const t = ont.get(p.targetId);
@@ -697,8 +713,13 @@ export const ACTIONS = {
     const was = ont.get(p.boardId)?.minClearance;
     const next = ont.upsert(applyOp(ont, ont.get(p.boardId), p.op, { actor: { id: actorId(ctx), clearance: ctx.actor.clearance }, at: ctx.now(), version: Number(p.version), serverMade: ctx.serverMade === true }));
     // the board's decisions and proposals carry its level, so a raise hides its history from the old level too
-    if (next.minClearance !== was) for (const d of [...ont.list("Decision"), ...ont.list("Proposal")]) if (d.params?.boardId === next.id || d.objects?.includes(next.id)) ont.upsert({ ...d, minClearance: next.minClearance });
-    return { objects: [next.id], minClearance: next.minClearance, ...(p.op?.op === "add_card" ? { cardId: `c${next.cardSeq}` } : {}) };
+    // and so do its comments and every notification about it or them
+    if (next.minClearance !== was) {
+      const about = new Set([next.id, ...ont.list("BoardComment", (c) => c.boardId === next.id).map((c) => c.id)]);
+      for (const d of [...ont.list("Decision"), ...ont.list("Proposal")]) if (d.params?.boardId === next.id || about.has(d.params?.aboutId) || d.objects?.includes(next.id)) ont.upsert({ ...d, minClearance: next.minClearance });
+      for (const o of [...ont.list("BoardComment", (c) => c.boardId === next.id), ...ont.list("Notification", (n) => about.has(n.aboutId))]) ont.upsert({ ...o, minClearance: next.minClearance });
+    }
+    return { objects: [next.id], minClearance: next.minClearance, ...(p.op?.op === "add_card" ? { cardId: `c${next.cardSeq}` } : p.op?.op === "add_arrow" ? { arrowId: `a${next.arrowSeq}` } : {}) };
   }), redact: boardRedact },
   close_board: { ...def("act", "act", ["boardId", "conclusion"], (ont, p, ctx) => {
     const b = ont.get(p.boardId), at = ctx.now();
@@ -718,9 +739,48 @@ export const ACTIONS = {
     const b = ont.get(p.boardId);
     if (b.createdBy !== actorId(ctx) && !atLeast(ctx, "supervisor")) throw new Error("only the board's creator or a supervisor deletes a board");
     ont.upsert({ id: b.id, type: "Board", title: "", cards: [], archived: [], arrows: [], origin: null, conclusion: null, status: "deleted", minClearance: b.minClearance, updatedAt: ctx.now() });
+    // its comments and every notification about it or them go too
+    const comments = ont.list("BoardComment", (c) => c.boardId === b.id).map((c) => c.id);
+    dropNotes(ont, new Set([b.id, ...comments]));
+    for (const id of comments) ont.remove(id);
     ont.remove(b.id);
     return { objects: [b.id], minClearance: b.minClearance };
-  }), redact: boardRedact }
+  }), redact: boardRedact },
+  // Comments (plan phase 3, rulings 3-12): at the board's level, and human-only, since a proposal would keep the text.
+  comment_on_board: { ...def("act", "human", ["boardId", "text"], (ont, p, ctx) => {
+    const b = ont.get(p.boardId), by = actorId(ctx), at = ctx.now();
+    if (b.status !== "open") throw new Error(`${b.id} is closed; reopen it to edit`);
+    if (typeof p.text !== "string" || !p.text.trim() || p.text.length > 2000) throw new Error("a comment is 1 to 2000 characters");
+    if (p.cardId != null && !b.cards.some((c) => c.id === p.cardId)) throw new Error(`no card ${p.cardId}`);
+    if (ont.list("BoardComment", (c) => c.boardId === b.id).length >= 1000) throw new Error("a board holds at most 1000 comments");
+    if (p.mentions != null && !Array.isArray(p.mentions)) throw new Error("mentions is a list of people");
+    if ((p.mentions || []).length > 10) throw new Error("at most 10 mentions");
+    // ids, never names parsed from the text; every check runs before anything is written
+    const mentions = [...new Set((p.mentions || []).map(String))].filter((id) => id !== by);
+    for (const id of mentions) mayHear(ont, b, id);
+    const c = create(ont, { id: nextId("BCM"), type: "BoardComment", boardId: b.id, cardId: p.cardId ?? null, authorId: by, text: p.text, mentions, at, minClearance: b.minClearance, archived: null }, [["ON", b.id]]);
+    const message = `${ont.get(by)?.name || by} mentioned you on the board "${b.title}"`;
+    const notes = mentions.map((id) => create(ont, { id: nextId("NTF"), type: "Notification", to: [id], audience: [id], minClearance: b.minClearance, message, aboutId: b.id, commentId: c.id, cardId: c.cardId, at }).id);
+    return { objects: [c.id, ...notes], commentId: c.id, minClearance: b.minClearance };
+  }), redact: commentRedact },
+  archive_comment: { ...def("act", "human", ["boardId", "commentId"], (ont, p, ctx) => {
+    const b = ont.get(p.boardId), c = commentOn(ont, p);
+    if (b.status !== "open") throw new Error(`${b.id} is closed; reopen it to edit`);
+    if (c.archived) throw new Error(`${c.id} is already archived`);
+    ont.upsert({ id: c.id, type: "BoardComment", archived: { by: actorId(ctx), at: ctx.now() } });
+    return { objects: [c.id], minClearance: b.minClearance };
+  }), redact: commentRedact },
+  // Leaves only who, when and which id (§6.9). The tombstone first tells permitted SSE clients; then the comment goes.
+  delete_comment: { ...def("act", "human", ["boardId", "commentId"], (ont, p, ctx) => {
+    const b = ont.get(p.boardId), c = commentOn(ont, p), mine = c.authorId === actorId(ctx);
+    if (!mine && !atLeast(ctx, "supervisor")) throw new Error("only the comment's author or a supervisor deletes a comment");
+    // deleting your own words stays open on a closed board (ruling 5)
+    if (!mine && b.status !== "open") throw new Error(`${b.id} is closed; reopen it to edit`);
+    ont.upsert({ id: c.id, type: "BoardComment", text: "", mentions: [] });
+    dropNotes(ont, new Set([c.id]));
+    ont.remove(c.id);
+    return { objects: [c.id], minClearance: b.minClearance };
+  }), redact: commentRedact }
 };
 
 export function createActionService({ ont, audit, clock = wallClock, tel = null, connectors = null }) {
@@ -731,7 +791,7 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
   // the reason still goes back to the person who tried.
   const refuse = (action, actor, reason, params) => {
     const r = ACTIONS[action]?.redact, ids = r && params ? [params.boardId, params.originId].filter((x) => typeof x === "string") : [];
-    const level = r && typeof params?.boardId === "string" ? ont.get(params.boardId)?.minClearance ?? null : null;
+    const level = (r && typeof params?.boardId === "string" ? ont.get(params.boardId) : boardAbout(ont, params?.aboutId))?.minClearance ?? null;
     log({ actor: actor && actor.id, actorKind: actor && actor.kind, signedIn: actor?.signedIn ?? null, action, outcome: "refused", reason: r ? "refused" : reason, ...(ids.length ? { objects: ids } : {}), ...(level ? { level } : {}) });
     return { status: "refused", reason };
   };
@@ -748,6 +808,8 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
         if (types && !types.includes(o.type)) return `${key} ${id} is a ${o.type}, not a ${types.join(" or ")}`;
       }
     }
+    // a notify about a board needs its actor to see the board (ruling 8), on every path: act, propose or approve
+    if (boardAbout(ont, params.aboutId) && !view.get(params.aboutId)) return `aboutId ${params.aboutId} not found`;
     return null;
   }
   // The strictest zone among the objects a decision or proposal is about, so it is pruned like its targets.
@@ -773,7 +835,7 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
   function apply(action, params, actor, extra = {}) {
     const res = ACTIONS[action].apply(ont, params, { actor, now, connectors, tel, approvedBy: extra.approvedBy || null, serverMade: extra.serverMade === true });
     const dec = ont.upsert({ zoneId: zoneFor(params), audience: audienceFor(params),
-      minClearance: res.minClearance ?? null, id: nextId("DEC"), type: "Decision", action, params: ACTIONS[action].redact ? ACTIONS[action].redact(params, res) : params, actorId: actor.id, actorKind: actor.kind, onBehalfOf: actor.onBehalfOf || null, autonomy: extra.autonomy || null,
+      minClearance: res.minClearance ?? null, id: nextId("DEC"), type: "Decision", action, params: ACTIONS[action].redact ? ACTIONS[action].redact(params, res) : res.params ?? params, actorId: actor.id, actorKind: actor.kind, onBehalfOf: actor.onBehalfOf || null, autonomy: extra.autonomy || null,
       approvedBy: extra.approvedBy || null, proposalId: extra.proposalId || null, runId: extra.runId || null,
       constraintsChecked: extra.constraintsChecked || null, evidenceAges: extra.evidenceAges || null,
       assetId: params.assetId || null, objects: res.objects, reversible: !!res.revert, reversed: false, at: now()
