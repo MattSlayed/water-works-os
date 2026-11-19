@@ -73,6 +73,12 @@ export function bandState(s, value) {
 }
 const labelOf = (c) => (c.kind === "note" ? "Note" : c.kind === "sheet" || c.kind === "cad" ? c.ref.sheet
   : c.kind === "assessment" ? `${KIND_LABEL[c.opts?.result?.kind] || "Assessment"} · ${c.ref.ids.join(", ")}` : c.ref.ids.join(", "));
+// The first spot at or right of the wanted one that overlaps no card: a new card never hides another.
+export function freeSpot(cards, { x, y, w, h }) {
+  const hit = (px) => cards.find((c) => px < c.x + c.w && c.x < px + w && y < c.y + c.h && c.y < y + h);
+  for (let i = 0, c; i <= cards.length && (c = hit(x)); i++) x = c.x + c.w + 40;
+  return { x, y };
+}
 const ASSESSABLE = ["record", "spec", "model3d", "trend"]; // cards that can carry an Assess menu
 
 export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
@@ -286,7 +292,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
       pane.hidden = true; x.el.querySelector("[data-ask]").setAttribute("aria-expanded", "false");
       // the server lands the card at the board's corner; it goes beside the card it was run from
       const made = next.cards.find((c) => !before.has(c.id) && c.kind === "assessment");
-      if (made) { await send({ op: "move_card", id: made.id, x: x.card.x + x.card.w + 20, y: x.card.y, w: made.w, h: made.h }); cards.get(made.id)?.el.focus(); }
+      if (made) { const at = freeSpot([...cards.values()].map((c) => c.card).filter((c) => c.id !== made.id), { x: x.card.x + x.card.w + 20, y: x.card.y, w: made.w, h: made.h }); await send({ op: "move_card", id: made.id, ...at, w: made.w, h: made.h }); cards.get(made.id)?.el.focus(); }
     } catch (e) {
       if (disposed) return;
       if (e.status === 404) refetch();
@@ -324,8 +330,8 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   async function addEvidence(x, i) {
     const m = x.miss?.[i];
     if (!m || !open()) return;
-    x.added = (x.added || 0) + 1;
-    if (await send({ op: "add_card", card: { kind: m.kind, ref: m.ref, x: x.card.x + x.card.w + 20, y: x.card.y + x.added * 230 } })) {
+    const [w, h] = { trend: [340, 200], spec: [340, 320] }[m.kind] || [340, 220];
+    if (await send({ op: "add_card", card: { kind: m.kind, ref: m.ref, ...freeSpot([...cards.values()].map((c) => c.card), { x: x.card.x + x.card.w + 20, y: x.card.y, w, h }) } })) {
       drawMissing(x);
       (x.body.querySelector("[data-addev]") || x.body.querySelector("[data-show]"))?.focus();
     }
@@ -414,7 +420,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   });
 
   // ---- adding: a note, a record from search, a released sheet ----
-  const centre = (kind) => { const [w, h] = { note: [260, 180], record: [340, 220], sheet: [660, 440], cad: [660, 440], spec: [340, 320], model3d: [660, 440], trend: [340, 200] }[kind]; return { x: Math.round((vp.clientWidth / 2 - v.tx) / v.k - w / 2), y: Math.round((vp.clientHeight / 2 - v.ty) / v.k - h / 2) }; };
+  const centre = (kind) => { const [w, h] = { note: [260, 180], record: [340, 220], sheet: [660, 440], cad: [660, 440], spec: [340, 320], model3d: [660, 440], trend: [340, 200] }[kind]; return freeSpot([...cards.values()].map((x) => x.card), { x: Math.round((vp.clientWidth / 2 - v.tx) / v.k - w / 2), y: Math.round((vp.clientHeight / 2 - v.ty) / v.k - h / 2), w, h }); };
   const addCard = (card) => send({ op: "add_card", card: { ...card, ...centre(card.kind) } });
   async function addDialog(kind) {
     const dlg = $("#badd"), body = dlg.querySelector(".badd-body");

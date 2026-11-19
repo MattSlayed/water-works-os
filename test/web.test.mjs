@@ -255,3 +255,10 @@ test("Show on board offers each cited sensor's trend and the asset's spec when t
   assert.deepEqual(missingEvidence(r, [...cards, { kind: "trend", ref: { ids: ["SEN-b"] } }, { kind: "spec", ref: { ids: ["AST-85704"] } }]), []);
   assert.deepEqual(missingEvidence({ kind: "anomaly", subjectId: "SEN-a", evidence: { tags: [], sensors: ["SEN-a"] } }, []).map((m) => m.kind), ["trend"], "a sensor subject has no spec");
 });
+test("a new card lands in a free spot, not on top of another card", async () => {
+  const { freeSpot } = await import("../web/board.js");
+  const cards = [{ x: 0, y: 0, w: 660, h: 440 }, { x: 700, y: 0, w: 340, h: 200 }];
+  const at = freeSpot(cards, { x: 100, y: 100, w: 660, h: 440 });
+  assert.ok(!cards.some((c) => at.x < c.x + c.w && c.x < at.x + 660 && at.y < c.y + c.h && c.y < at.y + 440), JSON.stringify(at));
+  assert.deepEqual(freeSpot([], { x: 5, y: 6, w: 10, h: 10 }), { x: 5, y: 6 });
+});
