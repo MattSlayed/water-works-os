@@ -21,6 +21,18 @@ export function fitView(cards, w, h) {
   const k = clampK(Math.min((w - 80) / (x1 - x0 || 1), (h - 80) / (y1 - y0 || 1)));
   return { k, tx: (w - (x1 - x0) * k) / 2 - x0 * k, ty: (h - (y1 - y0) * k) / 2 - y0 * k };
 }
+// A view as the board point at the viewport's centre, and the zoom (ruling 16): a presenter's view frames the same board
+// area on a follower's screen of any size. fromCentre is its inverse.
+export const viewCentre = (v, w, h) => ({ cx: (w / 2 - v.tx) / v.k, cy: (h / 2 - v.ty) / v.k, k: v.k });
+export const fromCentre = ({ cx, cy, k }, w, h) => ({ k, tx: w / 2 - cx * k, ty: h / 2 - cy * k });
+// Who is on the board: up to max circles of initials (text), the name in title and aria-label, the presenter first and
+// marked by the word "presenting" (not colour alone), then "+N" naming the rest.
+const initials = (n) => { const w = String(n).trim().split(/\s+/); return ((w[0]?.[0] || "") + (w.length > 1 ? w.at(-1)[0] : "")).toUpperCase(); };
+export function avatarsHtml(people, presenter, esc, max = 6) {
+  const ps = [...people].sort((a, b) => (b.id === presenter) - (a.id === presenter)), more = ps.slice(max);
+  return ps.slice(0, max).map((p) => `<span class="bav${p.id === presenter ? " pres" : ""}" role="img" aria-label="${esc(p.name)}" title="${esc(p.name)}">${esc(initials(p.name))}</span>${p.id === presenter ? `<span class="bav-pres">presenting</span>` : ""}`).join("")
+    + (more.length ? `<span class="bav more" role="img" aria-label="${more.length} more: ${esc(more.map((p) => p.name).join(", "))}" title="${esc(more.map((p) => p.name).join(", "))}">+${more.length}</span>` : "");
+}
 // The tags a sheet card selects: those whose 3D id (the server's tag -> id map) is one of the card's refs.
 export const tagsFor = (tags, ids) => Object.keys(tags).filter((t) => ids.includes(tags[t]));
 // What the add dialogs offer for each kind; a record private to named people never goes on a board.
@@ -121,12 +133,14 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   let b = board, v = { k: 1, tx: 0, ty: 0 }, tool = "select", space = false, gone = false, disposed = false, refetchT = 0, lastClock = 0, specT = 0;
   let arrowFrom = null, arrowRaf = 0; // the card an arrow being drawn starts from; the pending redraw
   let cmT = 0, cmCounts = new Map(); // the debounced comments refetch; live comments per card
+  // presence and the boardroom: who is here and who presents; whether I follow; the presenter's last view; what I'd send
+  let room = { people: [], presenter: null }, following = true, lastView = null, lastSel = [], lastCard = null, viewT = 0;
   const arrowEls = new Map(); // arrow id -> its <g>
   const specDue = new Set(); // spec cards waiting for their debounced refresh
   const cards = new Map(); // card id -> { card, el, body, sig }
   el.innerHTML = `<div class="bboard">
-    <div class="board-top"><button class="btn" data-b="back">Back</button><h1 class="board-title"></h1><span class="pill board-level"></span>
-      <span class="btns"><button class="btn" data-b="note">+ Note</button><button class="btn" data-b="record">+ Record</button><button class="btn" data-b="sheet">+ Sheet</button><button class="btn" data-b="cad">+ CAD</button><button class="btn" data-b="spec">+ Spec</button><button class="btn" data-b="model3d">+ 3D</button><button class="btn" data-b="figure">+ Figure</button>
+    <div class="board-top"><button class="btn" data-b="back">Back</button><h1 class="board-title"></h1><span class="pill board-level"></span><span class="bppl" role="group" aria-label="On this board"></span>
+      <span class="btns"><button class="btn" data-b="share">Share</button><button class="btn" data-b="boardroom" aria-pressed="false">Boardroom</button><button class="btn" data-b="present" aria-pressed="false">Present</button><button class="btn" data-b="note">+ Note</button><button class="btn" data-b="record">+ Record</button><button class="btn" data-b="sheet">+ Sheet</button><button class="btn" data-b="cad">+ CAD</button><button class="btn" data-b="spec">+ Spec</button><button class="btn" data-b="model3d">+ 3D</button><button class="btn" data-b="figure">+ Figure</button>
       <button class="btn" data-b="comments" aria-expanded="false" aria-controls="bcmt">Comments</button><button class="btn" data-b="history" aria-expanded="false" aria-controls="bhist">History</button><button class="btn" data-b="fit">Fit</button>
       <button class="btn" data-b="in" aria-label="Zoom in">+</button><button class="btn" data-b="out" aria-label="Zoom out">−</button></span>
       <details class="bmenu"><summary class="btn">Board menu</summary><div class="bmenu-pop">
@@ -134,7 +148,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
         <form data-m="level"><label class="field">Raise level<select name="l"></select></label><button class="btn">Raise</button></form>
         <form data-m="close"><label class="field">Close with conclusion<textarea name="c" maxlength="4000" rows="3" required></textarea></label><button class="btn">Close board</button></form>
         <button class="btn" type="button" data-m="reopen">Reopen</button><button class="btn" type="button" data-m="delete">Remove board</button></div></details></div>
-    <p class="board-closed" role="status" hidden></p><p class="board-pick" role="status"></p>
+    <p class="board-closed" role="status" hidden></p><p class="board-pick" role="status"></p><div class="board-follow" hidden><span role="status"></span><button class="btn" data-follow></button></div>
     <div class="board-main"><div class="board-rail" role="toolbar" aria-label="Tools"><button class="btn" data-tool="select" aria-pressed="true">Select</button><button class="btn" data-tool="pan" aria-pressed="false">Pan</button><button class="btn" data-tool="arrow" aria-pressed="false">Arrow</button><button class="btn" data-tool="comment" aria-pressed="false">Comment</button></div>
       <div class="board-vp" role="region" aria-label="Board surface"><div class="board-layer"><svg class="board-arrows"><defs><marker id="barrowhd" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L10,5 L0,10 z"/></marker></defs></svg></div></div>
       <aside class="board-hist" id="bhist" aria-label="History" hidden></aside><aside class="board-cmt" id="bcmt" aria-label="Comments" hidden></aside></div>
@@ -148,10 +162,13 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   const $ = (s) => el.querySelector(s), vp = $(".board-vp"), layer = $(".board-layer"), hist = $(".board-hist"), svg = $(".board-arrows"), pick = $(".board-pick");
   const open = () => b.status === "open";
 
-  const apply = () => {
+  // glide: a followed view eases in (none with reduced motion, by the global rule); a presenter's view goes to followers
+  const apply = (glide = false) => {
+    layer.classList.toggle("glide", glide === true);
     layer.style.transform = `translate(${v.tx}px, ${v.ty}px) scale(${v.k})`;
     vp.style.backgroundPosition = `${v.tx}px ${v.ty}px`;
     vp.style.backgroundSize = `${24 * v.k}px ${24 * v.k}px`;
+    sendView();
   };
   const place = (x) => { Object.assign(x.el.style, { left: `${x.card.x}px`, top: `${x.card.y}px`, width: `${x.card.w}px`, height: `${x.card.h}px` }); drawSoon(); };
   const fit = () => { v = fitView(b.cards, vp.clientWidth, vp.clientHeight); apply(); };
@@ -209,6 +226,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     const id = cards.get(a.dataset.id)?.tags?.[tag];
     for (const x of cards.values()) if (DRAWN.includes(x.card.kind) && x.body.querySelector(`[data-tag="${CSS.escape(tag)}"]`)) mark(x, [tag]);
     if (live && id) { live.view.highlight([id]); live.view.flyTo(id); }
+    lastSel = id ? [id] : []; sendView(); // a presenter's followers see the selection too
   }
   // model3d: one live at a time; the others show a labelled placeholder, and under it a still of what the card showed when
   // it was last live, while its view is unchanged (ruling 18: in this tab's memory only, never sent or saved)
@@ -636,6 +654,8 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
         const dlg = $("#bdel"); menu.open = false; dlg.returnValue = "";
         dlg.querySelector('[value="archive"]').hidden = !open(); // a closed board is already archived
         dlg.onclose = async () => {
+          if (dlg.open) return; // a close still queued from a quick cancel (it can land after showModal) is not this choice
+          dlg.onclose = null; // and runs it once
           if (dlg.returnValue === "archive") { menu.open = true; menu.querySelector('[data-m="close"] textarea')?.focus(); }
           else if (dlg.returnValue === "delete" && confirm(DELETE_ASK)) { try { await post("delete"); gone = true; onGone(); } catch (err) { toast(err.message); } }
         };
@@ -644,6 +664,80 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
       }
     } catch (err) { toast(err.message); }
   });
+
+  // ---- presence, the boardroom and following (rulings 15 and 16): held in the server's memory, never saved ----
+  const bb = $(".bboard"), presenting = () => room.presenter === me.id;
+  const nameOf = (id) => room.people.find((p) => p.id === id)?.name || id;
+  function setRoom(r) {
+    const was = room.presenter;
+    room = { people: r.people || [], presenter: r.presenter ?? null };
+    if (room.presenter !== was) { following = true; lastView = null; showPresented(null); sendView(); } // a new presenter is followed by default
+    $(".bppl").innerHTML = avatarsHtml(room.people, room.presenter, esc);
+    const pb = $('[data-b="present"]');
+    pb.textContent = presenting() ? "Stop presenting" : "Present"; pb.setAttribute("aria-pressed", String(presenting()));
+    followSay();
+  }
+  function followSay() {
+    const f = $(".board-follow"), other = !!room.presenter && !presenting(), btn = f.querySelector("button");
+    f.hidden = !room.presenter;
+    f.querySelector("span").textContent = presenting() ? "You are presenting: people here follow your view." : !other ? "" : following ? `Following ${nameOf(room.presenter)}` : `${nameOf(room.presenter)} is presenting`;
+    btn.hidden = !other; btn.textContent = following ? "Stop following" : "Follow";
+    bb.classList.toggle("following", other && following);
+  }
+  // the heartbeat: at mount, every 20 s while the tab is shown, and at once when it is shown again; a 404 leaves the screen
+  function beat() {
+    if (document.hidden || disposed || gone) return;
+    api(`/api/boards/${enc(b.id)}/presence`, { method: "POST", body: {} }).then((r) => { if (!disposed) setRoom(r); },
+      (e) => { if (e.status === 404 && !gone && !disposed) { gone = true; onGone(); } });
+  }
+  const onVis = () => { if (!document.hidden) beat(); };
+  const beatT = setInterval(beat, 20000);
+  document.addEventListener("visibilitychange", onVis);
+  // the presenter sends the view at most every 200 ms: centre and zoom, the last tag picked (ids), the focused card
+  function sendView() {
+    if (!presenting() || viewT || disposed) return;
+    viewT = setTimeout(() => { viewT = 0; if (presenting() && !disposed) post("view", { ...viewCentre(v, vp.clientWidth, vp.clientHeight), sel: lastSel, card: lastCard }).catch(() => {}); }, 200);
+  }
+  vp.addEventListener("focusin", (e) => { const id = e.target.closest?.(".bcard")?.dataset.id; if (id && id !== lastCard) { lastCard = id; sendView(); } });
+  async function present() {
+    try { const r = await post("present", { on: !presenting() }); setRoom({ people: room.people, presenter: r.presenter }); }
+    catch (err) { toast(err.message); }
+  }
+  // a follower takes the presenter's view on its own viewport, marks the selection, and outlines the presented card
+  function follow(e) {
+    lastView = e;
+    if (!following || presenting() || e.by !== room.presenter) return;
+    v = fromCentre(e, vp.clientWidth, vp.clientHeight); apply(true);
+    for (const x of cards.values()) if (DRAWN.includes(x.card.kind) && x.tags) mark(x, tagsFor(x.tags, e.sel || []));
+    live?.view.highlight(e.sel || []);
+    showPresented(e.card);
+  }
+  function showPresented(id) {
+    for (const x of cards.values()) {
+      const on = x.card.id === id, l = x.el.querySelector(".bpres-l");
+      x.el.classList.toggle("presented", on);
+      if (on && !l) x.el.querySelector(".bbadge").after(Object.assign(document.createElement("span"), { className: "bpres-l", textContent: "Presenter" }));
+      if (!on) l?.remove();
+    }
+  }
+  $(".board-follow button").addEventListener("click", () => {
+    following = !following; followSay();
+    if (following && lastView) follow(lastView); else showPresented(null);
+  });
+  // a resize (boardroom, a window) keeps the followed area framed, and tells followers the presenter's new centre
+  const ro = new ResizeObserver(() => { if (presenting()) sendView(); else if (following && lastView) follow(lastView); });
+  ro.observe(vp);
+  // Boardroom: the page goes full screen and the board covers the app's header and nav at 125%. The whole page, not
+  // .bboard, so toasts outside the board still show; without the Fullscreen API the covering class alone applies.
+  function boardroom(on) {
+    bb.classList.toggle("boardroom", on);
+    const btn = $('[data-b="boardroom"]');
+    btn.setAttribute("aria-pressed", String(on)); btn.textContent = on ? "Leave boardroom" : "Boardroom";
+    if (on) { showSide(null); if (document.fullscreenEnabled && !document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {}); }
+    else if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  }
+  const onFs = () => { if (!document.fullscreenElement && bb.classList.contains("boardroom")) boardroom(false); }; // Esc leaves both
+  document.addEventListener("fullscreenchange", onFs);
 
   // ---- top bar and rail ----
   el.querySelector(".board-top").addEventListener("click", (e) => {
@@ -654,6 +748,9 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     else if (k === "history") showSide(hist.hidden ? "history" : null);
     else if (k === "comments") { if (cmtEl.hidden) openComments(null); else showSide(null); }
     else if (k === "fit") fit();
+    else if (k === "share") navigator.clipboard.writeText(location.href).then(() => toast(`Link copied. Only people at ${b.minClearance} or above can open this board.`), () => toast(`Couldn't copy the link: ${location.href}. Only people at ${b.minClearance} or above can open this board.`));
+    else if (k === "boardroom") boardroom(!bb.classList.contains("boardroom"));
+    else if (k === "present") present();
     else if (k === "in" || k === "out") { v = zoomAt(v, v.k * (k === "in" ? 1.25 : 0.8), vp.clientWidth / 2, vp.clientHeight / 2); apply(); }
   });
   $(".board-rail").addEventListener("click", (e) => {
@@ -742,11 +839,13 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   const cm = mountComments(cmtEl, { board: b, me, api, esc, toast, labelOf, onCount(counts) { cmCounts = counts; showCounts(); if (!hist.hidden) drawHistory(); } });
   update(b);
   apply();
+  beat();
   return {
     get id() { return b.id; },
     update,
     onEvent(e) {
       if (e.id === b.id) { clearTimeout(refetchT); refetchT = setTimeout(refetch, 300); return; }
+      if (e.kind === "board.presence" || e.kind === "board.view") { if (e.boardId === b.id) (e.kind === "board.view" ? follow : setRoom)(e); return; }
       if (e.kind === "clock") {
         if (Date.now() - lastClock < 10000) return;
         lastClock = Date.now();
@@ -767,6 +866,10 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
       // leaving keeps typed note text and the last keyboard move; their answers are then ignored
       clearTimeout(refetchT); clearTimeout(specT); clearTimeout(keyT); clearTimeout(cmT); cancelAnimationFrame(arrowRaf); keyMove?.();
       cm.dispose();
+      // leaving the board leaves its room (and its presenter's seat) at once; keepalive lets it go out as the page unloads
+      clearInterval(beatT); clearTimeout(viewT); ro.disconnect(); boardroom(false);
+      document.removeEventListener("visibilitychange", onVis); document.removeEventListener("fullscreenchange", onFs);
+      if (!gone) api(`/api/boards/${enc(b.id)}/presence`, { method: "POST", body: { leave: true }, keepalive: true }).catch(() => {});
       for (const x of cards.values()) x.flush?.();
       disposed = true;
       document.removeEventListener("keydown", onKey); document.removeEventListener("keyup", onKey);

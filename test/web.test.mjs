@@ -400,3 +400,27 @@ test("My work lists notifications", async () => {
   const r = await fetch(base + "/board-comments.js");
   assert.equal(r.status, 200); assert.match(r.headers.get("content-type"), /javascript/);
 });
+test("a presenter's view frames the same board area on any screen", async () => {
+  const { viewCentre, fromCentre } = await import("../web/board.js");
+  const c = viewCentre({ k: 0.5, tx: 100, ty: 40 }, 1200, 800);
+  assert.deepEqual(c, { cx: 1000, cy: 720, k: 0.5 });
+  assert.deepEqual(viewCentre(fromCentre(c, 1920, 1080), 1920, 1080), c);
+  assert.deepEqual(fromCentre(c, 1920, 1080), { k: 0.5, tx: 460, ty: 180 }, "the centre lands mid-screen on a larger one");
+});
+test("presence avatars: initials as text, names escaped, the presenter marked in words, then +N", async () => {
+  const { avatarsHtml } = await import("../web/board.js");
+  const people = [{ id: "P-008", name: "Werner Jacobs" }, { id: "P-001", name: "Precious Sithole" }, { id: "P-9", name: "<img src=x onerror=alert(1)>" }];
+  const html = avatarsHtml(people, "P-001", escT);
+  assert.ok(!html.includes("<img"), html);
+  assert.match(html, /aria-label="&lt;img src=x onerror=alert\(1\)&gt;"/);
+  assert.match(html, /aria-label="Precious Sithole"[^>]*>PS<\/span><span class="bav-pres">presenting<\/span>/, "the presenter goes first, named presenting in text");
+  assert.ok(html.indexOf("PS") < html.indexOf("WJ"), "presenter first");
+  assert.match(html, /title="Werner Jacobs"/);
+  const many = Array.from({ length: 9 }, (_, i) => ({ id: `P-${i}`, name: `Person ${i}` }));
+  const h2 = avatarsHtml(many, null, escT);
+  assert.equal((h2.match(/class="bav"/g) || []).length, 6, "six circles");
+  assert.match(h2, />\+3</);
+  assert.match(h2, /aria-label="3 more: Person 6, Person 7, Person 8"/);
+  assert.doesNotMatch(h2, /presenting/);
+  assert.equal(avatarsHtml([], null, escT), "");
+});

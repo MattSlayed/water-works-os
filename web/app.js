@@ -6,8 +6,8 @@ const view = $("#view");
 const store = { get: (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
 const state = { user: store.get("wwos.user", "P-001"), me: null, twin: null, copilot: null, layers: { assets: true, alerts: true, people: true, permits: true } };
 
-async function api(path, { method = "GET", body } = {}) {
-  const res = await fetch(path, { method, headers: { "x-acting-user": state.user, "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+async function api(path, { method = "GET", body, keepalive = false } = {}) {
+  const res = await fetch(path, { method, keepalive, headers: { "x-acting-user": state.user, "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
   const json = await res.json().catch(() => ({}));
   if (!res.ok) throw Object.assign(new Error(json.error || res.statusText), { status: res.status });
   return json;
