@@ -237,6 +237,26 @@ POST /api/boards/:id/presence        heartbeat
 All writes are JSON, carry the acting person (as other writes do), are audited, and are refused for a viewer who may
 not see the board.
 
+### 6.10 Card sources and assessments (phase 2b, added 2026-11-19)
+The point of a board is that engineers pull an asset's evidence onto one surface, work on it together, see the problem
+in place, and settle what is wrong with a pump or a part of the plant: by RCA or another assessment.
+
+| kind | ref | renders with | live |
+|---|---|---|---|
+| `model3d` (extended) | plant ids; `opts.view`: `physical` or `blueprint` | `mountPlant` and its `setMode` | yes |
+| `spec` | an asset id | `GET /api/assets/:id/specs` at the board's level: each part's measure, band, unit, procedure step, and the latest reading against the band | on change |
+| `trend` (extended) | sensor id, window (4 h, 24 h, 7 d), source | Timebase Historian when connected, else the WaterOS store; the card always says which, and the window | yes |
+| `cad` | a DXF drawing in the released plant model (GA, hydraulic profile) | `parseDxf` drawn black on white, like the sheet | no |
+| `assessment` | the kind, its subject, and a saved result | made by the server, never by a client: RCA, failure risk, anomaly, band check, filter breakthrough risk, consequence | no |
+
+- **Assessments run at the board's level.** The person who runs one is capped at the board's level, so its inputs and
+  result never hold more than the board may show. The result is saved in the card with its inputs, the data source and
+  window, who ran it and when. So it goes with the board on delete, like any card, and it is archived with the board.
+  An RCA also leaves its usual RCA draft, as it does from an alert page.
+- **Show on board:** an assessment names the tags and sensors it rests on. *Show on board* marks them on every sheet,
+  CAD and 3D card, and offers the missing evidence as cards (a trend for a cited sensor, the spec for the asset).
+- **Provenance is on every card.** Synthetic data is labelled synthetic. The Historian is read, never written.
+
 ## 7. Phasing (each phase ships and is usable on its own)
 1. **Sheet interaction (drawer):** click to highlight, details panel, Show in 3D, upstream and downstream on the sheet.
 2. **Boards core:** the Board object, board level and operations; the page; the card kinds `sheet`, `model3d`,
@@ -248,6 +268,8 @@ not see the board.
    conclusion; the ask cap; `documents` covering board conclusions, comments and notes (archived included, deleted
    not); and the memory line in the prompt.
 5. **Acting:** raise issue and draft work order from a card, with the result added as a card.
+
+Phase **2b** (card sources and assessments, §6.10) runs after phase 2 and before phase 3.
 
 ## 8. Testing
 - Unit: the board level, which covers the default from the origin, a card above the level refused, raise-only, a

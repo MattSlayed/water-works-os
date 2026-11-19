@@ -178,6 +178,7 @@ test("tags are keyboard-focusable buttons with labels, and the sheet styles sel/
 ## Phases 2–5 (outline; each gets its own detailed plan when it starts)
 
 - **Phase 2, boards core:** detailed below, in "Phase 2 — detailed tasks" (Tasks 2.1–2.7).
+- **Phase 2b, card sources and assessments (§6.10):** detailed below, in "Phase 2b — detailed tasks" (Tasks 2b.1–2b.8).
 - **Phase 3, people (§6.6):**
   - `BoardComment` with `comment_on_board`, `archive_comment` and `delete_comment`; @mention autocomplete limited to
     the board's level, and `notify`.
@@ -827,3 +828,169 @@ test("Open on canvas is offered from the drawer, the 3D panel and record pages",
 
   Screenshot the drawer click, a pre-filled board, and a record page with *Boards about this*.
 - [ ] **Step 6: Commit** — `feat: open on canvas from the drawer, 3D and record pages; boards about this; board menu`
+
+---
+
+## Phase 2b — detailed tasks
+
+**Goal:** Engineers pull an asset's evidence onto a board, work on it together, see the problem in place, and settle
+what is wrong with a pump or a part of the plant, by RCA or another assessment. The evidence they pull:
+- the 3D model, in physical or blueprint view;
+- the asset's spec, as a datasheet;
+- its Timebase Historian data;
+- the CAD drawings.
+
+**Architecture:**
+- **Card kinds.** `src/boards.mjs` gains three card kinds: `spec`, `cad` and `assessment`. It also gains a card view
+  option (`opts.view`) and one new operation, `set_card_view`. Everything still goes through the five board actions, as
+  in phase 2.
+- **Assessments.** `POST /api/boards/:id/assess` runs an assessment as the caller capped at the board's level. It then
+  adds the result as an `assessment` card through `update_board`, with a server-only flag. A client's own `add_card` of
+  kind `assessment` is refused, so a result can't be forged.
+- **Trend source.** `GET /api/telemetry/:id` gains `source`, `from` and `to` in its reply. A new `src/history.mjs` picks
+  the Historian, reached through the `historian` MCP connection hybrid mode already opens, when it is connected.
+  Otherwise it uses the WaterOS store.
+- **The page.** `web/board.js` renders the new kinds and the 3D view switch, and adds the *Assess* menu and *Show on
+  board*.
+
+**Spec:** §6.10 (added for this phase), with §6.3, §6.4 and §6.9 as before.
+
+**Rulings:**
+1. **Order:** 2b runs after phase 2 passes review, and before phase 3.
+2. **Historian:**
+   - It is read, never written (HARD_CONSTRAINTS).
+   - The trend card asks for `source=auto`: the Historian when the server holds a connected `historian`, else the
+     store. If the Historian read fails, the reply falls back to the store and says why (`fallback: "<reason>"`).
+   - The card always shows its source and window. The Historian's Riverbend tags carry `Source: synthetic`, so the label
+     says "Timebase Historian · synthetic tags" until real tags exist.
+3. **Assessments run at the board's level:**
+   - The caller is capped at `min(caller, board level)` for the whole run.
+   - The result is saved inside the card: kind, subject, verdict, numbers, inputs (ids, window, source), evidence tags,
+     who ran it and when. It is deleted with the board.
+   - An RCA also leaves its usual RCA `Draft`, at the capped level. The card refers to that Draft by id. A Draft is not
+     in `NOT_CARDS`, because its level does not rise.
+4. **The assessments in 2b** are the functions that already exist; none is new maths:
+   - `rca`: the Root Cause agent, as `POST /api/rca` runs it;
+   - `failure_risk`: `failureRisk` over the asset's vibration and temperature;
+   - `anomaly`: `anomaly` over a trend card's sensor;
+   - `band_check`: `bandCheck` over each spec part against its latest reading;
+   - `breakthrough_risk`: `breakthroughRisk` for a filter;
+   - `consequence`: `consequence` from redundancy, storage hours and compliance.
+   Each one says which inputs it lacked rather than guessing.
+5. **`model3d`:**
+   - It accepts plant types only (asset, position, machine, structure). Phase 2 accepted any visible object.
+   - `opts.view` is `physical` or `blueprint`. One live 3D card at a time still holds.
+6. **`cad`:** only drawings listed as `dxf` sources in the released plant model (today the GA, revs A and B, and the
+   hydraulic profile). They are drawn black on white with `.pid`-scoped styles, so nothing leaks page-wide.
+7. **Show on board:**
+   - It marks evidence tags with `.sel` on every sheet, CAD and 3D card.
+   - It offers the missing evidence as a one-click list (a trend for a cited sensor, the spec for the asset) and never
+     adds cards by itself.
+
+## Global Constraints (phase 2b)
+- Zero new dependencies; `node --test`; vanilla ES modules; the 7-item menu stays.
+- Every fetch a card makes carries `?level=<board level>`.
+- Every card shows where its data came from.
+- The phase 2 clearance rule holds for every new path: HTTP, SSE, audit, decisions and saved state.
+- On the white surface, text meets 4.5:1 and lines meet 3:1. A mark is never colour alone: it also has text or a
+  pattern.
+
+## Review Focus (phase 2b)
+1. Can an assessment, a Historian read or a spec card show anything above the board's level? Probe as a manager on a
+   technician board.
+2. Can a client forge an assessment result through `add_card` or `/api/actions/update_board`?
+3. Does a Historian failure always fall back with a visible reason, and is every card labelled with its source?
+4. Are the assessment numbers the existing functions' numbers? Check one by hand per kind.
+5. Do `set_card_view`, the new kinds and assessment cards merge, archive, restore and delete like other cards?
+
+### Task 2b.1: Card kinds, `set_card_view`, `model3d` limited to plant types
+- **Files:** `src/boards.mjs`, `test/boards.test.mjs`.
+- **Tests first:**
+  - `spec` takes exactly one Asset id.
+  - `cad` takes a DXF source number from the released model; anything else is refused.
+  - `model3d` refuses a Person or a WorkOrder.
+  - An `assessment` from a plain `add_card` is refused.
+  - `set_card_view` accepts `physical` and `blueprint` on a model3d card only, and 409s on an archived card.
+  - Its decision keeps only the card id.
+- **Implement:** extend `KINDS`, `SIZE`, `checkCard` and `cardFrom` (`opts.view` only on model3d). Add `set_card_view` to
+  `applyOp`, and a `serverMade` option on `applyOp` that only the assess route sets.
+- **Commit.**
+
+### Task 2b.2: Telemetry source (Historian or store), window and provenance
+- **Files:** `src/history.mjs` (new), `src/server.mjs`, `src/system.mjs` (holds the optional `historian`),
+  `test/history.test.mjs`.
+- **Tests first,** with a fake `callTool` returning pinned Historian replies:
+  - `source=auto` with a historian returns `{source:"historian", from, to, values}` read through
+    `HISTORIAN_READ.read`.
+  - Without a historian it returns `source:"wateros"`.
+  - A throwing historian returns `source:"wateros", fallback:"<reason>"`.
+  - A hidden sensor is 404 either way.
+  - `?level=` caps as before.
+  - The windows `4h`, `24h` and `7d` map against the plant clock.
+- **Implement:** a sensor→tag map from `historianTags`. The values come back in the store's shape, so the spark code is
+  unchanged.
+- **Commit.**
+
+### Task 2b.3: The spec card (datasheet)
+- **Files:** `web/board.js`, `web/styles.css`, and a server test in `test/boards-api.test.mjs`.
+- **Tests first:**
+  - `GET /api/assets/:id/specs?level=technician` as a manager equals the technician's reply.
+  - A spec card whose asset is hidden at the board's level is refused on add.
+- **Implement:**
+  - A table: part, measure, band (lo / target / hi, unit) and procedure step.
+  - The latest reading against the band, through `bandCheck`. Out of band reads "outside band", in text as well as
+    colour.
+  - The sources line.
+  - A *+ Spec* button on the top bar that searches assets at the board's level.
+- **Browser check:** RWP-A's spec beside its trends, readable on white.
+- **Commit.**
+
+### Task 2b.4: The 3D card: *+ 3D*, and a Physical / Blueprint switch
+- **Files:** `web/board.js`, `web/styles.css`.
+- **Implement:**
+  - *+ 3D* searches plant items at the board's level.
+  - A two-button switch on the card header sends `set_card_view` and calls `setMode` on the live view.
+  - An inactive card's placeholder label shows its view.
+- **Browser check:**
+  - A switch made by one persona shows on another's open board.
+  - Only one 3D card is live at a time.
+- **Commit.**
+
+### Task 2b.5: Assessments, run at the board's level
+- **Files:** `src/assess.mjs` (new: one function per kind, each calling the existing function), `src/server.mjs`
+  (`POST /api/boards/:id/assess`), `test/assess.test.mjs`, `test/boards-api.test.mjs`.
+- **Tests first:**
+  - Each kind on a known asset gives the same numbers as calling the function directly. The card saves the inputs,
+    source, who and when.
+  - A manager on a technician board gets a result built only from technician-visible inputs: the RCA's evidence never
+    names a supervisor object.
+  - A crafted `add_card` of kind `assessment` is 400.
+  - Missing inputs give `{verdict: "not enough data", lacking: [...]}`.
+  - An RCA leaves a Draft at the capped level, and the card holds its id.
+- **Implement. Commit.**
+
+### Task 2b.6: Assessment cards and *Show on board*
+- **Files:** `web/board.js`, `web/styles.css`.
+- **Implement:**
+  - An *Assess* menu on asset, sensor and filter cards, offering only the kinds that fit the card.
+  - The assessment card shows its verdict line, numbers, inputs with their source and window, and who ran it and when.
+  - *Show on board* marks the evidence tags on the sheet, CAD and 3D cards, and lists missing evidence to add in one
+    click.
+- **Browser check:** an RCA on RWP-A marks its tags on the P&ID and in 3D, and offers the cited vibration trend.
+- **Commit.**
+
+### Task 2b.7: The CAD card
+- **Files:** `src/drawings/cad.mjs` (new: DXF entities to a `.pid`-scoped SVG), `src/server.mjs`
+  (`GET /api/plant/cad/:number`, at the viewer's level), `web/board.js`, `test/cad.test.mjs`.
+- **Tests first:**
+  - Each DXF in the released model renders, with bounds that fit.
+  - Text is escaped.
+  - Tags named in the drawing carry `data-tag`, so *Show on board* marks them.
+  - An unknown number is 404.
+- **Implement:** a *+ CAD* button that lists the released model's DXF drawings.
+- **Commit.**
+
+### Task 2b.8: Browser pass and review loop
+- Run the browser checks above in Chrome as P-001 and P-028, with screenshots.
+- Then the phase review loop: a fresh reviewer each round, fix Critical and Important findings test-first, and repeat
+  until PASS.
