@@ -331,3 +331,20 @@ test("a spec or reading change refreshes only the spec card of its asset", async
   assert.ok(!specHit({ type: "WorkOrder", assetId: "AST-1" }, spec));
   assert.ok(!specHit({ type: "Reading", assetId: "AST-1" }, { kind: "record", ref: { ids: ["AST-1"] } }));
 });
+// phase 3.7: arrows between cards
+test("an arrow runs edge to edge between two cards", async () => {
+  const { arrowLine } = await import("../web/board.js");
+  const l = arrowLine({ x: 0, y: 0, w: 100, h: 100 }, { x: 300, y: 0, w: 100, h: 100 });
+  assert.deepEqual([l.x1, l.y1, l.x2, l.y2, l.mx], [100, 50, 300, 50, 200]);
+  const d = arrowLine({ x: 0, y: 0, w: 100, h: 100 }, { x: 0, y: 400, w: 100, h: 100 });
+  assert.deepEqual([d.y1, d.y2], [100, 400]);
+  const g = arrowLine({ x: 0, y: 0, w: 100, h: 100 }, { x: 400, y: 200, w: 100, h: 100 }); // shallow diagonal: leaves by the side edge
+  assert.deepEqual([g.x1, g.y1, g.x2, g.y2, g.mx, g.my], [100, 75, 400, 225, 250, 150]);
+  const s = arrowLine({ x: 0, y: 0, w: 100, h: 100 }, { x: 0, y: 0, w: 100, h: 100 });
+  assert.ok([s.x1, s.y1, s.x2, s.y2].every(Number.isFinite), "same centre: no NaN");
+});
+test("an arrow names both ends and its label, for its aria-label and History", async () => {
+  const { arrowName } = await import("../web/board.js");
+  assert.equal(arrowName({ label: "feeds" }, "Sheet RB-PID-08", "Trend · SEN-1"), "Arrow from Sheet RB-PID-08 to Trend · SEN-1: feeds");
+  assert.equal(arrowName({ label: null }, "A", "B"), "Arrow from A to B");
+});

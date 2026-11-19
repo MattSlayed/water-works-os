@@ -104,6 +104,14 @@ export function freeSpot(cards, { x, y, w, h }) {
   for (let i = 0, c; i <= cards.length && (c = hit(x)); i++) x = c.x + c.w + 40;
   return { x, y };
 }
+// An arrow's segment: centre of card a to centre of card b, clipped to each card's edge, and its midpoint for the label.
+export function arrowLine(a, b) {
+  const ax = a.x + a.w / 2, ay = a.y + a.h / 2, bx = b.x + b.w / 2, by = b.y + b.h / 2, dx = bx - ax, dy = by - ay;
+  const t = (r) => (dx || dy ? Math.min(dx ? r.w / 2 / Math.abs(dx) : Infinity, dy ? r.h / 2 / Math.abs(dy) : Infinity) : 0); // fraction of the centre line inside r
+  const ta = t(a), tb = t(b), x1 = ax + dx * ta, y1 = ay + dy * ta, x2 = bx - dx * tb, y2 = by - dy * tb;
+  return { x1, y1, x2, y2, mx: (x1 + x2) / 2, my: (y1 + y2) / 2 };
+}
+export const arrowName = (a, from, to) => `Arrow from ${from} to ${to}${a.label ? `: ${a.label}` : ""}`;
 const ASSESSABLE = ["record", "spec", "model3d", "trend"]; // cards that can carry an Assess menu
 // When a card's DOM is rebuilt: its kind or ref changes, or (data cards) the board's level. A trend's window is not in it;
 // update re-reads that card in place.
@@ -111,6 +119,8 @@ const sigOf = (c, level) => c.kind + JSON.stringify({ ...c.ref, window: undefine
 
 export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   let b = board, v = { k: 1, tx: 0, ty: 0 }, tool = "select", space = false, gone = false, disposed = false, refetchT = 0, lastClock = 0, specT = 0;
+  let arrowFrom = null, arrowRaf = 0; // the card an arrow being drawn starts from; the pending redraw
+  const arrowEls = new Map(); // arrow id -> its <g>
   const specDue = new Set(); // spec cards waiting for their debounced refresh
   const cards = new Map(); // card id -> { card, el, body, sig }
   el.innerHTML = `<div class="bboard">
@@ -123,16 +133,18 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
         <form data-m="level"><label class="field">Raise level<select name="l"></select></label><button class="btn">Raise</button></form>
         <form data-m="close"><label class="field">Close with conclusion<textarea name="c" maxlength="4000" rows="3" required></textarea></label><button class="btn">Close board</button></form>
         <button class="btn" type="button" data-m="reopen">Reopen</button><button class="btn" type="button" data-m="delete">Remove board</button></div></details></div>
-    <p class="board-closed" role="status" hidden></p>
-    <div class="board-main"><div class="board-rail" role="toolbar" aria-label="Tools"><button class="btn" data-tool="select" aria-pressed="true">Select</button><button class="btn" data-tool="pan" aria-pressed="false">Pan</button></div>
-      <div class="board-vp" role="region" aria-label="Board surface"><div class="board-layer"></div></div>
+    <p class="board-closed" role="status" hidden></p><p class="board-pick" role="status"></p>
+    <div class="board-main"><div class="board-rail" role="toolbar" aria-label="Tools"><button class="btn" data-tool="select" aria-pressed="true">Select</button><button class="btn" data-tool="pan" aria-pressed="false">Pan</button><button class="btn" data-tool="arrow" aria-pressed="false">Arrow</button></div>
+      <div class="board-vp" role="region" aria-label="Board surface"><div class="board-layer"><svg class="board-arrows"><defs><marker id="barrowhd" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L10,5 L0,10 z"/></marker></defs></svg></div></div>
       <aside class="board-hist" id="bhist" aria-label="History" hidden></aside></div>
+    <dialog class="board-dlg" id="barr" aria-labelledby="barrh"><form method="dialog"><h3 id="barrh">Add an arrow</h3><p class="sub barr-ends"></p><label class="field">Label (optional)<input name="label" maxlength="80" autocomplete="off" autofocus></label>
+      <div class="btns"><button class="btn primary" value="add">Add arrow</button><button class="btn" value="cancel">Cancel</button></div></form></dialog>
     <dialog class="board-dlg" id="brm" aria-labelledby="brmh"><form method="dialog"><h3 id="brmh">Remove card</h3><label class="field">Reason (optional)<textarea name="reason" maxlength="500" rows="2"></textarea></label>
       <div class="btns"><button class="btn primary" value="archive" autofocus>Archive</button><button class="btn" value="delete">Delete for good</button><button class="btn" value="cancel">Cancel</button></div></form></dialog>
     <dialog class="board-dlg" id="bdel" aria-labelledby="bdelh"><form method="dialog"><h3 id="bdelh">Remove board</h3><p class="sub">Archiving closes the board with a conclusion. It stays readable, and the agent can learn from it.</p>
       <div class="btns"><button class="btn primary" value="archive" autofocus>Archive</button><button class="btn" value="delete">Delete for good</button><button class="btn" value="cancel">Cancel</button></div></form></dialog>
     <dialog class="board-dlg" id="badd" aria-labelledby="baddh"><form method="dialog"><h3 id="baddh"></h3><div class="badd-body"></div><div class="btns"><button class="btn" value="cancel">Cancel</button></div></form></dialog></div>`;
-  const $ = (s) => el.querySelector(s), vp = $(".board-vp"), layer = $(".board-layer"), hist = $(".board-hist");
+  const $ = (s) => el.querySelector(s), vp = $(".board-vp"), layer = $(".board-layer"), hist = $(".board-hist"), svg = $(".board-arrows"), pick = $(".board-pick");
   const open = () => b.status === "open";
 
   const apply = () => {
@@ -140,7 +152,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     vp.style.backgroundPosition = `${v.tx}px ${v.ty}px`;
     vp.style.backgroundSize = `${24 * v.k}px ${24 * v.k}px`;
   };
-  const place = (x) => Object.assign(x.el.style, { left: `${x.card.x}px`, top: `${x.card.y}px`, width: `${x.card.w}px`, height: `${x.card.h}px` });
+  const place = (x) => { Object.assign(x.el.style, { left: `${x.card.x}px`, top: `${x.card.y}px`, width: `${x.card.w}px`, height: `${x.card.h}px` }); drawSoon(); };
   const fit = () => { v = fitView(b.cards, vp.clientWidth, vp.clientHeight); apply(); };
 
   async function send(op) {
@@ -416,7 +428,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     a.setAttribute("role", "group"); a.setAttribute("aria-label", `${BADGE[c.kind]} card: ${labelOf(c)}`);
     a.innerHTML = `<header class="bcard-h"><span class="bbadge">${esc(BADGE[c.kind])}</span><span class="blabel">${esc(labelOf(c))}</span>${c.kind === "model3d" ? `<span class="bview" role="group" aria-label="View">${Object.entries(VIEW).map(([k, l]) => `<button class="btn" data-view="${k}" aria-pressed="false">${l}</button>`).join("")}</span>` : ""}${ASSESSABLE.includes(c.kind) ? `<button class="btn bask-b" data-ask aria-expanded="false" aria-controls="bask-${esc(c.id)}"${c.kind === "record" ? " hidden" : ""}>Assess</button>` : ""}<button class="bx" aria-label="Remove ${esc(labelOf(c))}">✕</button></header>${ASSESSABLE.includes(c.kind) ? `<div class="bask" id="bask-${esc(c.id)}" role="group" aria-label="Assess" hidden></div>` : ""}<div class="bcard-b"></div>${FOOTED.includes(c.kind) ? `<p class="bprov bcard-src"></p>` : ""}<span class="bcard-rz" aria-hidden="true"></span>`;
     const x = { card: c, el: a, body: a.querySelector(".bcard-b"), src: a.querySelector(".bcard-src"), sig: sigOf(c, b.minClearance) };
-    layer.append(a); place(x); render(x);
+    svg.before(a); place(x); render(x); // cards before the arrows in tab order; the arrows paint under them (z-index)
     return x;
   }
 
@@ -431,6 +443,8 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     closed.textContent = b.conclusion && !open() ? `Closed by ${b.conclusion.by} on ${String(b.conclusion.at).slice(0, 16).replace("T", " ")}: ${b.conclusion.text}` : "Closed";
     el.querySelector(".bboard").classList.toggle("closed", !open());
     for (const k of ["note", "record", "sheet", "cad", "spec", "model3d", "figure"]) $(`[data-b="${k}"]`).disabled = !open();
+    $('[data-tool="arrow"]').disabled = !open(); // arrows still show on a closed board
+    if (!open() && tool === "arrow") setTool("select");
     const menu = $(".bmenu"), ups = raiseLevels(b.minClearance, me.clearance), title = menu.querySelector("[name=t]");
     if (document.activeElement !== title) title.value = b.title;
     menu.querySelector("[name=l]").innerHTML = ups.map((l) => `<option>${esc(l)}</option>`).join("");
@@ -461,33 +475,99 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
       if (x.miss) drawMissing(x);
     }
     if (!hist.hidden) drawHistory();
+    drawSoon(); pickSay();
     if (first) requestAnimationFrame(fit);
   }
 
-  // ---- remove: Archive (default) or Delete for good ----
-  function remove(id) {
+  // ---- arrows: drawn under the cards, edge to edge, following them as they move ----
+  // a card on the board or in History (an archived arrow may point at an archived card)
+  const cardName = (id) => { const c = b.cards.find((x) => x.id === id) || b.archived.find((a) => a.item.id === id && a.item.from === undefined)?.item; return c ? labelOf(c) : id; };
+  function drawArrows() {
+    arrowRaf = 0;
+    const shown = new Set();
+    for (const a of b.arrows || []) {
+      const f = cards.get(a.from), t = cards.get(a.to);
+      if (!f || !t) continue;
+      shown.add(a.id);
+      let g = arrowEls.get(a.id);
+      if (!g) {
+        g = document.createElementNS("http://www.w3.org/2000/svg", "g");
+        g.setAttribute("class", "barrow"); g.setAttribute("tabindex", "0"); g.setAttribute("role", "button"); g.dataset.arrow = a.id;
+        g.innerHTML = `<line class="bhit"/><line class="bline" marker-end="url(#barrowhd)"/><text class="blbl"/>`;
+        svg.append(g); arrowEls.set(a.id, g);
+      }
+      const l = arrowLine(f.card, t.card);
+      for (const n of g.querySelectorAll("line")) for (const k of ["x1", "y1", "x2", "y2"]) n.setAttribute(k, l[k]);
+      const tx = g.querySelector("text");
+      tx.textContent = a.label || ""; tx.setAttribute("x", l.mx); tx.setAttribute("y", l.my);
+      g.setAttribute("aria-label", arrowName(a, labelOf(f.card), labelOf(t.card)));
+    }
+    for (const [id, g] of arrowEls) if (!shown.has(id)) { g.remove(); arrowEls.delete(id); }
+  }
+  function drawSoon() { if (!arrowRaf && !disposed) arrowRaf = requestAnimationFrame(drawArrows); }
+  // the Arrow tool: pick the card it starts from, then the one it points to (click, or Enter on a focused card)
+  function pickSay() {
+    if (arrowFrom && !cards.has(arrowFrom)) arrowFrom = null;
+    pick.textContent = tool !== "arrow" ? "" : arrowFrom ? `Arrow from ${labelOf(cards.get(arrowFrom).card)}: pick the card it points to. Escape cancels.` : "Arrow: pick the card it starts from (click it, or Enter on it). Escape leaves the tool.";
+    for (const x of cards.values()) x.el.classList.toggle("bpicked", x.card.id === arrowFrom);
+  }
+  function setTool(t) {
+    tool = t; arrowFrom = null;
+    el.querySelectorAll("[data-tool]").forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.tool === t)));
+    vp.classList.toggle("panning", tool === "pan"); vp.classList.toggle("picking", tool === "arrow");
+    pickSay();
+  }
+  function pickArrow(x) {
+    if (!open()) return;
+    if (!arrowFrom) { arrowFrom = x.card.id; pickSay(); return; }
+    if (arrowFrom === x.card.id) { toast("an arrow joins two different cards"); return; }
+    const from = arrowFrom, dlg = $("#barr");
+    arrowFrom = null; pickSay();
+    dlg.querySelector(".barr-ends").textContent = `From ${cardName(from)} to ${labelOf(x.card)}`;
+    dlg.querySelector("input").value = "";
+    dlg.returnValue = ""; // Escape keeps the last returnValue
+    dlg.onclose = async () => {
+      if (dlg.open) return; // a close still queued from a quick cancel (it can land after showModal) is not this choice
+      dlg.onclose = null; // and runs it once
+      const label = dlg.querySelector("input").value.trim();
+      if (dlg.returnValue === "add") await send({ op: "add_arrow", from, to: x.card.id, ...(label ? { label } : {}) });
+      cards.get(x.card.id)?.el.focus();
+    };
+    dlg.showModal();
+  }
+
+  // ---- remove: Archive (default) or Delete for good; a card, or an arrow ----
+  function remove(id, arrow = false) {
     if (!open()) return;
     const dlg = $("#brm");
+    dlg.querySelector("h3").textContent = arrow ? "Remove arrow" : "Remove card";
     dlg.querySelector("textarea").value = "";
     dlg.returnValue = ""; // Escape keeps the last returnValue, so a cancel would repeat the previous choice
     dlg.onclose = async () => {
+      if (dlg.open) return; // a close still queued from a quick cancel (it can land after showModal) is not this choice
+      dlg.onclose = null; // and sends it once
       const how = dlg.returnValue, reason = dlg.querySelector("textarea").value.trim();
-      if (how === "archive") { const x = cards.get(id); if (x?.dispose) { x.dispose(); render(x); } send({ op: "archive_card", id, ...(reason ? { reason } : {}) }); }
-      else if (how === "delete" && confirm(DELETE_ASK)) send({ op: "delete_card", id });
-      else cards.get(id)?.el.focus();
+      if (how === "archive" && arrow) send({ op: "archive_arrow", id, ...(reason ? { reason } : {}) });
+      else if (how === "archive") { const x = cards.get(id); if (x?.dispose) { x.dispose(); render(x); } send({ op: "archive_card", id, ...(reason ? { reason } : {}) }); }
+      else if (how === "delete" && confirm(DELETE_ASK)) send({ op: arrow ? "delete_arrow" : "delete_card", id });
+      else (arrow ? arrowEls.get(id) : cards.get(id)?.el)?.focus();
     };
     dlg.showModal();
   }
   function drawHistory() {
     const rows = b.archived.slice().reverse();
-    hist.innerHTML = `<h2>History</h2>${rows.length ? `<ul class="list">${rows.map((a) => `<li><span class="bbadge">${esc(BADGE[a.item.kind] || a.item.kind)}</span> <b>${esc(labelOf(a.item))}</b>
+    // archived holds cards and arrows; an arrow is the one with a from
+    const what = (i) => i.from !== undefined ? `<span class="bbadge">arrow</span> <b>${esc(`${cardName(i.from)} → ${cardName(i.to)}`)}</b>${i.label ? ` <span>${esc(i.label)}</span>` : ""}`
+      : `<span class="bbadge">${esc(BADGE[i.kind] || i.kind)}</span> <b>${esc(labelOf(i))}</b>`;
+    const ar = (i) => (i.from !== undefined ? " data-arrow" : "");
+    hist.innerHTML = `<h2>History</h2>${rows.length ? `<ul class="list">${rows.map((a) => `<li>${what(a.item)}
       <div class="meta">archived by ${esc(a.by)} · ${esc(String(a.at).slice(0, 16).replace("T", " "))}${a.reason ? ` · ${esc(a.reason)}` : ""}</div>
-      ${open() ? `<div class="btns"><button class="btn" data-restore="${esc(a.item.id)}">Restore</button><button class="btn" data-del="${esc(a.item.id)}">Delete for good</button></div>` : ""}</li>`).join("")}</ul>` : `<p class="empty">Nothing archived.</p>`}`;
+      ${open() ? `<div class="btns"><button class="btn" data-restore="${esc(a.item.id)}"${ar(a.item)}>Restore</button><button class="btn" data-del="${esc(a.item.id)}"${ar(a.item)}>Delete for good</button></div>` : ""}</li>`).join("")}</ul>` : `<p class="empty">Nothing archived.</p>`}`;
   }
   hist.addEventListener("click", (e) => {
-    const r = e.target.closest("[data-restore]"), d = e.target.closest("[data-del]");
-    if (r) send({ op: "restore_card", id: r.dataset.restore });
-    if (d && confirm(DELETE_ASK)) send({ op: "delete_card", id: d.dataset.del });
+    const r = e.target.closest("[data-restore]"), d = e.target.closest("[data-del]"), arrow = (r || d)?.hasAttribute("data-arrow");
+    if (r) send({ op: arrow ? "restore_arrow" : "restore_card", id: r.dataset.restore });
+    if (d && confirm(DELETE_ASK)) send({ op: arrow ? "delete_arrow" : "delete_card", id: d.dataset.del });
   });
 
   // ---- adding: a note, a record from search, a released sheet ----
@@ -558,10 +638,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   });
   $(".board-rail").addEventListener("click", (e) => {
     const t = e.target.closest("[data-tool]");
-    if (!t) return;
-    tool = t.dataset.tool;
-    el.querySelectorAll("[data-tool]").forEach((x) => x.setAttribute("aria-pressed", String(x === t)));
-    vp.classList.toggle("panning", tool === "pan");
+    if (t) setTool(t.dataset.tool);
   });
 
   // ---- pointer: pan the surface, drag a card by its header, resize by its corner ----
@@ -579,6 +656,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     const a = e.target.closest(".bcard"), x = a && cards.get(a.dataset.id);
     const bg = e.target === vp || e.target === layer;
     if (bg || tool === "pan" || space) drag = { mode: "pan", sx: e.clientX, sy: e.clientY, v0: { ...v } };
+    else if (tool === "arrow") return; // a click picks the card
     else if (x && open() && e.target.closest(".bcard-rz")) drag = { mode: "size", x, sx: e.clientX, sy: e.clientY, c0: { ...x.card } };
     else if (x && open() && e.target.closest(".bcard-h") && !e.target.closest("button")) drag = { mode: "move", x, sx: e.clientX, sy: e.clientY, c0: { ...x.card } };
     else return;
@@ -602,8 +680,10 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   vp.addEventListener("click", (e) => {
     const bx = e.target.closest(".bx"), tg = e.target.closest(".bcard-b [data-tag]"), vw = e.target.closest("[data-view]");
     const ask = e.target.closest("[data-ask]"), run = e.target.closest("[data-assess]"), shw = e.target.closest("[data-show]"), ev = e.target.closest("[data-addev]");
-    const at = cards.get(e.target.closest(".bcard")?.dataset.id);
-    if (bx) remove(bx.closest(".bcard").dataset.id);
+    const at = cards.get(e.target.closest(".bcard")?.dataset.id), arw = e.target.closest(".barrow");
+    if (tool === "arrow" && at && !bx && !e.target.closest("button, a, input, textarea, select")) pickArrow(at);
+    else if (arw) remove(arw.dataset.arrow, true);
+    else if (bx) remove(bx.closest(".bcard").dataset.id);
     else if (at && ask) openAssess(at);
     else if (at && run) runAssess(at, run.dataset.assess, run.dataset.subject);
     else if (at && shw) showOnBoard(at);
@@ -616,6 +696,9 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   let keyT = 0, keyMove = null;
   vp.addEventListener("keydown", (e) => {
     if ((e.key === "Enter" || e.key === " ") && e.target.matches?.(".bcard-b [data-tag]")) { e.preventDefault(); selectTag(e.target.closest(".bcard"), e.target.dataset.tag); return; }
+    if (e.key === "Escape" && tool === "arrow") { e.preventDefault(); if (arrowFrom) { arrowFrom = null; pickSay(); } else setTool("select"); return; }
+    const arw = e.target.closest?.(".barrow");
+    if (arw && ["Enter", " ", "Delete", "Backspace"].includes(e.key)) { e.preventDefault(); remove(arw.dataset.arrow, true); return; }
     const a = e.target.classList?.contains("bcard") ? e.target : null, x = a && cards.get(a.dataset.id);
     if (!x) return;
     const step = e.shiftKey ? 50 : 10, d = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
@@ -624,6 +707,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
       x.card = { ...x.card, x: x.card.x + d[0], y: x.card.y + d[1] }; place(x);
       clearTimeout(keyT); keyMove = () => { keyMove = null; const { id, x: cx, y, w, h } = x.card; send({ op: "move_card", id, x: cx, y, w, h }); }; keyT = setTimeout(keyMove, 400);
     } else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); remove(x.card.id); }
+    else if (e.key === "Enter" && tool === "arrow") { e.preventDefault(); pickArrow(x); }
     else if (e.key === "Enter") { e.preventDefault(); x.open?.(); if (x.card.kind === "record") location.hash = `#/object/${enc(x.card.ref.ids[0])}`; }
   });
   const typing = (t) => t && (t.tagName === "TEXTAREA" || t.tagName === "INPUT" || t.tagName === "SELECT");
@@ -653,7 +737,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     },
     dispose() {
       // leaving keeps typed note text and the last keyboard move; their answers are then ignored
-      clearTimeout(refetchT); clearTimeout(specT); clearTimeout(keyT); keyMove?.();
+      clearTimeout(refetchT); clearTimeout(specT); clearTimeout(keyT); cancelAnimationFrame(arrowRaf); keyMove?.();
       for (const x of cards.values()) x.flush?.();
       disposed = true;
       document.removeEventListener("keydown", onKey); document.removeEventListener("keyup", onKey);
