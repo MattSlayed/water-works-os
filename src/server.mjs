@@ -19,6 +19,7 @@ import { dueStudioAgents, screen, planFromText, composeWithClaude, validateState
 import { currentProcedure, isStale, performanceFor, projectStatus, graphFrom, upstreamOf, downstreamOf, processPaths, travelWindow } from "./functions.mjs";
 import { currentPlantModel, plantId } from "./plant.mjs";
 import { sheetSvg } from "./drawings/sheet.mjs";
+import { cadSvg } from "./drawings/cad.mjs";
 import { sheetOf } from "./drawings/make.mjs";
 import { siteBounds, toLocal, toLonLat, CAPACITY_MLD } from "./layout.mjs";
 import { regionPayload, sinceYouLeft, supplyRisks, focusOf, projectPanel } from "./regionview.mjs";
@@ -264,6 +265,8 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
   const hiddenRects = (v) => hiddenZones(v).flatMap((z) => z.rects || [z.rect]);
   const currentModel = () => { const m = currentPlantModel(ont); if (!m) throw new HttpError(404, "no released plant model"); return m; };
   const pidSheets = () => currentModel().sources.filter((s) => s.kind === "pid").sort((a, b) => a.number.localeCompare(b.number));
+  // the CAD card's drawings: the released model's DXF sources, matched by extension as boards.mjs matches them
+  const cadSources = () => currentModel().sources.filter((s) => /\.dxf$/i.test(s.file)).sort((a, b) => a.number.localeCompare(b.number));
   // a sheet tag is seen if its structure or machine position is; a typical (15HFA##) if any of its instances is
   const sheetSeen = (v) => {
     const m = currentModel(), view = ont.view(v);
@@ -431,6 +434,16 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       const { drawn, ...sheet } = sheetSvg(fs.readFileSync(new URL(`../data/drawings/${s.file}`, import.meta.url), "utf8"), sheetSeen(v));
       // each drawn tag's 3D id, so the drawer never guesses ids; a tag with no visible object (a typical) has none
       return { ...sheet, tags: Object.fromEntries(drawn.map((t) => [t, tagId(v, t)]).filter(([, id]) => id)) };
+    }],
+    // the released model's DXF drawings (GA, hydraulic profile) for the CAD card, pruned to the viewer like the sheets:
+    // hidden structures, machines and levels are left out, and lines are cut at hidden zones as the 3D view cuts them
+    ["GET", /^\/api\/plant\/cad$/, () => cadSources().map((s) => ({ number: s.number, rev: s.rev }))],
+    ["GET", /^\/api\/plant\/cad\/([^/]+)$/, (v, m) => {
+      const s = cadSources().find((x) => x.number === decodeURIComponent(m[1])); // matched against the model's own list, never a path
+      if (!s) throw new HttpError(404, "no such drawing in the released model");
+      const rects = hiddenRects(v);
+      const { drawn, ...cad } = cadSvg(fs.readFileSync(new URL(`../data/drawings/${s.file}`, import.meta.url), "utf8"), { visible: sheetSeen(v), clip: (pts) => clipPath(pts.map(([x, y]) => [x, y, 0]), rects) });
+      return { ...cad, tags: Object.fromEntries(drawn.map((t) => [t, tagId(v, t)]).filter(([, id]) => id)) };
     }],
     ["GET", /^\/api\/plant\/models$/, () => ont.list("PlantModel").sort((a, b) => a.rev.localeCompare(b.rev)).map(modelSummary)],
     ["GET", /^\/api\/plant\/models\/([^/]+)$/, (v, m) => modelDetail(v, decodeURIComponent(m[1]))],
