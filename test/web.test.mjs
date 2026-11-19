@@ -348,3 +348,55 @@ test("an arrow names both ends and its label, for its aria-label and History", a
   assert.equal(arrowName({ label: "feeds" }, "Sheet RB-PID-08", "Trend · SEN-1"), "Arrow from Sheet RB-PID-08 to Trend · SEN-1: feeds");
   assert.equal(arrowName({ label: null }, "A", "B"), "Arrow from A to B");
 });
+// phase 3.8: comments, @mentions, my notifications
+const escT = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+test("mention helpers find, insert and keep the people picked", async () => {
+  const { mentionAt, insertMention, mentionsIn } = await import("../web/board-comments.js");
+  assert.deepEqual(mentionAt("see @nom", 8), { q: "nom", start: 4 });
+  assert.equal(mentionAt("mail a@b", 8), null);
+  assert.equal(mentionAt("@nom\nx", 6), null);
+  assert.deepEqual(mentionAt("@", 1), { q: "", start: 0 });
+  assert.equal(mentionAt("see @nom now", 12), null, "the caret has left the word");
+  assert.equal(mentionAt(`@${"x".repeat(31)}`, 32), null, "a word of at most 30 characters");
+  assert.deepEqual(insertMention("see @nom", 4, 8, "Nomsa Dlamini"), { text: "see @Nomsa Dlamini ", caret: 19 });
+  assert.deepEqual(insertMention("a @we b", 2, 5, "Werner Jacobs"), { text: "a @Werner Jacobs  b", caret: 17 });
+  const picked = new Map([["Nomsa Dlamini", "P-028"], ["Werner Jacobs", "P-008"]]);
+  assert.deepEqual(mentionsIn("ask @Nomsa Dlamini today", picked), ["P-028"]);
+  assert.deepEqual(mentionsIn("Nomsa Dlamini, no @", picked), [], "a name without its @ is not a mention");
+});
+test("a comment renders escaped, with its mentions in bold and where it is", async () => {
+  const { commentHtml, whereOf } = await import("../web/board-comments.js");
+  const board = { cards: [{ id: "c1", kind: "note" }], archived: [{ item: { id: "c2", kind: "note" } }, { item: { id: "a1", from: "c1", to: "c2" } }] };
+  const lbl = (c) => `Card ${c.id}`;
+  assert.equal(whereOf({ cardId: null }, board, lbl), "on the board");
+  assert.equal(whereOf({ cardId: "c1" }, board, lbl), "on Card c1");
+  assert.equal(whereOf({ cardId: "c2" }, board, lbl), "on an archived card");
+  assert.equal(whereOf({ cardId: "c9" }, board, lbl), "on a removed card");
+  const c = { id: "BCM-1", authorId: "P-008", authorName: "<img src=x onerror=alert(1)>", text: "hi @Nomsa Dlamini <script>x</script>", mentions: ["P-028"], at: "2026-11-19T08:30:00Z" };
+  const html = commentHtml(c, { esc: escT, names: new Map([["P-028", "Nomsa Dlamini"]]), where: "on Card c1", removable: true });
+  assert.ok(!html.includes("<img") && !html.includes("<script>"), html);
+  assert.match(html, /&lt;img src=x/);
+  assert.match(html, /<b>@Nomsa Dlamini<\/b> &lt;script&gt;/);
+  assert.match(html, /on Card c1/);
+  assert.match(html, /data-rmcm="BCM-1"/);
+  assert.doesNotMatch(commentHtml(c, { esc: escT, names: new Map(), where: "", removable: false }), /data-rmcm|<b>@/, "no Remove; an unknown mention is plain text");
+});
+test("my notifications list escaped, linking a board to the board and anything else to its record", async () => {
+  const { notificationsHtml } = await import("../web/board-comments.js");
+  const html = notificationsHtml([
+    { id: "NTF-2", message: 'Werner mentioned you on the board "<b>x</b>"', aboutId: "BRD-1", aboutType: "Board", at: "2026-11-19T09:00:00Z" },
+    { id: "NTF-1", message: "Pump due", aboutId: "AST 1", aboutType: "Asset", at: "2026-11-18T09:00:00Z" },
+    { id: "NTF-0", message: "Plain", aboutId: null, aboutType: null, at: "2026-11-17T09:00:00Z" }], escT);
+  assert.match(html, /href="#\/board\/BRD-1"/);
+  assert.match(html, /href="#\/object\/AST%201"/);
+  assert.match(html, /&lt;b&gt;x&lt;\/b&gt;/);
+  assert.ok(!html.includes("<b>x"), html);
+  assert.match(html, /Plain/);
+  assert.match(notificationsHtml([], escT), /No notifications/);
+});
+test("My work lists notifications", async () => {
+  const js = await (await fetch(base + "/app.js")).text();
+  assert.match(js, /\/api\/me\/notifications/); assert.match(js, /Notifications/);
+  const r = await fetch(base + "/board-comments.js");
+  assert.equal(r.status, 200); assert.match(r.headers.get("content-type"), /javascript/);
+});

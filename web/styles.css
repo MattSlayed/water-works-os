@@ -404,9 +404,9 @@ button.srcn:hover { border-color: var(--teal); }
 .bcard-b p { margin: 0 0 4px; }
 .brec-name { font-weight: 600; color: var(--ink); }
 .bcard-rz { position: absolute; right: 0; bottom: 0; width: 14px; height: 14px; cursor: nwse-resize; background: linear-gradient(135deg, transparent 50%, var(--muted) 50%); }
-.board-hist { width: 300px; overflow: auto; padding: 10px 12px; border-left: 1px solid var(--line); background: var(--panel); }
-.board-hist[hidden] { display: none; }
-.board-hist h2 { margin-top: 0; }
+.board-hist, .board-cmt { width: 300px; overflow: auto; padding: 10px 12px; border-left: 1px solid var(--line); background: var(--panel); }
+.board-hist[hidden], .board-cmt[hidden] { display: none; }
+.board-hist h2, .board-cmt h2 { margin-top: 0; }
 .board-dlg { background: var(--panel); color: var(--text); border: 1px solid var(--line); min-width: min(420px, 90vw); }
 .board-dlg::backdrop { background: rgba(0,0,0,.45); }
 .board-dlg h3 { margin-top: 0; color: var(--ink); }
@@ -499,3 +499,16 @@ button.srcn:hover { border-color: var(--teal); }
 .board-main .bcard.bpicked { outline: 3px dashed #1d4ed8; outline-offset: 3px; } /* dashed, and the status line names it */
 .board-pick { margin: 0; padding: 6px 10px; border: 1px solid var(--teal); color: var(--ink); background: var(--raise); }
 .board-pick:empty { display: none; }
+/* phase 3: the comments panel and its @mention listbox; the picked option is filled, not hue alone */
+.board-cmt textarea { width: 100%; resize: vertical; background: #ffffff; color: #1f2937; border: 1px solid #6b7280; padding: 6px; font: inherit; }
+.board-cmt textarea:disabled { background: #f3f4f6; }
+.board-cmt .bcm-text { margin: 2px 0; white-space: pre-wrap; overflow-wrap: anywhere; color: #1f2937; }
+.board-cmt .bcm-text b, .board-hist .bcm-text b { color: #1d4ed8; } /* bold first; the colour is extra */
+.board-hist .bcm-text { margin: 2px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.board-main :is(.board-cmt, .board-hist) .linkbtn { color: #1d4ed8; text-decoration: underline; }
+.bcm-opts { list-style: none; margin: 2px 0 0; padding: 0; border: 1px solid #6b7280; background: #ffffff; max-height: 220px; overflow: auto; }
+.bcm-opts [role="option"] { padding: 6px 8px; cursor: pointer; color: #1f2937; }
+.bcm-opts [role="option"][aria-selected="true"] { background: #1d4ed8; color: #ffffff; outline: 2px solid #0f172a; outline-offset: -2px; }
+.bcm-opts [role="option"][aria-selected="true"] .meta { color: #ffffff; }
+.board-main .bcm-b { min-height: 24px; padding: 0 6px; font-size: 11px; cursor: pointer; white-space: nowrap; }
+.board-cmt .linkbtn[hidden] { display: none; } /* .linkbtn is inline-flex, which would beat [hidden] */

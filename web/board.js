@@ -1,7 +1,7 @@
 // The board page (#/board/:id): cards on a pannable, zoomable surface. Every edit is one operation sent with the version
 // the client saw; the server merges it (src/boards.mjs). Helpers come in through mountBoard's options, never app.js.
+import { DELETE_ASK, mountComments } from "./board-comments.js";
 const BADGE = { sheet: "sheet", model3d: "3D", trend: "trend", record: "record", note: "note", spec: "spec", cad: "CAD", assessment: "assessment", figure: "figure" };
-const DELETE_ASK = "Delete for good? This can't be undone, and it won't be in the agent's memory.";
 const LEVELS = ["technician", "operator", "supervisor", "engineer", "manager"]; // CLEARANCES in src/ontology.mjs
 // The levels a board may be raised to: above its own, up to the viewer's (the server refuses anything else too).
 export const raiseLevels = (board, mine) => LEVELS.slice(LEVELS.indexOf(board) + 1, LEVELS.indexOf(mine) + 1);
@@ -120,13 +120,14 @@ const sigOf = (c, level) => c.kind + JSON.stringify({ ...c.ref, window: undefine
 export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   let b = board, v = { k: 1, tx: 0, ty: 0 }, tool = "select", space = false, gone = false, disposed = false, refetchT = 0, lastClock = 0, specT = 0;
   let arrowFrom = null, arrowRaf = 0; // the card an arrow being drawn starts from; the pending redraw
+  let cmT = 0, cmCounts = new Map(); // the debounced comments refetch; live comments per card
   const arrowEls = new Map(); // arrow id -> its <g>
   const specDue = new Set(); // spec cards waiting for their debounced refresh
   const cards = new Map(); // card id -> { card, el, body, sig }
   el.innerHTML = `<div class="bboard">
     <div class="board-top"><button class="btn" data-b="back">Back</button><h1 class="board-title"></h1><span class="pill board-level"></span>
       <span class="btns"><button class="btn" data-b="note">+ Note</button><button class="btn" data-b="record">+ Record</button><button class="btn" data-b="sheet">+ Sheet</button><button class="btn" data-b="cad">+ CAD</button><button class="btn" data-b="spec">+ Spec</button><button class="btn" data-b="model3d">+ 3D</button><button class="btn" data-b="figure">+ Figure</button>
-      <button class="btn" data-b="history" aria-expanded="false" aria-controls="bhist">History</button><button class="btn" data-b="fit">Fit</button>
+      <button class="btn" data-b="comments" aria-expanded="false" aria-controls="bcmt">Comments</button><button class="btn" data-b="history" aria-expanded="false" aria-controls="bhist">History</button><button class="btn" data-b="fit">Fit</button>
       <button class="btn" data-b="in" aria-label="Zoom in">+</button><button class="btn" data-b="out" aria-label="Zoom out">−</button></span>
       <details class="bmenu"><summary class="btn">Board menu</summary><div class="bmenu-pop">
         <form data-m="rename"><label class="field">Rename<input name="t" maxlength="120" required></label><button class="btn">Rename</button></form>
@@ -134,9 +135,9 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
         <form data-m="close"><label class="field">Close with conclusion<textarea name="c" maxlength="4000" rows="3" required></textarea></label><button class="btn">Close board</button></form>
         <button class="btn" type="button" data-m="reopen">Reopen</button><button class="btn" type="button" data-m="delete">Remove board</button></div></details></div>
     <p class="board-closed" role="status" hidden></p><p class="board-pick" role="status"></p>
-    <div class="board-main"><div class="board-rail" role="toolbar" aria-label="Tools"><button class="btn" data-tool="select" aria-pressed="true">Select</button><button class="btn" data-tool="pan" aria-pressed="false">Pan</button><button class="btn" data-tool="arrow" aria-pressed="false">Arrow</button></div>
+    <div class="board-main"><div class="board-rail" role="toolbar" aria-label="Tools"><button class="btn" data-tool="select" aria-pressed="true">Select</button><button class="btn" data-tool="pan" aria-pressed="false">Pan</button><button class="btn" data-tool="arrow" aria-pressed="false">Arrow</button><button class="btn" data-tool="comment" aria-pressed="false">Comment</button></div>
       <div class="board-vp" role="region" aria-label="Board surface"><div class="board-layer"><svg class="board-arrows"><defs><marker id="barrowhd" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L10,5 L0,10 z"/></marker></defs></svg></div></div>
-      <aside class="board-hist" id="bhist" aria-label="History" hidden></aside></div>
+      <aside class="board-hist" id="bhist" aria-label="History" hidden></aside><aside class="board-cmt" id="bcmt" aria-label="Comments" hidden></aside></div>
     <dialog class="board-dlg" id="barr" aria-labelledby="barrh"><form method="dialog"><h3 id="barrh">Add an arrow</h3><p class="sub barr-ends"></p><label class="field">Label (optional)<input name="label" maxlength="80" autocomplete="off" autofocus></label>
       <div class="btns"><button class="btn primary" value="add">Add arrow</button><button class="btn" value="cancel">Cancel</button></div></form></dialog>
     <dialog class="board-dlg" id="brm" aria-labelledby="brmh"><form method="dialog"><h3 id="brmh">Remove card</h3><label class="field">Reason (optional)<textarea name="reason" maxlength="500" rows="2"></textarea></label>
@@ -426,7 +427,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     const a = document.createElement("article");
     a.className = "bcard"; a.tabIndex = 0; a.dataset.id = c.id;
     a.setAttribute("role", "group"); a.setAttribute("aria-label", `${BADGE[c.kind]} card: ${labelOf(c)}`);
-    a.innerHTML = `<header class="bcard-h"><span class="bbadge">${esc(BADGE[c.kind])}</span><span class="blabel">${esc(labelOf(c))}</span>${c.kind === "model3d" ? `<span class="bview" role="group" aria-label="View">${Object.entries(VIEW).map(([k, l]) => `<button class="btn" data-view="${k}" aria-pressed="false">${l}</button>`).join("")}</span>` : ""}${ASSESSABLE.includes(c.kind) ? `<button class="btn bask-b" data-ask aria-expanded="false" aria-controls="bask-${esc(c.id)}"${c.kind === "record" ? " hidden" : ""}>Assess</button>` : ""}<button class="bx" aria-label="Remove ${esc(labelOf(c))}">✕</button></header>${ASSESSABLE.includes(c.kind) ? `<div class="bask" id="bask-${esc(c.id)}" role="group" aria-label="Assess" hidden></div>` : ""}<div class="bcard-b"></div>${FOOTED.includes(c.kind) ? `<p class="bprov bcard-src"></p>` : ""}<span class="bcard-rz" aria-hidden="true"></span>`;
+    a.innerHTML = `<header class="bcard-h"><span class="bbadge">${esc(BADGE[c.kind])}</span><span class="blabel">${esc(labelOf(c))}</span>${c.kind === "model3d" ? `<span class="bview" role="group" aria-label="View">${Object.entries(VIEW).map(([k, l]) => `<button class="btn" data-view="${k}" aria-pressed="false">${l}</button>`).join("")}</span>` : ""}${ASSESSABLE.includes(c.kind) ? `<button class="btn bask-b" data-ask aria-expanded="false" aria-controls="bask-${esc(c.id)}"${c.kind === "record" ? " hidden" : ""}>Assess</button>` : ""}<button class="btn bcm-b" data-cmts aria-controls="bcmt" hidden></button><button class="bx" aria-label="Remove ${esc(labelOf(c))}">✕</button></header>${ASSESSABLE.includes(c.kind) ? `<div class="bask" id="bask-${esc(c.id)}" role="group" aria-label="Assess" hidden></div>` : ""}<div class="bcard-b"></div>${FOOTED.includes(c.kind) ? `<p class="bprov bcard-src"></p>` : ""}<span class="bcard-rz" aria-hidden="true"></span>`;
     const x = { card: c, el: a, body: a.querySelector(".bcard-b"), src: a.querySelector(".bcard-src"), sig: sigOf(c, b.minClearance) };
     svg.before(a); place(x); render(x); // cards before the arrows in tab order; the arrows paint under them (z-index)
     return x;
@@ -474,6 +475,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
       if (ask) { ask.disabled = !open(); if (!open()) { x.el.querySelector(".bask").hidden = true; ask.setAttribute("aria-expanded", "false"); } }
       if (x.miss) drawMissing(x);
     }
+    cm.update(b); showCounts();
     if (!hist.hidden) drawHistory();
     drawSoon(); pickSay();
     if (first) requestAnimationFrame(fit);
@@ -508,14 +510,29 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   // the Arrow tool: pick the card it starts from, then the one it points to (click, or Enter on a focused card)
   function pickSay() {
     if (arrowFrom && !cards.has(arrowFrom)) arrowFrom = null;
-    pick.textContent = tool !== "arrow" ? "" : arrowFrom ? `Arrow from ${labelOf(cards.get(arrowFrom).card)}: pick the card it points to. Escape cancels.` : "Arrow: pick the card it starts from (click it, or Enter on it). Escape leaves the tool.";
+    pick.textContent = tool === "comment" ? "Comment: pick the card to comment on (click it, or Enter on it). Escape leaves the tool."
+      : tool !== "arrow" ? "" : arrowFrom ? `Arrow from ${labelOf(cards.get(arrowFrom).card)}: pick the card it points to. Escape cancels.` : "Arrow: pick the card it starts from (click it, or Enter on it). Escape leaves the tool.";
     for (const x of cards.values()) x.el.classList.toggle("bpicked", x.card.id === arrowFrom);
   }
   function setTool(t) {
     tool = t; arrowFrom = null;
     el.querySelectorAll("[data-tool]").forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.tool === t)));
-    vp.classList.toggle("panning", tool === "pan"); vp.classList.toggle("picking", tool === "arrow");
+    vp.classList.toggle("panning", tool === "pan"); vp.classList.toggle("picking", tool === "arrow" || tool === "comment");
     pickSay();
+  }
+  // ---- comments: the right-hand panel takes turns with History (web/board-comments.js) ----
+  function showSide(which) {
+    hist.hidden = which !== "history"; cmtEl.hidden = which !== "comments";
+    $('[data-b="history"]').setAttribute("aria-expanded", String(!hist.hidden));
+    $('[data-b="comments"]').setAttribute("aria-expanded", String(!cmtEl.hidden));
+    if (!hist.hidden) drawHistory();
+  }
+  const openComments = (cardId) => { showSide("comments"); cm.focusCard(cardId); };
+  function showCounts() {
+    for (const x of cards.values()) {
+      const n = cmCounts.get(x.card.id) || 0, btn = x.el.querySelector("[data-cmts]");
+      btn.hidden = !n; btn.textContent = `${n} comment${n === 1 ? "" : "s"}`;
+    }
   }
   function pickArrow(x) {
     if (!open()) return;
@@ -560,12 +577,14 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     const what = (i) => i.from !== undefined ? `<span class="bbadge">arrow</span> <b>${esc(`${cardName(i.from)} → ${cardName(i.to)}`)}</b>${i.label ? ` <span>${esc(i.label)}</span>` : ""}`
       : `<span class="bbadge">${esc(BADGE[i.kind] || i.kind)}</span> <b>${esc(labelOf(i))}</b>`;
     const ar = (i) => (i.from !== undefined ? " data-arrow" : "");
-    hist.innerHTML = `<h2>History</h2>${rows.length ? `<ul class="list">${rows.map((a) => `<li>${what(a.item)}
+    const cmh = cm.historyHtml(); // archived comments: readable, never restored (ruling 3)
+    hist.innerHTML = `<h2>History</h2>${rows.length || cmh ? `<ul class="list">${rows.map((a) => `<li>${what(a.item)}
       <div class="meta">archived by ${esc(a.by)} · ${esc(String(a.at).slice(0, 16).replace("T", " "))}${a.reason ? ` · ${esc(a.reason)}` : ""}</div>
-      ${open() ? `<div class="btns"><button class="btn" data-restore="${esc(a.item.id)}"${ar(a.item)}>Restore</button><button class="btn" data-del="${esc(a.item.id)}"${ar(a.item)}>Delete for good</button></div>` : ""}</li>`).join("")}</ul>` : `<p class="empty">Nothing archived.</p>`}`;
+      ${open() ? `<div class="btns"><button class="btn" data-restore="${esc(a.item.id)}"${ar(a.item)}>Restore</button><button class="btn" data-del="${esc(a.item.id)}"${ar(a.item)}>Delete for good</button></div>` : ""}</li>`).join("")}${cmh}</ul>` : `<p class="empty">Nothing archived.</p>`}`;
   }
   hist.addEventListener("click", (e) => {
-    const r = e.target.closest("[data-restore]"), d = e.target.closest("[data-del]"), arrow = (r || d)?.hasAttribute("data-arrow");
+    const r = e.target.closest("[data-restore]"), d = e.target.closest("[data-del]"), arrow = (r || d)?.hasAttribute("data-arrow"), dc = e.target.closest("[data-delcm]");
+    if (dc) cm.del(dc.dataset.delcm);
     if (r) send({ op: arrow ? "restore_arrow" : "restore_card", id: r.dataset.restore });
     if (d && confirm(DELETE_ASK)) send({ op: arrow ? "delete_arrow" : "delete_card", id: d.dataset.del });
   });
@@ -632,7 +651,8 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     if (k === "back") history.back();
     else if (k === "note") addCard({ kind: "note", ref: { ids: [] }, opts: { text: "" } });
     else if (["record", "sheet", "cad", "spec", "model3d", "figure"].includes(k)) addDialog(k).catch((err) => toast(err.message));
-    else if (k === "history") { hist.hidden = !hist.hidden; e.target.setAttribute("aria-expanded", String(!hist.hidden)); if (!hist.hidden) drawHistory(); }
+    else if (k === "history") showSide(hist.hidden ? "history" : null);
+    else if (k === "comments") { if (cmtEl.hidden) openComments(null); else showSide(null); }
     else if (k === "fit") fit();
     else if (k === "in" || k === "out") { v = zoomAt(v, v.k * (k === "in" ? 1.25 : 0.8), vp.clientWidth / 2, vp.clientHeight / 2); apply(); }
   });
@@ -656,7 +676,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     const a = e.target.closest(".bcard"), x = a && cards.get(a.dataset.id);
     const bg = e.target === vp || e.target === layer;
     if (bg || tool === "pan" || space) drag = { mode: "pan", sx: e.clientX, sy: e.clientY, v0: { ...v } };
-    else if (tool === "arrow") return; // a click picks the card
+    else if (tool === "arrow" || tool === "comment") return; // a click picks the card
     else if (x && open() && e.target.closest(".bcard-rz")) drag = { mode: "size", x, sx: e.clientX, sy: e.clientY, c0: { ...x.card } };
     else if (x && open() && e.target.closest(".bcard-h") && !e.target.closest("button")) drag = { mode: "move", x, sx: e.clientX, sy: e.clientY, c0: { ...x.card } };
     else return;
@@ -681,7 +701,10 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     const bx = e.target.closest(".bx"), tg = e.target.closest(".bcard-b [data-tag]"), vw = e.target.closest("[data-view]");
     const ask = e.target.closest("[data-ask]"), run = e.target.closest("[data-assess]"), shw = e.target.closest("[data-show]"), ev = e.target.closest("[data-addev]");
     const at = cards.get(e.target.closest(".bcard")?.dataset.id), arw = e.target.closest(".barrow");
-    if (tool === "arrow" && at && !bx && !e.target.closest("button, a, input, textarea, select")) pickArrow(at);
+    const pickable = at && !bx && !e.target.closest("button, a, input, textarea, select");
+    if (tool === "arrow" && pickable) pickArrow(at);
+    else if (tool === "comment" && pickable) openComments(at.card.id);
+    else if (at && e.target.closest("[data-cmts]")) openComments(at.card.id);
     else if (arw) remove(arw.dataset.arrow, true);
     else if (bx) remove(bx.closest(".bcard").dataset.id);
     else if (at && ask) openAssess(at);
@@ -696,7 +719,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   let keyT = 0, keyMove = null;
   vp.addEventListener("keydown", (e) => {
     if ((e.key === "Enter" || e.key === " ") && e.target.matches?.(".bcard-b [data-tag]")) { e.preventDefault(); selectTag(e.target.closest(".bcard"), e.target.dataset.tag); return; }
-    if (e.key === "Escape" && tool === "arrow") { e.preventDefault(); if (arrowFrom) { arrowFrom = null; pickSay(); } else setTool("select"); return; }
+    if (e.key === "Escape" && (tool === "arrow" || tool === "comment")) { e.preventDefault(); if (arrowFrom) { arrowFrom = null; pickSay(); } else setTool("select"); return; }
     const arw = e.target.closest?.(".barrow");
     if (arw && ["Enter", " ", "Delete", "Backspace"].includes(e.key)) { e.preventDefault(); remove(arw.dataset.arrow, true); return; }
     const a = e.target.classList?.contains("bcard") ? e.target : null, x = a && cards.get(a.dataset.id);
@@ -708,12 +731,15 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
       clearTimeout(keyT); keyMove = () => { keyMove = null; const { id, x: cx, y, w, h } = x.card; send({ op: "move_card", id, x: cx, y, w, h }); }; keyT = setTimeout(keyMove, 400);
     } else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); remove(x.card.id); }
     else if (e.key === "Enter" && tool === "arrow") { e.preventDefault(); pickArrow(x); }
+    else if (e.key === "Enter" && tool === "comment") { e.preventDefault(); openComments(x.card.id); }
     else if (e.key === "Enter") { e.preventDefault(); x.open?.(); if (x.card.kind === "record") location.hash = `#/object/${enc(x.card.ref.ids[0])}`; }
   });
   const typing = (t) => t && (t.tagName === "TEXTAREA" || t.tagName === "INPUT" || t.tagName === "SELECT");
   const onKey = (e) => { if (e.key === " " && !typing(e.target)) { space = e.type === "keydown"; vp.classList.toggle("panning", space || tool === "pan"); if (space && e.target === document.body) e.preventDefault(); } };
   document.addEventListener("keydown", onKey); document.addEventListener("keyup", onKey);
 
+  const cmtEl = $(".board-cmt");
+  const cm = mountComments(cmtEl, { board: b, me, api, esc, toast, labelOf, onCount(counts) { cmCounts = counts; showCounts(); if (!hist.hidden) drawHistory(); } });
   update(b);
   apply();
   return {
@@ -727,6 +753,8 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
         for (const x of cards.values()) if (x.card.kind === "trend" && trendDue(x.reply, e.clock, Date.now())) renderTrend(x, true);
         return;
       }
+      // a comment on this board, or its delete's tombstone (ruling 10): the panel refetches
+      if (e.type === "BoardComment" && e.boardId === b.id) { clearTimeout(cmT); cmT = setTimeout(cm.refetch, 300); return; }
       if (!e.id) return;
       for (const x of cards.values()) {
         if (x.card.kind === "record" && x.card.ref.ids.includes(e.id)) render(x);
@@ -737,7 +765,8 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     },
     dispose() {
       // leaving keeps typed note text and the last keyboard move; their answers are then ignored
-      clearTimeout(refetchT); clearTimeout(specT); clearTimeout(keyT); cancelAnimationFrame(arrowRaf); keyMove?.();
+      clearTimeout(refetchT); clearTimeout(specT); clearTimeout(keyT); clearTimeout(cmT); cancelAnimationFrame(arrowRaf); keyMove?.();
+      cm.dispose();
       for (const x of cards.values()) x.flush?.();
       disposed = true;
       document.removeEventListener("keydown", onKey); document.removeEventListener("keyup", onKey);

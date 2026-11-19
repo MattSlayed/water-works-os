@@ -1293,7 +1293,7 @@ const views = {
 
   async mywork() {
     const me = state.me;
-    const [perf, notes] = await Promise.all([api(`/api/performance/person/${encodeURIComponent(me.id)}`), api("/api/objects?type=KnowledgeNote")]);
+    const [perf, notes, tells, { notificationsHtml }] = await Promise.all([api(`/api/performance/person/${encodeURIComponent(me.id)}`), api("/api/objects?type=KnowledgeNote"), api("/api/me/notifications").catch(() => []), import("/board-comments.js")]);
     const crew = ["supervisor", "engineer", "manager"].includes(me.clearance) ? await api("/api/performance/crew").catch(() => null) : null;
     const mine = notes.filter((n) => n.authorId === me.id);
     const pct = (x) => (x == null ? "—" : `${Math.round(x * 100)}%`);
@@ -1306,6 +1306,7 @@ const views = {
         <div class="grid">
           <section class="panel" aria-label="Summary"><h2>Summary</h2><dl class="kv"><dt>Jobs</dt><dd>${esc(perf.executions)}</dd><dt>First time right</dt><dd>${pct(perf.firstTimeRight)}</dd><dt>Issues raised</dt><dd>${esc(perf.issuesRaised)}</dd><dt>Field notes</dt><dd>${esc(perf.notesContributed)}</dd></dl>
             <label class="consent"><input type="checkbox" id="consent" ${me.autoSubmit ? "checked" : ""}> Let the Scribe submit my job cards without asking</label></section>
+          <section class="panel" aria-label="Notifications"><h2>Notifications · ${tells.length}</h2>${notificationsHtml(tells, esc)}</section>
           <section class="panel" aria-label="My field notes"><h2>My field notes · ${mine.length}</h2><ul class="list">${mine.map((n) => `<li>${esc(n.text)}<div class="meta">${link(n.id)} ${n.verified ? pill("verified", "done") : pill("unverified", "medium")}</div></li>`).join("") || `<li class="empty">None yet. Finish a job by chat and answer the last question.</li>`}</ul></section>
           ${crew ? `<section class="panel" aria-label="Crew rollup"><h2>Crew, by procedure</h2><table><thead><tr><th>Procedure</th><th>Jobs</th><th>First time right</th><th>Long steps</th></tr></thead><tbody>${crew.procedures.map((c) => `<tr><td>${esc(c.title)} v${esc(c.version)}</td><td>${esc(c.executions)}</td><td>${pct(c.firstTimeRight)}</td><td>${c.longSteps.map((s) => `step ${esc(s.step)} (${esc(s.ratio)}x)`).join(", ") || "—"}</td></tr>`).join("")}</tbody></table></section>` : ""}
         </div>
@@ -1563,6 +1564,8 @@ function connect() {
   es.onmessage = (m) => {
     const e = JSON.parse(m.data);
     state.board?.onEvent(e);
+    // a notification addressed to me (the stream carries only those I may see): toast it when it is my newest
+    if (e.kind === "ontology.upsert" && e.type === "Notification") api("/api/me/notifications").then((l) => { if (l[0]?.id === e.id) toast(l[0].message); }, () => {});
     if (e.kind === "clock") $("#clock").textContent = e.clock.slice(0, 16).replace("T", " ") + " plant";
     clearTimeout(pending);
     // refresh live views only; forms on other views are left alone
