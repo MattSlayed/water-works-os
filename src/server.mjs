@@ -36,6 +36,7 @@ import { createAtlasBackend, createHybridBackend } from "./kg/backend-atlas.mjs"
 import { restCall } from "./timebase/rest.mjs";
 import { profiles, profileOf, peopleFor, resolvePlant } from "./people.mjs";
 import { createAtlasSync, atlasWriteThrough } from "./timebase/atlas-sync.mjs";
+import { readHistory, WINDOWS, SOURCES } from "./history.mjs";
 import { applyTimeouts, matchShadow, specFor, statementSentences, shadowRecord, promotionGap, MODES } from "./harness.mjs";
 import { verifyIapJwt, googleIapKeys, parseOperators, mayActAs } from "./iap.mjs";
 
@@ -99,6 +100,7 @@ export async function kgToolsFor(sys, env = process.env, { fallback = true, writ
       const atlasUrl = env.TIMEBASE_ATLAS_URL ?? "https://localhost:4552", branch = env.TIMEBASE_ATLAS_BRANCH ?? "riverbend";
       const historian = await connectMcp(env.TIMEBASE_HISTORIAN_URL ?? "https://localhost:4512", getToken);
       backend = mode === "hybrid" ? createHybridBackend({ ont: sys.ont, tel: sys.tel, historian }) : createAtlasBackend({ atlas: await connectMcp(atlasUrl, getToken), historian, branch });
+      sys.historian = historian; // the trend route reads through this same connection
       if (mode === "atlas" && writeThrough && env.WWOS_ATLAS_SYNC !== "0") {
         const call = async (method, p, body) => restCall(atlasUrl, method, p, body, { token: await getToken() });
         sync = atlasWriteThrough(sys.ont, createAtlasSync({ call, branch, log: console.log }));
@@ -458,7 +460,14 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       if (!a || a.type !== "Asset") throw new HttpError(404, "not found");
       return { asset: a, parts: view.list("Part", (p) => p.assetId === a.id), sensors: tel.sensorsFor(a.id).filter((s) => view.get(s.id)).map(latest), procedure: (currentProcedure(view.list("Procedure"), a.template) || { steps: [] }).steps, procedureId: (currentProcedure(view.list("Procedure"), a.template) || {}).id || null, findings: view.list("Finding", (f) => f.assetId === a.id), figure: figureFor(a.id) };
     }],
-    ["GET", /^\/api\/telemetry\/([^/]+)$/, (v, m, url) => { const id = decodeURIComponent(m[1]); if (!ont.view(v).get(id)) throw new HttpError(404, "not found"); return { id, now: tel.now(), values: tel.history(id, Math.min(20160, Number(url.searchParams.get("n")) || 240)) }; }],
+    // ?window=4h|24h|7d&source=auto|historian|wateros reads from the Historian or the store and says which (src/history.mjs)
+    ["GET", /^\/api\/telemetry\/([^/]+)$/, async (v, m, url) => {
+      const id = decodeURIComponent(m[1]), window = url.searchParams.get("window"), source = url.searchParams.get("source") || "auto";
+      if (!ont.view(v).get(id)) throw new HttpError(404, "not found");
+      if (!window) return { id, now: tel.now(), values: tel.history(id, Math.min(20160, Number(url.searchParams.get("n")) || 240)) };
+      if (!Object.hasOwn(WINDOWS, window) || !SOURCES.includes(source)) throw new HttpError(400, "window is 4h, 24h or 7d; source is auto, historian or wateros");
+      return { id, now: tel.now(), ...(await readHistory({ tel, ont, historian: sys.historian }, id, window, source)) };
+    }],
     ["GET", /^\/api\/agents$/, () => runtime.specs().map((s) => {
       const props = ont.list("Proposal", (p) => p.actorId === s.name);
       const decided = props.filter((p) => p.state !== "open");
