@@ -411,3 +411,7 @@ button.srcn:hover { border-color: var(--teal); }
 .board-dlg::backdrop { background: rgba(0,0,0,.45); }
 .board-dlg h3 { margin-top: 0; color: var(--ink); }
 .board-dlg textarea, .board-dlg input, .board-dlg select { width: 100%; }
+.bcard-b.bsheet { padding: 0; background: #0b2545; }
+.bcard-b.bsheet svg { display: block; width: 100%; height: auto; }
+.bcard-b.live3d { padding: 0; overflow: hidden; }
+.btrend { margin-bottom: 8px; font-size: 12px; } .btrend .spark { display: block; width: 100%; height: 36px; }

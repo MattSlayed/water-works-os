@@ -171,3 +171,8 @@ test("board surface math: zoom keeps the point under the pointer, clamps to 0.25
   assert.deepEqual([f.k, f.tx, f.ty], [1, 40, 40]);
   assert.deepEqual(fitView([], 800, 600), { k: 1, tx: 0, ty: 0 });
 });
+test("a sheet card selects the tags whose 3D id is in its ref", async () => {
+  const { tagsFor } = await import("../web/board.js");
+  assert.deepEqual(tagsFor({ "14UGE04": "PM-RB-A:STR-14UGE04", "HLP-B": "POS-HLP-B", "HLP-A": "POS-HLP-A" }, ["POS-HLP-B"]), ["HLP-B"]);
+  assert.deepEqual(tagsFor({}, ["POS-HLP-B"]), []);
+});

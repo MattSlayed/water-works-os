@@ -18,6 +18,8 @@ export function fitView(cards, w, h) {
   const k = clampK(Math.min((w - 80) / (x1 - x0 || 1), (h - 80) / (y1 - y0 || 1)));
   return { k, tx: (w - (x1 - x0) * k) / 2 - x0 * k, ty: (h - (y1 - y0) * k) / 2 - y0 * k };
 }
+// The tags a sheet card selects: those whose 3D id (the server's tag -> id map) is one of the card's refs.
+export const tagsFor = (tags, ids) => Object.keys(tags).filter((t) => ids.includes(tags[t]));
 const labelOf = (c) => (c.kind === "note" ? "Note" : c.kind === "sheet" ? c.ref.sheet : c.ref.ids.join(", "));
 
 export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
@@ -72,7 +74,63 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     ta.addEventListener("blur", flush);
     x.body.replaceChildren(ta);
   }
-  const RENDER = { record: renderRecord, note: renderNote };
+  // sheet: drawn at the board's level (?level=), so a lower board never shows what is above it
+  const mark = (x, tags) => {
+    x.body.querySelectorAll(".sel").forEach((n) => n.classList.remove("sel"));
+    for (const t of tags) x.body.querySelectorAll(`[data-tag="${CSS.escape(t)}"]`).forEach((n) => n.classList.add("sel"));
+  };
+  async function renderSheet(x) {
+    x.body.classList.add("bsheet");
+    try {
+      const sh = await api(`/api/plant/sheets/${enc(x.card.ref.sheet)}?level=${enc(b.minClearance)}`);
+      x.body.innerHTML = sh.svg; // our own SVG, every value escaped by the renderer
+      x.tags = sh.tags || {};
+      mark(x, tagsFor(x.tags, x.card.ref.ids));
+    } catch (e) { x.body.textContent = e.message; }
+  }
+  // a tag picked on one sheet card is selected on every sheet card that draws it, and shown in the live 3D card
+  function selectTag(a, tag) {
+    const id = cards.get(a.dataset.id)?.tags?.[tag];
+    for (const x of cards.values()) if (x.card.kind === "sheet" && x.body.querySelector(`[data-tag="${CSS.escape(tag)}"]`)) mark(x, [tag]);
+    if (live && id) { live.view.highlight([id]); live.view.flyTo(id); }
+  }
+  // model3d: one live at a time; the others show a labelled placeholder
+  let live = null, plant = null;
+  function renderModel(x) {
+    x.body.classList.remove("live3d");
+    x.body.innerHTML = `<button class="btn b3d-show">3D · ${esc(x.card.ref.ids.join(", "))} · Show live</button>`;
+    x.body.querySelector("button").addEventListener("click", () => showLive(x).catch((e) => toast(e.message)));
+    x.open = () => showLive(x).catch((e) => toast(e.message));
+  }
+  async function showLive(x) {
+    if (live?.x === x) return;
+    if (live) { const y = live.x; y.dispose(); if (cards.get(y.card.id) === y) renderModel(y); }
+    const { mountPlant, webglAvailable } = await import("/plant.js");
+    if (!webglAvailable()) { x.body.textContent = "3D isn't available on this device"; return; }
+    x.body.textContent = "Loading 3D…";
+    if (plant?.level !== b.minClearance) plant = { level: b.minClearance, p: Promise.all([api(`/api/plant?level=${enc(b.minClearance)}`), api(`/api/map?level=${enc(b.minClearance)}`)]) };
+    const [d, m] = await plant.p;
+    if (cards.get(x.card.id) !== x || live) return; // removed, or another went live, meanwhile
+    x.body.innerHTML = ""; x.body.classList.add("live3d");
+    const view = mountPlant(x.body, { ...d, zones: m.zones }, { mode: "physical" });
+    live = { x, view };
+    x.dispose = () => { view.dispose(); if (live?.x === x) live = null; x.dispose = null; };
+    view.flyTo(x.card.ref.ids[0]); view.highlight(x.card.ref.ids);
+  }
+  // trend: a spark per sensor with its latest value, refreshed on clock events (throttled in onEvent)
+  async function renderTrend(x) {
+    x.meta ||= {};
+    const rows = await Promise.all(x.card.ref.ids.map(async (id) => {
+      try {
+        const o = (x.meta[id] ||= (await api(`/api/objects/${enc(id)}`)).object);
+        const t = await api(`/api/telemetry/${enc(id)}?n=${Number(x.card.ref.n) || 240}`), last = t.values.at(-1);
+        const alarm = last != null && ((o.alarmHi != null && last > o.alarmHi) || (o.alarmLo != null && last < o.alarmLo));
+        return `<div class="btrend"><div class="row"><span>${esc(o.name || id)}</span><b>${esc(last ?? "—")} ${esc(o.unit || "")}</b></div>${spark(t.values, alarm)}</div>`;
+      } catch { return `<p class="meta">${esc(id)} is not visible to you.</p>`; }
+    }));
+    x.body.innerHTML = rows.join("");
+  }
+  const RENDER = { record: renderRecord, note: renderNote, sheet: renderSheet, model3d: renderModel, trend: renderTrend };
   const render = (x) => (RENDER[x.card.kind] || ((y) => { y.body.textContent = `${BADGE[y.card.kind]} · ${labelOf(y.card)}`; }))(x);
   const disposeCard = (x) => { x.dispose?.(); x.el.remove(); };
 
@@ -120,7 +178,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     dlg.querySelector("textarea").value = "";
     dlg.onclose = async () => {
       const how = dlg.returnValue, reason = dlg.querySelector("textarea").value.trim();
-      if (how === "archive") { const x = cards.get(id); if (x) x.dispose?.(); send({ op: "archive_card", id, ...(reason ? { reason } : {}) }); }
+      if (how === "archive") { const x = cards.get(id); if (x?.dispose) { x.dispose(); render(x); } send({ op: "archive_card", id, ...(reason ? { reason } : {}) }); }
       else if (how === "delete" && confirm(DELETE_ASK)) send({ op: "delete_card", id });
       else cards.get(id)?.el.focus();
     };
@@ -213,11 +271,16 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   };
   vp.addEventListener("pointerup", endDrag);
   vp.addEventListener("pointercancel", endDrag);
-  vp.addEventListener("click", (e) => { const bx = e.target.closest(".bx"); if (bx) remove(bx.closest(".bcard").dataset.id); });
+  vp.addEventListener("click", (e) => {
+    const bx = e.target.closest(".bx"), tg = e.target.closest(".bcard-b [data-tag]");
+    if (bx) remove(bx.closest(".bcard").dataset.id);
+    else if (tg) selectTag(tg.closest(".bcard"), tg.dataset.tag);
+  });
 
   // ---- keyboard: arrows move (Shift 50), Delete removes, Enter opens ----
   let keyT = 0;
   vp.addEventListener("keydown", (e) => {
+    if ((e.key === "Enter" || e.key === " ") && e.target.matches?.(".bcard-b [data-tag]")) { e.preventDefault(); selectTag(e.target.closest(".bcard"), e.target.dataset.tag); return; }
     const a = e.target.classList?.contains("bcard") ? e.target : null, x = a && cards.get(a.dataset.id);
     if (!x) return;
     const step = e.shiftKey ? 50 : 10, d = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
