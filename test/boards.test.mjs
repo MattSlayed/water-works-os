@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createSystem } from "../src/system.mjs";
-import { applyOp, neededLevel, aboutIds } from "../src/boards.mjs";
+import { applyOp, neededLevel, aboutIds, sheetFor, prefill } from "../src/boards.mjs";
 
 const sys = createSystem({ seed: 7 }), { ont } = sys;
 const at = "2026-10-14T06:00:00.000Z", sup = { id: "P-008", clearance: "supervisor" }, tech = { id: "P-028", clearance: "technician" };
@@ -62,4 +62,32 @@ test("titles, notes, unknown operations and closed boards", () => {
 test("aboutIds covers the origin, live cards and archived cards", () => {
   const b = op(B([rec("AST-85704", "c1"), rec("WO-26043", "c2")], { origin: { id: "AST-85704", type: "Asset" } }), { op: "archive_card", id: "c2" });
   assert.deepEqual(aboutIds(b).sort(), ["AST-85704", "WO-26043"]);
+});
+
+const mgr = ont.view({ id: "P-001", clearance: "manager" }), kinds = (p) => p.cards.map((c) => c.kind);
+test("sheetFor finds the host structure's sheet for machines", () => {
+  assert.equal(sheetFor(ont, "PM-RB-A:STR-14UGE04"), "RB-PID-04");
+  for (const id of ["AST-85704", "POS-HLP-B", "PM-RB-A:MCH-HLP-B"]) assert.equal(sheetFor(ont, id), "RB-PID-08", id);
+  assert.equal(sheetFor(ont, "WO-26043"), null);
+});
+test("an asset pre-fills sheet, 3D, three trends and its open work order, on a grid", () => {
+  const p = prefill(mgr, ont, sys.tel, "AST-85704");
+  assert.deepEqual(kinds(p), ["sheet", "model3d", "trend", "trend", "trend", "record"]);
+  assert.deepEqual([p.cards[0].ref.sheet, p.cards[0].ref.ids, p.cards[5].ref.ids, p.title], ["RB-PID-08", ["POS-HLP-B"], ["WO-26043"], "HLP-B"]);
+  assert.ok(p.cards[2].ref.ids[0].startsWith("SEN-HLP-B-"));
+  assert.deepEqual([p.cards[0].x, p.cards[0].y, p.cards[3].x, p.cards[3].y, p.cards[5].id], [40, 40, 40, 520, "c6"]);
+});
+test("a 3D machine selection and a structure pre-fill as their plant item", () => {
+  assert.deepEqual(prefill(mgr, ont, sys.tel, "PM-RB-A:MCH-HLP-B").cards[1].ref.ids, ["POS-HLP-B"]);
+  assert.deepEqual(kinds(prefill(mgr, ont, sys.tel, "PM-RB-A:STR-14UGE04")), ["sheet", "model3d"]);
+});
+test("a work order and an alert come first, then their asset's cards", () => {
+  assert.deepEqual(kinds(prefill(mgr, ont, sys.tel, "WO-26043")), ["record", "sheet", "model3d", "trend", "trend", "trend"]);
+  const alt = sys.actions.invoke({ action: "raise_alert", params: { targetId: "AST-85704", title: "HLP-B vibration high" }, actor: { kind: "person", id: "P-001", clearance: "manager" } }).decision.objects[0];
+  const p = prefill(mgr, ont, sys.tel, alt);
+  assert.deepEqual([p.cards[0].ref.ids, kinds(p).slice(1, 3)], [[alt], ["sheet", "model3d"]]);
+});
+test("any other object is one record card; a hidden origin is refused", () => {
+  assert.deepEqual(kinds(prefill(mgr, ont, sys.tel, "PRJ-CL4")), ["record"]);
+  assert.throws(() => prefill(ont.view({ id: "P-028", clearance: "technician" }), ont, sys.tel, "AST-50676"), /originId AST-50676 not found/);
 });

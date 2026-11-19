@@ -2,6 +2,7 @@
 // the server, and what a board is about. It never writes to the ontology; the board actions in src/actions.mjs do.
 import { CLEARANCES, rank } from "./ontology.mjs";
 import { currentPlantModel } from "./plant.mjs";
+import { sheetOf } from "./drawings/make.mjs";
 
 export const KINDS = ["sheet", "model3d", "trend", "record", "note"];
 export const SIZE = { sheet: [660, 440], model3d: [660, 440], trend: [340, 200], record: [340, 220], note: [260, 180] };
@@ -112,3 +113,41 @@ export function applyOp(ont, board, op, { actor, at, version }) {
 
 // What a board is about: its origin and every card's refs, archived ones too ("Boards about this").
 export const aboutIds = (board) => [...new Set([board.origin?.id, ...board.cards.flatMap(refIds), ...board.archived.flatMap((a) => refIds(a.item))].filter(Boolean))];
+
+// The P&ID sheet a plant item is drawn on: a structure's own, or a machine's host structure's (as the graph route does).
+export function sheetFor(ont, id) {
+  const o = ont.get(id), m = currentPlantModel(ont);
+  if (!o || !m) return null;
+  const pos = o.type === "Position" ? o.id : ["Asset", "MachinePlacement"].includes(o.type) ? o.positionId : null;
+  const host = o.type === "Structure" ? o : pos && ont.get(ont.list("MachinePlacement", (p) => p.modelId === m.id && p.positionId === pos)[0]?.structureId);
+  const n = host && sheetOf(host.tag);
+  return n ? `RB-PID-${n}` : null;
+}
+
+const PLANT = ["Asset", "Position", "MachinePlacement", "Structure"];
+const isOpen = (w) => !["closed", "cancelled"].includes(w.state);
+// A plant item's cards (spec §6.5): its sheet, a 3D card, up to three trends and up to three open work orders.
+function plantCards(view, ont, tel, item, skip) {
+  const focus = item.type === "Asset" || item.type === "MachinePlacement" ? item.positionId || item.id : item.id;
+  if (!view.get(focus)) return [];
+  const asset = item.type === "Asset" ? item : item.positionId ? view.list("Asset", (a) => a.positionId === item.positionId)[0] : null;
+  const sheet = sheetFor(ont, item.id);
+  return [
+    ...(sheet ? [{ kind: "sheet", ref: { ids: [focus], sheet } }] : []),
+    { kind: "model3d", ref: { ids: [focus] } },
+    ...(asset ? tel.sensorsFor(asset.id).filter((s) => view.get(s.id)).slice(0, 3).map((s) => ({ kind: "trend", ref: { ids: [s.id], n: 240 } })) : []),
+    ...(asset ? view.list("WorkOrder", (w) => w.assetId === asset.id && isOpen(w) && w.id !== skip).sort((a, b) => a.id.localeCompare(b.id)).slice(0, 3).map((w) => ({ kind: "record", ref: { ids: [w.id] } })) : [])
+  ];
+}
+
+// What a new board opens with, from what the creator (view) can see. Cards come laid out on a three-wide grid.
+export function prefill(view, ont, tel, originId) {
+  const o = view.get(originId);
+  if (!o) throw new Error(`originId ${originId} not found`);
+  const record = { kind: "record", ref: { ids: [o.id] } }, asset = o.assetId && view.get(o.assetId);
+  const cards = PLANT.includes(o.type) ? plantCards(view, ont, tel, o)
+    : ["Alert", "WorkOrder"].includes(o.type) ? [record, ...(asset ? plantCards(view, ont, tel, asset, o.id) : [])]
+    : [record];
+  return { origin: { id: o.id, type: o.type }, title: labelOf(o),
+    cards: cards.map((c, i) => ({ id: `c${i + 1}`, ...c, x: 40 + (i % 3) * 700, y: 40 + Math.floor(i / 3) * 480, w: SIZE[c.kind][0], h: SIZE[c.kind][1], opts: {} })) };
+}
