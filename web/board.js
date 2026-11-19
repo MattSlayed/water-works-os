@@ -1,6 +1,6 @@
 // The board page (#/board/:id): cards on a pannable, zoomable surface. Every edit is one operation sent with the version
 // the client saw; the server merges it (src/boards.mjs). Helpers come in through mountBoard's options, never app.js.
-const BADGE = { sheet: "sheet", model3d: "3D", trend: "trend", record: "record", note: "note" };
+const BADGE = { sheet: "sheet", model3d: "3D", trend: "trend", record: "record", note: "note", spec: "spec", cad: "CAD", assessment: "assessment" };
 const DELETE_ASK = "Delete for good? This can't be undone, and it won't be in the agent's memory.";
 const LEVELS = ["technician", "operator", "supervisor", "engineer", "manager"]; // CLEARANCES in src/ontology.mjs
 // The levels a board may be raised to: above its own, up to the viewer's (the server refuses anything else too).
@@ -23,6 +23,19 @@ export function fitView(cards, w, h) {
 }
 // The tags a sheet card selects: those whose 3D id (the server's tag -> id map) is one of the card's refs.
 export const tagsFor = (tags, ids) => Object.keys(tags).filter((t) => ids.includes(tags[t]));
+// What the add dialogs offer for each kind; a record private to named people never goes on a board.
+export const canPick = (kind, o) => !o.audience?.length && (kind === "spec" ? o.type === "Asset" : !["Board", "Decision", "Proposal"].includes(o.type));
+const WINDOW = { "4h": "4 h", "24h": "24 h", "7d": "7 d" };
+// A trend's source and window (src/history.mjs); the seeded tags and store are synthetic, and a Historian failure says why.
+export const provenance = (t, win) => `${t.source === "historian" ? "Timebase Historian · synthetic tags" : "WaterOS store · synthetic"} · ${WINDOW[win]}${t.fallback ? ` (Historian unavailable: ${t.fallback})` : ""}`;
+// A reading against a spec's band: bandCheck in src/functions.mjs, mirrored because src/ isn't served to the browser.
+export function bandState(s, value) {
+  if (value == null || value === "" || !Number.isFinite(Number(value))) return { state: "none", text: "no reading yet" };
+  const v = Number(value);
+  if (v >= s.lo && v <= s.hi) return { state: "in", text: "within band" };
+  const by = Math.round(Math.abs(v - (v > s.hi ? s.hi : s.lo)) * 1000) / 1000;
+  return { state: "out", text: `outside band: ${by} ${s.unit} ${v > s.hi ? "over" : "under"}` };
+}
 const labelOf = (c) => (c.kind === "note" ? "Note" : c.kind === "sheet" ? c.ref.sheet : c.ref.ids.join(", "));
 
 export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
@@ -30,7 +43,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   const cards = new Map(); // card id -> { card, el, body, sig }
   el.innerHTML = `<div class="bboard">
     <div class="board-top"><button class="btn" data-b="back">Back</button><h1 class="board-title"></h1><span class="pill board-level"></span>
-      <span class="btns"><button class="btn" data-b="note">+ Note</button><button class="btn" data-b="record">+ Record</button><button class="btn" data-b="sheet">+ Sheet</button>
+      <span class="btns"><button class="btn" data-b="note">+ Note</button><button class="btn" data-b="record">+ Record</button><button class="btn" data-b="sheet">+ Sheet</button><button class="btn" data-b="spec">+ Spec</button>
       <button class="btn" data-b="history" aria-expanded="false" aria-controls="bhist">History</button><button class="btn" data-b="fit">Fit</button>
       <button class="btn" data-b="in" aria-label="Zoom in">+</button><button class="btn" data-b="out" aria-label="Zoom out">−</button></span>
       <details class="bmenu"><summary class="btn">Board menu</summary><div class="bmenu-pop">
@@ -133,20 +146,58 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     x.dispose = () => { view.dispose(); if (live?.x === x) live = null; x.dispose = null; };
     view.flyTo(x.card.ref.ids[0]); view.highlight(x.card.ref.ids);
   }
-  // trend: a spark per sensor with its latest value, refreshed on clock events (throttled in onEvent)
-  async function renderTrend(x) {
+  // trend: a spark per sensor with its latest value and source, over a window picked on the card (this viewer only);
+  // refreshed on clock events (throttled in onEvent)
+  async function renderTrend(x, tick = false) {
     x.meta ||= {};
+    if (!x.rows) {
+      x.win = "24h";
+      x.body.innerHTML = `<div class="bwin" role="group" aria-label="Window">${Object.entries(WINDOW).map(([k, l]) => `<button class="btn" data-win="${k}" aria-pressed="${k === x.win}">${l}</button>`).join("")}</div><div class="btrend-rows"></div>`;
+      x.rows = x.body.lastChild;
+      x.body.addEventListener("click", (e) => {
+        const w = e.target.closest("[data-win]")?.dataset.win;
+        if (!w || w === x.win) return;
+        x.win = w; x.body.querySelectorAll("[data-win]").forEach((n) => n.setAttribute("aria-pressed", String(n.dataset.win === w)));
+        renderTrend(x);
+      });
+    }
+    // shortcut: a 7 d Historian read is ~100 MCP calls, so the clock doesn't repeat it; pick the window again to refresh
+    if (tick && (x.busy || x.win === "7d")) return;
+    const win = x.win, seq = (x.seq = (x.seq || 0) + 1);
+    x.busy = true;
+    if (!tick) x.rows.innerHTML = `<p class="meta" role="status">Loading ${WINDOW[win]}${win === "7d" ? " (a Historian week can take a minute)" : ""}…</p>`;
     const rows = await Promise.all(x.card.ref.ids.map(async (id) => {
       try {
         const o = (x.meta[id] ||= (await api(`/api/objects/${enc(id)}?level=${enc(b.minClearance)}`)).object);
-        const t = await api(`/api/telemetry/${enc(id)}?n=${Number(x.card.ref.n) || 240}&level=${enc(b.minClearance)}`), last = t.values.at(-1);
+        const t = await api(`/api/telemetry/${enc(id)}?window=${win}&source=auto&level=${enc(b.minClearance)}`), last = t.values.at(-1);
         const alarm = last != null && ((o.alarmHi != null && last > o.alarmHi) || (o.alarmLo != null && last < o.alarmLo));
-        return `<div class="btrend"><div class="row"><span>${esc(o.name || id)}</span><b>${esc(last ?? "—")} ${esc(o.unit || "")}</b></div>${spark(t.values, alarm)}</div>`;
+        const step = Math.ceil(t.values.length / 360) || 1; // a week is 10 080 points; the spark needs a few hundred
+        return `<div class="btrend"><div class="row"><span>${esc(o.name || id)}</span><b>${esc(last ?? "—")} ${esc(o.unit || "")}${alarm ? " · alarm" : ""}</b></div>${spark(t.values.filter((_, i) => i % step === 0), alarm)}<p class="bprov">${esc(provenance(t, win))}</p></div>`;
       } catch { return `<p class="meta">${esc(id)} is not visible to you.</p>`; }
     }));
-    x.body.innerHTML = rows.join("");
+    if (seq !== x.seq) return; // a newer window was picked meanwhile
+    x.busy = false;
+    x.rows.innerHTML = rows.join("");
   }
-  const RENDER = { record: renderRecord, note: renderNote, sheet: renderSheet, model3d: renderModel, trend: renderTrend };
+  // spec: the asset's datasheet at the board's level, each measure's latest field reading against its band
+  async function renderSpec(x) {
+    const id = x.card.ref.ids[0], lv = enc(b.minClearance);
+    try {
+      // shortcut: readings come from the object list (first 500 at the level); add a per-asset readings route if that grows
+      const [d, rd] = await Promise.all([api(`/api/assets/${enc(id)}/specs?level=${lv}`), api(`/api/objects?type=Reading&level=${lv}`).catch(() => [])]);
+      const latest = (s) => rd.filter((r) => r.assetId === id && r.measure === s.measure).sort((p, q) => String(q.at).localeCompare(String(p.at)))[0];
+      const rows = d.specs.map((s) => {
+        const r = latest(s), st = bandState(s, r?.value);
+        return `<tr><td><b>${esc(s.partName)}</b><div>${esc(s.measure)}</div>${s.step != null ? `<div class="meta">Step ${esc(s.step)}: ${esc(s.stepText || "")}</div>` : ""}</td>
+          <td>${esc(s.lo)} / ${esc(s.target ?? "–")} / ${esc(s.hi)} ${esc(s.unit)}</td>
+          <td>${r ? `${esc(r.value)} ${esc(r.unit || s.unit)}<div class="bst ${st.state}">${esc(st.text)}</div><div class="meta">${esc(String(r.at).slice(0, 10))}</div>` : `<span class="meta">${st.text}</span>`}</td></tr>`;
+      }).join("");
+      const srcs = [...new Set(d.specs.flatMap((s) => [...(s.sourceRefs || []).map((r) => `${r.title}${r.at ? ` (${String(r.at).slice(0, 10)})` : ""}`), ...(s.sources || []).map((c) => c.title)]))];
+      x.body.innerHTML = `<p class="meta">${esc(d.asset.positionTag || id)}${d.asset.template ? ` · ${esc(d.asset.template.replace(/_/g, " "))}` : ""}</p>${rows ? `<table class="bspec"><thead><tr><th scope="col">Part · measure · step</th><th scope="col">Band lo / target / hi</th><th scope="col">Latest</th></tr></thead><tbody>${rows}</tbody></table>` : `<p class="empty">No specs for this asset.</p>`}
+        <p class="bprov">Sources: ${esc(srcs.join(" · ") || "none on record")} · readings: WaterOS field records</p>`;
+    } catch { x.body.innerHTML = `<p class="meta">${esc(id)} is gone, or not visible to you.</p>`; }
+  }
+  const RENDER = { record: renderRecord, note: renderNote, sheet: renderSheet, model3d: renderModel, trend: renderTrend, spec: renderSpec };
   const render = (x) => (RENDER[x.card.kind] || ((y) => { y.body.textContent = `${BADGE[y.card.kind]} · ${labelOf(y.card)}`; }))(x);
   const disposeCard = (x) => { x.dispose?.(); x.el.remove(); };
 
@@ -170,7 +221,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     closed.hidden = open();
     closed.textContent = b.conclusion && !open() ? `Closed by ${b.conclusion.by} on ${String(b.conclusion.at).slice(0, 16).replace("T", " ")}: ${b.conclusion.text}` : "Closed";
     el.querySelector(".bboard").classList.toggle("closed", !open());
-    for (const k of ["note", "record", "sheet"]) $(`[data-b="${k}"]`).disabled = !open();
+    for (const k of ["note", "record", "sheet", "spec"]) $(`[data-b="${k}"]`).disabled = !open();
     const menu = $(".bmenu"), ups = raiseLevels(b.minClearance, me.clearance), title = menu.querySelector("[name=t]");
     if (document.activeElement !== title) title.value = b.title;
     menu.querySelector("[name=l]").innerHTML = ups.map((l) => `<option>${esc(l)}</option>`).join("");
@@ -223,21 +274,21 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   });
 
   // ---- adding: a note, a record from search, a released sheet ----
-  const centre = (kind) => { const [w, h] = { note: [260, 180], record: [340, 220], sheet: [660, 440] }[kind]; return { x: Math.round((vp.clientWidth / 2 - v.tx) / v.k - w / 2), y: Math.round((vp.clientHeight / 2 - v.ty) / v.k - h / 2) }; };
+  const centre = (kind) => { const [w, h] = { note: [260, 180], record: [340, 220], sheet: [660, 440], spec: [340, 320] }[kind]; return { x: Math.round((vp.clientWidth / 2 - v.tx) / v.k - w / 2), y: Math.round((vp.clientHeight / 2 - v.ty) / v.k - h / 2) }; };
   const addCard = (card) => send({ op: "add_card", card: { ...card, ...centre(card.kind) } });
   async function addDialog(kind) {
     const dlg = $("#badd"), body = dlg.querySelector(".badd-body");
-    dlg.querySelector("h3").textContent = kind === "record" ? "Add a record" : "Add a sheet";
-    if (kind === "record") {
+    dlg.querySelector("h3").textContent = { record: "Add a record", spec: "Add a spec", sheet: "Add a sheet" }[kind];
+    if (kind !== "sheet") {
       body.innerHTML = `<label class="field">Search<input type="search" autocomplete="off" maxlength="100"></label><ul class="list badd-res" aria-live="polite"></ul>`;
       const inp = body.querySelector("input"), res = body.querySelector(".badd-res");
       let t = 0;
       inp.addEventListener("input", () => { clearTimeout(t); t = setTimeout(async () => {
         const q = inp.value.trim();
         const list = q ? await api(`/api/objects?q=${enc(q)}&level=${enc(b.minClearance)}`).catch(() => []) : [];
-        res.innerHTML = list.filter((o) => !["Board", "Decision", "Proposal"].includes(o.type) && !o.audience?.length).slice(0, 12).map((o) => `<li><button class="linkbtn" value="cancel" data-add="${esc(o.id)}">${esc(o.id)} · ${esc(o.type)} · ${esc(o.name || o.title || o.tag || "")}</button></li>`).join("") || (q ? `<li class="empty">Nothing visible matches.</li>` : "");
+        res.innerHTML = list.filter((o) => canPick(kind, o)).slice(0, 12).map((o) => `<li><button class="linkbtn" value="cancel" data-add="${esc(o.id)}">${esc(o.id)} · ${esc(o.type)} · ${esc(o.name || o.title || o.tag || "")}</button></li>`).join("") || (q ? `<li class="empty">Nothing visible matches.</li>` : "");
       }, 250); });
-      res.addEventListener("click", (e) => { const a = e.target.closest("[data-add]"); if (a) addCard({ kind: "record", ref: { ids: [a.dataset.add] } }); });
+      res.addEventListener("click", (e) => { const a = e.target.closest("[data-add]"); if (a) addCard({ kind, ref: { ids: [a.dataset.add] } }); });
     } else {
       const list = await api("/api/plant/sheets");
       body.innerHTML = `<label class="field">Sheet<select>${list.map((s) => `<option value="${esc(s.number)}">${esc(s.number)} rev ${esc(s.rev)}</option>`).join("")}</select></label><div class="btns"><button class="btn primary" value="cancel" data-addsheet>Add</button></div>`;
@@ -280,7 +331,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     const k = e.target.closest("[data-b]")?.dataset.b;
     if (k === "back") history.back();
     else if (k === "note") addCard({ kind: "note", ref: { ids: [] }, opts: { text: "" } });
-    else if (k === "record" || k === "sheet") addDialog(k).catch((err) => toast(err.message));
+    else if (k === "record" || k === "sheet" || k === "spec") addDialog(k).catch((err) => toast(err.message));
     else if (k === "history") { hist.hidden = !hist.hidden; e.target.setAttribute("aria-expanded", String(!hist.hidden)); if (!hist.hidden) drawHistory(); }
     else if (k === "fit") fit();
     else if (k === "in" || k === "out") { v = zoomAt(v, v.k * (k === "in" ? 1.25 : 0.8), vp.clientWidth / 2, vp.clientHeight / 2); apply(); }
@@ -360,10 +411,10 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
       if (e.kind === "clock") {
         if (Date.now() - lastClock < 10000) return;
         lastClock = Date.now();
-        for (const x of cards.values()) if (x.card.kind === "trend") render(x);
+        for (const x of cards.values()) if (x.card.kind === "trend") renderTrend(x, true);
         return;
       }
-      if (e.id) for (const x of cards.values()) if (x.card.kind === "record" && x.card.ref.ids.includes(e.id)) render(x);
+      if (e.id) for (const x of cards.values()) if ((x.card.kind === "record" && x.card.ref.ids.includes(e.id)) || (x.card.kind === "spec" && ["Spec", "Reading"].includes(e.type))) render(x);
     },
     dispose() {
       // leaving keeps typed note text and the last keyboard move; their answers are then ignored

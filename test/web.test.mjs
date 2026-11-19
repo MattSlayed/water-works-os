@@ -188,3 +188,25 @@ test("the board menu raises only to levels above the board and up to the viewer"
   assert.deepEqual(raiseLevels("supervisor", "supervisor"), []);
   assert.deepEqual(raiseLevels("engineer", "technician"), []);
 });
+test("a trend card says where its values came from and over what window", async () => {
+  const { provenance } = await import("../web/board.js");
+  assert.equal(provenance({ source: "historian" }, "24h"), "Timebase Historian · synthetic tags · 24 h");
+  assert.equal(provenance({ source: "wateros" }, "4h"), "WaterOS store · synthetic · 4 h");
+  assert.equal(provenance({ source: "wateros", fallback: "timeout" }, "7d"), "WaterOS store · synthetic · 7 d (Historian unavailable: timeout)");
+});
+test("a spec card's band state is bandCheck's, and out of band says so in words", async () => {
+  const { bandState } = await import("../web/board.js");
+  const { bandCheck } = await import("../src/functions.mjs");
+  const s = { lo: 110, hi: 110.035, unit: "mm", measure: "DE bore diameter" };
+  for (const v of [109.9, 110, 110.02, 110.035, 110.05]) {
+    const c = bandCheck({ band: s }, v), st = bandState(s, v);
+    assert.equal(st.state, c.inBand ? "in" : "out", String(v));
+    assert.equal(st.text, c.inBand ? "within band" : `outside band: ${c.by} mm ${c.side}`, String(v));
+  }
+  assert.equal(bandState(s, null).state, "none");
+});
+test("the add dialogs offer only what the card can hold", async () => {
+  const { canPick } = await import("../web/board.js");
+  assert.ok(canPick("spec", { type: "Asset" }) && !canPick("spec", { type: "Position" }) && !canPick("spec", { type: "Asset", audience: ["P-1"] }));
+  assert.ok(canPick("record", { type: "WorkOrder" }) && !canPick("record", { type: "Board" }));
+});

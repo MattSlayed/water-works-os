@@ -149,3 +149,15 @@ test("a record private to named people can't go on a board, and the creator gets
   const c = await post(`/api/boards/${t.id}/ops`, { op: "add_card", card: { kind: "record", ref: { ids: ["EXE-H01"] } }, version: 1 }, "P-028");
   assert.equal(c.status, 400); assert.match(c.json.error, /private to the people named on it/);
 });
+// phase 2b: the spec card reads specs at the board's level
+test("specs at ?level=technician as a manager equal the technician's; a spec card on a hidden asset is refused", async () => {
+  for (const id of ["AST-30819", "AST-50676"]) {
+    const m = await call(`/api/assets/${id}/specs?level=technician`, { as: "P-001" }), t = await call(`/api/assets/${id}/specs`, { as: "P-028" });
+    assert.deepEqual([m.status, m.json], [t.status, t.json], id);
+  }
+  assert.equal((await call("/api/assets/AST-50676/specs?level=technician", { as: "P-001" })).status, 404);
+  const b = (await post("/api/boards", {}, "P-001")).json;
+  const r = await post(`/api/boards/${b.id}/ops`, { op: "add_card", card: { kind: "spec", ref: { ids: ["AST-50676"] } }, version: 1 }, "P-001");
+  assert.equal(r.status, 400); assert.match(r.json.error, /needs supervisor/);
+  assert.equal((await post(`/api/boards/${b.id}/ops`, { op: "add_card", card: { kind: "spec", ref: { ids: ["AST-30819"] } }, version: 1 }, "P-001")).status, 200);
+});
