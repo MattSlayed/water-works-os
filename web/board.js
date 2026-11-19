@@ -40,7 +40,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
         <button class="btn" type="button" data-m="reopen">Reopen</button><button class="btn" type="button" data-m="delete">Remove board</button></div></details></div>
     <p class="board-closed" role="status" hidden></p>
     <div class="board-main"><div class="board-rail" role="toolbar" aria-label="Tools"><button class="btn" data-tool="select" aria-pressed="true">Select</button><button class="btn" data-tool="pan" aria-pressed="false">Pan</button></div>
-      <div class="board-vp" aria-label="Board surface"><div class="board-layer"></div></div>
+      <div class="board-vp" role="region" aria-label="Board surface"><div class="board-layer"></div></div>
       <aside class="board-hist" id="bhist" aria-label="History" hidden></aside></div>
     <dialog class="board-dlg" id="brm" aria-labelledby="brmh"><form method="dialog"><h3 id="brmh">Remove card</h3><label class="field">Reason (optional)<textarea name="reason" maxlength="500" rows="2"></textarea></label>
       <div class="btns"><button class="btn primary" value="archive" autofocus>Archive</button><button class="btn" value="delete">Delete for good</button><button class="btn" value="cancel">Cancel</button></div></form></dialog>
@@ -182,7 +182,8 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     const ids = new Set(b.cards.map((c) => c.id));
     for (const [id, x] of cards) if (!ids.has(id)) { disposeCard(x); cards.delete(id); }
     for (const c of b.cards) {
-      const x = cards.get(c.id), sig = c.kind + JSON.stringify(c.ref);
+      // a raise redraws data cards at the new level
+      const x = cards.get(c.id), sig = c.kind + JSON.stringify(c.ref) + (c.kind === "note" ? "" : b.minClearance);
       if (x && x.sig === sig) {
         if (drag?.x !== x) { x.card = c; place(x); }
         const ta = x.body.querySelector("textarea");
@@ -263,11 +264,13 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
       if (m === "delete") {
         // removing a board offers Archive (close with a conclusion) first; Delete for good asks once more (spec §6.9)
         const dlg = $("#bdel"); menu.open = false; dlg.returnValue = "";
+        dlg.querySelector('[value="archive"]').hidden = !open(); // a closed board is already archived
         dlg.onclose = async () => {
           if (dlg.returnValue === "archive") { menu.open = true; menu.querySelector('[data-m="close"] textarea')?.focus(); }
           else if (dlg.returnValue === "delete" && confirm(DELETE_ASK)) { try { await post("delete"); gone = true; onGone(); } catch (err) { toast(err.message); } }
         };
         dlg.showModal();
+        if (!open()) dlg.querySelector('[value="cancel"]').focus();
       }
     } catch (err) { toast(err.message); }
   });

@@ -64,6 +64,7 @@ export function applyOp(ont, board, op, { actor, at, version }) {
   switch (o.op) {
     case "add_card": {
       if (b.cards.length >= 200) throw new Error("a board holds at most 200 cards");
+      if (b.cards.length + b.archived.length >= 400) throw new Error("this board holds 400 cards with its archive; delete some archived cards for good first");
       const card = cardFrom(o.card, `c${(b.cardSeq || 0) + 1}`);
       fits(card);
       b.cards.push(card);
@@ -84,6 +85,7 @@ export function applyOp(ont, board, op, { actor, at, version }) {
     case "restore_card": {
       const a = b.archived.find((x) => x.item.id === o.id);
       if (!a) throw new Error(version < board.version ? `card ${o.id} is no longer on the board` : `no card ${o.id}`);
+      if (b.cards.length >= 200) throw new Error("a board holds at most 200 cards");
       fits(a.item);
       b.archived = b.archived.filter((x) => x !== a);
       b.cards.push(a.item);

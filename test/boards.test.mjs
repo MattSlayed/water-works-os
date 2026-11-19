@@ -180,3 +180,12 @@ test("a card keeps a sheet only when it is a sheet card, and holds at most 20 re
   assert.equal(sys.ont.get(b).cards[0].ref.sheet, undefined);
   assert.match(add({ kind: "record", ref: { ids: Array(21).fill("AST-85704") } }, 2).reason, /at most 20/);
 });
+test("restore respects the 200-card limit, and a board's cards plus archive stop at 400", () => {
+  const sys = createSystem({ seed: 7 }), me = { id: "P-001", kind: "person", clearance: "manager" };
+  const b = sys.actions.invoke({ action: "create_board", params: {}, actor: me }).decision.objects[0];
+  const brd = sys.ont.get(b), note = (i) => ({ id: `c${i}`, kind: "note", ref: { ids: [] }, x: 0, y: 0, w: 260, h: 180, opts: { text: "" } });
+  sys.ont.upsert({ ...brd, cards: Array.from({ length: 200 }, (_, i) => note(i + 1)), archived: [{ item: note(201), by: "P-001", at: "t", reason: null }], cardSeq: 201 });
+  assert.match(sys.actions.invoke({ action: "update_board", params: { boardId: b, version: 1, op: { op: "restore_card", id: "c201" } }, actor: me }).reason, /at most 200/);
+  sys.ont.upsert({ ...sys.ont.get(b), cards: [], archived: Array.from({ length: 400 }, (_, i) => ({ item: note(i + 1), by: "P-001", at: "t", reason: null })) });
+  assert.match(sys.actions.invoke({ action: "update_board", params: { boardId: b, version: 1, op: { op: "add_card", card: { kind: "note", opts: { text: "" } } } }, actor: me }).reason, /archive/);
+});
