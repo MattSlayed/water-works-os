@@ -19,7 +19,7 @@ test("every P&ID sheet renders as well-formed SVG with each item tagged for sele
 
 test("a line leaving the sheet ends at an off-sheet connector naming the other sheet", () => {
   const s = sheetSvg(xml("05")).svg;
-  assert.match(s, /<g class="eq off" data-tag="16UGH01">.*?16UGH01 · sheet 07/);
+  assert.match(s, /<g class="eq off" data-tag="16UGH01"[^>]*>.*?16UGH01 · sheet 07/);
 });
 
 test("what the viewer may not see is left out entirely: equipment, its machines, its lines, its instruments", () => {
@@ -39,4 +39,13 @@ test("drawn lists equipment, machines and off-sheet tags, not instruments", () =
   const s1 = sheetSvg(xml("01"));
   assert.ok(s1.drawn.includes("RWP-A"), "machine");
   assert.ok(!s1.drawn.includes("11CF01"), "instrument");
+});
+
+test("tags are keyboard-focusable buttons with labels, and the sheet styles sel/up/dn", () => {
+  const s = sheetSvg(xml("01")).svg;
+  assert.match(s, /<g class="eq" data-tag="10UPA01" tabindex="0" role="button" aria-label="10UPA01 pump house">/);
+  assert.match(s, /<g class="eq m" data-tag="RWP-A" tabindex="0" role="button" aria-label="RWP-A machine">/);
+  assert.match(sheetSvg(xml("05")).svg, /<g class="eq off" data-tag="16UGH01" tabindex="0" role="button" aria-label="16UGH01 on sheet 07">/);
+  for (const c of [".sel", ".up", ".dn"]) assert.ok(s.includes(c), c);
+  assert.doesNotThrow(() => parseXml(s));
 });
