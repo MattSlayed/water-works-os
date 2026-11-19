@@ -216,3 +216,42 @@ test("+ 3D offers plant items only", async () => {
   for (const type of ["Person", "WorkOrder", "Sensor"]) assert.ok(!canPick("model3d", { type }), type);
   assert.ok(!canPick("model3d", { type: "Asset", audience: ["P-1"] }));
 });
+// phase 2b.6: assessment cards and Show on board
+test("Assess offers only the kinds that fit: an asset, a filter, a sensor; a position resolves to its installed asset", async () => {
+  const { assessKinds, subjectId } = await import("../web/board.js");
+  assert.deepEqual(assessKinds({ type: "Asset", assetClass: "Horizontal split-case pump" }), ["rca", "failure_risk", "band_check", "consequence"]);
+  assert.deepEqual(assessKinds({ type: "Asset", assetClass: "Rapid gravity filter" }), ["rca", "band_check", "breakthrough_risk", "consequence"]);
+  assert.deepEqual(assessKinds({ type: "Sensor" }), ["anomaly"]);
+  for (const type of ["Structure", "WorkOrder", "Position"]) assert.deepEqual(assessKinds({ type }), [], type);
+  assert.equal(subjectId({ object: { id: "AST-1", type: "Asset" }, links: [] }), "AST-1");
+  assert.equal(subjectId({ object: { id: "POS-HLP-B", type: "Position" }, links: [{ rel: "HAS_GEOMETRY", dir: "out", other: { id: "GEO-1", type: "Geometry" } }, { rel: "INSTALLED_AT", dir: "in", other: { id: "AST-85704", type: "Asset" } }] }), "AST-85704");
+  assert.equal(subjectId({ object: { id: "PM-RB-A:STR-14UGE04", type: "Structure" }, links: [] }), null);
+});
+test("an assessment card shows its verdict, numbers, inputs with source and window, what it lacked, the RCA draft and who ran it", async () => {
+  const { assessHtml, inputLine } = await import("../web/board.js");
+  const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  const r = { kind: "rca", subjectId: "AST-85704", verdict: "<img src=x> wear: wear cause, weight 0.6", numbers: { causes: 2, topWeight: 0.6123, drivers: ["vib high", "temp"] },
+    inputs: [{ id: "SEN-HLP-B-vib_de", window: "24h", source: "historian" }], evidence: { tags: ["HLP-B"], sensors: ["SEN-HLP-B-vib_de"] },
+    lacking: ["a bearing temperature on <HLP-B>"], draftId: "DRF-1\"x", by: "P-001", at: "2026-11-19T10:00:00Z" };
+  const h = assessHtml(r, esc);
+  assert.ok(!h.includes("<img") && h.includes("&lt;img src=x&gt; wear"), "escaped");
+  assert.match(h, /class="bverdict"/);
+  assert.match(h, /top weight<\/dt><dd>0\.612<\/dd>/);
+  assert.match(h, /drivers<\/dt><dd>vib high; temp<\/dd>/);
+  assert.ok(h.includes("SEN-HLP-B-vib_de · Timebase Historian · synthetic tags · 24 h"));
+  assert.ok(h.includes("a bearing temperature on &lt;HLP-B&gt;"));
+  assert.ok(h.includes('href="#/object/DRF-1%22x"'));
+  assert.ok(h.includes("by P-001 · 2026-11-19 10:00"));
+  assert.ok(!assessHtml({ ...r, lacking: undefined, draftId: undefined }, esc).includes("Lacking"));
+  assert.equal(inputLine({ id: "RDG-1", window: "latest", source: "field", at: "2026-11-19T07:05:00Z" }), "RDG-1 · field record · latest · 2026-11-19 07:05");
+  assert.equal(inputLine({ id: "SEN-1", window: "4h", source: "wateros", fallback: "timeout" }), "SEN-1 · WaterOS store · synthetic · 4 h (Historian unavailable: timeout)");
+  assert.equal(inputLine({ id: "SPC-1", window: null, source: "spec" }), "SPC-1 · spec band");
+});
+test("Show on board offers each cited sensor's trend and the asset's spec when they are not on the board", async () => {
+  const { missingEvidence } = await import("../web/board.js");
+  const r = { kind: "failure_risk", subjectId: "AST-85704", evidence: { tags: ["HLP-B"], sensors: ["SEN-a", "SEN-b"] } };
+  const cards = [{ kind: "trend", ref: { ids: ["SEN-a"] } }, { kind: "record", ref: { ids: ["AST-85704"] } }];
+  assert.deepEqual(missingEvidence(r, cards).map((m) => [m.kind, m.ref.ids[0]]), [["trend", "SEN-b"], ["spec", "AST-85704"]]);
+  assert.deepEqual(missingEvidence(r, [...cards, { kind: "trend", ref: { ids: ["SEN-b"] } }, { kind: "spec", ref: { ids: ["AST-85704"] } }]), []);
+  assert.deepEqual(missingEvidence({ kind: "anomaly", subjectId: "SEN-a", evidence: { tags: [], sensors: ["SEN-a"] } }, []).map((m) => m.kind), ["trend"], "a sensor subject has no spec");
+});

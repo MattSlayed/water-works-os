@@ -29,8 +29,40 @@ export const canPick = (kind, o) => !o.audience?.length && (kind === "spec" ? o.
 const VIEW = { physical: "Physical", blueprint: "Blueprint" };
 const DRAWN = ["sheet", "cad"]; // drawing cards: their SVG items carry data-tag
 const WINDOW = { "4h": "4 h", "24h": "24 h", "7d": "7 d" };
+const SRC = { historian: "Timebase Historian · synthetic tags", wateros: "WaterOS store · synthetic", field: "field record", spec: "spec band" };
+const when = (at) => String(at).slice(0, 16).replace("T", " ");
 // A trend's source and window (src/history.mjs); the seeded tags and store are synthetic, and a Historian failure says why.
-export const provenance = (t, win) => `${t.source === "historian" ? "Timebase Historian · synthetic tags" : "WaterOS store · synthetic"} · ${WINDOW[win]}${t.fallback ? ` (Historian unavailable: ${t.fallback})` : ""}`;
+export const provenance = (t, win) => `${SRC[t.source === "historian" ? "historian" : "wateros"]} · ${WINDOW[win]}${t.fallback ? ` (Historian unavailable: ${t.fallback})` : ""}`;
+// One input of an assessment (src/assess.mjs): what it read, from where, over what window, in the trend card's words.
+export const inputLine = (i) => `${i.id} · ${SRC[i.source] || `${i.source} record`}${WINDOW[i.window] ? ` · ${WINDOW[i.window]}` : i.window === "latest" ? " · latest" : ""}${i.at ? ` · ${when(i.at)}` : ""}${i.fallback ? ` (Historian unavailable: ${i.fallback})` : ""}`;
+
+// ---- assessments (plan 2b.6): what fits a card, the card's body, and the evidence Show on board offers ----
+export const KIND_LABEL = { rca: "Root cause (RCA)", failure_risk: "Failure risk", anomaly: "Anomaly", band_check: "Band check", breakthrough_risk: "Filter breakthrough risk", consequence: "Consequence" };
+const FILTER = "Rapid gravity filter"; // as src/assess.mjs: breakthrough_risk is for filters; a filter has no vibration for failure_risk
+export const assessKinds = (o) => o?.type === "Sensor" ? ["anomaly"]
+  : o?.type !== "Asset" ? []
+  : o.assetClass === FILTER ? ["rca", "band_check", "breakthrough_risk", "consequence"] : ["rca", "failure_risk", "band_check", "consequence"];
+// The asset or sensor an object reply (/api/objects/:id) is about: itself, or the asset installed at a position.
+export const subjectId = (p) => ["Asset", "Sensor"].includes(p.object.type) ? p.object.id
+  : p.object.type === "Position" ? p.links.find((l) => l.rel === "INSTALLED_AT" && l.dir === "in" && l.other?.type === "Asset")?.other.id ?? null : null;
+const human = (k) => k.replace(/([A-Z])/g, " $1").toLowerCase().replace(/_/g, " ");
+const fmtV = (v) => v == null ? "—" : typeof v === "number" ? String(Math.round(v * 1000) / 1000) : typeof v === "boolean" ? (v ? "yes" : "no")
+  : Array.isArray(v) ? v.map(fmtV).join("; ") || "none"
+  : typeof v === "object" ? v.finding || Object.entries(v).filter(([, x]) => x == null || typeof x !== "object").map(([k, x]) => `${human(k)} ${fmtV(x)}`).join(", ") : String(v);
+export function assessHtml(r, esc) {
+  const nums = Object.entries(r.numbers || {}), list = (h, xs) => xs?.length ? `<p class="bh">${h}</p><ul class="bli">${xs.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : "";
+  return `<p class="meta">${esc(KIND_LABEL[r.kind] || r.kind)} · ${esc(r.subjectId)}</p><p class="bverdict">${esc(r.verdict)}</p>` +
+    (nums.length ? `<dl class="bnums">${nums.map(([k, v]) => `<dt>${esc(human(k))}</dt><dd>${esc(fmtV(v))}</dd>`).join("")}</dl>` : "") +
+    list("Inputs", (r.inputs || []).map(inputLine)) + list("Lacking", r.lacking) +
+    (r.draftId ? `<p><a href="#/object/${esc(encodeURIComponent(r.draftId))}">RCA draft ${esc(r.draftId)}</a></p>` : "") +
+    `<p class="bprov">by ${esc(r.by)} · ${esc(when(r.at))}</p>`;
+}
+// The cited evidence not yet on the board: a trend per sensor, and the spec of an asset subject (never added by itself).
+export function missingEvidence(r, cards) {
+  const has = (kind, id) => cards.some((c) => c.kind === kind && c.ref.ids.includes(id));
+  return [...(r.evidence?.sensors || []).filter((s) => !has("trend", s)).map((s) => ({ kind: "trend", ref: { ids: [s], n: 240 }, label: `Trend · ${s}` })),
+    ...(r.kind !== "anomaly" && !has("spec", r.subjectId) ? [{ kind: "spec", ref: { ids: [r.subjectId] }, label: `Spec · ${r.subjectId}` }] : [])];
+}
 // A reading against a spec's band: bandCheck in src/functions.mjs, mirrored because src/ isn't served to the browser.
 export function bandState(s, value) {
   if (value == null || value === "" || !Number.isFinite(Number(value))) return { state: "none", text: "no reading yet" };
@@ -39,7 +71,9 @@ export function bandState(s, value) {
   const by = Math.round(Math.abs(v - (v > s.hi ? s.hi : s.lo)) * 1000) / 1000;
   return { state: "out", text: `outside band: ${by} ${s.unit} ${v > s.hi ? "over" : "under"}` };
 }
-const labelOf = (c) => (c.kind === "note" ? "Note" : c.kind === "sheet" || c.kind === "cad" ? c.ref.sheet : c.ref.ids.join(", "));
+const labelOf = (c) => (c.kind === "note" ? "Note" : c.kind === "sheet" || c.kind === "cad" ? c.ref.sheet
+  : c.kind === "assessment" ? `${KIND_LABEL[c.opts?.result?.kind] || "Assessment"} · ${c.ref.ids.join(", ")}` : c.ref.ids.join(", "));
+const ASSESSABLE = ["record", "spec", "model3d", "trend"]; // cards that can carry an Assess menu
 
 export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   let b = board, v = { k: 1, tx: 0, ty: 0 }, tool = "select", space = false, gone = false, disposed = false, refetchT = 0, lastClock = 0;
@@ -93,6 +127,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     const id = x.card.ref.ids[0];
     try {
       const ob = (await api(`/api/objects/${enc(id)}?level=${enc(b.minClearance)}`)).object, st = ob.state || ob.status;
+      x.el.querySelector("[data-ask]").hidden = !assessKinds(ob).length;
       x.body.innerHTML = `<p class="meta">${esc(ob.type)}</p><p class="brec-name">${esc(ob.name || ob.title || ob.id)}</p>${st ? `<p>${esc(st)}</p>` : ""}<a href="#/object/${enc(id)}">Open ${esc(id)}</a>`;
     } catch { x.body.innerHTML = `<p class="meta">${esc(id)} is gone, or not visible to you.</p>`; }
   }
@@ -214,7 +249,88 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
         <p class="bprov">Sources: ${esc(srcs.join(" · ") || "none on record")} · readings: WaterOS field records</p>`;
     } catch { x.body.innerHTML = `<p class="meta">${esc(id)} is gone, or not visible to you.</p>`; }
   }
-  const RENDER = { record: renderRecord, note: renderNote, sheet: renderSheet, cad: renderSheet, model3d: renderModel, trend: renderTrend, spec: renderSpec };
+  // ---- assessments: the Assess menu on a card, the assessment card, and Show on board ----
+  async function openAssess(x) {
+    const btn = x.el.querySelector("[data-ask]"), pane = x.el.querySelector(".bask"), opening = pane.hidden;
+    pane.hidden = !opening; btn.setAttribute("aria-expanded", String(opening));
+    if (!opening) return;
+    pane.innerHTML = `<p class="meta" role="status">Finding what fits…</p>`;
+    const lv = enc(b.minClearance), many = x.card.ref.ids.length > 1, opts = [];
+    for (const id of x.card.ref.ids) {
+      try {
+        let p = await api(`/api/objects/${enc(id)}?level=${lv}`);
+        if (p.object.type === "MachinePlacement" && p.object.positionId) p = await api(`/api/objects/${enc(p.object.positionId)}?level=${lv}`);
+        const sid = subjectId(p);
+        if (!sid) continue;
+        const o = sid === p.object.id ? p.object : (await api(`/api/objects/${enc(sid)}?level=${lv}`)).object;
+        for (const k of assessKinds(o)) opts.push(`<button class="btn" data-assess="${esc(k)}" data-subject="${esc(sid)}">${esc(KIND_LABEL[k])}${many ? ` · ${esc(sid)}` : ""}</button>`);
+      } catch { /* not visible at the board's level: nothing to offer for it */ }
+    }
+    if (pane.hidden) return;
+    pane.innerHTML = opts.join("") || `<p class="meta">Nothing on this card to assess.</p>`;
+    pane.querySelector("button")?.focus();
+  }
+  async function runAssess(x, kind, subject) {
+    const pane = x.el.querySelector(".bask"), st = document.createElement("p");
+    if (!open() || pane.querySelector("[aria-busy]")) return;
+    st.className = "meta"; st.setAttribute("role", "status"); st.setAttribute("aria-busy", "true");
+    st.textContent = `Running ${KIND_LABEL[kind]}…${kind === "rca" ? " An RCA can take a few seconds." : ""}`;
+    pane.querySelectorAll("button").forEach((n) => { n.disabled = true; });
+    pane.append(st);
+    try {
+      const before = new Set(b.cards.map((c) => c.id));
+      // a trend card's anomaly runs over the window the card shows
+      const next = await api(`/api/boards/${enc(b.id)}/assess`, { method: "POST", body: { kind, subjectId: subject, ...(x.card.kind === "trend" && x.win ? { window: x.win } : {}) } });
+      if (disposed) return;
+      update(next);
+      pane.hidden = true; x.el.querySelector("[data-ask]").setAttribute("aria-expanded", "false");
+      // the server lands the card at the board's corner; it goes beside the card it was run from
+      const made = next.cards.find((c) => !before.has(c.id) && c.kind === "assessment");
+      if (made) { await send({ op: "move_card", id: made.id, x: x.card.x + x.card.w + 20, y: x.card.y, w: made.w, h: made.h }); cards.get(made.id)?.el.focus(); }
+    } catch (e) {
+      if (disposed) return;
+      if (e.status === 404) refetch();
+      toast(e.message);
+    } finally { st.remove(); pane.querySelectorAll("button").forEach((n) => { n.disabled = false; }); }
+  }
+  function renderAssessment(x) {
+    const r = x.card.opts?.result;
+    if (!r) { x.body.innerHTML = `<p class="meta">No result on this card.</p>`; return; }
+    x.body.innerHTML = `${assessHtml(r, esc)}<div class="btns"><button class="btn" data-show>Show on board</button></div><div class="bmiss" aria-live="polite"></div>`;
+  }
+  // marks the evidence tags on every drawing card and in 3D, then lists what is cited but not on the board
+  function showOnBoard(x) {
+    const r = x.card.opts.result, tags = r.evidence?.tags || [], ids = new Map();
+    for (const y of cards.values()) if (DRAWN.includes(y.card.kind)) { mark(y, tags); for (const t of tags) if (y.tags?.[t]) ids.set(t, y.tags[t]); }
+    // a drawing's own tag -> 3D id map, else the position's id (an evidence tag is a position tag, src/assess.mjs)
+    const list = tags.map((t) => ids.get(t) || `POS-${t}`);
+    for (const y of cards.values()) {
+      if (y.card.kind !== "model3d") continue;
+      if (live?.x === y) { live.view.highlight(list); live.view.caption(null); list.forEach((id, i) => live.view.caption(id, `Evidence: ${tags[i]}`)); if (list.length) live.view.frame(list); continue; }
+      const m = y.body.querySelector(".bmark") || y.body.appendChild(Object.assign(document.createElement("p"), { className: "bmark" }));
+      m.textContent = tags.length ? `Evidence: ${tags.join(", ")}` : "";
+    }
+    drawMissing(x);
+  }
+  function drawMissing(x) {
+    const pane = x.body.querySelector(".bmiss");
+    if (!pane) return;
+    const miss = missingEvidence(x.card.opts.result, b.cards), sig = JSON.stringify([miss, open()]);
+    if (sig === x.missSig) return; // unchanged: keep the list, and the focus in it
+    x.miss = miss; x.missSig = sig;
+    pane.innerHTML = x.miss.length ? `<p class="bh">Evidence not on the board</p><ul class="bli">${x.miss.map((m, i) => `<li><button class="linkbtn" data-addev="${i}"${open() ? "" : " disabled"}>Add ${esc(m.label)}</button></li>`).join("")}</ul>`
+      : `<p class="meta">All cited evidence is on the board.</p>`;
+  }
+  async function addEvidence(x, i) {
+    const m = x.miss?.[i];
+    if (!m || !open()) return;
+    x.added = (x.added || 0) + 1;
+    if (await send({ op: "add_card", card: { kind: m.kind, ref: m.ref, x: x.card.x + x.card.w + 20, y: x.card.y + x.added * 230 } })) {
+      drawMissing(x);
+      (x.body.querySelector("[data-addev]") || x.body.querySelector("[data-show]"))?.focus();
+    }
+  }
+  const RENDER = { record: renderRecord, note: renderNote, sheet: renderSheet, cad: renderSheet, model3d: renderModel, trend: renderTrend, spec: renderSpec, assessment: renderAssessment };
   const render = (x) => (RENDER[x.card.kind] || ((y) => { y.body.textContent = `${BADGE[y.card.kind]} · ${labelOf(y.card)}`; }))(x);
   const disposeCard = (x) => { x.dispose?.(); x.el.remove(); };
 
@@ -222,7 +338,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     const a = document.createElement("article");
     a.className = "bcard"; a.tabIndex = 0; a.dataset.id = c.id;
     a.setAttribute("role", "group"); a.setAttribute("aria-label", `${BADGE[c.kind]} card: ${labelOf(c)}`);
-    a.innerHTML = `<header class="bcard-h"><span class="bbadge">${esc(BADGE[c.kind])}</span><span class="blabel">${esc(labelOf(c))}</span>${c.kind === "model3d" ? `<span class="bview" role="group" aria-label="View">${Object.entries(VIEW).map(([k, l]) => `<button class="btn" data-view="${k}" aria-pressed="false">${l}</button>`).join("")}</span>` : ""}<button class="bx" aria-label="Remove ${esc(labelOf(c))}">✕</button></header><div class="bcard-b"></div><span class="bcard-rz" aria-hidden="true"></span>`;
+    a.innerHTML = `<header class="bcard-h"><span class="bbadge">${esc(BADGE[c.kind])}</span><span class="blabel">${esc(labelOf(c))}</span>${c.kind === "model3d" ? `<span class="bview" role="group" aria-label="View">${Object.entries(VIEW).map(([k, l]) => `<button class="btn" data-view="${k}" aria-pressed="false">${l}</button>`).join("")}</span>` : ""}${ASSESSABLE.includes(c.kind) ? `<button class="btn bask-b" data-ask aria-expanded="false" aria-controls="bask-${esc(c.id)}"${c.kind === "record" ? " hidden" : ""}>Assess</button>` : ""}<button class="bx" aria-label="Remove ${esc(labelOf(c))}">✕</button></header>${ASSESSABLE.includes(c.kind) ? `<div class="bask" id="bask-${esc(c.id)}" role="group" aria-label="Assess" hidden></div>` : ""}<div class="bcard-b"></div><span class="bcard-rz" aria-hidden="true"></span>`;
     const x = { card: c, el: a, body: a.querySelector(".bcard-b"), sig: c.kind + JSON.stringify(c.ref) };
     layer.append(a); place(x); render(x);
     return x;
@@ -261,6 +377,12 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
       } else { if (x) disposeCard(x); cards.set(c.id, makeCard(c)); }
     }
     if (wasOpen !== b.status) for (const x of cards.values()) { const ta = x.body.querySelector("textarea"); if (ta) ta.readOnly = !open(); }
+    // assessments run, and evidence is added, on an open board only
+    for (const x of cards.values()) {
+      const ask = x.el.querySelector("[data-ask]");
+      if (ask) { ask.disabled = !open(); if (!open()) { x.el.querySelector(".bask").hidden = true; ask.setAttribute("aria-expanded", "false"); } }
+      if (x.miss) drawMissing(x);
+    }
     if (!hist.hidden) drawHistory();
     if (first) requestAnimationFrame(fit);
   }
@@ -398,7 +520,13 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   vp.addEventListener("pointercancel", endDrag);
   vp.addEventListener("click", (e) => {
     const bx = e.target.closest(".bx"), tg = e.target.closest(".bcard-b [data-tag]"), vw = e.target.closest("[data-view]");
+    const ask = e.target.closest("[data-ask]"), run = e.target.closest("[data-assess]"), shw = e.target.closest("[data-show]"), ev = e.target.closest("[data-addev]");
+    const at = cards.get(e.target.closest(".bcard")?.dataset.id);
     if (bx) remove(bx.closest(".bcard").dataset.id);
+    else if (at && ask) openAssess(at);
+    else if (at && run) runAssess(at, run.dataset.assess, run.dataset.subject);
+    else if (at && shw) showOnBoard(at);
+    else if (at && ev) addEvidence(at, Number(ev.dataset.addev));
     else if (vw) { const x = cards.get(vw.closest(".bcard").dataset.id); if (x) setView(x, vw.dataset.view); }
     else if (tg) selectTag(tg.closest(".bcard"), tg.dataset.tag);
   });
