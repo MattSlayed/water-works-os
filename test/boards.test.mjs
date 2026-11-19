@@ -158,3 +158,10 @@ test("bad input is refused or bounded: no card, long reasons, far positions, reo
   assert.equal(sys.ont.get(b).archived[0].reason.length, 500);
   assert.equal(sys.actions.invoke({ action: "reopen_board", params: { boardId: b }, actor: me }).status, "refused");
 });
+test("a board decision keeps a card id only, and a blank conclusion is refused", () => {
+  const sys = createSystem({ seed: 7 }), me = { id: "P-001", kind: "person", clearance: "manager" };
+  const b = sys.actions.invoke({ action: "create_board", params: {}, actor: me }).decision.objects[0];
+  const d = sys.actions.invoke({ action: "update_board", params: { boardId: b, version: 1, op: { op: "set_title", title: "t", id: "HIDDEN TEXT IN ID" } }, actor: me }).decision;
+  assert.equal(d.params.id, null);
+  assert.equal(sys.actions.invoke({ action: "close_board", params: { boardId: b, conclusion: "   " }, actor: me }).status, "refused");
+});

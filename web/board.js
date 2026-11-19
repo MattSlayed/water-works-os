@@ -76,7 +76,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   async function renderRecord(x) {
     const id = x.card.ref.ids[0];
     try {
-      const ob = (await api(`/api/objects/${enc(id)}`)).object, st = ob.state || ob.status;
+      const ob = (await api(`/api/objects/${enc(id)}?level=${enc(b.minClearance)}`)).object, st = ob.state || ob.status;
       x.body.innerHTML = `<p class="meta">${esc(ob.type)}</p><p class="brec-name">${esc(ob.name || ob.title || ob.id)}</p>${st ? `<p>${esc(st)}</p>` : ""}<a href="#/object/${enc(id)}">Open ${esc(id)}</a>`;
     } catch { x.body.innerHTML = `<p class="meta">${esc(id)} is gone, or not visible to you.</p>`; }
   }
@@ -138,8 +138,8 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     x.meta ||= {};
     const rows = await Promise.all(x.card.ref.ids.map(async (id) => {
       try {
-        const o = (x.meta[id] ||= (await api(`/api/objects/${enc(id)}`)).object);
-        const t = await api(`/api/telemetry/${enc(id)}?n=${Number(x.card.ref.n) || 240}`), last = t.values.at(-1);
+        const o = (x.meta[id] ||= (await api(`/api/objects/${enc(id)}?level=${enc(b.minClearance)}`)).object);
+        const t = await api(`/api/telemetry/${enc(id)}?n=${Number(x.card.ref.n) || 240}&level=${enc(b.minClearance)}`), last = t.values.at(-1);
         const alarm = last != null && ((o.alarmHi != null && last > o.alarmHi) || (o.alarmLo != null && last < o.alarmLo));
         return `<div class="btrend"><div class="row"><span>${esc(o.name || id)}</span><b>${esc(last ?? "—")} ${esc(o.unit || "")}</b></div>${spark(t.values, alarm)}</div>`;
       } catch { return `<p class="meta">${esc(id)} is not visible to you.</p>`; }

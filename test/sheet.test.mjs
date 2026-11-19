@@ -55,3 +55,9 @@ test("instruments and tag-table rows are focusable too, inside an SVG exposed as
   assert.match(sheetSvg(xml("05")).svg, /<text [^>]*data-tag="F01" tabindex="0" role="button" aria-label="F01 filter"/);
   assert.match(sheetSvg(xml("01")).svg, /^<svg [^>]*role="group"/);
 });
+test("the sheet's own styles are scoped to the sheet, so they can't restyle the rest of the page", () => {
+  const { svg } = sheetSvg(xml("01"));
+  assert.match(svg, /^<svg[^>]* class="pid"/);
+  const css = svg.match(/<style>(.*?)<\/style>/s)[1];
+  for (const rule of css.split("}").filter(Boolean)) for (const sel of rule.split("{")[0].split(",")) assert.match(sel.trim(), /^\.pid\b/, sel);
+});

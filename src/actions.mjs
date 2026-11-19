@@ -50,7 +50,7 @@ const ISSUE_STATES = ["open", "triaged", "in_work", "done", "dropped"];
 // The person an action is done by or for: an agent acts for the person who launched it.
 const actorId = (ctx) => ctx.actor.onBehalfOf || ctx.actor.id;
 const boardTitle = (t) => { if (typeof t !== "string" || !t.length || t.length > 120) throw new Error("a title is 1 to 120 characters"); return t; };
-const boardRedact = (p) => ({ boardId: p.boardId ?? null, originId: p.originId ?? null, op: p.op?.op ?? null, id: p.op?.id ?? null });
+const boardRedact = (p) => ({ boardId: p.boardId ?? null, originId: p.originId ?? null, op: typeof p.op?.op === "string" ? p.op.op.slice(0, 20) : null, id: /^cd{1,6}$/.test(p.op?.id) ? p.op.id : null }); // a card id only: free text here would outlive a delete
 const atLeast = (ctx, c) => rank(ctx.actor.clearance) >= rank(c);
 const isolatedPermit = (ont, assetId) => {
   const permit = ont.list("Permit", (x) => x.assetId === assetId && x.state === "open")[0] || null;
@@ -702,7 +702,7 @@ export const ACTIONS = {
   close_board: { ...def("act", "act", ["boardId", "conclusion"], (ont, p, ctx) => {
     const b = ont.get(p.boardId), at = ctx.now();
     if (b.status !== "open") throw new Error(`${b.id} is closed; reopen it to edit`);
-    if (typeof p.conclusion !== "string" || p.conclusion.length > 4000) throw new Error("a conclusion is 1 to 4000 characters");
+    if (typeof p.conclusion !== "string" || !p.conclusion.trim() || p.conclusion.length > 4000) throw new Error("a conclusion is 1 to 4000 characters");
     ont.upsert({ id: b.id, type: "Board", status: "archived", conclusion: { text: p.conclusion, by: actorId(ctx), at }, version: b.version + 1, updatedAt: at });
     return { objects: [b.id], minClearance: b.minClearance };
   }), redact: boardRedact },
