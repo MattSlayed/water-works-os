@@ -201,11 +201,9 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   async function renderSpec(x) {
     const id = x.card.ref.ids[0], lv = enc(b.minClearance);
     try {
-      // shortcut: readings come from the object list (first 500 at the level); add a per-asset readings route if that grows
-      const [d, rd] = await Promise.all([api(`/api/assets/${enc(id)}/specs?level=${lv}`), api(`/api/objects?type=Reading&level=${lv}`).catch(() => [])]);
-      const latest = (s) => rd.filter((r) => r.assetId === id && r.measure === s.measure).sort((p, q) => String(q.at).localeCompare(String(p.at)))[0];
+      const d = await api(`/api/assets/${enc(id)}/specs?level=${lv}`);
       const rows = d.specs.map((s) => {
-        const r = latest(s), st = bandState(s, r?.value);
+        const r = s.latest, st = bandState(s, r?.value);
         return `<tr><td><b>${esc(s.partName)}</b><div>${esc(s.measure)}</div>${s.step != null ? `<div class="meta">Step ${esc(s.step)}: ${esc(s.stepText || "")}</div>` : ""}</td>
           <td>${esc(s.lo)} / ${esc(s.target ?? "–")} / ${esc(s.hi)} ${esc(s.unit)}</td>
           <td>${r ? `${esc(r.value)} ${esc(r.unit || s.unit)}<div class="bst ${st.state}">${esc(st.text)}</div><div class="meta">${esc(String(r.at).slice(0, 10))}</div>` : `<span class="meta">${st.text}</span>`}</td></tr>`;

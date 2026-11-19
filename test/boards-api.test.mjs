@@ -161,3 +161,14 @@ test("specs at ?level=technician as a manager equal the technician's; a spec car
   assert.equal(r.status, 400); assert.match(r.json.error, /needs supervisor/);
   assert.equal((await post(`/api/boards/${b.id}/ops`, { op: "add_card", card: { kind: "spec", ref: { ids: ["AST-30819"] } }, version: 1 }, "P-001")).status, 200);
 });
+test("a spec carries its measure's latest field reading at the viewer's level; a hidden reading stays hidden", async () => {
+  const tech = { id: "P-028", kind: "person", clearance: "technician" };
+  assert.equal(sys.actions.invoke({ action: "record_reading", params: { targetId: "PRT-HLP-B-09", measure: "sleeve od", value: 64.9, unit: "mm" }, actor: tech }).status, "done");
+  const sleeve = (j) => j.specs.find((s) => s.measure === "Sleeve OD");
+  const t = (await call("/api/assets/AST-85704/specs", { as: "P-028" })).json;
+  assert.deepEqual([sleeve(t).latest.value, sleeve(t).latest.source], [64.9, "field"]);
+  sys.ont.upsert({ id: "RDG-ZZHID", type: "Reading", minClearance: "manager", targetId: "PRT-HLP-B-09", assetId: "AST-85704", measure: "Sleeve OD", value: 99, unit: "mm", at: "2099-01-01T00:00:00Z", source: "field" });
+  assert.equal(sleeve((await call("/api/assets/AST-85704/specs?level=technician", { as: "P-001" })).json).latest.value, 64.9);
+  assert.equal(sleeve((await call("/api/assets/AST-85704/specs", { as: "P-001" })).json).latest.value, 99);
+  assert.ok(t.specs.some((s) => s.latest === null), "a measure with no reading says so");
+});
