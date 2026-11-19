@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createSystem } from "../src/system.mjs";
+import { snapshotOf } from "../src/state.mjs";
 import { applyOp, neededLevel, aboutIds, sheetFor, prefill } from "../src/boards.mjs";
 
 const sys = createSystem({ seed: 7 }), { ont } = sys;
@@ -90,4 +91,58 @@ test("a work order and an alert come first, then their asset's cards", () => {
 test("any other object is one record card; a hidden origin is refused", () => {
   assert.deepEqual(kinds(prefill(mgr, ont, sys.tel, "PRJ-CL4")), ["record"]);
   assert.throws(() => prefill(ont.view({ id: "P-028", clearance: "technician" }), ont, sys.tel, "AST-50676"), /originId AST-50676 not found/);
+});
+
+const as = (id) => ({ kind: "person", id, clearance: ont.get(id).clearance });
+const act = (action, params, who) => sys.actions.invoke({ action, params, actor: as(who) });
+const made = (r) => ont.get(r.decision.objects[0]);
+test("create_board pre-fills, defaults the level from the origin, and links ABOUT the origin", () => {
+  const b = made(act("create_board", { originId: "AST-85704" }, "P-028"));
+  assert.match(b.id, /^BRD-\d{5}$/);
+  assert.deepEqual([b.minClearance, b.cards.length, b.createdBy, b.version, b.status], ["technician", 6, "P-028", 1, "open"]);
+  assert.deepEqual(ont.links(b.id, { rel: "ABOUT", dir: "out" }).map((l) => l.to), ["AST-85704"]);
+  assert.equal(made(act("create_board", { originId: "AST-50676" }, "P-008")).minClearance, "supervisor");
+});
+test("a hidden origin creates nothing; smuggled cards and level are ignored", () => {
+  const n = ont.list("Board").length, d = ont.list("Decision").length;
+  assert.match(act("create_board", { originId: "AST-50676" }, "P-028").reason, /originId AST-50676 not found/);
+  assert.deepEqual([ont.list("Board").length, ont.list("Decision").length], [n, d]);
+  const b = made(act("create_board", { cards: [{ kind: "record", ref: { ids: ["AST-50676"] } }], minClearance: "technician" }, "P-028"));
+  assert.deepEqual([b.cards, b.minClearance, b.title], [[], "technician", "Untitled board"]);
+});
+test("a board above the actor is not found; a CHL-A card on a technician board is refused", () => {
+  const sup = made(act("create_board", { originId: "AST-50676" }, "P-008"));
+  assert.match(act("update_board", { boardId: sup.id, version: 1, op: { op: "set_title", title: "x" } }, "P-028").reason, /boardId BRD-\d+ not found/);
+  const t = made(act("create_board", {}, "P-001"));
+  assert.match(act("update_board", { boardId: t.id, version: 1, op: { op: "add_card", card: { kind: "record", ref: { ids: ["POS-CHL-A"] } } } }, "P-001").reason, /CHL-A needs supervisor; this board is technician/);
+  assert.deepEqual(ont.get(t.id).cards, []);
+});
+test("board decisions carry the board's level and no content", () => {
+  const sup = made(act("create_board", { originId: "AST-50676" }, "P-008"));
+  const r = act("update_board", { boardId: sup.id, version: 1, op: { op: "add_card", card: { kind: "note", ref: { ids: [] }, opts: { text: "chlorinator ZEBRA" } } } }, "P-008");
+  assert.equal(r.decision.minClearance, "supervisor");
+  assert.equal(ont.view(as("P-028")).get(r.decision.id), null);
+  assert.deepEqual(r.decision.params, { boardId: sup.id, originId: null, op: "add_card", id: null });
+});
+test("close makes a board read-only until reopened", () => {
+  const b = made(act("create_board", { originId: "AST-85704" }, "P-028"));
+  assert.match(act("close_board", { boardId: b.id }, "P-028").reason, /missing params: conclusion/);
+  act("close_board", { boardId: b.id, conclusion: "DE bearing replaced; vibration back to 2 mm/s" }, "P-029");
+  assert.deepEqual([ont.get(b.id).status, ont.get(b.id).conclusion.by], ["archived", "P-029"]);
+  assert.match(act("update_board", { boardId: b.id, version: 1, op: { op: "set_title", title: "x" } }, "P-028").reason, /is closed; reopen it to edit/);
+  act("reopen_board", { boardId: b.id }, "P-028");
+  assert.equal(ont.get(b.id).status, "open");
+});
+test("delete is for the creator or a supervisor, and leaves only the id behind", () => {
+  const b = made(act("create_board", { originId: "AST-85704", title: "ZEBRA-TITLE-17" }, "P-028"));
+  act("update_board", { boardId: b.id, version: 1, op: { op: "add_card", card: { kind: "note", ref: { ids: [] }, opts: { text: "ZEBRA-NOTE-17" } } } }, "P-028");
+  act("update_board", { boardId: b.id, version: 2, op: { op: "archive_card", id: "c7" } }, "P-028");
+  assert.ok(JSON.stringify(snapshotOf(sys)).includes("ZEBRA-NOTE-17"));                 // archived is kept
+  assert.match(act("delete_board", { boardId: b.id }, "P-029").reason, /only the board's creator or a supervisor deletes a board/);
+  assert.equal(act("delete_board", { boardId: b.id }, "P-008").status, "done");
+  const snap = snapshotOf(sys), text = JSON.stringify(snap);
+  assert.ok(!ont.get(b.id));
+  assert.ok(!text.includes("ZEBRA-NOTE-17") && !text.includes("ZEBRA-TITLE-17"));
+  assert.ok(snap.ont.removed.includes(b.id) && !snap.ont.links.some((l) => l.from === b.id || l.to === b.id));
+  assert.ok(sys.audit.all().some((e) => e.action === "delete_board" && (e.objects || []).includes(b.id)));
 });

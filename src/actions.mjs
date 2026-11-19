@@ -8,6 +8,7 @@ import { digestDoc } from "./digest.mjs";
 import { jobBrief, readingNeed } from "./brief.mjs";
 import { validateStatement, replay } from "./studio.mjs";
 import { TEMPLATES } from "./templates.mjs";
+import { applyOp, prefill, neededLevel, refIds } from "./boards.mjs";
 
 export const LEVELS = ["read", "draft", "notify", "propose", "act"];
 const lv = (l) => LEVELS.indexOf(l);
@@ -43,11 +44,13 @@ const create = (ont, obj, linksTo = []) => {
 };
 
 // Parameters that name an object: the type it must be. Every named object must also be visible to the actor.
-const TARGET_TYPES = { sceneId: ["Scene"], aoiId: ["Region"], detectionId: ["GeoDetection"], chemicalId: ["Chemical"], modelId: ["PlantModel"], channelId: ["Channel"], messageId: ["Message"], documentId: ["Draft"], onBehalfOf: ["Person", "Project"], procedureId: ["Procedure"], executionId: ["Execution"], issueId: ["Issue"], noteId: ["KnowledgeNote"], personId: ["Person"], projectId: ["Project"], workOrderId: ["WorkOrder"], assetId: ["Asset"], partIds: ["Part"], partId: ["Part"], alertId: ["Alert"], permitId: ["Permit"], assigneeId: ["Person"], holderId: ["Person"], intakeId: ["DocumentIntake"], suggestionId: ["Suggestion"], itemId: ["Part", "Chemical"], targetId: null };
+const TARGET_TYPES = { sceneId: ["Scene"], aoiId: ["Region"], detectionId: ["GeoDetection"], chemicalId: ["Chemical"], modelId: ["PlantModel"], channelId: ["Channel"], messageId: ["Message"], documentId: ["Draft"], onBehalfOf: ["Person", "Project"], procedureId: ["Procedure"], executionId: ["Execution"], issueId: ["Issue"], noteId: ["KnowledgeNote"], personId: ["Person"], projectId: ["Project"], workOrderId: ["WorkOrder"], assetId: ["Asset"], partIds: ["Part"], partId: ["Part"], alertId: ["Alert"], permitId: ["Permit"], assigneeId: ["Person"], holderId: ["Person"], intakeId: ["DocumentIntake"], suggestionId: ["Suggestion"], itemId: ["Part", "Chemical"], targetId: null, boardId: ["Board"], originId: null };
 const PATCHABLE = ["title", "priority", "state", "planned", "hours", "closed"];
 const ISSUE_STATES = ["open", "triaged", "in_work", "done", "dropped"];
 // The person an action is done by or for: an agent acts for the person who launched it.
 const actorId = (ctx) => ctx.actor.onBehalfOf || ctx.actor.id;
+const boardTitle = (t) => { if (typeof t !== "string" || !t.length || t.length > 120) throw new Error("a title is 1 to 120 characters"); return t; };
+const boardRedact = (p) => ({ boardId: p.boardId ?? null, originId: p.originId ?? null, op: p.op?.op ?? null, id: p.op?.id ?? null });
 const atLeast = (ctx, c) => rank(ctx.actor.clearance) >= rank(c);
 const isolatedPermit = (ont, assetId) => {
   const permit = ont.list("Permit", (x) => x.assetId === assetId && x.state === "open")[0] || null;
@@ -678,7 +681,41 @@ export const ACTIONS = {
       issues.push(iss.id);
     }
     return { objects: [m.id, ...issues] };
-  }, "engineer")
+  }, "engineer"),
+  // Boards (Industrial Canvas spec §6.2, §6.4, §6.9). A board decision is levelled like the board and keeps no content.
+  create_board: { ...def("act", "act", [], (ont, p, ctx) => {
+    const by = actorId(ctx), at = ctx.now();
+    const pre = p.originId ? prefill(ont.view({ id: by, clearance: ctx.actor.clearance }), ont, ctx.tel, p.originId) : { origin: null, title: null, cards: [] };
+    if (p.title != null) boardTitle(p.title);
+    // the level its origin and pre-filled cards need; params like cards or minClearance are never read
+    const level = [pre.origin?.id, ...pre.cards.flatMap(refIds)].filter(Boolean).map((id) => neededLevel(ont, id)).reduce((a, c) => (rank(c) > rank(a) ? c : a), "technician");
+    const b = create(ont, { id: nextId("BRD"), type: "Board", title: p.title ?? pre.title ?? "Untitled board", minClearance: level, status: "open", conclusion: null, origin: pre.origin, createdBy: by, at, updatedAt: at, version: 1, cardSeq: pre.cards.length, cards: pre.cards, arrows: [], archived: [] }, [["ABOUT", p.originId]]);
+    return { objects: [b.id], minClearance: b.minClearance };
+  }), redact: boardRedact },
+  update_board: { ...def("act", "act", ["boardId", "version", "op"], (ont, p, ctx) => {
+    const next = ont.upsert(applyOp(ont, ont.get(p.boardId), p.op, { actor: { id: actorId(ctx), clearance: ctx.actor.clearance }, at: ctx.now(), version: Number(p.version) }));
+    return { objects: [next.id], minClearance: next.minClearance };
+  }), redact: boardRedact },
+  close_board: { ...def("act", "act", ["boardId", "conclusion"], (ont, p, ctx) => {
+    const b = ont.get(p.boardId), at = ctx.now();
+    if (b.status !== "open") throw new Error(`${b.id} is closed; reopen it to edit`);
+    if (typeof p.conclusion !== "string" || p.conclusion.length > 4000) throw new Error("a conclusion is 1 to 4000 characters");
+    ont.upsert({ id: b.id, type: "Board", status: "archived", conclusion: { text: p.conclusion, by: actorId(ctx), at }, version: b.version + 1, updatedAt: at });
+    return { objects: [b.id], minClearance: b.minClearance };
+  }), redact: boardRedact },
+  reopen_board: { ...def("act", "act", ["boardId"], (ont, p, ctx) => {
+    const b = ont.get(p.boardId), at = ctx.now();
+    ont.upsert({ id: b.id, type: "Board", status: "open", version: b.version + 1, updatedAt: at });
+    return { objects: [b.id], minClearance: b.minClearance };
+  }), redact: boardRedact },
+  // Delete leaves no content anywhere (§6.9). The tombstone first tells permitted SSE clients; then the board goes.
+  delete_board: { ...def("act", "human", ["boardId"], (ont, p, ctx) => {
+    const b = ont.get(p.boardId);
+    if (b.createdBy !== actorId(ctx) && !atLeast(ctx, "supervisor")) throw new Error("only the board's creator or a supervisor deletes a board");
+    ont.upsert({ id: b.id, type: "Board", title: "", cards: [], archived: [], arrows: [], origin: null, conclusion: null, status: "deleted", minClearance: b.minClearance, updatedAt: ctx.now() });
+    ont.remove(b.id);
+    return { objects: [b.id], minClearance: b.minClearance };
+  }), redact: boardRedact }
 };
 
 export function createActionService({ ont, audit, clock = wallClock, tel = null, connectors = null }) {
@@ -725,9 +762,9 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
   }
 
   function apply(action, params, actor, extra = {}) {
-    const res = ACTIONS[action].apply(ont, params, { actor, now, connectors, approvedBy: extra.approvedBy || null });
+    const res = ACTIONS[action].apply(ont, params, { actor, now, connectors, tel, approvedBy: extra.approvedBy || null });
     const dec = ont.upsert({ zoneId: zoneFor(params), audience: audienceFor(params),
-      id: nextId("DEC"), type: "Decision", action, params, actorId: actor.id, actorKind: actor.kind, onBehalfOf: actor.onBehalfOf || null, autonomy: extra.autonomy || null,
+      minClearance: res.minClearance ?? null, id: nextId("DEC"), type: "Decision", action, params: ACTIONS[action].redact ? ACTIONS[action].redact(params) : params, actorId: actor.id, actorKind: actor.kind, onBehalfOf: actor.onBehalfOf || null, autonomy: extra.autonomy || null,
       approvedBy: extra.approvedBy || null, proposalId: extra.proposalId || null, runId: extra.runId || null,
       constraintsChecked: extra.constraintsChecked || null, evidenceAges: extra.evidenceAges || null,
       assetId: params.assetId || null, objects: res.objects, reversible: !!res.revert, reversed: false, at: now()
@@ -786,7 +823,7 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
       if (lv(eff) >= lv(a.needs)) return { ...apply(action, params, actor, { autonomy: eff, runId, ...stamp }), hits };
       if (lv(eff) >= lv("propose")) {
         const prp = ont.upsert({
-          zoneId: zoneFor(params), audience: audienceFor(params), id: nextId("PRP"), type: "Proposal", action, params, actorId: actor.id, actorKind: actor.kind, runId: runId || null,
+          zoneId: zoneFor(params), audience: audienceFor(params), minClearance: a.redact && params.boardId ? ont.get(params.boardId)?.minClearance ?? null : null, id: nextId("PRP"), type: "Proposal", action, params, actorId: actor.id, actorKind: actor.kind, runId: runId || null,
           assetId: params.assetId || (params.partIds && ont.get(params.partIds[0]) && ont.get(params.partIds[0]).assetId) || null,
           evidence: evidence || [], risk: risk || null, state: "open", created: now(), ...stamp, ...approvalTerms(spec, now()),
           card: { evidence: chk.ages, constraintsChecked: chk.checked, expectedEffect: expectedEffect(action), alternatives: Array.isArray(alternatives) ? alternatives : [] }
