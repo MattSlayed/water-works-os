@@ -76,7 +76,7 @@ function plantSide(it) {
     : it.kind3d === "valve" ? [["Kind", it.kind], ["Filter", it.filter], ["Line", it.lineId], ["Normal state", it.normalState], ["Actuated", it.actuated ? "yes" : "no"]]
     : [["Kind", String(it.kind || "").replace(/_/g, " ")], ["Zone", it.zoneId], ["Floor level", it.baseLevel], ["Top water level", it.twl], ["Volume m³", it.volumeM3], it.diameter ? ["Diameter m", it.diameter] : ["Plan m", it.w ? `${it.w} × ${it.l}` : null]];
   return `<h2>${esc(it.kind3d)}</h2><h3 style="margin:0 0 8px">${esc(it.tag)}</h3><table>${rows.filter(([, v]) => v != null && v !== "").map(([k, v]) => `<tr><td class="meta">${esc(k)}</td><td>${esc(v)}</td></tr>`).join("")}</table>
-    <div class="btns" style="margin-top:10px"><button class="btn" id="flyto">Fly to</button>${it.kind3d !== "valve" ? `<button class="btn" id="upstream">Show upstream</button>` : ""}<a class="btn" href="#/object/${encodeURIComponent(it.id)}">Record</a>${it.assetId || it.positionId ? `<button class="btn" data-rca="${esc(it.assetId || it.positionId)}">Find root cause</button>` : ""}${it.assetId ? `<a class="btn primary" href="#/asset/${encodeURIComponent(it.assetId)}">Open twin</a>` : ""}</div>`;
+    <div class="btns" style="margin-top:10px"><button class="btn" id="flyto">Fly to</button>${it.kind3d !== "valve" ? `<button class="btn" id="upstream">Show upstream</button>` : ""}<a class="btn" href="#/object/${encodeURIComponent(it.id)}">Record</a><button class="btn" data-canvas="${esc(it.id)}">Open on canvas</button>${it.assetId || it.positionId ? `<button class="btn" data-rca="${esc(it.assetId || it.positionId)}">Find root cause</button>` : ""}${it.assetId ? `<a class="btn primary" href="#/asset/${encodeURIComponent(it.assetId)}">Open twin</a>` : ""}</div>`;
 }
 const SHARE = { 0.25: "¼", 0.5: "½", 0.0833: "1/12", 0.3333: "⅓" };
 const plantStates = (d) => Object.fromEntries([...d.machines.filter((m) => m.positionId).map((m) => [m.positionId, { state: m.state, alerts: m.alerts }]), ...d.samplePoints.map((sp) => [sp.id, { reading: sp.reading }])]);
@@ -468,7 +468,7 @@ const views = {
     const contact = d.structures.find((s) => s.kind === "contact_tank") || d.structures[d.structures.length - 1];
     const chips = ["chlorine", contact && `upstream of ${contact.tag}`, "neighbours of SITE-RB", "turbidity", "people on HLP-B", "people on site"].filter(Boolean);
     view.innerHTML = `<div class="row"><div><h2>the works as drawn · plant model rev ${esc(d.model.rev)} · released ${time(d.model.release && d.model.release.at)} by ${esc(d.model.release && d.model.release.by)}</h2><h1>Plant</h1></div>
-        <div class="btns"><span class="btns ptabs" role="tablist" aria-label="Plant view"><button class="btn" role="tab" data-ptab="3d" aria-controls="p3d">3D</button><button class="btn" role="tab" data-ptab="graph" aria-controls="pgraph">Graph</button></span><a class="btn" href="#/plantmodels">Revisions and review</a><a class="btn" href="#/map">Site map</a></div></div>
+        <div class="btns"><span class="btns ptabs" role="tablist" aria-label="Plant view"><button class="btn" role="tab" data-ptab="3d" aria-controls="p3d">3D</button><button class="btn" role="tab" data-ptab="graph" aria-controls="pgraph">Graph</button></span><a class="btn" href="#/plantmodels">Revisions and review</a><a class="btn" href="#/board/new">New board</a><a class="btn" href="#/map">Site map</a></div></div>
       <div class="plantwrap"><section class="panel bloom" id="pgraph" role="tabpanel" aria-label="Plant knowledge graph">
           <form id="bq" class="bloombar"><label for="bqi">Query the graph</label><input id="bqi" maxlength="200" autocomplete="off" placeholder="chlorine · upstream of 16UGH01 · neighbours of SITE-RB"><button class="btn primary">Run</button><button type="button" class="btn" id="breset">Reset</button></form>
           <div class="bloomchips">${chips.map((c) => `<button type="button" class="chip" data-bchip="${esc(c)}">${esc(c)}</button>`).join("")}</div>
@@ -521,7 +521,7 @@ const views = {
       mark("up"); mark("dn"); mark("sel", [tag]);
       panel.dataset.tag = tag;
       panel.innerHTML = `<h3>${esc(tag)}</h3><p class="meta" id="dpwhat"></p>${id ? `<div class="btns"><button class="btn" data-dp="3d">Show in 3D</button>
-        <button class="btn" data-dp="upstream">Upstream</button><button class="btn" data-dp="downstream">Downstream</button></div><p class="meta" id="dpwalk"></p>` : ""}`;
+        <button class="btn" data-dp="upstream">Upstream</button><button class="btn" data-dp="downstream">Downstream</button><button class="btn" data-canvas="${esc(id)}">Open on canvas</button></div><p class="meta" id="dpwalk"></p>` : ""}`;
       const what = $("#dpwhat");
       if (!id) { what.textContent = "Drawn here only: no single plant object to show in 3D."; return; }
       const o = await api(`/api/objects/${enc(id)}`).catch(() => null);
@@ -764,6 +764,7 @@ const views = {
     state.board?.dispose();
     state.board = null;
     const gone = () => { state.board?.dispose(); state.board = null; view.innerHTML = `<h1>Not found, or not visible to you</h1><p class="sub">This board was deleted, or you can no longer see it.</p>`; };
+    if (id === "new") { const nb = await api("/api/boards", { method: "POST", body: {} }); id = nb.id; history.replaceState(null, "", `#/board/${encodeURIComponent(id)}`); }
     let b;
     try { b = await api(`/api/boards/${encodeURIComponent(id)}`); } catch (e) { if (e.status === 404) return gone(); throw e; }
     const { mountBoard } = await import("/board.js");
@@ -1154,11 +1155,12 @@ const views = {
   async object(id) {
     const o = await api(`/api/objects/${encodeURIComponent(id)}`);
     const ob = o.object;
+    const boards = ob.type === "Board" ? [] : await api(`/api/boards?about=${encodeURIComponent(ob.id)}`).catch(() => []);
     const wb = ob.type === "WorkOrder" ? await api(`/api/workorders/${encodeURIComponent(ob.id)}/brief`).catch(() => null) : null;
     const props = Object.entries(ob).filter(([k]) => !["prov", "geom", "explode"].includes(k)).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(typeof v === "object" ? JSON.stringify(v) : v)}</dd>`).join("");
-    view.innerHTML = `<h2>${esc(ob.type)}</h2><h1>${esc(ob.name || ob.title || ob.id)}</h1>${ob.type === "Asset" && ob.template ? `<p><a class="btn primary" href="#/asset/${encodeURIComponent(ob.id)}">Open in the Asset Workbench</a></p>` : ""}${ob.type === "Alert" && ob.assetId ? `<p><button class="btn primary" data-rca="${esc(ob.id)}">Find root cause</button></p>` : ""}
+    view.innerHTML = `<h2>${esc(ob.type)}</h2><h1>${esc(ob.name || ob.title || ob.id)}</h1>${ob.type === "Asset" && ob.template ? `<p><a class="btn primary" href="#/asset/${encodeURIComponent(ob.id)}">Open in the Asset Workbench</a></p>` : ""}${ob.type === "Alert" && ob.assetId ? `<p><button class="btn primary" data-rca="${esc(ob.id)}">Find root cause</button></p>` : ""}${ob.type !== "Board" ? `<p><button class="btn" data-canvas="${esc(ob.id)}">Open on canvas</button></p>` : ""}
       <div class="grid console"><section class="panel"><h2>Properties</h2><dl class="kv">${props}</dl><h2 style="margin-top:12px">Provenance</h2><dl class="kv">${Object.entries(ob.prov || {}).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl></section>
-      <div class="grid">${wb ? `<section class="panel" aria-label="Brief"><h2>Brief before you start</h2>${briefHtml(wb.full)}</section>` : ""}<section class="panel"><h2>Links · ${o.links.length}</h2><ul class="list">${o.links.map((l) => `<li>${l.dir === "out" ? "→" : "←"} <span class="mono">${esc(l.rel)}</span> ${l.other ? link(l.other.id, `${l.other.type} ${l.other.name}`) : ""}</li>`).join("") || `<li class="empty">None visible.</li>`}</ul></section>
+      <div class="grid">${boards.length ? `<section class="panel" aria-label="Boards about this"><h2>Boards about this</h2><ul class="list bpanel-boards">${boards.map((x) => `<li><a href="#/board/${encodeURIComponent(x.id)}">${esc(x.title)}</a> ${pill(x.minClearance, "noted")}${x.status === "archived" ? ` ${pill("archived", "dropped")}` : ""}</li>`).join("")}</ul></section>` : ""}${wb ? `<section class="panel" aria-label="Brief"><h2>Brief before you start</h2>${briefHtml(wb.full)}</section>` : ""}<section class="panel"><h2>Links · ${o.links.length}</h2><ul class="list">${o.links.map((l) => `<li>${l.dir === "out" ? "→" : "←"} <span class="mono">${esc(l.rel)}</span> ${l.other ? link(l.other.id, `${l.other.type} ${l.other.name}`) : ""}</li>`).join("") || `<li class="empty">None visible.</li>`}</ul></section>
       ${o.sensors.length ? `<section class="panel"><h2>Live values</h2><ul class="list">${o.sensors.map((s) => `<li class="row"><span>${esc(s.name)}</span><span class="val" style="color:${isAlarm(s) ? "var(--red)" : "inherit"}">${num(s.value)} ${esc(s.unit)}</span></li>`).join("")}</ul></section>` : ""}
       ${o.runs.length ? `<section class="panel"><h2>Agents that read this</h2><ul class="list">${o.runs.map((r) => `<li><a href="#/run/${r.id}">${esc(r.agent)}</a> <span class="meta">${time(r.plantTime)}</span></li>`).join("")}</ul></section>` : ""}
       ${o.related.decisions.length ? `<section class="panel"><h2>Decisions</h2><ul class="list">${o.related.decisions.map((d) => `<li class="row"><span>${esc(d.action)} by ${esc(d.actorId)}${d.approvedBy ? ` · approved by ${esc(d.approvedBy)}` : ""}</span>${d.reversed ? pill("reversed", "rejected") : d.reversible ? `<button class="btn" data-reverse="${esc(d.id)}">Reverse</button>` : ""}</li>`).join("")}</ul></section>` : ""}
@@ -1518,6 +1520,11 @@ document.addEventListener("click", async (e) => {
   b.disabled = true;
   try { const d = await api("/api/rca", { method: "POST", body: { targetId: b.dataset.rca } }); location.hash = `#/rca/${encodeURIComponent(d.id)}`; } catch (err) { toast(err.message); b.disabled = false; }
 });
+// Open on canvas: a board pre-filled from the object (or blank), then open it
+async function openCanvas(originId) {
+  try { const b = await api("/api/boards", { method: "POST", body: originId ? { originId } : {} }); location.hash = `#/board/${encodeURIComponent(b.id)}`; } catch (err) { toast(err.message); }
+}
+document.addEventListener("click", (e) => { const b = e.target.closest("[data-canvas]"); if (b) openCanvas(b.dataset.canvas); });
 $("#cmd").addEventListener("submit", async (e) => {
   e.preventDefault();
   const q = $("#cmd-input").value.trim();

@@ -176,3 +176,15 @@ test("a sheet card selects the tags whose 3D id is in its ref", async () => {
   assert.deepEqual(tagsFor({ "14UGE04": "PM-RB-A:STR-14UGE04", "HLP-B": "POS-HLP-B", "HLP-A": "POS-HLP-A" }, ["POS-HLP-B"]), ["HLP-B"]);
   assert.deepEqual(tagsFor({}, ["POS-HLP-B"]), []);
 });
+test("Open on canvas is offered from the drawer, the 3D panel and record pages", async () => {
+  const js = await (await fetch(base + "/app.js")).text();
+  assert.ok((js.match(/data-canvas=/g) || []).length >= 3);
+  assert.match(js, /Boards about this/);
+  assert.match(js, /\/api\/boards\?about=/);
+});
+test("the board menu raises only to levels above the board and up to the viewer", async () => {
+  const { raiseLevels } = await import("../web/board.js");
+  assert.deepEqual(raiseLevels("technician", "manager"), ["operator", "supervisor", "engineer", "manager"]);
+  assert.deepEqual(raiseLevels("supervisor", "supervisor"), []);
+  assert.deepEqual(raiseLevels("engineer", "technician"), []);
+});

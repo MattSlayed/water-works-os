@@ -2,6 +2,9 @@
 // the client saw; the server merges it (src/boards.mjs). Helpers come in through mountBoard's options, never app.js.
 const BADGE = { sheet: "sheet", model3d: "3D", trend: "trend", record: "record", note: "note" };
 const DELETE_ASK = "Delete for good? This can't be undone, and it won't be in the agent's memory.";
+const LEVELS = ["technician", "operator", "supervisor", "engineer", "manager"]; // CLEARANCES in src/ontology.mjs
+// The levels a board may be raised to: above its own, up to the viewer's (the server refuses anything else too).
+export const raiseLevels = (board, mine) => LEVELS.slice(LEVELS.indexOf(board) + 1, LEVELS.indexOf(mine) + 1);
 const clampK = (k) => Math.min(2, Math.max(0.25, k));
 const enc = encodeURIComponent;
 
@@ -29,7 +32,12 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     <div class="board-top"><button class="btn" data-b="back">Back</button><h1 class="board-title"></h1><span class="pill board-level"></span>
       <span class="btns"><button class="btn" data-b="note">+ Note</button><button class="btn" data-b="record">+ Record</button><button class="btn" data-b="sheet">+ Sheet</button>
       <button class="btn" data-b="history" aria-expanded="false" aria-controls="bhist">History</button><button class="btn" data-b="fit">Fit</button>
-      <button class="btn" data-b="in" aria-label="Zoom in">+</button><button class="btn" data-b="out" aria-label="Zoom out">−</button></span></div>
+      <button class="btn" data-b="in" aria-label="Zoom in">+</button><button class="btn" data-b="out" aria-label="Zoom out">−</button></span>
+      <details class="bmenu"><summary class="btn">Board menu</summary><div class="bmenu-pop">
+        <form data-m="rename"><label class="field">Rename<input name="t" maxlength="120" required></label><button class="btn">Rename</button></form>
+        <form data-m="level"><label class="field">Raise level<select name="l"></select></label><button class="btn">Raise</button></form>
+        <form data-m="close"><label class="field">Close with conclusion<textarea name="c" maxlength="4000" rows="3" required></textarea></label><button class="btn">Close board</button></form>
+        <button class="btn" type="button" data-m="reopen">Reopen</button><button class="btn" type="button" data-m="delete">Delete board</button></div></details></div>
     <p class="board-closed" role="status" hidden></p>
     <div class="board-main"><div class="board-rail" role="toolbar" aria-label="Tools"><button class="btn" data-tool="select" aria-pressed="true">Select</button><button class="btn" data-tool="pan" aria-pressed="false">Pan</button></div>
       <div class="board-vp" aria-label="Board surface"><div class="board-layer"></div></div>
@@ -155,6 +163,14 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     closed.textContent = b.conclusion && !open() ? `Closed by ${b.conclusion.by} on ${String(b.conclusion.at).slice(0, 16).replace("T", " ")}: ${b.conclusion.text}` : "Closed";
     el.querySelector(".board").classList.toggle("closed", !open());
     for (const k of ["note", "record", "sheet"]) $(`[data-b="${k}"]`).disabled = !open();
+    const menu = $(".bmenu"), ups = raiseLevels(b.minClearance, me.clearance), title = menu.querySelector("[name=t]");
+    if (document.activeElement !== title) title.value = b.title;
+    menu.querySelector("[name=l]").innerHTML = ups.map((l) => `<option>${esc(l)}</option>`).join("");
+    menu.querySelector('[data-m="rename"]').hidden = !open();
+    menu.querySelector('[data-m="level"]').hidden = !open() || !ups.length;
+    menu.querySelector('[data-m="close"]').hidden = !open();
+    menu.querySelector('[data-m="reopen"]').hidden = open();
+    menu.querySelector('[data-m="delete"]').hidden = !(me.id === b.createdBy || LEVELS.indexOf(me.clearance) >= LEVELS.indexOf("supervisor"));
     const ids = new Set(b.cards.map((c) => c.id));
     for (const [id, x] of cards) if (!ids.has(id)) { disposeCard(x); cards.delete(id); }
     for (const c of b.cards) {
@@ -219,6 +235,25 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     }
     dlg.showModal();
   }
+
+  // ---- the board menu: rename, raise level, close with conclusion or reopen, delete ----
+  const post = (what, body = {}) => api(`/api/boards/${enc(b.id)}/${what}`, { method: "POST", body });
+  const menu = $(".bmenu");
+  menu.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = e.target, m = f.dataset.m;
+    if (m === "rename") await send({ op: "set_title", title: f.t.value.trim() });
+    if (m === "level" && f.l.value && confirm(`Members below ${f.l.value} will lose this board.`)) await send({ op: "set_level", level: f.l.value });
+    if (m === "close") { try { update(await post("close", { conclusion: f.c.value.trim() })); f.c.value = ""; } catch (err) { toast(err.message); } }
+    menu.open = false;
+  });
+  menu.addEventListener("click", async (e) => {
+    const m = e.target.closest("button[data-m]")?.dataset.m;
+    try {
+      if (m === "reopen") { update(await post("reopen")); menu.open = false; }
+      if (m === "delete" && confirm(DELETE_ASK)) { await post("delete"); gone = true; history.back(); }
+    } catch (err) { toast(err.message); }
+  });
 
   // ---- top bar and rail ----
   el.querySelector(".board-top").addEventListener("click", (e) => {

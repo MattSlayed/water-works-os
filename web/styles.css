@@ -415,3 +415,10 @@ button.srcn:hover { border-color: var(--teal); }
 .bcard-b.bsheet svg { display: block; width: 100%; height: auto; }
 .bcard-b.live3d { padding: 0; overflow: hidden; }
 .btrend { margin-bottom: 8px; font-size: 12px; } .btrend .spark { display: block; width: 100%; height: 36px; }
+.bmenu { position: relative; margin-left: auto; }
+.bmenu summary { list-style: none; display: inline-flex; align-items: center; }
+.bmenu summary::-webkit-details-marker { display: none; }
+.bmenu-pop { position: absolute; right: 0; top: calc(100% + 4px); z-index: 5; width: 300px; display: flex; flex-direction: column; gap: 10px; padding: 12px; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 8px 24px rgba(0,0,0,.35); }
+.bmenu-pop form[hidden], .bmenu-pop button[hidden] { display: none; }
+.bmenu-pop .field { display: flex; flex-direction: column; gap: 4px; margin: 0 0 4px; }
+.bpanel-boards li { display: flex; gap: 8px; align-items: center; }
