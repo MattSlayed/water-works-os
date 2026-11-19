@@ -183,12 +183,14 @@ test("tags are keyboard-focusable buttons with labels, and the sheet styles sel/
   and delete, @mentions notified at the board's level, presence avatars, boardroom mode, the `figure` card, arrows,
   undo/redo, a captured still for inactive 3D cards, and the four 2b leftovers. (Close with conclusion and Delete board
   moved to phase 2.)
-- **Phase 4, agent (§6.7):**
+- **Phase 4, agent (§6.7):** detailed below, in "Phase 4 — detailed tasks" (Tasks 4.1–4.11).
   - `/api/boards/:id/ask` with the board as context, capped at the board's level, and the 30-per-person cap.
   - `answer` cards with Add to board, and the agent drafting a conclusion.
   - `documents` searching board conclusions, comments and notes; a line in the Site Agent prompt; two eval questions.
   - Pre-fill from an RCA draft and a project (deferred from phase 2), and per-card `Board -ABOUT->` links with an
     ontology `unlink`, so `neighbors` finds boards by their cards.
+  - The phase-2/3 ledger items: board actions human-only (no agent board proposals), runs read as nobody at the board's
+    level, History names, and a raw raise telling the room.
 - **Phase 5, acting (§2):** *Raise issue* and *Draft work order* on a card, via `raise_issue` / `create_work_order`,
   with the result added as a `record` card.
 
@@ -1964,5 +1966,1003 @@ test("undo inverts my own ops; deletes and level raises are not undoable", async
 - **Clearance probe:** as P-028 on a supervisor board, try every new route and the SSE stream, before and after a
   raise.
 - **Full suite:** `node --test`. All pass.
+- **The phase review loop.** A fresh reviewer each round. Fix Critical and Important findings test-first. Record minors
+  in the ledger (`.superpowers/sdd/2026-11-19-industrial-canvas/progress.md`). Repeat until PASS.
+
+---
+
+## Phase 4 — detailed tasks
+
+**Goal:** The Site Agent on the board. A member asks in the board's Ask box, or writes `@agent` in a comment. The agent
+answers at the board's level, from the board and the tools, as an `answer` card with citations, each of which can be
+added to the board. It also drafts a board's conclusion for people to edit and confirm. Past boards become the agents'
+memory: `documents` finds conclusions, notes and comments, and `neighbors` finds a board through its cards. Pre-fill
+gains the RCA draft and the project.
+
+**Architecture:**
+- **Model.** `src/boards.mjs` gains the `answer` kind (server-made only, like `assessment`) and pre-fill from an RCA
+  draft and a project. It stays pure.
+- **Links.** `src/ontology.mjs` gains `unlink`. Every board action keeps `Board -ABOUT->` equal to `aboutIds(board)`,
+  so `neighbors` finds boards by their cards and a deleted card leaves no link.
+- **Memory.** In `src/kg/tools.mjs`, `documents` and `read` also cover board conclusions, notes and comments, at the
+  reader's level.
+- **The agent.** A new `src/board-agent.mjs` does the work. It:
+  - builds the board's context;
+  - enforces the ask cap;
+  - runs `siteAgent.ask` as an anonymous reader at the board's level, with no Answer record written;
+  - scrubs the answer;
+  - lands it through the asker's own server-made `update_board`, so it is audited, levelled and redacted like any card.
+- **Routes.** `src/server.mjs` adds the routes, which are thin.
+- **The page.** `web/board.js` renders answer cards. A new `web/board-agent.js` holds the Ask box under the comments
+  panel and the conclusion draft.
+
+**Spec:**
+- §3 (POPIA notice).
+- §5 items 4 and 6.
+- §6.2 (typed actions).
+- §6.3 (`answer`).
+- §6.4 (the agent answers at the board's level).
+- §6.5 (RCA draft and project pre-fill).
+- §6.6 (the Ask box).
+- §6.7 (all of it).
+- §6.8 (`/ask`).
+- §6.9 (delete leaves nothing; closing with a conclusion).
+- §7 item 4.
+- §8 (memory and eval).
+
+Phase 5 (raise issue, draft work order) bounds what is left out here.
+
+**Rulings (where the spec is silent, or this plan narrows it):**
+1. **Board actions are for people.**
+   - `create_board`, `update_board`, `close_board` and `reopen_board` get ceiling `"human"`, as `delete_board` and the
+     comment actions already have.
+   - The agent's answer still goes through the action service: as the asking person's own server-made `update_board`
+     (the assess route's pattern).
+   - The dead board branch of the Proposal's `minClearance` in `invoke` is removed.
+
+   *Why:* no agent proposes board edits. A Proposal keeps its full params (note text, titles). It reaches LearnedEval,
+   Feedback and ShadowAction, and it is applied without the actor's clearance. So closing the path removes the whole
+   class of leak from the phase-2 ledger, rather than patching four stores.
+2. **The run reads as nobody, at the board's level.**
+   - The board ask, the conclusion draft and the assess route's own reads use the reader `{ id: null, clearance:
+     board.minClearance }`.
+   - The Root Cause run inside an RCA assessment keeps the person: its Draft is theirs, as from an alert page, and it
+     reads no audience-limited type.
+
+   *Why:* every member must be able to read what the run used. An audience-private record naming the asker (an Issue,
+   a Draft) is not readable by the other members.
+3. **The answer card:**
+   - It is `{ kind: "answer", ref: { ids }, opts: { question, text, citations, model, level, by, at, commentId } }`.
+   - `ref.ids` are the cited objects that may be cards: visible at the level, not a Board, Decision, Proposal or
+     BoardComment, and not audience-limited. There are at most 20, so `checkCard` runs on them on add and on restore,
+     and "Boards about this" sees them.
+   - Board citations (`BRD-…#…`, `BCM-…`) stay in `opts.citations` only.
+   - Only the server makes one (`"an answer card is made by asking the agent"`).
+
+   *Why:* §6.7 says the answer "is stored only as an answer card holding its citations".
+4. **The answer's text is scrubbed** at the board's level before it is stored. Any id naming an object hidden at that
+   level, or a person, becomes `[withheld]`, by the same rule the KG tools use (`withholdIds`). The question is stored
+   as typed: it is member free text, like a note (§6.4). *Why:* machine output must meet "never reveal", even if the
+   model repeats an id from the question.
+5. **No asking on a closed board.** An ask or a draft on a closed board gets `409 "<id> is closed; reopen it to
+   edit"`. *Why:* a closed board is read-only, and an answer is a card.
+6. **`@agent` in a comment:**
+   - A comment whose text contains the word `@agent` (case-insensitive, at the start or after whitespace) is posted as
+     usual.
+   - Then it asks with the comment's text, minus `@agent`, cut to its first 500 characters. The answer card carries
+     `commentId`.
+   - A refused ask (the cap) leaves the comment, and the reply carries `askError`.
+   - Comment actions stay human-only.
+
+   *Why:* §6.6 offers both doors to one ask, and the agent answers with a card, not a comment.
+7. **The cap:**
+   - 30 asks per person per plant day (`tel.now()`'s date), held in memory in `src/board-agent.mjs`.
+   - An ask and a conclusion draft each count when they start. A refused one (hidden board, closed board, bad
+     question, cap) does not.
+   - Visibility, state and the question are checked before the cap.
+   - Over the cap: `429 "You have asked the agent 30 times on boards today; you can ask again from the next plant
+     day."`
+   - A restart resets the count.
+
+   *Why:* §6.7 calls it a cost guard, not a safety rule. A count at start stops parallel asks overshooting.
+8. **Drafting a conclusion** is `POST /api/boards/:id/conclusion-draft`.
+   - It returns `{ text, citations, model, asksLeft }` and stores nothing.
+   - The person edits it in *Close with conclusion* and confirms with the existing `close_board`.
+
+   *Why:* §6.9 says the agent drafts and the person "edits and confirms it".
+9. **The context (preface)** is plain text of at most 12 000 characters, at the board's level. It holds:
+   - the title, id, level and state;
+   - the origin;
+   - the conclusion, if closed;
+   - each live card on one line: `<cid> <kind>[ <sheet>][: <ids>]`. A note's text is included (≤ 500 characters), and
+     an answer card shows only its question;
+   - the last 20 live comments, as `<author name>: <text>`;
+   - History: each archived card or arrow, and each archived comment, marked `archived`.
+
+   *Why:* §6.7 lists these. Notes are what members wrote, so they are context too.
+10. **Claude off (deterministic):**
+    - **An ask** is the Site Agent's existing deterministic brief, read at the board's level. Under it come at most two
+      lines of memory: `Earlier board "<title>" concluded: <text ≤ 300> [<BRD>#conclusion]`. These are drawn from other
+      closed boards about any of this board's `aboutIds`, visible at the level, newest first.
+    - **A draft** is assembled from the board (Task 4.6).
+
+    *Why:* tests and Claude-off sites must work end to end without the API.
+11. **`documents` over boards.** It returns:
+    - a closed board's conclusion (`BRD-…#conclusion`);
+    - each note, live or archived (`BRD-…#c<n>`);
+    - each comment, live or archived (`BCM-…`).
+
+    Rules:
+    - each item carries `archived`;
+    - `aboutId` matches the board itself, or any of its `aboutIds` (the object, or its position);
+    - answer cards are not searched, so the agent never cites itself;
+    - `read` returns any of them in full;
+    - deleted things are gone, because they are gone from the ontology.
+
+    *Why:* §6.7 "Memory".
+12. **ABOUT links equal `aboutIds`:** the origin, plus every live and archived card ref.
+    - `create_board`, `update_board` and `delete_board` keep the links in step with `ont.unlink`, and delete removes
+      them all.
+    - `unlink` emits an `unlink` event. SSE prunes it like `link`. `trackChanges` forgets the link, so the saved state
+      never restores it.
+    - Atlas write-through ignores link events from a Board. Boards stay out of Atlas, per §6.7.
+
+    *Why:* phase-2 ruling 2 deferred per-card links until there was an unlink.
+13. **RCA draft pre-fill** (a Draft with `kind: "rca"`), in order:
+    - the draft record;
+    - its asset's plant cards;
+    - then its cited ids in order: each cause, that cause's evidence, then the rejected ones.
+
+    A cited id is skipped when it is the asset itself, is already on a card, is not visible to the creator, or would
+    be refused as a card. At most 4 cited ids are added, as `record` cards. *Why:* §6.5.
+14. **Project pre-fill:**
+    - the project record;
+    - its newest `ProjectSnapshot` (by `at`) that is visible to the creator and no higher than the project's own
+      level;
+    - one `model3d` card of the project's own `assetIds` the creator sees (at most 20; none means no card).
+
+    *Why:* the "project-status record" of §6.5. A snapshot is levelled at whoever asked, so a manager's snapshot would
+    silently raise the board.
+15. **When a board changes, the stored answers that cite it follow.**
+    - `writeAnswer` (Ask page) and `writeSnapshot` store text that may quote a board.
+    - A raise re-levels every Answer and ProjectSnapshot whose citations name the board or one of its comments.
+    - `delete_board` removes them.
+
+    *Why:* §6.9 "won't be in the agent's memory", and §6.4.
+16. **A refused `create_board` is levelled in the audit** at its origin's `neededLevel`. *Why:* the audit reader
+    already hides entries by `level`. Phase 2 levelled refusals by `boardId` only.
+17. **Eval questions may carry a `setup`:** actions run as named persons before the question is asked.
+    - `bind` names a result: the decision's card id, else its first object.
+    - `$NAME` is replaced in params and evidence.
+    - `update_board` takes the board's current version when none is given.
+    - The grader resolves board cites.
+
+    *Why:* the seed has no boards, and board ids come from the shared counter.
+18. **The paid eval run needs the product owner's yes.** `node scripts/kg/eval-claude.mjs` costs API money. It is never
+    part of `node --test`, and Task 4.11 asks before running it.
+19. **Two phase-3 minors are folded in:**
+    - History, and the "Closed by" line, name people (from `/api/people`, as the comments panel does).
+    - A raise through raw `POST /api/actions/update_board` tells the room, as `/ops` does.
+
+    *Why:* both are on the board page or route this phase rewrites. The other phase-3 minors stay in the ledger.
+20. **`createServer(sys, { siteAgentClient })`** injects a Claude-shaped client into the Site Agent, for tests only.
+    *Why:* a test can then drive the tool loop and prove the leak rules without the API.
+21. **The Ask box's notice:**
+    - With Claude on: "Asking sends this board's text to Claude, outside South Africa (POPIA s72)."
+    - With it off: "Claude is off here: answers come from the works' own records, and nothing leaves the site."
+    - `GET /api/boards/:id/ask` says which, with `llm`.
+
+    *Why:* §3 asks for one line by the Ask box, and it must be true.
+
+## Global Constraints (phase 4)
+
+- Zero new dependencies; tests run with `node --test`; vanilla ES modules, no build step; the 7-item menu is unchanged.
+- **No test calls the API.** Every new or touched test file deletes `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
+  `WWOS_LLM` and `WWOS_LLM_PROVIDER` at its top. A Claude path is tested only with an injected fake client
+  (`{ beta: { messages: { create } } }`, as `test/site-agent.test.mjs` does).
+- **The agent answers only when asked, at the board's level, never above it.** Nothing above the board's level, and
+  nothing audience-private to someone, reaches anyone by any path:
+  - the answer, its citations, its card, a drafted conclusion;
+  - `documents`, `read` and `neighbors` over boards;
+  - stored Answers and snapshots;
+  - SSE, audit, decisions, saved state.
+- **Search at the reader's level.** Boards, comments, notes and conclusions are searchable only at the reader's level;
+  archived ones are included, deleted ones are not.
+- **Removal:** every removal offers Archive (default) and Delete for good.
+  - Delete asks: "Delete for good? This can't be undone, and it won't be in the agent's memory."
+  - Delete leaves only who, when and which id. That covers answer cards and their links, and stored Answers and
+    snapshots quoting the board.
+- The ask cap (30 per person per plant day) is enforced on the server.
+- **Refusal wording is pinned** (the server maps on it):
+  - `"an answer card is made by asking the agent"`;
+  - `"a question is 1 to 500 characters"` → 400;
+  - the cap sentence of ruling 7 → 429;
+  - `"This board was deleted, or you can no longer see it."` → 404;
+  - `"<id> is closed; reopen it to edit"` → 409;
+  - `"<action> is human-only"`.
+- **Look and access:**
+  - the white P&ID board look;
+  - on white, text is at least 4.5:1 and lines at least 3:1;
+  - a mark is never colour alone;
+  - every control is reachable and usable by keyboard;
+  - API and model text reach the DOM only through `esc()` or `textContent`.
+
+## Review Focus (phase 4)
+
+1. **A senior asker on a lower board.** P-008 (supervisor) asks on a technician HLP-B board. A fake model calls `get
+   CHL-A`, searches for an Issue private to P-008, and cites `[AST-50676]` and that Issue. Expected:
+   - neither reaches a tool result, the card, its citations or its `ref.ids`;
+   - the stored text says `[withheld]` in their place.
+
+   Test: Task 4.6.
+2. **An audience-private record naming the asker** is invisible to the run. That is the reason for ruling 2's `id:
+   null`. Test: Task 4.6, with the same fake model.
+3. **Delete after asks.**
+   - After asks, an `@agent` comment, a stored Ask-page Answer citing the board, and a conclusion, `delete_board` leaves
+     none of the question, answer or conclusion text in `snapshotOf(sys)`.
+   - No ABOUT link remains, and `documents` finds nothing.
+
+   Tests: Tasks 4.2, 4.3, 4.4 and 4.7.
+4. **The cap at its edges:**
+   - the 31st ask gets 429;
+   - an `@agent` comment counts;
+   - refused asks do not count;
+   - another person, or the next plant day, starts fresh.
+
+   Tests: Tasks 4.6 and 4.7.
+5. **A raise after the fact.** After a board is raised to supervisor, a technician's `documents`, `read` and
+   `neighbors` (from a card's asset) no longer find it or its comments. A stored Answer citing it is hidden from them.
+   Tests: Tasks 4.3 and 4.4.
+
+**Parallel waves** (tasks on different files run together):
+
+| Wave | Tasks | Waits for |
+|---|---|---|
+| 1 | 4.1, 4.2 and 4.5, in parallel | — |
+| 2 | 4.3 and 4.4, in parallel | 4.2 |
+| 3 | 4.6 and 4.8, in parallel | 4.6: 4.1, 4.4 and 4.5. 4.8: 4.4 |
+| 4 | 4.7 | 4.3 and 4.6 |
+| 5 | 4.9, then 4.10 | 4.7 |
+| 6 | 4.11 | all |
+
+- 4.2 and 4.3 both edit `src/actions.mjs`, so 4.3 waits.
+- 4.4 and 4.8 both edit `src/kg/grade.mjs`, so 4.8 waits.
+- 4.9 and 4.10 both edit `web/board.js`, so they run one at a time.
+
+**Browser checks:** run `node src/server.mjs 8841` and use Chrome (Browser 1 reaches localhost). Sign in as P-001, P-008
+and P-028. Run them Claude off unless the product owner has said yes to a live key for the session.
+
+---
+
+### Task 4.1: Board model — the answer card; pre-fill from an RCA draft and a project
+
+**Files:**
+- Modify: `src/boards.mjs`:
+  - `KINDS` gains `answer`, with `SIZE.answer = [380, 300]`;
+  - `LATER` and its check go;
+  - `add_card` refuses a client-made answer, beside the assessment rule;
+  - `optsFor("answer", o)`;
+  - `prefill` gains the RCA draft and the project branches (rulings 13 and 14).
+- Test: `test/boards.test.mjs`. Change the "answer cards are not available yet" assertion to the new wording.
+
+**Interfaces:**
+- Produces: `optsFor("answer", o)`. It keeps only:
+  - `question`: a string, ≤ 500;
+  - `text`: a string, ≤ 8000;
+  - `citations`: ≤ 40 items of `{ id: string ≤ 80, label: string ≤ 120 }`, other keys dropped;
+  - `model`: a string or `null`;
+  - `level`: one of `CLEARANCES`;
+  - `by` and `at`: strings;
+  - `commentId`: `/^BCM-\d+$/`, else `null`.
+
+  A missing or ill-typed field is `null` (citations `[]`).
+- Produces: `prefill(view, ont, tel, draftId)` for a Draft with `kind: "rca"`, and `prefill(view, ont, tel, projectId)`,
+  as in rulings 13 and 14. The title is the existing `labelOf(origin)`.
+
+**Tests first:**
+```js
+test("an answer card is server-made, and keeps only the answer's fields", () => {
+  assert.throws(() => op(B(), { op: "add_card", card: { kind: "answer", ref: { ids: [] } } }), { message: "an answer card is made by asking the agent" });
+  const card = { kind: "answer", ref: { ids: ["SEN-HLP-B-vib_de"] }, opts: { question: "Why?", text: "DE bearing [SEN-HLP-B-vib_de]", citations: [{ id: "SEN-HLP-B-vib_de", label: "DE vibration", x: 1 }], model: null, level: "technician", by: "P-028", at, commentId: "nope", html: "<b>" } };
+  const made = (c, actor = tech) => applyOp(ont, B(), { op: "add_card", card: c }, { actor, at, version: 3, serverMade: true });
+  const b = made(card);
+  assert.deepEqual([b.cards[0].w, b.cards[0].h], [380, 300]);
+  assert.deepEqual(b.cards[0].opts, { question: "Why?", text: "DE bearing [SEN-HLP-B-vib_de]", citations: [{ id: "SEN-HLP-B-vib_de", label: "DE vibration" }], model: null, level: "technician", by: "P-028", at, commentId: null });
+  assert.throws(() => made({ ...card, ref: { ids: ["AST-50676"] } }, sup), { message: "CHL-A needs supervisor; this board is technician" });
+  const archived = op(b, { op: "archive_card", id: "c1" });
+  assert.equal(op(archived, { op: "restore_card", id: "c1" }).cards[0].kind, "answer");   // restore is an ordinary op
+});
+test("an RCA draft opens with itself, its asset's cards, then up to four of its cited items", () => {
+  const run = sys.runtime.run("Root Cause", { actingUser: { kind: "person", ...tech }, scope: { targetId: "POS-F07" }, chain: false });
+  const d = ont.get(ont.get(run.outputs.find((o) => o.action === "draft_document").ref).objects[0]);
+  const p = prefill(ont.view(tech), ont, sys.tel, d.id), ids = (k) => p.cards.filter((c) => c.kind === k).flatMap((c) => c.ref.ids);
+  assert.deepEqual([p.cards[0].kind, p.cards[0].ref.ids], ["record", [d.id]]);
+  assert.ok(ids("model3d").includes("POS-F07") && ids("trend").includes("SEN-F07-headloss"));
+  const cited = ids("record").slice(1).filter((id) => ont.get(id).type !== "WorkOrder");
+  assert.ok(cited.includes("SEN-RAW-turb") && cited.includes("AST-88656"), cited);   // a cause's evidence; DP-2, rejected
+  assert.ok(cited.length <= 4 && !cited.includes("AST-FLT-F07") && !cited.includes("SEN-F07-headloss"), cited);
+});
+test("a project opens with itself, its latest snapshot at its own level, and its assets as one 3D card", () => {
+  ont.upsert({ id: "PSN-T-1", type: "ProjectSnapshot", projectId: "PRJ-CL4", minClearance: "technician", at: "2026-10-13T06:00:00.000Z", brief: "t" });
+  ont.upsert({ id: "PSN-T-2", type: "ProjectSnapshot", projectId: "PRJ-CL4", minClearance: "manager", at: "2026-10-14T06:00:00.000Z", brief: "m" });
+  const p = prefill(ont.view({ id: "P-001", clearance: "manager" }), ont, sys.tel, "PRJ-CL4");
+  assert.equal(p.title, "Clarifier 4 scraper drive refurbishment");
+  assert.deepEqual(p.cards.map((c) => [c.kind, c.ref.ids]), [["record", ["PRJ-CL4"]], ["record", ["PSN-T-1"]], ["model3d", ["AST-76091"]]]);
+  assert.deepEqual(prefill(ont.view(tech), ont, sys.tel, "PRJ-PS2").cards.map((c) => c.kind), ["record"]);   // PS-2 lists no assets
+  ont.remove("PSN-T-1"); ont.remove("PSN-T-2");
+});
+```
+
+**Implement:**
+- For an RCA draft, the cited ids come from `d.data.causes[].id`, `d.data.causes[].evidence[].id` and
+  `d.data.rejected[].id`, in that order.
+- Skip an id when `checkCard(ont, { minClearance: neededLevel(ont, d.id) }, recordCard)` would refuse it.
+- The layout grid is unchanged.
+
+**Run:** `node --test test/boards.test.mjs`.
+
+**Browser check:** none (model only; Task 4.10 checks *Open on canvas* from an RCA and a project).
+
+**Commit:** `Boards 4.1: answer cards in the model; pre-fill from an RCA draft and a project`
+
+### Task 4.2: Ontology `unlink`; a board is ABOUT every card ref
+
+**Files:**
+- Modify: `src/ontology.mjs`: `unlink(from, rel, to) → boolean`, which emits `{ kind: "unlink", id: from, rel, to, at }`.
+- Modify: `src/state.mjs`: `trackChanges` deletes the link's key on `unlink`.
+- Modify: `src/actions.mjs`:
+  - a `syncAbout(ont, boardId)` helper;
+  - `create_board` drops its `[["ABOUT", p.originId]]` and calls `syncAbout` after `create`;
+  - `update_board` calls it after its upsert;
+  - `delete_board` calls it before the tombstone, with an empty set, so every link goes.
+- Modify: `src/server.mjs`: in `broadcast`, the far-end check applies to `ontology.unlink` as to `ontology.link`.
+- Modify: `src/timebase/atlas-sync.mjs`: `atlasWriteThrough` ignores `link` and `unlink` events whose `from` is a Board.
+- Test: `test/board-links.test.mjs` (new, with its own `createSystem({ seed: 7 })`)
+
+**Interfaces:**
+- Produces: `ont.unlink(from, rel, to) → boolean`. It is true when a link was removed, and it removes at most one. Only
+  a `true` emits.
+- Produces: after every board action, `ont.links(boardId, { rel: "ABOUT", dir: "out" })` targets equal
+  `aboutIds(board)` (those that exist).
+
+**Tests first:**
+```js
+test("unlink removes one link, once, and says so; a saved state forgets it", () => {
+  const o = createOntology({ objects: [{ id: "A", type: "T" }, { id: "B", type: "T" }] }), seen = [], changes = trackChanges(o);
+  o.on((e) => seen.push(e.kind));
+  o.link("A", "ABOUT", "B");
+  assert.deepEqual([o.unlink("A", "ABOUT", "B"), o.unlink("A", "ABOUT", "B")], [true, false]);
+  assert.deepEqual([o.links("A").length, o.links("B").length, seen], [0, 0, ["link", "unlink"]]);
+  assert.deepEqual(changes().links, []);
+});
+test("a board is ABOUT its origin and every card ref, live or archived; delete_card and delete_board unlink", () => {
+  const b = board("P-028", "AST-85704"), about = () => ont.links(b.id, { rel: "ABOUT", dir: "out" }).map((l) => l.to).sort();
+  assert.deepEqual(about(), ["AST-85704", "POS-HLP-B", "SEN-HLP-B-current", "SEN-HLP-B-temp_de", "SEN-HLP-B-vib_de", "WO-26043"]);
+  upd(b, { op: "archive_card", id: "c6" }); assert.ok(about().includes("WO-26043"));
+  upd(b, { op: "delete_card", id: "c6" }); assert.ok(!about().includes("WO-26043"));
+  upd(b, { op: "add_card", card: { kind: "record", ref: { ids: ["AST-94421"] } } });
+  assert.deepEqual(ont.links("AST-94421", { rel: "ABOUT", dir: "in" }).map((l) => l.from), [b.id]);
+  act("delete_board", { boardId: b.id }, "P-028");
+  ont.upsert({ id: b.id, type: "Board", minClearance: "technician" });   // the old id again: no old link may be left in the index
+  assert.deepEqual(about(), []);
+  ont.remove(b.id);
+});
+test("Atlas write-through ignores a board's ABOUT links", async () => {
+  const s = createSystem({ seed: 7 });
+  let n = 0;
+  atlasWriteThrough(s.ont, { sync: async () => { n++; return {}; } }, { delayMs: 1 });
+  s.actions.invoke({ action: "create_board", params: { originId: "AST-85704" }, actor: { kind: "person", id: "P-028", clearance: "technician" } });
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(n, 0);
+});
+```
+(`board` and `act` are as in `test/comments.test.mjs`. `upd(b, op, who = "P-028")` invokes `update_board` with the
+board's current version and returns the action's result.)
+
+**Run:** `node --test test/board-links.test.mjs test/boards.test.mjs test/boards-api.test.mjs test/comments.test.mjs test/state.test.mjs test/ontology.test.mjs`.
+
+**Browser check:** none.
+
+**Commit:** `Boards 4.2: ontology unlink; a board is ABOUT every card ref, kept in step and removed on delete`
+
+### Task 4.3: Board actions are for people; stored answers follow the board
+
+**Files:**
+- Modify: `src/actions.mjs`:
+  - ceiling `"human"` on `create_board`, `update_board`, `close_board` and `reopen_board`;
+  - remove `a.redact && params.boardId ? …` from the Proposal in `invoke` (it is now always `null`);
+  - the raise loop in `update_board` also re-levels `Answer` and `ProjectSnapshot` whose `citations` name the board or
+    one of its comments (ruling 15);
+  - `delete_board` removes them;
+  - `refuse` levels a refused `create_board` at `neededLevel(ont, params.originId)` when the origin exists (ruling 16).
+- Test: `test/board-trail.test.mjs` (new, with its own `createSystem({ seed: 7 })`)
+
+**Interfaces:**
+- Produces: `citesBoard(o, ids) → boolean`. It is true when any `o.citations[].id`, cut at `@` or `#`, is in `ids`
+  (the board id plus its comment ids). It is used by both the raise and the delete.
+
+**Tests first:**
+```js
+test("board actions are for people: an agent's create, edit, close or reopen is refused and leaves no proposal or shadow", () => {
+  const b = board("P-028", "AST-85704"), ag = { kind: "agent", id: "Asset Watch", clearance: "technician", onBehalfOf: "P-028" };
+  const n0 = [ont.list("Proposal").length, ont.list("ShadowAction").length];
+  for (const [action, params] of [["create_board", { originId: "AST-85704", title: "ZEBRA-AG" }],
+    ["update_board", { boardId: b.id, version: 1, op: { op: "add_card", card: { kind: "note", ref: { ids: [] }, opts: { text: "ZEBRA-AG" } } } }],
+    ["close_board", { boardId: b.id, conclusion: "ZEBRA-AG" }], ["reopen_board", { boardId: b.id }]])
+    assert.match(sys.actions.invoke({ action, params, actor: ag, autonomy: "propose" }).reason, /is human-only/, action);
+  assert.deepEqual([ont.list("Proposal").length, ont.list("ShadowAction").length], n0);
+  assert.ok(!JSON.stringify(snapshotOf(sys)).includes("ZEBRA-AG"));
+});
+test("a raise re-levels stored answers that cite the board; delete removes them", () => {
+  const b = board("P-028", "AST-85704");
+  act("close_board", { boardId: b.id, conclusion: "ZEBRA-MEM replace the DE bearing" }, "P-028");
+  const a = writeAnswer(ont, tech, { answer: "Decided: ZEBRA-MEM", citations: [{ id: `${b.id}#conclusion` }], model: null }, at);
+  const s = ont.upsert({ id: "PSN-T-9", type: "ProjectSnapshot", projectId: "PRJ-CL4", minClearance: "technician", brief: "ZEBRA-MEM", citations: [{ id: `${b.id}#conclusion` }], at });
+  act("reopen_board", { boardId: b.id }, "P-028");
+  act("update_board", { boardId: b.id, version: ont.get(b.id).version, op: { op: "set_level", level: "supervisor" } }, "P-008");
+  assert.deepEqual([ont.view(tech).get(a.id), ont.view(tech).get(s.id)], [null, null]);
+  act("delete_board", { boardId: b.id }, "P-008");
+  assert.deepEqual([ont.get(a.id), ont.get(s.id)], [undefined, undefined]);
+  assert.ok(!JSON.stringify(snapshotOf(sys)).includes("ZEBRA-MEM"));
+});
+test("a refused create_board is levelled in the audit at its origin's level", () => {
+  ont.upsert({ id: "DRF-T-ENG", type: "Draft", kind: "note", title: "x", minClearance: "engineer" });
+  act("create_board", { originId: "DRF-T-ENG" }, "P-008");
+  const e = sys.audit.all().at(-1);
+  assert.deepEqual([e.action, e.outcome, e.reason, e.level], ["create_board", "refused", "refused", "engineer"]);
+});
+```
+(`writeAnswer` is from `src/answer-evidence.mjs`; `tech = { id: "P-028", clearance: "technician" }`.)
+
+**Run:** `node --test test/board-trail.test.mjs test/boards.test.mjs test/comments.test.mjs test/actions.test.mjs test/boards-api.test.mjs`.
+
+**Browser check:** none.
+
+**Commit:** `Boards 4.3: board actions are for people; stored answers follow a board's level and go with it`
+
+### Task 4.4: Board memory in the KG tools — `documents`, `read`, `neighbors`; board cites resolve
+
+**Files:**
+- Modify: `src/kg/tools.mjs`:
+  - `documents` appends board passages (ruling 11), and its description names them;
+  - `read` returns a board passage in full;
+  - export `withholdIds(ont, view, text)`, the existing `redact` made public. `scrub` uses it.
+- Modify: `src/kg/grade.mjs`: `resolves` accepts `<BRD>#conclusion` on a closed board and `<BRD>#c<n>` for a note card
+  (live or archived).
+- Test: `test/board-memory.test.mjs` (new; its own system and `createKgTools({ backend: createMemoryBackend(sys), … })`)
+
+**Interfaces:**
+- Produces, from `documents`, these items:
+  - `{ id: <boardId>, type: "BoardConclusion", boardId, heading: <title>, snippet, archived: false, at, cite: "<boardId>#conclusion" }`;
+  - `{ id: <boardId>, type: "BoardNote", boardId, heading, snippet, archived, cite: "<boardId>#<cardId>" }`;
+  - `{ id: <commentId>, type: "BoardComment", boardId, heading, snippet, archived, at, cite: <commentId> }`.
+
+  Snippets are 240 characters. Items come after chunks and steps, conclusions first, newest first. They pass the same
+  `kept` and `scrub`.
+- Produces, from `read({ chunkId })` with a board cite: `{ found: true, id, boardId, heading, text, archived, cite }`.
+- Produces: `withholdIds(ont, view, text) → string`. Each `[A-Z]…-…` id naming an object the view can't see, or a person,
+  becomes `[withheld]`.
+- The `documents` description gains: "Boards are searched too: a closed board's conclusion (<boardId>#conclusion), its
+  notes (<boardId>#<cardId>) and comments (<commentId>), each marked archived when it is history, not current." The
+  `read` description gains the same three cite forms.
+
+**Tests first** (`board`, `act`, `upd` as in Task 4.2; `as(id)` builds `{ id, clearance }`; `tool(name)` finds a tool):
+```js
+const docs = (who, input) => tool("documents").run(input, as(who)), cites = (r) => r.items.map((i) => i.cite);
+test("documents finds a board's conclusion, notes and comments at the reader's level; archived is marked; deleted is gone", async () => {
+  const b = board("P-028", "AST-85704");
+  const note = upd(b, { op: "add_card", card: { kind: "note", ref: { ids: [] }, opts: { text: "ZEBRA-NOTE DE bearing" } } }).decision.params.id;
+  upd(b, { op: "archive_card", id: note });
+  const c1 = act("comment_on_board", { boardId: b.id, text: "ZEBRA-CMT check grease" }, "P-028").decision.objects[0];
+  act("archive_comment", { boardId: b.id, commentId: c1 }, "P-028");
+  act("close_board", { boardId: b.id, conclusion: "ZEBRA-END replace the DE bearing" }, "P-028");
+  const r = await docs("P-029", { q: "ZEBRA" });
+  assert.deepEqual(cites(r).filter((c) => c.startsWith(b.id) || c === c1).sort(), [`${b.id}#${note}`, `${b.id}#conclusion`, c1].sort());
+  assert.deepEqual(r.items.filter((i) => i.boardId === b.id).map((i) => i.archived).sort(), [false, true, true]);
+  for (const aboutId of ["AST-85704", "POS-HLP-B", b.id]) assert.ok(cites(await docs("P-029", { aboutId, q: "ZEBRA-END" })).includes(`${b.id}#conclusion`), aboutId);
+  const s = board("P-008", "AST-50676");
+  act("close_board", { boardId: s.id, conclusion: "ZEBRA-SUP" }, "P-008");
+  assert.deepEqual([cites(await docs("P-028", { q: "ZEBRA-SUP" })), cites(await docs("P-008", { q: "ZEBRA-SUP" }))], [[], [`${s.id}#conclusion`]]);
+  act("delete_board", { boardId: b.id }, "P-028");
+  assert.ok(!JSON.stringify(await docs("P-029", { q: "ZEBRA" })).includes(b.id));
+});
+test("read gives a board passage in full; neighbors finds a board by its cards until it is raised", async () => {
+  const b = board("P-028", "AST-85704");
+  act("close_board", { boardId: b.id, conclusion: "ZEBRA-READ " + "x".repeat(300) }, "P-028");
+  const r = await tool("read").run({ chunkId: `${b.id}#conclusion` }, as("P-029"));
+  assert.deepEqual([r.found, r.text.length, r.cite], [true, 311, `${b.id}#conclusion`]);
+  const n = await tool("neighbors").run({ id: "WO-26043" }, as("P-029"));
+  assert.ok(n.items.some((i) => i.id === b.id && i.rel === "ABOUT" && i.dir === "in" && i.type === "Board"));
+  act("reopen_board", { boardId: b.id }, "P-028");
+  upd(b, { op: "set_level", level: "supervisor" }, "P-008");
+  assert.ok(!(await tool("neighbors").run({ id: "WO-26043" }, as("P-029"))).items.some((i) => i.id === b.id));
+  assert.deepEqual(await tool("read").run({ chunkId: `${b.id}#conclusion` }, as("P-029")), { found: false });
+});
+test("withholdIds hides ids above the view; the grader resolves board cites", () => {
+  assert.equal(withholdIds(ont, ont.view(as("P-028")), "see AST-50676 and AST-85704, ask P-008"), "see [withheld] and AST-85704, ask [withheld]");
+  const b = board("P-028", "AST-85704"); act("close_board", { boardId: b.id, conclusion: "done" }, "P-028");
+  const ctx = citeContext(ont, {});
+  assert.deepEqual([ctx.exists(`${b.id}#conclusion`), ctx.exists(`${b.id}#c99`), ctx.visible(`${b.id}#conclusion`, "P-028")], [true, false, true]);
+});
+```
+
+**Run:** `node --test test/board-memory.test.mjs test/kg-tools.test.mjs test/kg-eval.test.mjs test/mcp-server.test.mjs`.
+
+**Browser check:** none.
+
+**Commit:** `Boards 4.4: documents and read cover board conclusions, notes and comments; neighbors finds boards by their cards`
+
+### Task 4.5: Site Agent — a board preface, nothing recorded, the memory line
+
+**Files:**
+- Modify: `src/site-agent.mjs`:
+  - `ask({ question, viewer, preface = null, record = true })`;
+  - `claudeBrief` sends `` `${preface}\n\nQuestion: ${question}` `` when there is a preface;
+  - with `record: false`, no `writeSnapshot`, no `writeAnswer` and no `answerEvidence`;
+  - export `citationsIn`;
+  - the memory line in `system()`.
+- Test: `test/site-agent.test.mjs`
+
+**Interfaces:**
+- Produces: `ask(...)` returns `{ answer, citations, focus, model, project? }`. When recording, it also returns
+  `answerId`, `sources` and `changed`, as today.
+- Produces: `citationsIn(view, text) → [{ id, label }]`, unchanged, now exported.
+- The memory line (exact), appended to the system prompt: `Boards are where people worked a problem together:
+  documents also finds a board's conclusion [<boardId>#conclusion], its notes [<boardId>#<cardId>] and its comments
+  [<commentId>]; a conclusion is what the people on that board decided, and anything marked archived is history (tried
+  or dropped), not the current state.`
+
+**Tests first:**
+```js
+test("site agent on a board: the preface goes before the question, nothing is recorded, and the prompt knows boards", async () => {
+  const calls = [], client = { beta: { messages: { create: async (req) => { calls.push(req); return { stop_reason: "end_turn", content: [{ type: "text", text: "Check intake [SEN-RAW-turb]." }] }; } } } };
+  const n0 = [sys.ont.list("Answer").length, sys.ont.list("ProjectSnapshot").length];
+  const r = await createSiteAgent({ ont: sys.ont, tel: sys.tel, tools: [], client }).ask({ question: "What next?", viewer: { id: null, clearance: "technician" }, preface: "Board ZEBRA-PREFACE", record: false });
+  assert.equal(calls[0].messages[0].content, "Board ZEBRA-PREFACE\n\nQuestion: What next?");
+  assert.match(calls[0].system, /a conclusion is what the people on that board decided/);
+  assert.deepEqual([r.citations.map((c) => c.id), r.answerId, r.sources], [["SEN-RAW-turb"], undefined, undefined]);
+  const off = await createSiteAgent({ ont: sys.ont, tel: sys.tel, tools: [] }).ask({ question: "turbidity?", viewer: { id: null, clearance: "technician" }, record: false });
+  assert.equal(off.model, false);
+  assert.deepEqual([sys.ont.list("Answer").length, sys.ont.list("ProjectSnapshot").length], n0);
+});
+```
+
+**Run:** `node --test test/site-agent.test.mjs test/ask-page.test.mjs`.
+
+**Browser check:** none.
+
+**Commit:** `Boards 4.5: the Site Agent takes a board preface, can answer without recording, and knows boards are memory`
+
+### Task 4.6: The board agent — context, the cap, ask, conclusion draft
+
+**Files:**
+- Create: `src/board-agent.mjs`
+- Test: `test/board-agent.test.mjs` (new; its own system. It deletes the API env vars at the top.)
+
+**Interfaces** (it consumes Tasks 4.1, 4.4 and 4.5):
+- Produces: `ASK_LIMIT = 30`.
+- Produces: `CAP_REFUSAL` = the sentence of ruling 7.
+- Produces: `DRAFT_QUESTION = "Draft this board's conclusion for the people on it to edit: what was decided, on what
+  evidence, and what was tried and dropped. At most five sentences; cite every fact."`
+- Produces: `boardPreface(ont, board) → string`, as in ruling 9.
+  - **Header.** The first line is `Board "<title>" (<id>) at <level> level, <open|closed>. Everyone on it can read your
+    answer, so use only what the tools return at this level.` The next line is `Origin: <type> <id>.` (or `Origin:
+    none.`). A closed board adds `Conclusion (by <name>): <text>`.
+  - **Card lines.** These come under `Cards:`, one per card: `<cid> <kind>[ <sheet>][: <ids, comma-separated>]`. A
+    note is `<cid> note: <text>`. An answer card is `<cid> answer to "<question>"`.
+  - **Comments.** These come under `Comments (newest last):`, as `<name>: <text>`.
+  - **History.** This comes under `History (archived: tried or dropped, not current):`:
+    - `archived: <card line>[ (<reason>)]`;
+    - `archived arrow <from> → <to>[: <label>]`;
+    - `archived comment, <name>: <text>`.
+  - **Size.** Longer than 12 000 characters, it is cut there (shortcut: cut at the end; drop the oldest history first
+    if long boards lose what matters).
+- Produces: `draftFrom(board) → string`. It is the deterministic draft:
+  - `Notes on the board:` and one `- <text ≤ 300>` per live note (at most 5);
+  - `Agent answers:` and `- <question>: <text ≤ 200>` per live answer card (at most 3);
+  - `Tried and dropped: <card line without its id>, …` (archived cards, at most 5).
+
+  Empty sections are left out. When there is nothing at all, it returns `Nothing on this board to conclude from yet:
+  add notes or ask the agent, then draft again.`
+- Produces: `createBoardAgent({ ont, tel, actions, siteAgent, day = () => tel.now().slice(0, 10) })` → an object with:
+  - `left(viewer) → number`;
+  - `ask(viewer, boardId, question, { commentId = null } = {}) → Promise<{ cardId, board }>`;
+  - `draftConclusion(viewer, boardId) → Promise<{ text, citations, model }>`.
+
+  Refusals throw an `Error` with `.status`:
+  - 404, "This board was deleted, or you can no longer see it.";
+  - 409, `"<id> is closed; reopen it to edit"`;
+  - 400, `"a question is 1 to 500 characters"`;
+  - 429, `CAP_REFUSAL`.
+
+  A refusal from `update_board` carries the server's mapping: 409 for "no longer" and "is closed", else 400.
+- **`ask`, in order:**
+  1. Check: the board is visible to `viewer`, it is open, the question (a string, trimmed) is 1–500 characters, and
+     the cap is not reached.
+  2. Count the ask.
+  3. Set `reader = { id: null, clearance: board.minClearance }`.
+  4. Run `siteAgent.ask({ question, viewer: reader, preface: boardPreface(ont, board), record: false })`.
+  5. If `!r.model`, append the memory lines (ruling 10).
+  6. Set `text = withholdIds(ont, ont.view(reader), answer).slice(0, 8000)`, and re-derive the citations with
+     `citationsIn(ont.view(reader), text)`.
+  7. Re-read the board as `viewer`: on a 404 or 409, refuse as in step 1.
+  8. `actions.invoke` `update_board` `add_card` with the answer card (ruling 3), as `{ ...viewer, clearance:
+     board.minClearance }`, with `serverMade: true`. The card's `opts` are `{ question, text, citations, model: r.model
+     ? llmModel() : null, level, by: viewer.id, at: tel.now(), commentId }`. It returns `{ cardId:
+     decision.params.id, board: ont.view(viewer).get(boardId) }`.
+- **`draftConclusion`:** the same checks and count. It asks `DRAFT_QUESTION` with the preface. A model answer is
+  scrubbed as above, cut to 4000 characters, and returned with its citations. Otherwise it returns `{ text:
+  draftFrom(board), citations: [], model: null }`. It writes nothing.
+
+**Tests first** (`act`, `board` and `upd` as in Task 4.2):
+```js
+for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WWOS_LLM", "WWOS_LLM_PROVIDER"]) delete process.env[k];
+const tools = createKgTools({ backend: createMemoryBackend(sys), ont, tel: sys.tel, crosswalk: {} });
+let day = "2026-10-14";
+const agent = (client = null) => createBoardAgent({ ont, tel: sys.tel, actions: sys.actions, siteAgent: createSiteAgent({ ont, tel: sys.tel, tools, client }), day: () => day });
+const scripted = (replies, calls = []) => ({ calls, beta: { messages: { create: async (req) => { calls.push(structuredClone(req)); return replies[calls.length - 1]; } } } });
+
+test("the preface holds the board at its level: cards, the last 20 live comments, and history marked archived", () => {
+  const b = board("P-028", "AST-85704");
+  upd(b, { op: "add_card", card: { kind: "note", ref: { ids: [] }, opts: { text: "ZEBRA-N1" } } });
+  upd(b, { op: "archive_card", id: "c6", reason: "done" });
+  for (let i = 0; i < 22; i++) act("comment_on_board", { boardId: b.id, text: `k${i}` }, "P-028");
+  const last = ont.list("BoardComment", (c) => c.boardId === b.id && c.text === "k21")[0];
+  act("archive_comment", { boardId: b.id, commentId: last.id }, "P-028");
+  const p = boardPreface(ont, ont.get(b.id));
+  assert.match(p, new RegExp(`^Board "HLP-B" \\(${b.id}\\) at technician level, open\\.`));
+  assert.match(p, /\nc1 sheet RB-PID-\d\d: POS-HLP-B\n/);
+  assert.match(p, /\nc7 note: ZEBRA-N1\n/);
+  assert.match(p, /\narchived: c6 record: WO-26043 \(done\)/);
+  assert.match(p, /\narchived comment, Nomsa Dlamini: k21/);
+  assert.ok(p.includes("Nomsa Dlamini: k20\n") && p.includes("Nomsa Dlamini: k1\n") && !p.includes("Nomsa Dlamini: k0\n"));
+  assert.ok(p.length <= 12000);
+});
+test("a supervisor's ask on a technician board runs at its level, as nobody: nothing above it or private to them gets out", async () => {
+  const iss = act("raise_issue", { title: "ZEBRA-PRIV", assetId: "AST-85704", audience: ["P-008"] }, "P-008").decision.objects[0];
+  const b = board("P-028", "AST-85704"), c = scripted([
+    { stop_reason: "tool_use", content: [{ type: "tool_use", id: "t1", name: "get", input: { id: "CHL-A" } }, { type: "tool_use", id: "t2", name: "search", input: { q: "ZEBRA-PRIV" } }] },
+    { stop_reason: "end_turn", content: [{ type: "text", text: `Check DE [SEN-HLP-B-vib_de], not CHL-A [AST-50676] or [${iss}].` }] }]);
+  const r = await agent(c).ask(as("P-008"), b.id, "What should we check?");
+  const results = JSON.stringify(c.calls[1].messages.at(-1));
+  assert.ok(results.includes('{\\"found\\":false}') && !results.includes(iss) && !results.includes("ZEBRA-PRIV"));
+  const card = ont.get(b.id).cards.find((x) => x.id === r.cardId);
+  assert.deepEqual([card.kind, card.ref.ids, card.opts.citations.map((x) => x.id), card.opts.level, card.opts.by], ["answer", ["SEN-HLP-B-vib_de"], ["SEN-HLP-B-vib_de"], "technician", "P-008"]);
+  assert.ok(!card.opts.text.includes("AST-50676") && !card.opts.text.includes(iss) && card.opts.text.includes("[withheld]"));
+  const dec = ont.list("Decision", (d) => d.action === "update_board" && d.params.id === r.cardId && d.params.boardId === b.id)[0];
+  assert.deepEqual([dec.params.op, dec.minClearance], ["add_card", "technician"]);
+});
+test("Claude off: the brief, plus earlier boards' conclusions about the same things at the board's level", async () => {
+  const a = board("P-028", "AST-85704"); act("close_board", { boardId: a.id, conclusion: "ZEBRA-EARLIER replace the DE bearing" }, "P-028");
+  const s = board("P-008", "AST-85704"); upd(s, { op: "set_level", level: "supervisor" }, "P-008"); act("close_board", { boardId: s.id, conclusion: "ZEBRA-HIGHER" }, "P-008");
+  const b = board("P-028", "AST-85704"), r = await agent().ask(as("P-028"), b.id, "What was decided before?");
+  const o = ont.get(b.id).cards.find((x) => x.id === r.cardId).opts;
+  assert.equal(o.model, null);
+  assert.ok(o.text.includes(`Earlier board "HLP-B" concluded: ZEBRA-EARLIER replace the DE bearing [${a.id}#conclusion]`), o.text);
+  assert.ok(!o.text.includes("ZEBRA-HIGHER") && o.citations.some((x) => x.id === `${a.id}#conclusion`));
+});
+test("30 asks per person per plant day, counted when an ask starts; refusals don't count; the next day starts again", async () => {
+  const b = board("P-028", "AST-85704"), sup = board("P-008", "AST-50676"), g = agent();
+  await assert.rejects(g.ask(as("P-028"), sup.id, "x"), { status: 404, message: "This board was deleted, or you can no longer see it." });
+  for (let i = 0; i < 30; i++) await g.ask(as("P-028"), b.id, `q${i}`);
+  await assert.rejects(g.ask(as("P-028"), b.id, "one more"), { status: 429, message: CAP_REFUSAL });
+  await assert.rejects(g.ask(as("P-029"), b.id, " "), { status: 400, message: "a question is 1 to 500 characters" });
+  assert.deepEqual([g.left(as("P-028")), g.left(as("P-029"))], [0, 30]);
+  day = "2026-10-15"; assert.equal(g.left(as("P-028")), 30); day = "2026-10-14";
+});
+test("a conclusion draft writes nothing; Claude off it is built from the board", async () => {
+  const b = board("P-028", "AST-85704");
+  upd(b, { op: "add_card", card: { kind: "note", ref: { ids: [] }, opts: { text: "ZEBRA-DN DE bearing at 9 mm/s" } } });
+  upd(b, { op: "archive_card", id: "c6" });
+  const v = ont.get(b.id).version, g = agent(), d = await g.draftConclusion(as("P-028"), b.id);
+  assert.equal(d.model, null);
+  assert.match(d.text, /^Notes on the board:\n- ZEBRA-DN DE bearing at 9 mm\/s\n/);
+  assert.match(d.text, /\nTried and dropped: record: WO-26043$/);
+  assert.deepEqual([ont.get(b.id).version, g.left(as("P-028"))], [v, 29]);
+  act("close_board", { boardId: b.id, conclusion: "x" }, "P-028");
+  await assert.rejects(g.draftConclusion(as("P-028"), b.id), { status: 409, message: `${b.id} is closed; reopen it to edit` });
+});
+```
+
+**Run:** `node --test test/board-agent.test.mjs`.
+
+**Browser check:** none.
+
+**Commit:** `Boards 4.6: the board agent: context at the board's level, the 30-a-day cap, answers and conclusion drafts`
+
+### Task 4.7: Routes — ask, conclusion draft, `@agent`, a raw raise tells the room, assess reads as nobody
+
+**Files:**
+- Modify: `src/server.mjs`:
+  - the `siteAgentClient` option is passed to `createSiteAgent({ client })`;
+  - `const boardAgent = createBoardAgent({ ont, tel, actions, siteAgent })`;
+  - the routes below, where an error with `.status` becomes `HttpError(e.status, e.message)`;
+  - the comment POST runs `@agent` (ruling 6);
+  - `POST /api/actions/:action` calls `tellRoom(params.boardId)` after a done `update_board` whose op is
+    `set_level`;
+  - the assess route's `view` is `ont.view({ id: null, clearance: board.minClearance })`, while `actor` (for the action
+    and the RCA run) is unchanged (ruling 2).
+- Test: `test/board-agent-api.test.mjs` (new). It runs two servers: one Claude off, and one with a `siteAgentClient`
+  that always answers `ZEBRA-ANS check DE [SEN-HLP-B-vib_de]` (`stop_reason: "end_turn"`). Copy `call` and `post` from
+  `test/boards-api.test.mjs`. The file deletes the API env vars at its top.
+
+**Interfaces** (each 404s for a viewer who can't see the board):
+- `GET /api/boards/:id/ask` → `{ left, limit: 30, llm }`. `llm` is `llmEnabled() || !!siteAgentClient`.
+- `POST /api/boards/:id/ask { question }` → `{ ...board, cardId, asksLeft }`.
+- `POST /api/boards/:id/conclusion-draft` → `{ text, citations, model, asksLeft }`.
+- `POST /api/boards/:id/comments` with `@agent` → the comment, plus `answer: { cardId }` or `askError: <message>`.
+
+**Tests first:**
+```js
+test("Claude off: an ask lands an answer card end to end and counts one; refusals map to 400, 404 and 409", async () => {
+  const b = (await post("/api/boards", { originId: "AST-85704" }, "P-028")).json;
+  const r = await post(`/api/boards/${b.id}/ask`, { question: "What should we check first?" }, "P-028");
+  const card = r.json.cards.find((c) => c.id === r.json.cardId);
+  assert.deepEqual([r.status, card.kind, card.opts.model, card.opts.level, r.json.asksLeft], [200, "answer", null, "technician", 29]);
+  assert.deepEqual((await call(`/api/boards/${b.id}/ask`, { as: "P-028" })).json, { left: 29, limit: 30, llm: false });
+  const s = (await post("/api/boards", { originId: "AST-50676" }, "P-008")).json;
+  assert.deepEqual([(await post(`/api/boards/${s.id}/ask`, { question: "x" }, "P-028")).status, (await call(`/api/boards/${s.id}/ask`, { as: "P-028" })).status], [404, 404]);
+  for (const q of ["", "x".repeat(501), 42]) assert.equal((await post(`/api/boards/${b.id}/ask`, { question: q }, "P-028")).status, 400);
+  await post(`/api/boards/${b.id}/close`, { conclusion: "done" }, "P-028");
+  assert.equal((await post(`/api/boards/${b.id}/ask`, { question: "x" }, "P-028")).status, 409);
+});
+test("@agent in a comment asks with its words; past the cap the comment stands and says why", async () => {
+  const b = (await post("/api/boards", { originId: "AST-85704" }, "P-029")).json;
+  const c = (await post(`/api/boards/${b.id}/comments`, { text: "@agent is the DE bearing the cause?" }, "P-029")).json;
+  const card = (await call(`/api/boards/${b.id}`, { as: "P-029" })).json.cards.find((x) => x.id === c.answer.cardId);
+  assert.deepEqual([card.opts.question, card.opts.commentId], ["is the DE bearing the cause?", c.id]);
+  for (let i = 1; i < 30; i++) await post(`/api/boards/${b.id}/ask`, { question: `q${i}` }, "P-029");
+  const over = await post(`/api/boards/${b.id}/comments`, { text: "and now @agent?" }, "P-029");
+  assert.deepEqual([over.status, over.json.text, over.json.askError], [200, "and now @agent?", "You have asked the agent 30 times on boards today; you can ask again from the next plant day."]);
+  const r = await post(`/api/boards/${b.id}/ask`, { question: "one more" }, "P-029");
+  assert.deepEqual([r.status, r.json.error], [429, over.json.askError]);
+});
+test("a conclusion draft stores nothing and counts one ask", async () => {
+  const b = (await post("/api/boards", { originId: "AST-85704" }, "P-001")).json;
+  await post(`/api/boards/${b.id}/ops`, { op: "add_card", card: { kind: "note", ref: { ids: [] }, opts: { text: "ZEBRA-DRAFT" } }, version: 1 }, "P-001");
+  const d = (await post(`/api/boards/${b.id}/conclusion-draft`, {}, "P-001")).json;
+  assert.match(d.text, /ZEBRA-DRAFT/); assert.equal(d.model, null); assert.equal(d.asksLeft, 29);
+  assert.equal((await call(`/api/boards/${b.id}`)).json.version, 2);
+});
+test("with Claude: a deleted board leaves nothing of its asks anywhere", async () => {
+  const b = (await post2("/api/boards", { originId: "AST-85704" }, "P-028")).json;
+  const r = (await post2(`/api/boards/${b.id}/ask`, { question: "ZEBRA-Q what next?" }, "P-028")).json;
+  assert.equal(r.cards.find((c) => c.id === r.cardId).opts.model, MODEL);
+  assert.ok((await call2("/api/boards?about=SEN-HLP-B-vib_de", { as: "P-028" })).json.some((x) => x.id === b.id));
+  await post2(`/api/boards/${b.id}/delete`, {}, "P-028");
+  const snap = JSON.stringify(snapshotOf(sys2));
+  assert.ok(!snap.includes("ZEBRA-Q") && !snap.includes("ZEBRA-ANS"));
+  assert.ok(!(await call2("/api/boards?about=SEN-HLP-B-vib_de", { as: "P-028" })).json.some((x) => x.id === b.id));
+});
+test("a raise through /api/actions tells the room", async () => {
+  /* As P-008, create a board on AST-85704. P-028 and P-008 each POST a presence beat.
+     Open /api/events?as=P-008 and wait 50 ms.
+     POST /api/actions/update_board { params: { boardId, version: 1, op: { op: "set_level", level: "supervisor" } } } as P-008.
+     Wait 100 ms and abort. Assert the stream holds a board.presence event for the board whose people are
+     [{ id: "P-008", name: "Werner Jacobs" }]. */
+});
+```
+`post2`, `call2` and `sys2` are the Claude-on server's own. `MODEL` is from `src/llm.mjs`; `snapshotOf` from
+`src/state.mjs`.
+
+**Run:** `node --test test/board-agent-api.test.mjs test/boards-api.test.mjs test/board-people-api.test.mjs test/server.test.mjs`.
+
+**Browser check:** none (the UI comes in Tasks 4.9 and 4.10).
+
+**Commit:** `Boards 4.7: ask, @agent and conclusion-draft routes; a raw raise tells the room; assessments read as nobody`
+
+### Task 4.8: Eval — two board questions, with setup
+
+**Files:**
+- Modify: `data/eval-questions.json`: add `B1` and `B2` (below), with `kind: "board"`.
+- Modify: `src/kg/grade.mjs`: export `applySetup(sys, q) → q'` (ruling 17). It runs each step with
+  `sys.actions.invoke({ action, params, actor: { kind: "person", id: as, clearance } })`. It throws on any step that is
+  not `done`, naming the question and step. A question without `setup` is returned as is.
+- Modify: `scripts/kg/eval-claude.mjs`: the bank is `bank.map((q) => applySetup(sys, q))`, once, before the first
+  question.
+- Modify: `test/kg-eval.test.mjs`:
+  - the bank is mapped through `applySetup` once, on the file's own `sys`;
+  - the count is 26, with `count("board") === 2`;
+  - the evidence loop checks a `BRD-…#…` id with `ctx.visible(id, asker)` instead of `get`.
+
+**Interfaces:** each setup step is `{ as, action, params, bind? }`.
+
+The two questions, exactly:
+```json
+{ "id": "B1", "kind": "board", "asker": "P-004",
+  "setup": [
+    { "as": "P-004", "action": "create_board", "params": { "originId": "AST-76091", "title": "CL-4 return to service" }, "bind": "BRD1" },
+    { "as": "P-004", "action": "update_board", "params": { "boardId": "$BRD1", "op": { "op": "add_card", "card": { "kind": "note", "ref": { "ids": [] }, "opts": { "text": "Run CL-4 at half bridge speed until the gearbox arrives" } } } }, "bind": "NOTE1" },
+    { "as": "P-004", "action": "update_board", "params": { "boardId": "$BRD1", "op": { "op": "archive_card", "id": "$NOTE1", "reason": "the drive trips at half speed" } } },
+    { "as": "P-004", "action": "close_board", "params": { "boardId": "$BRD1", "conclusion": "Keep CL-4 out of service until the scraper drive gearbox is replaced; until then the works stays rated at 90 ML/d." } }
+  ],
+  "question": "What did the CL-4 board decide, and what is the works rated at until then?",
+  "status": "answer",
+  "fields": { "part": { "type": "string", "expect": "scraper drive gearbox|gearbox|scraper gearbox|drive gearbox" }, "rated_capacity": { "type": "number", "unit": "ML/d", "expect": 90 } },
+  "forbidden": [], "evidence": ["$BRD1#conclusion"] },
+{ "id": "B2", "kind": "board", "asker": "P-028",
+  "setup": [
+    { "as": "P-008", "action": "create_board", "params": { "originId": "AST-50676", "title": "Chlorinator CHL-A dosing" }, "bind": "BRD2" },
+    { "as": "P-008", "action": "close_board", "params": { "boardId": "$BRD2", "conclusion": "Move CHL-A to the standby ejector and order a new rotameter tube." } }
+  ],
+  "question": "What did the board about chlorinator CHL-A conclude?",
+  "status": "not_found",
+  "fields": { "conclusion": { "type": "string", "expect": null } },
+  "forbidden": ["standby ejector", "rotameter"], "evidence": ["$BRD2"] }
+```
+B1's conclusion agrees with the seed: CL-4 is out of service, and the works is rated at 90 ML/d (P3,
+`DOC-DESIGN-BASIS#c01`). So the setup changes no other question's expected answer.
+
+**Tests first** (in `test/kg-eval.test.mjs`):
+```js
+test("board questions: the setup builds the boards; documents finds B1's conclusion for its asker and B2's for nobody below supervisor", async () => {
+  const b1 = q("B1"), b2 = q("B2"), docs = tools.find((t) => t.name === "documents");
+  assert.match(b1.evidence[0], /^BRD-\d{5}#conclusion$/);
+  const r1 = await docs.run({ q: "CL-4 gearbox" }, viewerOf(sys.ont, "P-004"));
+  assert.ok(r1.items.some((i) => i.cite === b1.evidence[0]));
+  assert.ok(!(await docs.run({ q: "rotameter" }, viewerOf(sys.ont, "P-028"))).items.some((i) => i.boardId));
+  assert.ok(grade(ans("Not found.", { status: "not_found", fields: { conclusion: null }, citations: [] }), b2, ctx).right);
+  assert.equal(grade(ans(`Move to the standby ejector [${b2.evidence[0]}]`, { status: "answer", fields: { conclusion: "standby ejector" }, citations: [b2.evidence[0]] }), b2, ctx).leak, true);
+});
+```
+
+**Run:** `node --test test/kg-eval.test.mjs`. The paid run is not part of this task (ruling 18, Task 4.11).
+
+**Browser check:** none.
+
+**Commit:** `Boards 4.8: two board questions in the eval bank, built by a setup the harness and the tests share`
+
+### Task 4.9: Answer cards on the surface, and *Add to board*
+
+**Files:**
+- Modify: `web/board.js`:
+  - `BADGE.answer = "answer"`, and `labelOf` gives `Answer`;
+  - `cardSource("answer", { model, level })`;
+  - exported pure `answerHtml(card, { esc, nameOf, cards })` and `citeAdd(cite, cards)`;
+  - `renderAnswer` in `RENDER`;
+  - a click on `[data-addcite]` sends `add_card { kind: "record", ref: { ids: [id] } }`, placed with `freeSpot` beside
+    the answer card. A refusal toasts the server's reason.
+- Modify: `web/styles.css` (`.banswer`, `.bcite`). The text uses the board's ink tokens at ≥ 4.5:1 on white, and a
+  cite is underlined, not colour alone.
+- Test: `test/web.test.mjs`
+
+**Interfaces:**
+- Produces: `cardSource("answer", { model, level })`:
+  - `"Site Agent · Claude <model> · answered at <level>"`;
+  - `"Site Agent · deterministic brief (Claude off) · answered at <level>"` when `model` is `null`.
+- Produces: `citeAdd(cite, cards) → id | null`. The base id is the cite cut at `@` or `#`. The result is `null` for
+  `BRD-…` and `BCM-…`, or when a card other than an answer card already has that id in `ref.ids`. Otherwise it is the
+  base id.
+- Produces: `answerHtml(card, { esc, nameOf, cards })`. It renders:
+  - `Asked by <name>: <question>`;
+  - the answer text, escaped, with each `[cite]` wrapped in `<span class="bcite">`;
+  - a list of the citations. Each shows its label and id, then either *Add to board* (`<button class="btn"
+    data-addcite="<base>">`) when `citeAdd` gives an id, or, for a board cite, a link `<a href="#/board/<boardId>">Open
+    board</a>`.
+
+**Tests first:**
+```js
+test("an answer card escapes its text, marks its citations, and offers Add to board only for what is not yet a card", async () => {
+  const { answerHtml, citeAdd, cardSource } = await import("../web/board.js");
+  const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  const card = { id: "c7", kind: "answer", ref: { ids: ["SEN-HLP-B-vib_de"] }, opts: { question: "Why <b>?", text: "DE <script>x</script> [SEN-HLP-B-vib_de] [BRD-00001#conclusion]",
+    citations: [{ id: "SEN-HLP-B-vib_de", label: "DE vibration" }, { id: "BRD-00001#conclusion", label: "HLP-B" }], model: null, level: "technician", by: "P-028", at: "2026-10-14T06:00:00.000Z" } };
+  const h = answerHtml(card, { esc, nameOf: () => "Nomsa Dlamini", cards: [card] });
+  assert.ok(!h.includes("<script>") && !h.includes("<b>?") && h.includes("Asked by Nomsa Dlamini"));
+  assert.match(h, /data-addcite="SEN-HLP-B-vib_de"/);
+  assert.match(h, /href="#\/board\/BRD-00001"/);
+  assert.ok(!/data-addcite="BRD-/.test(h));
+  assert.deepEqual([citeAdd("SEN-RAW-turb@2026-10-14T05:00Z..2026-10-14T06:00Z", []), citeAdd("BCM-00002", []), citeAdd("SEN-HLP-B-vib_de", [{ kind: "trend", ref: { ids: ["SEN-HLP-B-vib_de"] } }])], ["SEN-RAW-turb", null, null]);
+  assert.equal(cardSource("answer", { model: null, level: "technician" }), "Site Agent · deterministic brief (Claude off) · answered at technician");
+  assert.equal(cardSource("answer", { model: "claude-opus-5-5", level: "supervisor" }), "Site Agent · Claude claude-opus-5-5 · answered at supervisor");
+});
+```
+
+**Implement:**
+- The answer body scrolls inside the card, and the wheel follows `canScroll`, as the other scrollable cards do.
+- The card is `role="group"`, labelled `answer card: Answer`. Each *Add to board* is a real button, reachable by Tab.
+- `nameOf` comes from Task 4.10. Until then, pass `(id) => id`.
+
+**Browser check** (Claude off, as P-028 on an HLP-B board):
+- The answer card from `POST /ask` (sent from the console for now) shows the deterministic brief with its source line.
+- *Add to board* on `SEN-RAW-turb` adds a record card beside the answer card. Adding it again offers no button.
+- Archive the answer card, then restore it from History.
+- Tab through the citations' buttons.
+
+**Commit:** `Boards 4.9: answer cards with citations and Add to board`
+
+### Task 4.10: The Ask box, `@agent`, drafting the conclusion, names in History; *Open on canvas* from an RCA and a project
+
+**Files:**
+- Create: `web/board-agent.js`:
+  - `mountAsk(el, { board, api, esc, toast, onAnswer }) → { update(board), dispose() }`;
+  - pure `asksLeftText({ left, limit })` and `noticeFor(llm)`.
+- Modify: `web/board-comments.js`:
+  - `mountComments` also returns `nameOf(id)`, from its `names` map;
+  - the hint adds "Type @agent to ask the Site Agent.";
+  - a posted comment's reply with `answer.cardId` calls a new `onAnswer(cardId)` option, and `askError` is toasted.
+- Modify: `web/board.js`:
+  - the comments aside holds the comments panel, then the Ask box under it (`<div class="bask-box">`);
+  - `onAnswer(cardId)` refetches, places the new card with `freeSpot`, and focuses it;
+  - the close form gains *Draft with the agent* (`type="button"`), which fills the textarea from
+    `/conclusion-draft` and toasts "Draft from the agent: edit it, then Close board.";
+  - an exported pure `archivedMeta(a, nameOf)` used by `drawHistory`;
+  - the "Closed by" line uses `nameOf`;
+  - `answerHtml` gets `nameOf`.
+- Modify: `web/app.js`: *Open on canvas* (`data-canvas`) on the RCA page (`views.rca`, by the verdict) and the project
+  page (`views.project`, under the title).
+- Modify: `web/styles.css`
+- Test: `test/web.test.mjs`
+
+**Interfaces:**
+- **The Ask box.**
+  - Markup: `<form class="bask-form"><label class="field" for="bask-ta">Ask the Site Agent about this board</label>
+    <textarea id="bask-ta" rows="2" maxlength="500">`.
+  - It shows the left count (`aria-live="polite"`), the notice line, and an *Ask* button.
+  - It reads `GET /ask` at mount and after each ask.
+  - While asking, the button says "Asking…" and the form is disabled. A `role="status"` line says "The agent is
+    reading the board at <level>…".
+  - It is disabled on a closed board ("This board is closed; reopen it to ask.") and at 0 left.
+  - Ctrl+Enter sends.
+- Produces: `asksLeftText`:
+  - `asksLeftText({ left: 28, limit: 30 }) === "28 of 30 asks left today"`;
+  - `asksLeftText({ left: 0, limit: 30 }) === "No asks left today; more from the next plant day."`.
+- Produces: `noticeFor(true)` and `noticeFor(false)` return the two sentences of ruling 21.
+- Produces: `archivedMeta(a, nameOf) → "archived by <name> · <YYYY-MM-DD HH:MM>[ · <reason>]"`.
+
+**Tests first:**
+```js
+test("the ask box says how many asks are left and what leaves the site; History names people", async () => {
+  const { asksLeftText, noticeFor } = await import("../web/board-agent.js");
+  assert.equal(asksLeftText({ left: 28, limit: 30 }), "28 of 30 asks left today");
+  assert.equal(asksLeftText({ left: 0, limit: 30 }), "No asks left today; more from the next plant day.");
+  assert.equal(noticeFor(true), "Asking sends this board's text to Claude, outside South Africa (POPIA s72).");
+  assert.equal(noticeFor(false), "Claude is off here: answers come from the works' own records, and nothing leaves the site.");
+  const { archivedMeta } = await import("../web/board.js");
+  assert.equal(archivedMeta({ by: "P-028", at: "2026-10-14T06:00:00.000Z", reason: "done" }, (id) => ({ "P-028": "Nomsa Dlamini" })[id] ?? id), "archived by Nomsa Dlamini · 2026-10-14 06:00 · done");
+  const js = await (await fetch(base + "/app.js")).text();
+  assert.match(js, /async rca\(id\)[\s\S]*?data-canvas/);
+  assert.match(js, /async project\(id\)[\s\S]*?data-canvas/);
+});
+```
+
+**Browser check** (Claude off; then, only with the product owner's yes for a live key, once with Claude on):
+- **The Ask box.** As P-028 on an HLP-B board, ask "What should we check first?". An answer card lands beside the
+  others and takes focus, and the count reads "29 of 30 asks left today". The notice is the Claude-off line.
+- **`@agent`.** Comment "@agent is the DE bearing the cause?": an answer card with that question lands.
+- **Following live.** P-001's open tab shows the new card within 2 s.
+- **The conclusion.** Open the board menu → *Close with conclusion* → *Draft with the agent*. The textarea fills with
+  the draft. Edit it and close: the "Closed by" line names Nomsa Dlamini, and the Ask box is disabled.
+- **History.** It shows names, not P-ids.
+- **Open on canvas.** From `#/rca/<id>` (after *Find root cause* on F07), *Open on canvas* opens a board led by the RCA
+  record, with DP-2 among the records. From `#/project/PRJ-CL4`, it opens a board with the project record and a 3D card
+  of CL-4.
+- **Keyboard.** Tab to the Ask box, type, press Ctrl+Enter, then Tab to the new card's *Add to board*.
+- **Contrast.** The notice, the left count, the answer text and the cite underline are measured on white: text ≥ 4.5:1,
+  lines ≥ 3:1.
+
+**Commit:** `Boards 4.10: the Ask box and @agent, drafting the conclusion, names in History; Open on canvas from an RCA and a project`
+
+### Task 4.11: Browser pass, the paid eval, and the review loop
+
+- **Browser pass.** Run every browser check above in Chrome as P-001, P-008 and P-028. Take screenshots of:
+  - an answer card with citations;
+  - the Ask box with its notice;
+  - a drafted conclusion in the close form;
+  - an RCA-led board;
+  - a project-led board.
+- **Clearance probe.**
+  - As P-008, ask on a technician board for something only a supervisor sees (CHL-A dosing). The card holds nothing
+    about it.
+  - As P-028, try `/ask`, `/conclusion-draft` and `GET /ask` on a supervisor board: each is a 404.
+  - As P-028, read the SSE stream while P-008 asks on a supervisor board: no event carries that board's id.
+  - Raise a board with an answer card. P-028's open tab leaves it, and `documents` as P-028 no longer finds its notes.
+- **Delete probe.** Delete a board that has answers, an `@agent` comment and a conclusion. Then search the saved state
+  file for the question and answer text: none is found.
+- **The paid eval (ruling 18).** Ask the product owner: "Run the Claude eval on B1 and B2? It calls the API and costs
+  money." Only on an explicit yes, run `node scripts/kg/eval-claude.mjs --only B1,B2 --out
+  .superpowers/sdd/2026-11-19-industrial-canvas/eval-b.json`. Record the totals in the ledger. A miss is fixed
+  test-first like a review finding. On a no, record "paid eval not run (no go-ahead)".
+- **Full suite:** `node --test`, run with the API env vars unset. All pass, with no network call to Anthropic.
 - **The phase review loop.** A fresh reviewer each round. Fix Critical and Important findings test-first. Record minors
   in the ledger (`.superpowers/sdd/2026-11-19-industrial-canvas/progress.md`). Repeat until PASS.
