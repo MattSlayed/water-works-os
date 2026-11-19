@@ -20,6 +20,12 @@ const call = async (path, { as = "P-001", method = "GET", body } = {}) => {
 };
 const post = (p, body, as = "P-001") => call(p, { method: "POST", body, as });
 
+test("assess on a deleted board says the board is gone", async () => {
+  const b = (await post("/api/boards", { originId: "AST-85704" }, "P-028")).json;
+  await post(`/api/boards/${b.id}/delete`, {}, "P-028");
+  const r = await post(`/api/boards/${b.id}/assess`, { kind: "failure_risk", subjectId: "AST-85704" }, "P-028");
+  assert.deepEqual([r.status, r.json.error], [404, "This board was deleted, or you can no longer see it."]);
+});
 test("open on canvas from an asset; a technician can't open from CHL-A", async () => {
   const b = (await post("/api/boards", { originId: "AST-85704" }, "P-028")).json;
   assert.deepEqual([b.minClearance, b.cards[0].ref.sheet], ["technician", "RB-PID-08"]);

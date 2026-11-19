@@ -211,6 +211,17 @@ test("a clock tick re-reads a trend card: not while held at the replay end, at m
   assert.equal(trendDue({ source: "wateros", held: true, to: end, at: 0 }, "2026-10-15T05:00:00.000Z", 1e9), false, "held, the anchor has not moved");
   assert.equal(trendDue({ source: "wateros", held: true, to: end, at: 0 }, "2026-10-14T06:00:00.000Z", 1), true, "the clock went back behind the anchor");
 });
+test("a Historian fallback reply is re-read at most once a minute; a Position record offers Assess via its asset", async () => {
+  const { trendDue, canAssess } = await import("../web/board.js");
+  const fb = { at: 0, source: "wateros", fallback: "timeout", held: false };
+  assert.equal(trendDue(fb, "2026-10-14T06:00", 30000), false);
+  assert.equal(trendDue(fb, "2026-10-14T06:00", 60000), true);
+  assert.equal(trendDue({ at: 0, source: "wateros", held: false }, "2026-10-14T06:00", 1), true);
+  const pos = (asset) => ({ object: { id: "POS-HLP-B", type: "Position" }, links: asset ? [{ rel: "INSTALLED_AT", dir: "in", other: { id: "AST-85704", type: "Asset" } }] : [] });
+  assert.deepEqual([canAssess(pos(true)), canAssess(pos(false))], [true, false]);
+  assert.equal(canAssess({ object: { id: "PM-RB-A:MCH-HLP-B", type: "MachinePlacement", positionId: "POS-HLP-B" }, links: [] }), true);
+  assert.equal(canAssess({ object: { id: "WO-26043", type: "WorkOrder" }, links: [] }), false);
+});
 test("a spec card's band state is bandCheck's, and out of band says so in words", async () => {
   const { bandState } = await import("../web/board.js");
   const { bandCheck } = await import("../src/functions.mjs");

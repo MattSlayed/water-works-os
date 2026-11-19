@@ -231,6 +231,18 @@ test("set_card_view switches a 3D card between physical and blueprint; stale on 
   const gone = op(b, { op: "archive_card", id: "c1" });
   assert.throws(() => op(gone, { op: "set_card_view", id: "c1", view: "physical" }, tech, 4), /card c1 is no longer on the board/);
 });
+test("a trend card's window is part of its ref, set by set_card_window", () => {
+  let b = op(B(), { op: "add_card", card: { kind: "trend", ref: { ids: ["SEN-HLP-B-vib_de"], window: "7d" } } });
+  assert.equal(b.cards[0].ref.window, "7d");
+  assert.equal(op(B(), { op: "add_card", card: { kind: "trend", ref: { ids: ["SEN-HLP-B-vib_de"], window: "1y" } } }).cards[0].ref.window, undefined);
+  b = op(b, { op: "set_card_window", id: "c1", window: "4h" });
+  assert.equal(b.cards[0].ref.window, "4h");
+  assert.throws(() => op(b, { op: "set_card_window", id: "c1", window: "2h" }), /a window is 4h, 24h or 7d/);
+  const n = op(B(), { op: "add_card", card: { kind: "note", ref: { ids: [] }, opts: { text: "" } } });
+  assert.throws(() => op(n, { op: "set_card_window", id: "c1", window: "4h" }), /c1 is not a trend card/);
+  const a = op(b, { op: "archive_card", id: "c1" });
+  assert.throws(() => op(a, { op: "set_card_window", id: "c1", window: "7d" }, tech, b.version), /card c1 is no longer on the board/);
+});
 test("set_card_view and add_card decisions keep only the card id", () => {
   const sys = createSystem({ seed: 7 }), me = { id: "P-001", kind: "person", clearance: "manager" };
   const b = sys.actions.invoke({ action: "create_board", params: {}, actor: me }).decision.objects[0];

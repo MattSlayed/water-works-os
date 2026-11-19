@@ -3,6 +3,7 @@
 import { CLEARANCES, rank } from "./ontology.mjs";
 import { currentPlantModel } from "./plant.mjs";
 import { sheetOf } from "./drawings/make.mjs";
+import { WINDOWS } from "./history.mjs";
 
 export const KINDS = ["sheet", "model3d", "trend", "record", "note", "spec", "cad", "assessment"];
 export const SIZE = { sheet: [660, 440], model3d: [660, 440], trend: [340, 200], record: [340, 220], note: [260, 180], spec: [340, 320], cad: [660, 440], assessment: [340, 260] };
@@ -45,7 +46,7 @@ function cardFrom(c, id) {
   const kind = String(c?.kind), ref = c?.ref || {}, [w, h] = (KINDS.includes(kind) && SIZE[kind]) || [340, 220];
   if (!Array.isArray(ref.ids ?? [])) throw new Error("a card's ref.ids is a list");
   if ((ref.ids || []).length > 20) throw new Error("a card holds at most 20 records");
-  return { id, kind, ref: { ids: kind === "note" ? [] : [...(ref.ids || [])], ...((kind === "sheet" || kind === "cad") && ref.sheet != null ? { sheet: String(ref.sheet).slice(0, 40) } : {}), ...(Number.isFinite(ref.n) ? { n: Math.min(20160, Math.max(1, Math.round(ref.n))) } : {}) },
+  return { id, kind, ref: { ids: kind === "note" ? [] : [...(ref.ids || [])], ...((kind === "sheet" || kind === "cad") && ref.sheet != null ? { sheet: String(ref.sheet).slice(0, 40) } : {}), ...(Number.isFinite(ref.n) ? { n: Math.min(20160, Math.max(1, Math.round(ref.n))) } : {}), ...(kind === "trend" && Object.hasOwn(WINDOWS, ref.window) ? { window: ref.window } : {}) },
     x: Number.isFinite(c.x) ? pos(c.x) : 40, y: Number.isFinite(c.y) ? pos(c.y) : 40, w: Number.isFinite(c.w) ? clamp(c.w) : w, h: Number.isFinite(c.h) ? clamp(c.h) : h,
     opts: optsFor(kind, c.opts) };
 }
@@ -131,6 +132,14 @@ export function applyOp(ont, board, op, { actor, at, version, serverMade = false
       if (c.kind !== "model3d") throw new Error(`${o.id} is not a 3D card`);
       if (!VIEWS.includes(o.view)) throw new Error("a view is physical or blueprint");
       c.opts = { ...c.opts, view: o.view };
+      break;
+    }
+    // the window is part of the ref (spec §6.10), so everyone on the board sees the same one
+    case "set_card_window": {
+      const c = live(o.id);
+      if (c.kind !== "trend") throw new Error(`${o.id} is not a trend card`);
+      if (!Object.hasOwn(WINDOWS, o.window)) throw new Error("a window is 4h, 24h or 7d");
+      c.ref = { ...c.ref, window: o.window };
       break;
     }
     default:

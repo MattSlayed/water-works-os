@@ -39,8 +39,9 @@ export const provenance = (t, win) => `${SRC[t.source === "historian" ? "histori
 // One input of an assessment (src/assess.mjs): what it read, from where, over what window, in the trend card's words.
 export const inputLine = (i) => `${i.id} · ${SRC[i.source] || `${i.source} record`}${WINDOW[i.window] ? ` · ${WINDOW[i.window]}${heldTo(i)}` : i.window === "latest" ? " · latest" : ""}${i.at ? ` · ${when(i.at)}` : ""}${i.fallback ? ` (Historian unavailable: ${i.fallback})` : ""}`;
 // Whether a clock tick (clock: the plant clock) re-reads a trend card whose last read r was at ms-time r.at: never while
-// held at the replay end and the clock is still past it, at most once a minute from the Historian, else every tick.
-export const trendDue = (r, clock, ms) => !r || (r.held ? clock < r.to : ms - r.at >= (r.source === "historian" ? 60000 : 0));
+// held at the replay end and the clock is still past it, at most once a minute from the Historian (or after it failed
+// over to the store, so a down Historian isn't retried every tick), else every tick.
+export const trendDue = (r, clock, ms) => !r || (r.held ? clock < r.to : ms - r.at >= (r.source === "historian" || r.fallback ? 60000 : 0));
 // What every card's values come from (spec §6.10: provenance on every card; synthetic data is labelled synthetic).
 // model3d uses the server's own disclosure (disclosureFor in src/server.mjs) once the plant reply is in.
 export function cardSource(kind, d = {}) {
@@ -66,6 +67,8 @@ export const assessKinds = (o) => o?.type === "Sensor" ? ["anomaly"]
 // The asset or sensor an object reply (/api/objects/:id) is about: itself, or the asset installed at a position.
 export const subjectId = (p) => ["Asset", "Sensor"].includes(p.object.type) ? p.object.id
   : p.object.type === "Position" ? p.links.find((l) => l.rel === "INSTALLED_AT" && l.dir === "in" && l.other?.type === "Asset")?.other.id ?? null : null;
+// Whether a record card offers Assess: an assessable object, a position with an installed asset, or a placement (via its position).
+export const canAssess = (p) => assessKinds(p.object).length > 0 || (p.object.type === "Position" && subjectId(p) != null) || (p.object.type === "MachinePlacement" && !!p.object.positionId);
 const human = (k) => k.replace(/([A-Z])/g, " $1").toLowerCase().replace(/_/g, " ");
 const fmtV = (v) => v == null ? "—" : typeof v === "number" ? String(Math.round(v * 1000) / 1000) : typeof v === "boolean" ? (v ? "yes" : "no")
   : Array.isArray(v) ? v.map(fmtV).join("; ") || "none"
@@ -101,6 +104,9 @@ export function freeSpot(cards, { x, y, w, h }) {
   return { x, y };
 }
 const ASSESSABLE = ["record", "spec", "model3d", "trend"]; // cards that can carry an Assess menu
+// When a card's DOM is rebuilt: its kind or ref changes, or (data cards) the board's level. A trend's window is not in it;
+// update re-reads that card in place.
+const sigOf = (c, level) => c.kind + JSON.stringify({ ...c.ref, window: undefined }) + (c.kind === "note" ? "" : level);
 
 export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   let b = board, v = { k: 1, tx: 0, ty: 0 }, tool = "select", space = false, gone = false, disposed = false, refetchT = 0, lastClock = 0, specT = 0;
@@ -154,8 +160,8 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   async function renderRecord(x) {
     const id = x.card.ref.ids[0];
     try {
-      const ob = (await api(`/api/objects/${enc(id)}?level=${enc(b.minClearance)}`)).object, st = ob.state || ob.status;
-      x.el.querySelector("[data-ask]").hidden = !assessKinds(ob).length;
+      const p = await api(`/api/objects/${enc(id)}?level=${enc(b.minClearance)}`), ob = p.object, st = ob.state || ob.status;
+      x.el.querySelector("[data-ask]").hidden = !canAssess(p);
       x.body.innerHTML = `<p class="meta">${esc(ob.type)}</p><p class="brec-name">${esc(ob.name || ob.title || ob.id)}</p>${st ? `<p>${esc(st)}</p>` : ""}<a href="#/object/${enc(id)}">Open ${esc(id)}</a><p class="bprov">${esc(cardSource("record"))}</p>`;
     } catch { x.body.innerHTML = `<p class="meta">${esc(id)} is gone, or not visible to you.</p>`; }
   }
@@ -238,19 +244,20 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     x.dispose = () => { view.dispose(); if (live?.x === x) live = null; x.dispose = null; };
     view.flyTo(x.card.ref.ids[0]); view.highlight(x.card.ref.ids);
   }
-  // trend: a spark per sensor with its latest value and source, over a window picked on the card (this viewer only);
-  // refreshed on clock events (throttled in onEvent)
+  // trend: a spark per sensor with its latest value and source, over the card's window (ref.window, shared by everyone
+  // on an open board; local to the viewer on a closed one); refreshed on clock events (throttled in onEvent)
+  const setWin = (x, w) => { x.win = w; x.body.querySelectorAll("[data-win]").forEach((n) => n.setAttribute("aria-pressed", String(n.dataset.win === w))); renderTrend(x); };
   async function renderTrend(x, tick = false) {
     x.meta ||= {};
     if (!x.rows) {
-      x.win = "24h";
+      x.win = x.card.ref.window || "24h";
       x.body.innerHTML = `<div class="bwin" role="group" aria-label="Window">${Object.entries(WINDOW).map(([k, l]) => `<button class="btn" data-win="${k}" aria-pressed="${k === x.win}">${l}</button>`).join("")}</div><div class="btrend-rows"></div>`;
       x.rows = x.body.lastChild;
       x.body.addEventListener("click", (e) => {
         const w = e.target.closest("[data-win]")?.dataset.win;
         if (!w || w === x.win) return;
-        x.win = w; x.body.querySelectorAll("[data-win]").forEach((n) => n.setAttribute("aria-pressed", String(n.dataset.win === w)));
-        renderTrend(x);
+        setWin(x, w);
+        if (open()) send({ op: "set_card_window", id: x.card.id, window: w }).then((ok) => ok || refetch()); // a refusal puts the board's window back
       });
     }
     // shortcut: a 7 d Historian read is ~100 MCP calls, so the clock doesn't repeat it; pick the window again to refresh
@@ -273,7 +280,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     x.busy = false;
     x.rows.innerHTML = rows.join("");
     // what the clock's next tick checks (trendDue): held only if every sensor's window was
-    x.reply = { at: Date.now(), source: replies.some((t) => t.source === "historian") ? "historian" : "wateros", held: replies.length > 0 && replies.every((t) => t.held), to: replies[0]?.to };
+    x.reply = { at: Date.now(), source: replies.some((t) => t.source === "historian") ? "historian" : "wateros", fallback: replies.find((t) => t.fallback)?.fallback, held: replies.length > 0 && replies.every((t) => t.held), to: replies[0]?.to };
   }
   // spec: the asset's datasheet at the board's level, each measure's latest field reading against its band
   async function renderSpec(x) {
@@ -302,8 +309,8 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
       try {
         let p = await api(`/api/objects/${enc(id)}?level=${lv}`);
         if (p.object.type === "MachinePlacement" && p.object.positionId) p = await api(`/api/objects/${enc(p.object.positionId)}?level=${lv}`);
+        if (!canAssess(p)) continue;
         const sid = subjectId(p);
-        if (!sid) continue;
         const o = sid === p.object.id ? p.object : (await api(`/api/objects/${enc(sid)}?level=${lv}`)).object;
         for (const k of assessKinds(o)) opts.push(`<button class="btn" data-assess="${esc(k)}" data-subject="${esc(sid)}">${esc(KIND_LABEL[k])}${many ? ` · ${esc(sid)}` : ""}</button>`);
       } catch { /* not visible at the board's level: nothing to offer for it */ }
@@ -330,8 +337,9 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
       if (made) { const at = freeSpot([...cards.values()].map((c) => c.card).filter((c) => c.id !== made.id), { x: x.card.x + x.card.w + 20, y: x.card.y, w: made.w, h: made.h }); await send({ op: "move_card", id: made.id, ...at, w: made.w, h: made.h }); cards.get(made.id)?.el.focus(); }
     } catch (e) {
       if (disposed) return;
-      if (e.status === 404) refetch();
-      toast(e.message);
+      // 404: the board may be gone (refetch leaves the screen, as send does), or only the subject is
+      if (e.status === 404) await refetch();
+      if (!gone && !disposed) toast(e.message);
     } finally { st.remove(); pane.querySelectorAll("button").forEach((n) => { n.disabled = false; }); }
   }
   function renderAssessment(x) {
@@ -380,7 +388,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     a.className = "bcard"; a.tabIndex = 0; a.dataset.id = c.id;
     a.setAttribute("role", "group"); a.setAttribute("aria-label", `${BADGE[c.kind]} card: ${labelOf(c)}`);
     a.innerHTML = `<header class="bcard-h"><span class="bbadge">${esc(BADGE[c.kind])}</span><span class="blabel">${esc(labelOf(c))}</span>${c.kind === "model3d" ? `<span class="bview" role="group" aria-label="View">${Object.entries(VIEW).map(([k, l]) => `<button class="btn" data-view="${k}" aria-pressed="false">${l}</button>`).join("")}</span>` : ""}${ASSESSABLE.includes(c.kind) ? `<button class="btn bask-b" data-ask aria-expanded="false" aria-controls="bask-${esc(c.id)}"${c.kind === "record" ? " hidden" : ""}>Assess</button>` : ""}<button class="bx" aria-label="Remove ${esc(labelOf(c))}">✕</button></header>${ASSESSABLE.includes(c.kind) ? `<div class="bask" id="bask-${esc(c.id)}" role="group" aria-label="Assess" hidden></div>` : ""}<div class="bcard-b"></div>${FOOTED.includes(c.kind) ? `<p class="bprov bcard-src"></p>` : ""}<span class="bcard-rz" aria-hidden="true"></span>`;
-    const x = { card: c, el: a, body: a.querySelector(".bcard-b"), src: a.querySelector(".bcard-src"), sig: c.kind + JSON.stringify(c.ref) };
+    const x = { card: c, el: a, body: a.querySelector(".bcard-b"), src: a.querySelector(".bcard-src"), sig: sigOf(c, b.minClearance) };
     layer.append(a); place(x); render(x);
     return x;
   }
@@ -408,10 +416,11 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     for (const [id, x] of cards) if (!ids.has(id)) { disposeCard(x); cards.delete(id); }
     for (const c of b.cards) {
       // a raise redraws data cards at the new level
-      const x = cards.get(c.id), sig = c.kind + JSON.stringify(c.ref) + (c.kind === "note" ? "" : b.minClearance);
+      const x = cards.get(c.id), sig = sigOf(c, b.minClearance);
       if (x && x.sig === sig) {
         if (drag?.x !== x) { x.card = c; place(x); }
         if (c.kind === "model3d") applyView(x); // a view switched by anyone lands on the live view without a remount
+        if (c.kind === "trend" && x.rows && (c.ref.window || "24h") !== x.win) setWin(x, c.ref.window || "24h"); // so does a window
         const ta = x.body.querySelector("textarea");
         if (ta && document.activeElement !== ta) ta.value = c.opts?.text || "";
         if (ta) ta.readOnly = !open();

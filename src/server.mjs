@@ -410,7 +410,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     // update_board, so it is audited, levelled and redacted like any other op (spec §6.10, plan 2b ruling 3)
     ["POST", /^\/api\/boards\/([^/]+)\/assess$/, async (v, m, url, req) => {
       const b = await body(req), board = ont.view(v).get(decodeURIComponent(m[1]));
-      if (!board || board.type !== "Board") throw new HttpError(404, "not found");
+      if (!board || board.type !== "Board") throw new HttpError(404, "This board was deleted, or you can no longer see it.");
       if (board.status !== "open") throw new HttpError(409, `${board.id} is closed; reopen it to edit`);
       if (!ASSESS_KINDS.includes(b.kind)) throw new HttpError(400, `kind is one of ${ASSESS_KINDS.join(", ")}`);
       if (b.window != null && !Object.hasOwn(WINDOWS, b.window)) throw new HttpError(400, "window is 4h, 24h or 7d");
@@ -422,7 +422,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       try { result = await assess(b.kind, { view, tel, read: (id, w) => readHistory({ tel, ont, historian: sys.historian }, id, w), runtime, actor }, b.subjectId, b.window); } catch (e) { throw new HttpError(400, e.message); }
       // the run can be slow (a Historian read): the board may have been deleted or closed meanwhile
       const still = ont.view(v).get(board.id);
-      if (still?.type !== "Board") throw new HttpError(404, "not found");
+      if (still?.type !== "Board") throw new HttpError(404, "This board was deleted, or you can no longer see it.");
       if (still.status !== "open") throw new HttpError(409, `${board.id} is closed; reopen it to edit`);
       const card = { kind: "assessment", ref: { ids: [b.subjectId] }, opts: { result: { ...result, by: v.id, at: tel.now() } } };
       const r = actions.invoke({ action: "update_board", params: { boardId: board.id, version: still.version, op: { op: "add_card", card } }, actor, serverMade: true });
