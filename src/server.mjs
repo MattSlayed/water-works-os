@@ -11,7 +11,8 @@ import { catalogueAllows } from "./actions.mjs";
 import { jobBrief, correctionsFor } from "./brief.mjs";
 import { WORKS_MAILBOX } from "./connectors/engineering.mjs";
 import { runEvals } from "./evals.mjs";
-import { rank } from "./ontology.mjs";
+import { rank, CLEARANCES } from "./ontology.mjs";
+import { aboutIds } from "./boards.mjs";
 import { llmEnabled } from "./llm.mjs";
 import { dueStudioAgents, screen, planFromText, composeWithClaude, validateStatement, statementFromSentences, replay } from "./studio.mjs";
 import { currentProcedure, isStale, performanceFor, projectStatus, graphFrom, upstreamOf, downstreamOf, processPaths, travelWindow } from "./functions.mjs";
@@ -44,6 +45,10 @@ const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; cha
 const SYSTEM_USER = { id: "SYSTEM", kind: "person", clearance: "manager", role: "system" };
 
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
+// A board action's refusal as a status code (Industrial Canvas phase 2).
+const boardStatus = (reason) => / not found$/.test(reason) ? 404 : /no longer on the board|is closed/.test(reason) ? 409 : /only the board's creator| needs \w+ clearance$/.test(reason) ? 403 : 400;
+// GET ?level=<clearance> draws as the viewer capped at that level (a card on a lower board); it never raises.
+const capLevel = (v, url) => { const l = url.searchParams.get("level"); return CLEARANCES.includes(l) && rank(l) < rank(v.clearance) ? { ...v, clearance: l } : v; };
 
 export const disclosureFor = (rev) => `Generated from plant model rev ${rev} (drawing set RB-DS rev ${rev}). Template geometry, not survey or CAD. Synthetic works.`;
 // Liang–Barsky: the parameter range [t0, t1] of segment a→b inside rect [x, y, w, h], or null.
@@ -337,6 +342,11 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     if (aoi) liveStats({ aoi }).then((r) => { live = r; broadcast({ kind: "region.live", ok: r.ok }); });
   }
   const notFound = (x) => { if (!x) throw new HttpError(404, "not found"); return x; };
+  const boardAct = (v, action, params) => {
+    const r = actions.invoke({ action, params, actor: v });
+    if (r.status !== "done") throw new HttpError(boardStatus(r.reason), r.reason);
+    return r.decision.objects[0];
+  };
 
   const routes = [
     ["GET", /^\/api\/region$/, (v, m, url) => regionPayload(sys, v, { clipLine: clipLineFor(v), trails: (url.searchParams.get("trails") || "").split(",").filter(Boolean), live })],
@@ -371,6 +381,22 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     ["GET", /^\/api\/console$/, (v) => consolePayload(v)],
     ["GET", /^\/api\/map$/, (v) => mapPayload(v)],
     ["GET", /^\/api\/plant$/, (v) => plantPayload(v)],
+    // boards: thin wrappers over the board actions, which do every check and write (src/actions.mjs)
+    ["POST", /^\/api\/boards$/, async (v, m, url, req) => { const b = await body(req); return ont.get(boardAct(v, "create_board", { originId: b.originId, title: b.title })); }],
+    ["GET", /^\/api\/boards$/, (v, m, url) => {
+      const about = url.searchParams.get("about"), view = ont.view(v);
+      if (!about) throw new HttpError(400, "say which object: ?about=<id>");
+      notFound(view.get(about));
+      return view.list("Board", (b) => aboutIds(b).includes(about)).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
+        .map((b) => ({ id: b.id, title: b.title, minClearance: b.minClearance, status: b.status, updatedAt: b.updatedAt, createdBy: b.createdBy }));
+    }],
+    ["GET", /^\/api\/boards\/([^/]+)$/, (v, m) => { const b = ont.view(v).get(decodeURIComponent(m[1])); if (!b || b.type !== "Board") throw new HttpError(404, "not found"); return b; }],
+    ["POST", /^\/api\/boards\/([^/]+)\/(ops|close|reopen|delete)$/, async (v, m, url, req) => {
+      const boardId = decodeURIComponent(m[1]), { version, ...op } = await body(req);
+      const action = { ops: "update_board", close: "close_board", reopen: "reopen_board", delete: "delete_board" }[m[2]];
+      boardAct(v, action, m[2] === "ops" ? { boardId, version, op } : m[2] === "close" ? { boardId, conclusion: op.conclusion } : { boardId });
+      return m[2] === "delete" ? { deleted: boardId } : ont.get(boardId);
+    }],
     // the released model's P&ID sheets, drawn and pruned to the viewer like the 3D view (src/drawings/sheet.mjs)
     ["GET", /^\/api\/plant\/sheets$/, () => pidSheets().map((s) => ({ number: s.number, rev: s.rev }))],
     ["GET", /^\/api\/plant\/sheets\/([^/]+)$/, (v, m) => {
@@ -570,7 +596,9 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     ["GET", /^\/api\/evals\/([^/]+)$/, (v, m) => runEvals(() => createSystem({ seed: sys.seed }), decodeURIComponent(m[1]), ont)],
     ["GET", /^\/api\/knowledge$/, (v) => { const view = ont.view(v); return { findings: view.list("Finding"), feedback: view.list("Feedback") }; }],
     ["GET", /^\/api\/compliance$/, (v) => ({ items: dropPackEvidence(ctxFor(v)), submissions: ont.list("Submission") })],
-    ["GET", /^\/api\/audit$/, (v) => { if (rank(v.clearance) < rank("supervisor")) throw new HttpError(403, "supervisor clearance needed for the audit log"); return { verified: audit.verify(), entries: audit.all().slice(-200).reverse() }; }],
+    ["GET", /^\/api\/audit$/, (v) => { if (rank(v.clearance) < rank("supervisor")) throw new HttpError(403, "supervisor clearance needed for the audit log"); // an entry naming an object hidden from the reader (a board above them, its decisions) is left out
+      const view = ont.view(v), hidden = (id) => typeof id === "string" && ont.get(id) && !view.get(id);
+      return { verified: audit.verify(), entries: audit.all().filter((e) => ![e.ref, ...(e.objects || [])].some(hidden)).slice(-200).reverse() }; }],
     ["POST", /^\/api\/muster$/, async (v, m, url, req) => {
       if (rank(v.clearance) < rank("supervisor")) throw new HttpError(403, "supervisor clearance needed");
       const b = await body(req);
@@ -747,7 +775,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       }
       const route = routes.find(([mth, re]) => mth === req.method && re.test(url.pathname));
       if (!route) throw new HttpError(404, "no such route");
-      const v = await viewerOf(req, url);
+      const v = req.method === "GET" ? capLevel(await viewerOf(req, url), url) : await viewerOf(req, url);
       const out = await route[2](v, url.pathname.match(route[1]), url, req);
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify(out, (k, val) => (val === Infinity ? null : val)));
