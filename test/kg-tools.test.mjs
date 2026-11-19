@@ -86,12 +86,24 @@ test("upstream and downstream of F07 (and of 20UBA02, past the Z06 dose) match t
   assert.ok(down.items.some((i) => i.window && i.window.meanH > 0), "travel windows on reachable items");
 });
 
+test("the bulk line leads to the pumps that feed it, in two hops (eval P1)", async () => {
+  const fed = (await run("neighbors", { id: "BLK-RB" }, tech)).items.map((i) => i.id);
+  assert.ok(fed.includes("PU-pumping"), `bulk line neighbours: ${fed}`);
+  const pumps = (await run("neighbors", { id: "PU-pumping" }, tech)).items.map((i) => i.id);
+  for (const p of ["POS-HLP-A", "POS-HLP-B", "POS-HLP-C", "POS-HLP-D", "POS-HLP-E"]) assert.ok(pumps.includes(p), p);
+});
+
 test("documents cite chunks; read returns one passage; chunkless documents fall back to procedure steps", async () => {
   const hits = (await run("documents", { q: "Filtration" }, tech)).items;
   const c05 = hits.find((i) => i.id === "DOC-DESIGN-BASIS#c05");
   assert.equal(c05.cite, "DOC-DESIGN-BASIS#c05");
   assert.equal(hits[0].id, "DOC-DESIGN-BASIS#c05", "a heading match ranks first");
   assert.ok((await run("documents", { aboutId: "F07" }, tech)).items.some((i) => i.id === "DOC-DESIGN-BASIS#c05"));
+  // every word must appear, not the exact phrase: eval P3 asked "works rated capacity" and missed "the works is rated at 90 ML/d"
+  for (const q of ["works rated capacity", "rated capacity CL-4?", "Clarifier CL-4 out of service rating"]) {
+    assert.ok((await run("documents", { q }, tech)).items.some((i) => i.id === "DOC-DESIGN-BASIS#c01"), q);
+  }
+  assert.equal((await run("documents", { q: "rated capacity chlorine" }, tech)).items.some((i) => i.id === "DOC-DESIGN-BASIS#c01"), false, "a word the passage lacks still excludes it");
   const passage = await run("read", { chunkId: "DOC-DESIGN-BASIS#c05" }, tech);
   assert.match(passage.text, /Eight rapid gravity filters/);
   assert.equal(passage.cite, "DOC-DESIGN-BASIS#c05");

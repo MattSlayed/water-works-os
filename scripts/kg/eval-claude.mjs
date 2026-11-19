@@ -1,5 +1,6 @@
 // Claude over the KG tools on data/eval-questions.json, graded by the rule grader (src/kg/grade.mjs).
-// Usage: node scripts/kg/eval-claude.mjs [--backend memory|hybrid|atlas] [--out file]
+// Usage: node scripts/kg/eval-claude.mjs [--backend memory|hybrid|atlas] [--out file] [--only P1,P3]
+// --only reruns some questions to check a fix; the pass bar is only meaningful over the whole bank.
 // Each question runs as its asker (a Person's clearance), with only the tools that clearance may call, in a manual
 // tool-use loop. Pass bar: 90 % right, 100 % of citations valid, 0 leaks, 0 invented tags. Exit 0 on pass, 1 on a miss.
 // Inference is cross-border and disclosed under POPIA s72 (NVT-PROJ-BBR-ARC-001 §4); the questions carry no people data.
@@ -12,7 +13,7 @@ import { grade, citeContext, viewerOf } from "../../src/kg/grade.mjs";
 import { MODEL } from "../../src/llm.mjs";
 
 const MAX_TURNS = 12; // model calls per question; a question still asking for tools after this is graded on no answer
-const { values: { backend, out } } = parseArgs({ options: { backend: { type: "string", default: "memory" }, out: { type: "string" } } });
+const { values: { backend, out, only } } = parseArgs({ options: { backend: { type: "string", default: "memory" }, out: { type: "string" }, only: { type: "string" } } });
 const stop = (msg) => { console.error(msg); process.exit(2); };
 if (!["memory", "hybrid", "atlas"].includes(backend)) stop(`--backend must be memory, hybrid or atlas, not ${backend}`);
 if (!(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN)) stop("eval-claude: set ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN to run Claude; nothing was run.");
@@ -21,7 +22,9 @@ try { ({ default: Anthropic } = await import("@anthropic-ai/sdk")); } catch { st
 
 const sys = createSystem({ seed: 7 });
 const crosswalk = JSON.parse(readFileSync(new URL("../../data/crosswalk.json", import.meta.url), "utf8"));
-const bank = JSON.parse(readFileSync(new URL("../../data/eval-questions.json", import.meta.url), "utf8"));
+const ids = only ? only.split(",").map((s) => s.trim()) : null;
+const bank = JSON.parse(readFileSync(new URL("../../data/eval-questions.json", import.meta.url), "utf8")).filter((q) => !ids || ids.includes(q.id));
+if (!bank.length) stop(`eval-claude: --only ${only} matches no question; nothing was run.`);
 // the same wiring as the MCP endpoint (src/server.mjs), but an atlas run that cannot connect stops: never graded as memory
 let tools;
 try { tools = await kgToolsFor(sys, { ...process.env, WWOS_KG_BACKEND: backend, WWOS_KG_CYPHER: "0" }, { fallback: false }); } catch (e) { stop(`eval-claude: ${e.message}; nothing was run.`); }

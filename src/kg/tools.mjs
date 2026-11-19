@@ -188,16 +188,20 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
       async run({ aboutId, q }, viewer) {
         const view = ont.view(viewer), about = aboutId ? resolve(view, aboutId) : null, s = String(q ?? "").toLowerCase();
         if (aboutId && !about) return { items: [] };
+        // every word, not the exact phrase, each by its stem ("rating" finds "rated")
+        // shortcut: lexical AND with suffix stripping; upgrade to embeddings when the documents are real
+        const words = s.split(/\s+/).map((w) => w.replace(/^\W+|\W+$/g, "")).filter(Boolean).map((w) => (w.length > 4 ? w.replace(/(ing|ed|es|s)$/, "") : w));
+        const has = (text) => words.every((w) => text.toLowerCase().includes(w));
         const near = new Set([about, view.get(about)?.positionId].filter(Boolean));
         const isAbout = (c) => !about || c.documentId === about || view.links(c.id, { rel: "ABOUT", dir: "out" }).some((l) => near.has(l.to));
-        const all = view.list("Chunk"), chunked = new Set(all.map((c) => c.documentId)), heads = (c) => c.heading.toLowerCase().includes(s);
+        const all = view.list("Chunk"), chunked = new Set(all.map((c) => c.documentId)), heads = (c) => has(c.heading);
         const at = (c) => ont.get(c.documentId)?.at || "";
-        const chunks = all.filter((c) => isAbout(c) && (!s || `${c.heading}\n${c.text}`.toLowerCase().includes(s)))
+        const chunks = all.filter((c) => isAbout(c) && (!s || has(`${c.heading}\n${c.text}`)))
           // dated documents (progress reports) about one object read newest first
           .sort((a, b) => (s ? heads(b) - heads(a) : 0) || (about ? at(b).localeCompare(at(a)) : 0) || a.order - b.order)
           .map((c) => ({ id: c.id, type: "Chunk", documentId: c.documentId, heading: c.heading, snippet: c.text.slice(0, 240), cite: c.id }));
         const steps = view.list("Procedure", (p) => !chunked.has(p.documentId) && (!about || about === p.id || about === p.documentId)).flatMap((p) =>
-          (p.steps || []).filter((st) => !s || `${p.title}\n${st.text}`.toLowerCase().includes(s))
+          (p.steps || []).filter((st) => !s || has(`${p.title}\n${st.text}`))
             .map((st) => ({ id: p.id, type: "ProcedureStep", documentId: p.documentId, step: st.step, snippet: st.text, cite: `${p.id}#${st.id}` })));
         return { items: kept(view, [...chunks, ...steps]) };
       }

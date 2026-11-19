@@ -219,6 +219,7 @@ export function generateWorks(seed = 7) {
     if (i > 0 && stage !== "sludge") link(`PU-${STAGES[i - 1][0]}`, "FEEDS", id);
   });
   link("PU-clar", "FEEDS", "PU-sludge");
+  link("PU-pumping", "FEEDS", "BLK-RB"); // the high-lift pumps discharge into the bulk line: without it "bulk line" leads nowhere (eval P1)
 
   // Positions, assets, parts, sensors, documents, procedure steps
   let stockNo = 4100;
