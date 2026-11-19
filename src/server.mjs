@@ -598,7 +598,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     ["GET", /^\/api\/compliance$/, (v) => ({ items: dropPackEvidence(ctxFor(v)), submissions: ont.list("Submission") })],
     ["GET", /^\/api\/audit$/, (v) => { if (rank(v.clearance) < rank("supervisor")) throw new HttpError(403, "supervisor clearance needed for the audit log"); // an entry naming an object hidden from the reader (a board above them, its decisions) is left out
       const view = ont.view(v), hidden = (id) => typeof id === "string" && ont.get(id) && !view.get(id);
-      return { verified: audit.verify(), entries: audit.all().filter((e) => ![e.ref, ...(e.objects || [])].some(hidden)).slice(-200).reverse() }; }],
+      return { verified: audit.verify(), entries: audit.all().filter((e) => !(e.level && rank(e.level) > rank(v.clearance)) && ![e.ref, ...(e.objects || [])].some(hidden)).slice(-200).reverse() }; }],
     ["POST", /^\/api\/muster$/, async (v, m, url, req) => {
       if (rank(v.clearance) < rank("supervisor")) throw new HttpError(403, "supervisor clearance needed");
       const b = await body(req);

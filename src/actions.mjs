@@ -730,7 +730,8 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
   // the reason still goes back to the person who tried.
   const refuse = (action, actor, reason, params) => {
     const r = ACTIONS[action]?.redact, ids = r && params ? [params.boardId, params.originId].filter((x) => typeof x === "string") : [];
-    log({ actor: actor && actor.id, actorKind: actor && actor.kind, signedIn: actor?.signedIn ?? null, action, outcome: "refused", reason: r ? "refused" : reason, ...(ids.length ? { objects: ids } : {}) });
+    const level = r && typeof params?.boardId === "string" ? ont.get(params.boardId)?.minClearance ?? null : null;
+    log({ actor: actor && actor.id, actorKind: actor && actor.kind, signedIn: actor?.signedIn ?? null, action, outcome: "refused", reason: r ? "refused" : reason, ...(ids.length ? { objects: ids } : {}), ...(level ? { level } : {}) });
     return { status: "refused", reason };
   };
 

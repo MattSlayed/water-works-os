@@ -105,3 +105,28 @@ test("raising a board hides its earlier decisions from the old level", async () 
   assert.ok(!JSON.stringify((await call("/api/objects?type=Decision", { as: "P-028" })).json).includes(b.id));
   assert.ok(JSON.stringify((await call("/api/objects?type=Decision", { as: "P-001" })).json).includes(b.id));
 });
+test("a board, its decisions and proposals can't be a card, so a later raise leaves nothing behind", async () => {
+  const a = (await post("/api/boards", {}, "P-028")).json, t = (await post("/api/boards", {}, "P-028")).json;
+  const dec = (await call("/api/objects?type=Decision", { as: "P-028" })).json.find((d) => (d.objects || []).includes(a.id));
+  for (const id of [a.id, dec.id]) {
+    const r = await post(`/api/boards/${t.id}/ops`, { op: "add_card", card: { kind: "record", ref: { ids: [id] } }, version: 1 }, "P-028");
+    assert.equal(r.status, 400); assert.match(r.json.error, /can't sit on a board/);
+  }
+});
+test("a refused edit on a deleted manager board stays hidden from a supervisor", async () => {
+  const m = (await post("/api/boards", {}, "P-001")).json;
+  await post(`/api/boards/${m.id}/ops`, { op: "set_level", level: "manager", version: 1 }, "P-001");
+  await post(`/api/boards/${m.id}/ops`, { op: "add_card", card: { kind: "nope" }, version: 2 }, "P-001");
+  await post(`/api/boards/${m.id}/delete`, {}, "P-001");
+  assert.ok(!JSON.stringify((await call("/api/audit", { as: "P-008" })).json.entries).includes(m.id));
+});
+test("a card kind like __proto__ is refused by name, not with a JS error", async () => {
+  const t = (await post("/api/boards", {}, "P-028")).json;
+  const r = await post(`/api/boards/${t.id}/ops`, { op: "add_card", card: { kind: "__proto__" }, version: 1 }, "P-028");
+  assert.equal(r.status, 400); assert.match(r.json.error, /unknown card kind/);
+});
+test("a board, decision or proposal can't be the origin of a board either", async () => {
+  const a = (await post("/api/boards", {}, "P-028")).json;
+  const dec = (await call("/api/objects?type=Decision", { as: "P-028" })).json.find((d) => (d.objects || []).includes(a.id));
+  for (const id of [a.id, dec.id]) assert.equal((await post("/api/boards", { originId: id }, "P-028")).status, 400);
+});

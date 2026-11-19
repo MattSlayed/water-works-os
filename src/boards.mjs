@@ -7,6 +7,8 @@ import { sheetOf } from "./drawings/make.mjs";
 export const KINDS = ["sheet", "model3d", "trend", "record", "note"];
 export const SIZE = { sheet: [660, 440], model3d: [660, 440], trend: [340, 200], record: [340, 220], note: [260, 180] };
 const LATER = ["figure", "answer"];
+// their level can rise after they land on a lower board, which would leave their id behind
+export const NOT_CARDS = ["Board", "Decision", "Proposal"];
 
 export const refIds = (card) => (card.kind === "note" ? [] : card.ref?.ids || []);
 export const neededLevel = (ont, id) => CLEARANCES.find((clearance) => ont.view({ id: null, clearance }).get(id)) ?? null;
@@ -22,6 +24,7 @@ export function checkCard(ont, board, card) {
     const need = typeof id === "string" ? neededLevel(ont, id) : null;
     if (!need) return `no object ${id}`;
     if (!at.get(id)) return `${labelOf(ont.get(id))} needs ${need}; this board is ${board.minClearance}`;
+    if (NOT_CARDS.includes(ont.get(id).type)) return `a ${ont.get(id).type} can't sit on a board`;
     if (card.kind === "trend" && ont.get(id).type !== "Sensor") return `${id} is not a sensor`;
   }
   if (card.kind === "sheet" && !sheets(ont).includes(card.ref.sheet)) return `no sheet ${card.ref.sheet}`;
@@ -31,7 +34,7 @@ export function checkCard(ont, board, card) {
 // Only the fields a card has, so nothing else rides in on a request.
 function cardFrom(c, id) {
   if (!c || typeof c !== "object") throw new Error("add_card needs a card");
-  const kind = String(c?.kind), ref = c?.ref || {}, [w, h] = SIZE[kind] || [340, 220];
+  const kind = String(c?.kind), ref = c?.ref || {}, [w, h] = (KINDS.includes(kind) && SIZE[kind]) || [340, 220];
   if (!Array.isArray(ref.ids ?? [])) throw new Error("a card's ref.ids is a list");
   return { id, kind, ref: { ids: kind === "note" ? [] : [...(ref.ids || [])], ...(ref.sheet != null ? { sheet: String(ref.sheet) } : {}), ...(Number.isFinite(ref.n) ? { n: Math.min(20160, Math.max(1, Math.round(ref.n))) } : {}) },
     x: Number.isFinite(c.x) ? pos(c.x) : 40, y: Number.isFinite(c.y) ? pos(c.y) : 40, w: Number.isFinite(c.w) ? clamp(c.w) : w, h: Number.isFinite(c.h) ? clamp(c.h) : h,
@@ -145,6 +148,7 @@ function plantCards(view, ont, tel, item, skip) {
 export function prefill(view, ont, tel, originId) {
   const o = view.get(originId);
   if (!o) throw new Error(`originId ${originId} not found`);
+  if (NOT_CARDS.includes(o.type)) throw new Error(`a ${o.type} can't be opened on canvas`);
   const record = { kind: "record", ref: { ids: [o.id] } }, asset = o.assetId && view.get(o.assetId);
   const cards = PLANT.includes(o.type) ? plantCards(view, ont, tel, o)
     : ["Alert", "WorkOrder"].includes(o.type) ? [record, ...(asset ? plantCards(view, ont, tel, asset, o.id) : [])]

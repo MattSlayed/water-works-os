@@ -198,6 +198,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     if (!open()) return;
     const dlg = $("#brm");
     dlg.querySelector("textarea").value = "";
+    dlg.returnValue = ""; // Escape keeps the last returnValue, so a cancel would repeat the previous choice
     dlg.onclose = async () => {
       const how = dlg.returnValue, reason = dlg.querySelector("textarea").value.trim();
       if (how === "archive") { const x = cards.get(id); if (x?.dispose) { x.dispose(); render(x); } send({ op: "archive_card", id, ...(reason ? { reason } : {}) }); }
@@ -230,8 +231,8 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
       let t = 0;
       inp.addEventListener("input", () => { clearTimeout(t); t = setTimeout(async () => {
         const q = inp.value.trim();
-        const list = q ? await api(`/api/objects?q=${enc(q)}`).catch(() => []) : [];
-        res.innerHTML = list.filter((o) => o.type !== "Board").slice(0, 12).map((o) => `<li><button class="linkbtn" value="cancel" data-add="${esc(o.id)}">${esc(o.id)} · ${esc(o.type)} · ${esc(o.name || o.title || o.tag || "")}</button></li>`).join("") || (q ? `<li class="empty">Nothing visible matches.</li>` : "");
+        const list = q ? await api(`/api/objects?q=${enc(q)}&level=${enc(b.minClearance)}`).catch(() => []) : [];
+        res.innerHTML = list.filter((o) => !["Board", "Decision", "Proposal"].includes(o.type)).slice(0, 12).map((o) => `<li><button class="linkbtn" value="cancel" data-add="${esc(o.id)}">${esc(o.id)} · ${esc(o.type)} · ${esc(o.name || o.title || o.tag || "")}</button></li>`).join("") || (q ? `<li class="empty">Nothing visible matches.</li>` : "");
       }, 250); });
       res.addEventListener("click", (e) => { const a = e.target.closest("[data-add]"); if (a) addCard({ kind: "record", ref: { ids: [a.dataset.add] } }); });
     } else {
