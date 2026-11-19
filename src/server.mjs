@@ -41,6 +41,7 @@ import { createAtlasSync, atlasWriteThrough } from "./timebase/atlas-sync.mjs";
 import { readHistory, WINDOWS, SOURCES } from "./history.mjs";
 import { applyTimeouts, matchShadow, specFor, statementSentences, shadowRecord, promotionGap, MODES } from "./harness.mjs";
 import { verifyIapJwt, googleIapKeys, parseOperators, mayActAs } from "./iap.mjs";
+import { createPresence } from "./presence.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const WEB = path.resolve(here, "..", "web");
@@ -49,7 +50,7 @@ const SYSTEM_USER = { id: "SYSTEM", kind: "person", clearance: "manager", role: 
 
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 // A board action's refusal as a status code (Industrial Canvas phase 2).
-const boardStatus = (reason) => / not found$/.test(reason) ? 404 : /no longer on the board|is closed/.test(reason) ? 409 : /only the board's creator| needs \w+ clearance$/.test(reason) ? 403 : 400;
+const boardStatus = (reason) => / not found$/.test(reason) ? 404 : /no longer on the board|is closed|is already archived|is presenting/.test(reason) ? 409 : /only the |not presenting| needs \w+ clearance$/.test(reason) ? 403 : 400;
 // GET ?level=<clearance> draws as the viewer capped at that level (a card on a lower board); it never raises.
 const capLevel = (v, url) => { const l = url.searchParams.get("level"); return CLEARANCES.includes(l) && rank(l) < rank(v.clearance) ? { ...v, clearance: l } : v; };
 
@@ -120,16 +121,18 @@ export async function kgToolsFor(sys, env = process.env, { fallback = true, writ
 }
 
 // iap ({ audience, keys, operators }, hosted behind Google IAP): the acting persona must be one the signed-in email may act as.
-export function createServer(sys, { kgTools = createKgTools({ backend: createMemoryBackend(sys), ont: sys.ont, tel: sys.tel, crosswalk: loadCrosswalk() }), iap } = {}) {
+// now: the wall clock board presence expires on (a test passes its own).
+export function createServer(sys, { kgTools = createKgTools({ backend: createMemoryBackend(sys), ont: sys.ont, tel: sys.tel, crosswalk: loadCrosswalk() }), iap, now = Date.now } = {}) {
   const { ont, tel, actions, runtime, copilot, audit, channels } = sys;
   const siteAgent = createSiteAgent({ ont, tel, tools: kgTools });
   const workforce = () => [ont.list("Execution"), ont.list("Procedure"), ont.list("Issue"), ont.list("KnowledgeNote")];
   const clients = new Map(); // response -> viewer
   const muster = { on: false, since: null, checkins: new Set() };
-  // Each client hears only about objects it may see.
+  const presence = createPresence({ now }); // who is on each board: ids only, pruned by the board on every read below
+  // Each client hears only about objects it may see; a board event (presence, view) only about a board it may see.
   const broadcast = (e) => {
     for (const [c, v] of clients) {
-      const ref = e.partId || (String(e.kind).startsWith("ontology.") || e.kind === "message" ? e.id : null);
+      const ref = e.partId || (String(e.kind).startsWith("ontology.") || e.kind === "message" ? e.id : e.boardId || null);
       if (ref && !ont.view(v).get(ref)) continue;
       if (e.kind === "ontology.link" && e.to && !ont.view(v).get(e.to)) continue; // the far end of a link may be hidden too
       c.write(`data: ${JSON.stringify(e)}\n\n`);
@@ -356,6 +359,14 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     if (r.status !== "done") throw new HttpError(boardStatus(r.reason), r.reason);
     return r.decision.objects[0];
   };
+  const boardSeen = (v, id) => { const b = ont.view(v).get(id); if (b?.type !== "Board") throw new HttpError(404, "not found"); return b; };
+  // Who is here (phase-3 ruling 15): only people whose own view still sees the board, so a raise drops the rest at once.
+  const room = (board) => {
+    for (const id of presence.here(board.id)) { const p = ont.get(id); if (p?.type !== "Person" || !ont.view({ id, kind: "person", clearance: p.clearance }).get(board.id)) presence.leave(board.id, id); }
+    return { people: presence.here(board.id).map((id) => ({ id, name: ont.get(id).name })), presenter: presence.presenter(board.id) };
+  };
+  const tellRoom = (boardId) => { const b = ont.get(boardId); if (b?.type === "Board") broadcast({ kind: "board.presence", boardId, ...room(b) }); };
+  const sweepRooms = () => { for (const id of presence.sweep()) tellRoom(id); };
 
   const routes = [
     ["GET", /^\/api\/region$/, (v, m, url) => regionPayload(sys, v, { clipLine: clipLineFor(v), trails: (url.searchParams.get("trails") || "").split(",").filter(Boolean), live })],
@@ -404,7 +415,64 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       const boardId = decodeURIComponent(m[1]), { version, ...op } = await body(req);
       const action = { ops: "update_board", close: "close_board", reopen: "reopen_board", delete: "delete_board" }[m[2]];
       boardAct(v, action, m[2] === "ops" ? { boardId, version, op } : m[2] === "close" ? { boardId, conclusion: op.conclusion } : { boardId });
-      return m[2] === "delete" ? { deleted: boardId } : ont.get(boardId);
+      if (m[2] === "delete") { presence.drop(boardId); return { deleted: boardId }; }
+      if (op.op === "set_level") tellRoom(boardId); // those below the new level leave the room at once
+      return ont.get(boardId);
+    }],
+    // comments (phase-3 rulings 3-12): the comment actions do every check and write
+    ["GET", /^\/api\/boards\/([^/]+)\/comments$/, (v, m) => {
+      const b = boardSeen(v, decodeURIComponent(m[1]));
+      return ont.view(v).list("BoardComment", (c) => c.boardId === b.id).sort((x, y) => String(x.at).localeCompare(String(y.at)) || x.id.localeCompare(y.id))
+        .map((c) => ({ ...c, authorName: ont.get(c.authorId)?.name ?? c.authorId }));
+    }],
+    ["POST", /^\/api\/boards\/([^/]+)\/comments$/, async (v, m, url, req) => {
+      const b = await body(req);
+      return ont.view(v).get(boardAct(v, "comment_on_board", { boardId: decodeURIComponent(m[1]), text: b.text, cardId: b.cardId, mentions: b.mentions }));
+    }],
+    ["POST", /^\/api\/boards\/([^/]+)\/comments\/([^/]+)\/(archive|delete)$/, (v, m) => {
+      const commentId = decodeURIComponent(m[2]);
+      boardAct(v, `${m[3]}_comment`, { boardId: decodeURIComponent(m[1]), commentId });
+      return { [m[3] === "archive" ? "archived" : "deleted"]: commentId };
+    }],
+    // mention autocomplete: only people who may open the board (spec §6.4)
+    ["GET", /^\/api\/boards\/([^/]+)\/people$/, (v, m, url) => {
+      const b = boardSeen(v, decodeURIComponent(m[1])), q = (url.searchParams.get("q") || "").toLowerCase();
+      return ont.list("Person", (p) => rank(p.clearance) >= rank(b.minClearance) && (p.name.toLowerCase().includes(q) || p.id.toLowerCase().includes(q)))
+        .sort((x, y) => x.name.localeCompare(y.name)).slice(0, 8).map((p) => ({ id: p.id, name: p.name, role: p.role, clearance: p.clearance }));
+    }],
+    ["GET", /^\/api\/me\/notifications$/, (v) => {
+      const view = ont.view(v);
+      return view.list("Notification", (n) => [].concat(n.to || []).includes(v.id)).sort((x, y) => String(y.at).localeCompare(String(x.at)) || y.id.localeCompare(x.id)).slice(0, 50)
+        .map((n) => ({ id: n.id, message: n.message, aboutId: n.aboutId ?? null, aboutType: (n.aboutId && view.get(n.aboutId)?.type) || null, at: n.at }));
+    }],
+    // presence and the boardroom (rulings 15 and 16): in memory, not actions, never saved or audited
+    ["GET", /^\/api\/boards\/([^/]+)\/presence$/, (v, m) => { const b = boardSeen(v, decodeURIComponent(m[1])); sweepRooms(); return room(b); }],
+    ["POST", /^\/api\/boards\/([^/]+)\/presence$/, async (v, m, url, req) => {
+      const b = boardSeen(v, decodeURIComponent(m[1])), { leave } = await body(req);
+      sweepRooms();
+      if (leave ? presence.leave(b.id, v.id) : presence.beat(b.id, v.id)) tellRoom(b.id);
+      return room(b);
+    }],
+    ["POST", /^\/api\/boards\/([^/]+)\/present$/, async (v, m, url, req) => {
+      const b = boardSeen(v, decodeURIComponent(m[1])), { on } = await body(req);
+      sweepRooms();
+      presence.beat(b.id, v.id);
+      const cur = room(b).presenter, r = presence.present(b.id, v.id, !!on);
+      tellRoom(b.id);
+      if (!r.ok) { const why = on ? `${ont.get(cur)?.name ?? cur} is presenting this board` : "you are not presenting this board"; throw new HttpError(boardStatus(why), why); }
+      return { presenter: r.presenter };
+    }],
+    // the presenter's view: centre and zoom in board coordinates, and a selection only as the board's level sees it
+    ["POST", /^\/api\/boards\/([^/]+)\/view$/, async (v, m, url, req) => {
+      const b = boardSeen(v, decodeURIComponent(m[1])), { cx, cy, k, sel, card } = await body(req);
+      sweepRooms();
+      if (room(b).presenter !== v.id) throw new HttpError(403, "you are not presenting this board");
+      if (![cx, cy, k].every((n) => typeof n === "number" && Number.isFinite(n))) throw new HttpError(400, "a view is finite cx, cy and k");
+      if (sel != null && !Array.isArray(sel)) throw new HttpError(400, "sel is a list of ids");
+      const atLevel = ont.view({ clearance: b.minClearance }); // no id: nobody's private objects either
+      broadcast({ kind: "board.view", boardId: b.id, by: v.id, cx, cy, k: Math.min(2, Math.max(0.25, k)),
+        sel: (sel || []).filter((id) => typeof id === "string" && atLevel.get(id)).slice(0, 20), card: b.cards.some((c) => c.id === card) ? card : null });
+      return { ok: true };
     }],
     // an assessment run as the viewer capped at the board's level for every read, landed as a server-made card through
     // update_board, so it is audited, levelled and redacted like any other op (spec §6.10, plan 2b ruling 3)
@@ -773,6 +841,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       since = 0;
       for (const a of ["Process Watch", "Asset Watch", "Permit Guard"]) runtime.run(a, { actingUser: SYSTEM_USER, trigger: { kind: "schedule" } });
     }
+    sweepRooms();
     broadcast({ kind: "clock", clock: tel.now() });
   }
 
