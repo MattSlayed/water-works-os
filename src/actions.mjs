@@ -8,7 +8,7 @@ import { digestDoc } from "./digest.mjs";
 import { jobBrief, readingNeed } from "./brief.mjs";
 import { validateStatement, replay } from "./studio.mjs";
 import { TEMPLATES } from "./templates.mjs";
-import { applyOp, prefill, neededLevel, refIds } from "./boards.mjs";
+import { applyOp, prefill, neededLevel, refIds, aboutIds } from "./boards.mjs";
 
 export const LEVELS = ["read", "draft", "notify", "propose", "act"];
 const lv = (l) => LEVELS.indexOf(l);
@@ -41,6 +41,13 @@ const create = (ont, obj, linksTo = []) => {
   const o = ont.upsert(obj);
   for (const [rel, to] of linksTo) if (to && ont.get(to)) ont.link(o.id, rel, to);
   return o;
+};
+// A board is ABOUT its origin and every live or archived card ref (plan phase 4, ruling 12), so neighbors finds it by
+// its cards and a deleted card leaves no link. Duplicates go too.
+const syncAbout = (ont, boardId, want = aboutIds(ont.get(boardId))) => {
+  const keep = new Set(want.filter((id) => ont.get(id)));
+  for (const l of ont.links(boardId, { rel: "ABOUT", dir: "out" })) if (!keep.delete(l.to)) ont.unlink(boardId, "ABOUT", l.to);
+  for (const to of keep) ont.link(boardId, "ABOUT", to);
 };
 
 // Parameters that name an object: the type it must be. Every named object must also be visible to the actor.
@@ -706,12 +713,14 @@ export const ACTIONS = {
     if (p.title != null) boardTitle(p.title);
     // the level its origin and pre-filled cards need; params like cards or minClearance are never read
     const level = [pre.origin?.id, ...pre.cards.flatMap(refIds)].filter(Boolean).map((id) => neededLevel(ont, id)).reduce((a, c) => (rank(c) > rank(a) ? c : a), "technician");
-    const b = create(ont, { id: nextId("BRD"), type: "Board", title: p.title ?? pre.title ?? "Untitled board", minClearance: level, status: "open", conclusion: null, origin: pre.origin, createdBy: by, at, updatedAt: at, version: 1, cardSeq: pre.cards.length, cards: pre.cards, arrows: [], archived: [] }, [["ABOUT", p.originId]]);
+    const b = create(ont, { id: nextId("BRD"), type: "Board", title: p.title ?? pre.title ?? "Untitled board", minClearance: level, status: "open", conclusion: null, origin: pre.origin, createdBy: by, at, updatedAt: at, version: 1, cardSeq: pre.cards.length, cards: pre.cards, arrows: [], archived: [] });
+    syncAbout(ont, b.id);
     return { objects: [b.id], minClearance: b.minClearance };
   }), redact: boardRedact },
   update_board: { ...def("act", "act", ["boardId", "version", "op"], (ont, p, ctx) => {
     const was = ont.get(p.boardId)?.minClearance;
     const next = ont.upsert(applyOp(ont, ont.get(p.boardId), p.op, { actor: { id: actorId(ctx), clearance: ctx.actor.clearance }, at: ctx.now(), version: Number(p.version), serverMade: ctx.serverMade === true }));
+    syncAbout(ont, next.id);
     // the board's decisions and proposals carry its level, so a raise hides its history from the old level too
     // and so do its comments and every notification about it or them
     if (next.minClearance !== was) {
@@ -738,6 +747,7 @@ export const ACTIONS = {
   delete_board: { ...def("act", "human", ["boardId"], (ont, p, ctx) => {
     const b = ont.get(p.boardId);
     if (b.createdBy !== actorId(ctx) && !atLeast(ctx, "supervisor")) throw new Error("only the board's creator or a supervisor deletes a board");
+    syncAbout(ont, b.id, []);
     ont.upsert({ id: b.id, type: "Board", title: "", cards: [], archived: [], arrows: [], origin: null, conclusion: null, status: "deleted", minClearance: b.minClearance, updatedAt: ctx.now() });
     // its comments and every notification about it or them go too
     const comments = ont.list("BoardComment", (c) => c.boardId === b.id).map((c) => c.id);

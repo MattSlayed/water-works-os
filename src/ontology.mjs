@@ -79,6 +79,14 @@ export function createOntology({ objects = [], links = [] } = {}) {
     emit({ kind: "link", id: from, rel, to, at: nowIso() });
     return l;
   };
+  // Removes at most one link; only a removal emits.
+  const unlink = (from, rel, to) => {
+    const l = (out.get(from) || []).find((x) => x.rel === rel && x.to === to);
+    if (!l) return false;
+    for (const [m, k] of [[out, from], [inc, to]]) { const ls = m.get(k); ls.splice(ls.indexOf(l), 1); }
+    emit({ kind: "unlink", id: from, rel, to, at: nowIso() });
+    return true;
+  };
   const remove = (id) => {
     byId.delete(id);
     emit({ kind: "remove", id, at: nowIso() });
@@ -100,5 +108,5 @@ export function createOntology({ objects = [], links = [] } = {}) {
     return Object.freeze(makeReader(visible));
   };
 
-  return { ...all, upsert, link, remove, view, on: (fn) => listeners.push(fn) };
+  return { ...all, upsert, link, unlink, remove, view, on: (fn) => listeners.push(fn) };
 }

@@ -14,6 +14,7 @@ export function trackChanges(ont) {
     if (e.kind === "upsert") { ids.add(e.id); removed.delete(e.id); }
     else if (e.kind === "remove") { ids.delete(e.id); removed.add(e.id); }
     else if (e.kind === "link") links.set(`${e.id}|${e.rel}|${e.to}`, ont.links(e.id, { rel: e.rel, dir: "out" }).find((l) => l.to === e.to));
+    else if (e.kind === "unlink") links.delete(`${e.id}|${e.rel}|${e.to}`);
   });
   // a link to a removed object goes with it, so a deleted board leaves only its id (in removed)
   return () => ({ objects: [...ids].map((id) => ont.get(id)).filter(Boolean), links: [...links.values()].filter((l) => l && ont.get(l.from) && ont.get(l.to)), removed: [...removed] });

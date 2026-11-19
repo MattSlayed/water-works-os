@@ -121,7 +121,9 @@ export function atlasWriteThrough(ont, atlasSync, { delayMs = 2000, log = consol
   };
   const schedule = () => { clearTimeout(timer); timer = setTimeout(run, delayMs); timer.unref?.(); };
   ont.on((e) => {
-    if ((e.kind === "upsert" && MIRRORED_TYPES.has(e.type)) || (e.kind === "link" && MIRRORED_RELS.has(e.rel)) || e.kind === "remove") schedule();
+    // a board's ABOUT links stay out of Atlas, as boards do (spec §6.7)
+    const link = (e.kind === "link" || e.kind === "unlink") && MIRRORED_RELS.has(e.rel) && ont.get(e.id)?.type !== "Board";
+    if ((e.kind === "upsert" && MIRRORED_TYPES.has(e.type)) || link || e.kind === "remove") schedule();
   });
   // pending: a change is waiting for its sync, so "in step" is not yet true of the latest change
   return { status: () => ({ ...status, pending: !!timer || again }), now: run };

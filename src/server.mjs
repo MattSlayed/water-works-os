@@ -134,7 +134,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     for (const [c, v] of clients) {
       const ref = e.partId || (String(e.kind).startsWith("ontology.") || e.kind === "message" ? e.id : e.boardId || null);
       if (ref && !ont.view(v).get(ref)) continue;
-      if (e.kind === "ontology.link" && e.to && !ont.view(v).get(e.to)) continue; // the far end of a link may be hidden too
+      if ((e.kind === "ontology.link" || e.kind === "ontology.unlink") && e.to &&!ont.view(v).get(e.to)) continue; // the far end of a link may be hidden too
       c.write(`data: ${JSON.stringify(e)}\n\n`);
     }
   };

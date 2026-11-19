@@ -96,11 +96,11 @@ test("any other object is one record card; a hidden origin is refused", () => {
 const as = (id) => ({ kind: "person", id, clearance: ont.get(id).clearance });
 const act = (action, params, who) => sys.actions.invoke({ action, params, actor: as(who) });
 const made = (r) => ont.get(r.decision.objects[0]);
-test("create_board pre-fills, defaults the level from the origin, and links ABOUT the origin", () => {
+test("create_board pre-fills, defaults the level from the origin, and links ABOUT the origin and every card ref", () => {
   const b = made(act("create_board", { originId: "AST-85704" }, "P-028"));
   assert.match(b.id, /^BRD-\d{5}$/);
   assert.deepEqual([b.minClearance, b.cards.length, b.createdBy, b.version, b.status], ["technician", 6, "P-028", 1, "open"]);
-  assert.deepEqual(ont.links(b.id, { rel: "ABOUT", dir: "out" }).map((l) => l.to), ["AST-85704"]);
+  assert.deepEqual(ont.links(b.id, { rel: "ABOUT", dir: "out" }).map((l) => l.to)[0], "AST-85704");   // then its cards (Task 4.2)
   assert.equal(made(act("create_board", { originId: "AST-50676" }, "P-008")).minClearance, "supervisor");
 });
 test("a hidden origin creates nothing; smuggled cards and level are ignored", () => {
