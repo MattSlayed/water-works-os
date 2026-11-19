@@ -5,6 +5,8 @@ import { createSystem } from "../src/system.mjs";
 import { snapshotOf } from "../src/state.mjs";
 import { applyOp, neededLevel, aboutIds, sheetFor, prefill } from "../src/boards.mjs";
 
+for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WWOS_LLM", "WWOS_LLM_PROVIDER"]) delete process.env[k];
+
 const sys = createSystem({ seed: 7 }), { ont } = sys;
 const at = "2026-10-14T06:00:00.000Z", sup = { id: "P-008", clearance: "supervisor" }, tech = { id: "P-028", clearance: "technician" };
 const B = (cards = [], x = {}) => ({ id: "BRD-T", type: "Board", title: "t", minClearance: "technician", status: "open", version: 3, cardSeq: cards.length, cards, arrows: [], archived: [], origin: null, ...x });
@@ -22,7 +24,7 @@ test("a card above the board's level is refused with a reason; at the level it l
   assert.deepEqual([b.cards[0].id, b.cards[0].w, b.version, b.cardSeq], ["c1", 340, 4, 1]);
   assert.throws(() => op(B(), { op: "add_card", card: { kind: "trend", ref: { ids: ["AST-85704"] } } }), /not a sensor/);
   assert.throws(() => op(B(), { op: "add_card", card: { kind: "sheet", ref: { ids: [], sheet: "RB-PID-99" } } }), /no sheet RB-PID-99/);
-  assert.throws(() => op(B(), { op: "add_card", card: { kind: "answer", ref: { ids: [] } } }), /answer cards are not available yet/);
+  assert.throws(() => op(B(), { op: "add_card", card: { kind: "answer", ref: { ids: [] } } }), { message: "an answer card is made by asking the agent" });
 });
 test("two people moving different cards both land; the same card is last-write-wins", () => {
   let b = B([rec("AST-85704", "c1"), rec("WO-26043", "c2")]);
@@ -89,7 +91,7 @@ test("a work order and an alert come first, then their asset's cards", () => {
   assert.deepEqual([p.cards[0].ref.ids, kinds(p).slice(1, 3)], [[alt], ["sheet", "model3d"]]);
 });
 test("any other object is one record card; a hidden origin is refused", () => {
-  assert.deepEqual(kinds(prefill(mgr, ont, sys.tel, "PRJ-CL4")), ["record"]);
+  assert.deepEqual(kinds(prefill(mgr, ont, sys.tel, "SEN-HLP-B-vib_de")), ["record"]);
   assert.throws(() => prefill(ont.view({ id: "P-028", clearance: "technician" }), ont, sys.tel, "AST-50676"), /originId AST-50676 not found/);
 });
 
@@ -261,7 +263,7 @@ test("a figure card is one asset that has a figure", () => {
   assert.throws(() => op(B(), { op: "add_card", card: { kind: "figure", ref: { ids: ["AST-FLT-F01"] } } }), /F01 has no figure/);
   assert.throws(() => op(B(), { op: "add_card", card: { kind: "figure", ref: { ids: ["WO-26043"] } } }), /WO-26043 is not an asset/);
   assert.throws(() => op(B(), { op: "add_card", card: { kind: "figure", ref: { ids: ["AST-85704", "AST-94421"] } } }), /a figure card is one asset/);
-  assert.throws(() => op(B(), { op: "add_card", card: { kind: "answer", ref: { ids: [] } } }), /answer cards are not available yet/);
+  assert.throws(() => op(B(), { op: "add_card", card: { kind: "answer", ref: { ids: [] } } }), { message: "an answer card is made by asking the agent" });
 });
 test("arrows join two live cards, once per pair, and go with their cards", () => {
   let b = B([rec("AST-85704", "c1"), rec("WO-26043", "c2")]);
@@ -292,4 +294,47 @@ test("card ops never act on an archived arrow, arrows don't count as cards, and 
   assert.equal(op(full, { op: "add_card", card: { kind: "note", opts: { text: "" } } }).cards.length, 3);
   const last = op(full, { op: "add_arrow", from: "c1", to: "c2" });
   assert.throws(() => op(last, { op: "add_arrow", from: "c2", to: "c1" }), /a board holds at most 400 arrows/);
+});
+
+// phase 4: the answer card; pre-fill from an RCA draft and a project
+test("an answer card is server-made, and keeps only the answer's fields", () => {
+  assert.throws(() => op(B(), { op: "add_card", card: { kind: "answer", ref: { ids: [] } } }), { message: "an answer card is made by asking the agent" });
+  const card = { kind: "answer", ref: { ids: ["SEN-HLP-B-vib_de"] }, opts: { question: "Why?", text: "DE bearing [SEN-HLP-B-vib_de]", citations: [{ id: "SEN-HLP-B-vib_de", label: "DE vibration", x: 1 }], model: null, level: "technician", by: "P-028", at, commentId: "nope", html: "<b>" } };
+  const made = (c, actor = tech) => applyOp(ont, B(), { op: "add_card", card: c }, { actor, at, version: 3, serverMade: true });
+  const b = made(card);
+  assert.deepEqual([b.cards[0].w, b.cards[0].h], [380, 300]);
+  assert.deepEqual(b.cards[0].opts, { question: "Why?", text: "DE bearing [SEN-HLP-B-vib_de]", citations: [{ id: "SEN-HLP-B-vib_de", label: "DE vibration" }], model: null, level: "technician", by: "P-028", at, commentId: null });
+  assert.throws(() => made({ ...card, ref: { ids: ["AST-50676"] } }, sup), { message: "CHL-A needs supervisor; this board is technician" });
+  const archived = op(b, { op: "archive_card", id: "c1" });
+  assert.equal(op(archived, { op: "restore_card", id: "c1" }).cards[0].kind, "answer");   // restore is an ordinary op
+});
+test("an answer card's fields are bounded and typed; a board comment can't be cited as a card", () => {
+  const made = (opts, ids = []) => applyOp(ont, B(), { op: "add_card", card: { kind: "answer", ref: { ids }, opts } }, { actor: sup, at, version: 3, serverMade: true }).cards[0].opts;
+  assert.deepEqual(made(undefined), { question: null, text: null, citations: [], model: null, level: null, by: null, at: null, commentId: null });
+  const o = made({ question: "q".repeat(600), text: "t".repeat(9000), citations: [...Array(50)].map((_, i) => ({ id: `X-${i}`.padEnd(100, "x"), label: 7 })), model: 3, level: "root", by: 1, at: {}, commentId: "BCM-00012" });
+  assert.deepEqual([o.question.length, o.text.length, o.citations.length, o.citations[0].id.length, o.citations[0].label, o.model, o.level, o.by, o.at, o.commentId], [500, 8000, 40, 80, null, null, null, null, null, "BCM-00012"]);
+  assert.deepEqual(made({ citations: "nope" }).citations, []);
+  const sysC = createSystem({ seed: 7 }), me = { id: "P-001", kind: "person", clearance: "manager" };
+  const bid = sysC.actions.invoke({ action: "create_board", params: {}, actor: me }).decision.objects[0];
+  const cm = sysC.actions.invoke({ action: "comment_on_board", params: { boardId: bid, text: "hello" }, actor: me }).decision.objects[0];
+  assert.throws(() => applyOp(sysC.ont, B(), { op: "add_card", card: { kind: "record", ref: { ids: [cm] } } }, { actor: me, at, version: 3 }), /a BoardComment can't sit on a board/);
+});
+test("an RCA draft opens with itself, its asset's cards, then up to four of its cited items", () => {
+  const run = sys.runtime.run("Root Cause", { actingUser: { kind: "person", ...tech }, scope: { targetId: "POS-F07" }, chain: false });
+  const d = ont.get(ont.get(run.outputs.find((o) => o.action === "draft_document").ref).objects[0]);
+  const p = prefill(ont.view(tech), ont, sys.tel, d.id), ids = (k) => p.cards.filter((c) => c.kind === k).flatMap((c) => c.ref.ids);
+  assert.deepEqual([p.cards[0].kind, p.cards[0].ref.ids], ["record", [d.id]]);
+  assert.ok(ids("model3d").includes("POS-F07") && ids("trend").includes("SEN-F07-headloss"));
+  const cited = ids("record").slice(1).filter((id) => ont.get(id).type !== "WorkOrder");
+  assert.ok(cited.includes("SEN-RAW-turb") && cited.includes("AST-88656"), cited);   // a cause's evidence; DP-2, rejected
+  assert.ok(cited.length <= 4 && !cited.includes("AST-FLT-F07") && !cited.includes("SEN-F07-headloss"), cited);
+});
+test("a project opens with itself, its latest snapshot at its own level, and its assets as one 3D card", () => {
+  ont.upsert({ id: "PSN-T-1", type: "ProjectSnapshot", projectId: "PRJ-CL4", minClearance: "technician", at: "2026-10-13T06:00:00.000Z", brief: "t" });
+  ont.upsert({ id: "PSN-T-2", type: "ProjectSnapshot", projectId: "PRJ-CL4", minClearance: "manager", at: "2026-10-14T06:00:00.000Z", brief: "m" });
+  const p = prefill(ont.view({ id: "P-001", clearance: "manager" }), ont, sys.tel, "PRJ-CL4");
+  assert.equal(p.title, "Clarifier 4 scraper drive refurbishment");
+  assert.deepEqual(p.cards.map((c) => [c.kind, c.ref.ids]), [["record", ["PRJ-CL4"]], ["record", ["PSN-T-1"]], ["model3d", ["AST-76091"]]]);
+  assert.deepEqual(prefill(ont.view(tech), ont, sys.tel, "PRJ-PS2").cards.map((c) => c.kind), ["record"]);   // PS-2 lists no assets
+  ont.remove("PSN-T-1"); ont.remove("PSN-T-2");
 });

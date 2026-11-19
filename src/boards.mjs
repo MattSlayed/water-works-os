@@ -6,11 +6,10 @@ import { sheetOf } from "./drawings/make.mjs";
 import { WINDOWS } from "./history.mjs";
 import { figureFor } from "./figures.mjs";
 
-export const KINDS = ["sheet", "model3d", "trend", "record", "note", "spec", "cad", "assessment", "figure"];
-export const SIZE = { sheet: [660, 440], model3d: [660, 440], trend: [340, 200], record: [340, 220], note: [260, 180], spec: [340, 320], cad: [660, 440], assessment: [340, 260], figure: [480, 380] };
-const LATER = ["answer"];
+export const KINDS = ["sheet", "model3d", "trend", "record", "note", "spec", "cad", "assessment", "figure", "answer"];
+export const SIZE = { sheet: [660, 440], model3d: [660, 440], trend: [340, 200], record: [340, 220], note: [260, 180], spec: [340, 320], cad: [660, 440], assessment: [340, 260], figure: [480, 380], answer: [380, 300] };
 // their level can rise after they land on a lower board, which would leave their id behind
-export const NOT_CARDS = ["Board", "Decision", "Proposal"];
+export const NOT_CARDS = ["Board", "Decision", "Proposal", "BoardComment"];
 const PLANT = ["Asset", "Position", "MachinePlacement", "Structure"];
 const VIEWS = ["physical", "blueprint"];
 
@@ -22,7 +21,6 @@ const dxfs = (ont) => (currentPlantModel(ont)?.sources || []).filter((s) => /\.d
 
 // The first reason a card can't sit on this board, or null.
 export function checkCard(ont, board, card) {
-  if (LATER.includes(card.kind)) return `${card.kind} cards are not available yet`;
   if (!KINDS.includes(card.kind)) return `unknown card kind ${card.kind}`;
   const at = ont.view({ id: null, clearance: board.minClearance });
   for (const id of refIds(card)) {
@@ -54,7 +52,14 @@ function cardFrom(c, id) {
 }
 const optsFor = (kind, o) => kind === "note" ? { text: noteText(o?.text ?? "") }
   : kind === "model3d" && VIEWS.includes(o?.view) ? { view: o.view }
-  : kind === "assessment" && o?.result ? { result: o.result } : {};
+  : kind === "assessment" && o?.result ? { result: o.result }
+  : kind === "answer" ? answerOpts(o) : {};
+const str = (v, n) => (typeof v === "string" ? v.slice(0, n) : null);
+// the agent's answer (plan phase 4, ruling 3): only its own fields, each bounded; a missing or ill-typed one is null
+const answerOpts = (o) => ({ question: str(o?.question, 500), text: str(o?.text, 8000),
+  citations: Array.isArray(o?.citations) ? o.citations.filter((c) => typeof c?.id === "string").slice(0, 40).map((c) => ({ id: c.id.slice(0, 80), label: str(c.label, 120) })) : [],
+  model: str(o?.model, 80), level: CLEARANCES.includes(o?.level) ? o.level : null, by: str(o?.by, 80), at: str(o?.at, 40),
+  commentId: typeof o?.commentId === "string" && /^BCM-\d+$/.test(o.commentId) ? o.commentId : null });
 const clamp = (n) => Math.min(2400, Math.max(120, n)), pos = (n) => Math.min(1e6, Math.max(-1e6, n));
 const noteText = (t) => { if (typeof t !== "string" || t.length > 4000) throw new Error("a note is text of at most 4000 characters"); return t; };
 
@@ -91,6 +96,7 @@ export function applyOp(ont, board, op, { actor, at, version, serverMade = false
       const card = cardFrom(o.card, `c${(b.cardSeq || 0) + 1}`);
       // a client can't forge a result; restore still brings an archived one back
       if (card.kind === "assessment" && !serverMade) throw new Error("an assessment card is made by running an assessment");
+      if (card.kind === "answer" && !serverMade) throw new Error("an answer card is made by asking the agent");
       fits(card);
       b.cards.push(card);
       b.cardSeq = (b.cardSeq || 0) + 1;
@@ -224,6 +230,25 @@ function plantCards(view, ont, tel, item, skip) {
   ];
 }
 
+// An RCA draft (§6.5): itself, its asset's cards, then up to four cited ids: each cause, its evidence, then the rejected.
+// A cited id must fit a board at the draft's own level, so it never raises the board.
+function rcaCards(view, ont, tel, d, record, asset) {
+  const head = [record, ...(asset ? plantCards(view, ont, tel, asset) : [])], on = new Set(head.flatMap(refIds));
+  const r = d.data || {}, at = { minClearance: neededLevel(ont, d.id) };
+  const ids = [...(r.causes || []).flatMap((c) => [c.id, ...(c.evidence || []).map((e) => e.id)]), ...(r.rejected || []).map((x) => x.id)];
+  const cited = [...new Set(ids)].filter((id) => typeof id === "string" && id !== d.assetId && !on.has(id) && view.get(id) && !checkCard(ont, at, { kind: "record", ref: { ids: [id] } }));
+  return [...head, ...cited.slice(0, 4).map((id) => ({ kind: "record", ref: { ids: [id] } }))];
+}
+
+// A project (§6.5): itself, its newest snapshot no higher than the project (a snapshot is levelled at whoever asked,
+// so a manager's would silently raise the board), and the assets it lists as one 3D card.
+function projectCards(view, ont, p, record) {
+  const lvl = rank(neededLevel(ont, p.id));
+  const snap = view.list("ProjectSnapshot", (s) => s.projectId === p.id && !s.audience?.length && rank(neededLevel(ont, s.id)) <= lvl).sort((a, b) => String(b.at).localeCompare(String(a.at)))[0];
+  const assets = (p.assetIds || []).filter((id) => PLANT.includes(view.get(id)?.type) && !view.get(id).audience?.length).slice(0, 20);
+  return [record, ...(snap ? [{ kind: "record", ref: { ids: [snap.id] } }] : []), ...(assets.length ? [{ kind: "model3d", ref: { ids: assets } }] : [])];
+}
+
 // What a new board opens with, from what the creator (view) can see. Cards come laid out on a three-wide grid.
 export function prefill(view, ont, tel, originId) {
   const o = view.get(originId);
@@ -234,6 +259,8 @@ export function prefill(view, ont, tel, originId) {
   const record = { kind: "record", ref: { ids: [o.id] } }, asset = o.assetId && view.get(o.assetId);
   const cards = PLANT.includes(o.type) ? plantCards(view, ont, tel, o)
     : ["Alert", "WorkOrder"].includes(o.type) ? [record, ...(asset ? plantCards(view, ont, tel, asset, o.id) : [])]
+    : o.type === "Draft" && o.kind === "rca" ? rcaCards(view, ont, tel, o, record, asset)
+    : o.type === "Project" ? projectCards(view, ont, o, record)
     : [record];
   return { origin: { id: o.id, type: o.type }, title: labelOf(o),
     cards: cards.map((c, i) => ({ id: `c${i + 1}`, ...c, x: 40 + (i % 3) * 700, y: 40 + Math.floor(i / 3) * 480, w: SIZE[c.kind][0], h: SIZE[c.kind][1], opts: {} })) };
