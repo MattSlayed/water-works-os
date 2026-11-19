@@ -4,16 +4,19 @@ import { CLEARANCES, rank } from "./ontology.mjs";
 import { currentPlantModel } from "./plant.mjs";
 import { sheetOf } from "./drawings/make.mjs";
 
-export const KINDS = ["sheet", "model3d", "trend", "record", "note"];
-export const SIZE = { sheet: [660, 440], model3d: [660, 440], trend: [340, 200], record: [340, 220], note: [260, 180] };
+export const KINDS = ["sheet", "model3d", "trend", "record", "note", "spec", "cad", "assessment"];
+export const SIZE = { sheet: [660, 440], model3d: [660, 440], trend: [340, 200], record: [340, 220], note: [260, 180], spec: [340, 320], cad: [660, 440], assessment: [340, 260] };
 const LATER = ["figure", "answer"];
 // their level can rise after they land on a lower board, which would leave their id behind
 export const NOT_CARDS = ["Board", "Decision", "Proposal"];
+const PLANT = ["Asset", "Position", "MachinePlacement", "Structure"];
+const VIEWS = ["physical", "blueprint"];
 
 export const refIds = (card) => (card.kind === "note" ? [] : card.ref?.ids || []);
 export const neededLevel = (ont, id) => CLEARANCES.find((clearance) => ont.view({ id: null, clearance }).get(id)) ?? null;
 const labelOf = (o) => o.positionTag || o.tag || o.title || o.id;
 const sheets = (ont) => (currentPlantModel(ont)?.sources || []).filter((s) => s.kind === "pid").map((s) => s.number);
+const dxfs = (ont) => (currentPlantModel(ont)?.sources || []).filter((s) => /.dxf$/i.test(s.file)).map((s) => s.number);
 
 // The first reason a card can't sit on this board, or null.
 export function checkCard(ont, board, card) {
@@ -27,8 +30,12 @@ export function checkCard(ont, board, card) {
     if (!at.get(id)) return `${labelOf(ont.get(id))} needs ${need}; this board is ${board.minClearance}`;
     if (NOT_CARDS.includes(ont.get(id).type)) return `a ${ont.get(id).type} can't sit on a board`;
     if (card.kind === "trend" && ont.get(id).type !== "Sensor") return `${id} is not a sensor`;
+    if (card.kind === "spec" && ont.get(id).type !== "Asset") return `${id} is not an asset`;
+    if (card.kind === "model3d" && !PLANT.includes(ont.get(id).type)) return `${id} is not a plant item`;
   }
+  if (card.kind === "spec" && refIds(card).length !== 1) return "a spec card is one asset";
   if (card.kind === "sheet" && !sheets(ont).includes(card.ref.sheet)) return `no sheet ${card.ref.sheet}`;
+  if (card.kind === "cad" && !dxfs(ont).includes(card.ref.sheet)) return `no drawing ${card.ref.sheet}`;
   return null;
 }
 
@@ -38,16 +45,19 @@ function cardFrom(c, id) {
   const kind = String(c?.kind), ref = c?.ref || {}, [w, h] = (KINDS.includes(kind) && SIZE[kind]) || [340, 220];
   if (!Array.isArray(ref.ids ?? [])) throw new Error("a card's ref.ids is a list");
   if ((ref.ids || []).length > 20) throw new Error("a card holds at most 20 records");
-  return { id, kind, ref: { ids: kind === "note" ? [] : [...(ref.ids || [])], ...(kind === "sheet" && ref.sheet != null ? { sheet: String(ref.sheet).slice(0, 40) } : {}), ...(Number.isFinite(ref.n) ? { n: Math.min(20160, Math.max(1, Math.round(ref.n))) } : {}) },
+  return { id, kind, ref: { ids: kind === "note" ? [] : [...(ref.ids || [])], ...((kind === "sheet" || kind === "cad") && ref.sheet != null ? { sheet: String(ref.sheet).slice(0, 40) } : {}), ...(Number.isFinite(ref.n) ? { n: Math.min(20160, Math.max(1, Math.round(ref.n))) } : {}) },
     x: Number.isFinite(c.x) ? pos(c.x) : 40, y: Number.isFinite(c.y) ? pos(c.y) : 40, w: Number.isFinite(c.w) ? clamp(c.w) : w, h: Number.isFinite(c.h) ? clamp(c.h) : h,
-    opts: kind === "note" ? { text: noteText(c.opts?.text ?? "") } : {} };
+    opts: optsFor(kind, c.opts) };
 }
+const optsFor = (kind, o) => kind === "note" ? { text: noteText(o?.text ?? "") }
+  : kind === "model3d" && VIEWS.includes(o?.view) ? { view: o.view }
+  : kind === "assessment" && o?.result ? { result: o.result } : {};
 const clamp = (n) => Math.min(2400, Math.max(120, n)), pos = (n) => Math.min(1e6, Math.max(-1e6, n));
 const noteText = (t) => { if (typeof t !== "string" || t.length > 4000) throw new Error("a note is text of at most 4000 characters"); return t; };
 
 // Applies one operation to a copy of the board. Edits to the same card are last-write-wins; an edit to a card that
-// went away after the client's version is stale (409).
-export function applyOp(ont, board, op, { actor, at, version }) {
+// went away after the client's version is stale (409). serverMade: only the assess route sets it.
+export function applyOp(ont, board, op, { actor, at, version, serverMade = false }) {
   if (board.status !== "open") throw new Error(`${board.id} is closed; reopen it to edit`);
   const b = structuredClone(board), o = op || {};
   const live = (id) => {
@@ -66,6 +76,8 @@ export function applyOp(ont, board, op, { actor, at, version }) {
       if (b.cards.length >= 200) throw new Error("a board holds at most 200 cards");
       if (b.cards.length + b.archived.length >= 400) throw new Error("this board holds 400 cards with its archive; delete some archived cards for good first");
       const card = cardFrom(o.card, `c${(b.cardSeq || 0) + 1}`);
+      // a client can't forge a result; restore still brings an archived one back
+      if (card.kind === "assessment" && !serverMade) throw new Error("an assessment card is made by running an assessment");
       fits(card);
       b.cards.push(card);
       b.cardSeq = (b.cardSeq || 0) + 1;
@@ -114,6 +126,13 @@ export function applyOp(ont, board, op, { actor, at, version }) {
       c.opts = { ...c.opts, text: noteText(o.text) };
       break;
     }
+    case "set_card_view": {
+      const c = live(o.id);
+      if (c.kind !== "model3d") throw new Error(`${o.id} is not a 3D card`);
+      if (!VIEWS.includes(o.view)) throw new Error("a view is physical or blueprint");
+      c.opts = { ...c.opts, view: o.view };
+      break;
+    }
     default:
       throw new Error(`unknown board operation ${o.op}`);
   }
@@ -133,7 +152,6 @@ export function sheetFor(ont, id) {
   return n ? `RB-PID-${n}` : null;
 }
 
-const PLANT = ["Asset", "Position", "MachinePlacement", "Structure"];
 const isOpen = (w) => !["closed", "cancelled"].includes(w.state);
 // A plant item's cards (spec §6.5): its sheet, a 3D card, up to three trends and up to three open work orders.
 function plantCards(view, ont, tel, item, skip) {

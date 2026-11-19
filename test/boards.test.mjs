@@ -122,7 +122,7 @@ test("board decisions carry the board's level and no content", () => {
   const r = act("update_board", { boardId: sup.id, version: 1, op: { op: "add_card", card: { kind: "note", ref: { ids: [] }, opts: { text: "chlorinator ZEBRA" } } } }, "P-008");
   assert.equal(r.decision.minClearance, "supervisor");
   assert.equal(ont.view(as("P-028")).get(r.decision.id), null);
-  assert.deepEqual(r.decision.params, { boardId: sup.id, originId: null, op: "add_card", id: null });
+  assert.deepEqual(r.decision.params, { boardId: sup.id, originId: null, op: "add_card", id: `c${sup.cards.length + 1}` });
 });
 test("close makes a board read-only until reopened", () => {
   const b = made(act("create_board", { originId: "AST-85704" }, "P-028"));
@@ -188,4 +188,56 @@ test("restore respects the 200-card limit, and a board's cards plus archive stop
   assert.match(sys.actions.invoke({ action: "update_board", params: { boardId: b, version: 1, op: { op: "restore_card", id: "c201" } }, actor: me }).reason, /at most 200/);
   sys.ont.upsert({ ...sys.ont.get(b), cards: [], archived: Array.from({ length: 400 }, (_, i) => ({ item: note(i + 1), by: "P-001", at: "t", reason: null })) });
   assert.match(sys.actions.invoke({ action: "update_board", params: { boardId: b, version: 1, op: { op: "add_card", card: { kind: "note", opts: { text: "" } } } }, actor: me }).reason, /archive/);
+});
+
+// phase 2b: spec, cad and assessment cards, set_card_view, model3d on plant items only
+const add = (card, o = {}) => applyOp(ont, B(), { op: "add_card", card }, { actor: sup, at, version: 3, ...o });
+test("a spec card takes exactly one asset", () => {
+  assert.deepEqual(add({ kind: "spec", ref: { ids: ["AST-85704"] } }).cards[0].ref.ids, ["AST-85704"]);
+  assert.throws(() => add({ kind: "spec", ref: { ids: [] } }), /a spec card is one asset/);
+  assert.throws(() => add({ kind: "spec", ref: { ids: ["AST-85704", "AST-85704"] } }), /a spec card is one asset/);
+  assert.throws(() => add({ kind: "spec", ref: { ids: ["WO-26043"] } }), /WO-26043 is not an asset/);
+  assert.throws(() => add({ kind: "spec", ref: { ids: ["AST-50676"] } }), /CHL-A needs supervisor/);
+});
+test("a cad card takes a DXF drawing in the released model, nothing else", () => {
+  assert.equal(add({ kind: "cad", ref: { ids: [], sheet: "RB-GA-001" } }).cards[0].ref.sheet, "RB-GA-001");
+  assert.equal(add({ kind: "cad", ref: { ids: [], sheet: "RB-HP-001" } }).cards[0].ref.sheet, "RB-HP-001");
+  for (const s of ["RB-PID-08", "RB-EL-001", "RB-GA-009", undefined]) assert.throws(() => add({ kind: "cad", ref: { ids: [], sheet: s } }), /no drawing/, String(s));
+});
+test("a 3D card holds plant items only, and keeps a valid view", () => {
+  for (const id of ["P-028", "WO-26043"]) assert.throws(() => add({ kind: "model3d", ref: { ids: [id] } }), new RegExp(`${id} is not a plant item`));
+  const c = add({ kind: "model3d", ref: { ids: ["POS-HLP-B"] }, opts: { view: "blueprint" } }).cards[0];
+  assert.deepEqual(c.opts, { view: "blueprint" });
+  assert.deepEqual(add({ kind: "model3d", ref: { ids: ["POS-HLP-B"] }, opts: { view: "xray", text: "x" } }).cards[0].opts, {});
+  assert.deepEqual(add({ kind: "record", ref: { ids: ["AST-85704"] }, opts: { view: "blueprint" } }).cards[0].opts, {});
+});
+test("an assessment card is made by the server only", () => {
+  const card = { kind: "assessment", ref: { ids: ["AST-85704"] }, opts: { result: { kind: "failure_risk", verdict: "low" } } };
+  assert.throws(() => add(card), /an assessment card is made by running an assessment/);
+  const b = add(card, { serverMade: true });
+  assert.deepEqual([b.cards[0].kind, b.cards[0].opts.result.verdict], ["assessment", "low"]);
+  assert.throws(() => add({ ...card, ref: { ids: ["AST-50676"] } }, { serverMade: true }), /CHL-A needs supervisor/);
+  // archived and restored like any card
+  const r = op(op(b, { op: "archive_card", id: "c1" }), { op: "restore_card", id: "c1" });
+  assert.equal(r.cards[0].kind, "assessment");
+});
+test("set_card_view switches a 3D card between physical and blueprint; stale on an archived card", () => {
+  const m = { id: "c1", kind: "model3d", ref: { ids: ["POS-HLP-B"] }, x: 0, y: 0, w: 660, h: 440, opts: {} };
+  const b = op(B([m, rec("AST-85704", "c2")]), { op: "set_card_view", id: "c1", view: "blueprint" });
+  assert.deepEqual([b.cards[0].opts.view, b.version], ["blueprint", 4]);
+  assert.equal(op(b, { op: "set_card_view", id: "c1", view: "physical" }).cards[0].opts.view, "physical");
+  assert.throws(() => op(b, { op: "set_card_view", id: "c1", view: "xray" }), /a view is physical or blueprint/);
+  assert.throws(() => op(b, { op: "set_card_view", id: "c2", view: "physical" }), /c2 is not a 3D card/);
+  const gone = op(b, { op: "archive_card", id: "c1" });
+  assert.throws(() => op(gone, { op: "set_card_view", id: "c1", view: "physical" }, tech, 4), /card c1 is no longer on the board/);
+});
+test("set_card_view and add_card decisions keep only the card id", () => {
+  const sys = createSystem({ seed: 7 }), me = { id: "P-001", kind: "person", clearance: "manager" };
+  const b = sys.actions.invoke({ action: "create_board", params: {}, actor: me }).decision.objects[0];
+  const run = (o, v) => sys.actions.invoke({ action: "update_board", params: { boardId: b, version: v, op: o }, actor: me }).decision;
+  const a = run({ op: "add_card", id: "ZEBRA", card: { kind: "model3d", ref: { ids: ["POS-HLP-B"] }, opts: { view: "physical" } } }, 1);
+  assert.deepEqual(a.params, { boardId: b, originId: null, op: "add_card", id: "c1" });
+  const d = run({ op: "set_card_view", id: "c1", view: "blueprint" }, 2);
+  assert.deepEqual(d.params, { boardId: b, originId: null, op: "set_card_view", id: "c1" });
+  assert.equal(sys.actions.invoke({ action: "update_board", params: { boardId: b, version: 3, op: { op: "add_card", card: { kind: "assessment", ref: { ids: ["AST-85704"] }, opts: { result: {} } } } }, actor: me }).status, "refused");
 });

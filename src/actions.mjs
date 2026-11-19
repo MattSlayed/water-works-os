@@ -50,7 +50,8 @@ const ISSUE_STATES = ["open", "triaged", "in_work", "done", "dropped"];
 // The person an action is done by or for: an agent acts for the person who launched it.
 const actorId = (ctx) => ctx.actor.onBehalfOf || ctx.actor.id;
 const boardTitle = (t) => { if (typeof t !== "string" || !t.length || t.length > 120) throw new Error("a title is 1 to 120 characters"); return t; };
-const boardRedact = (p) => ({ boardId: p.boardId ?? null, originId: p.originId ?? null, op: typeof p.op?.op === "string" ? p.op.op.slice(0, 20) : null, id: /^c\d{1,6}$/.test(p.op?.id) ? p.op.id : null }); // a card id only: free text here would outlive a delete
+// a card id only (the server's own for a new card): free text here would outlive a delete
+const boardRedact = (p, res) => { const id = res?.cardId ?? p.op?.id; return { boardId: p.boardId ?? null, originId: p.originId ?? null, op: typeof p.op?.op === "string" ? p.op.op.slice(0, 20) : null, id: /^c\d{1,6}$/.test(id) ? id : null }; };
 const atLeast = (ctx, c) => rank(ctx.actor.clearance) >= rank(c);
 const isolatedPermit = (ont, assetId) => {
   const permit = ont.list("Permit", (x) => x.assetId === assetId && x.state === "open")[0] || null;
@@ -697,7 +698,7 @@ export const ACTIONS = {
     const next = ont.upsert(applyOp(ont, ont.get(p.boardId), p.op, { actor: { id: actorId(ctx), clearance: ctx.actor.clearance }, at: ctx.now(), version: Number(p.version) }));
     // the board's decisions and proposals carry its level, so a raise hides its history from the old level too
     if (next.minClearance !== was) for (const d of [...ont.list("Decision"), ...ont.list("Proposal")]) if (d.params?.boardId === next.id || d.objects?.includes(next.id)) ont.upsert({ ...d, minClearance: next.minClearance });
-    return { objects: [next.id], minClearance: next.minClearance };
+    return { objects: [next.id], minClearance: next.minClearance, ...(p.op?.op === "add_card" ? { cardId: `c${next.cardSeq}` } : {}) };
   }), redact: boardRedact },
   close_board: { ...def("act", "act", ["boardId", "conclusion"], (ont, p, ctx) => {
     const b = ont.get(p.boardId), at = ctx.now();
@@ -772,7 +773,7 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
   function apply(action, params, actor, extra = {}) {
     const res = ACTIONS[action].apply(ont, params, { actor, now, connectors, tel, approvedBy: extra.approvedBy || null });
     const dec = ont.upsert({ zoneId: zoneFor(params), audience: audienceFor(params),
-      minClearance: res.minClearance ?? null, id: nextId("DEC"), type: "Decision", action, params: ACTIONS[action].redact ? ACTIONS[action].redact(params) : params, actorId: actor.id, actorKind: actor.kind, onBehalfOf: actor.onBehalfOf || null, autonomy: extra.autonomy || null,
+      minClearance: res.minClearance ?? null, id: nextId("DEC"), type: "Decision", action, params: ACTIONS[action].redact ? ACTIONS[action].redact(params, res) : params, actorId: actor.id, actorKind: actor.kind, onBehalfOf: actor.onBehalfOf || null, autonomy: extra.autonomy || null,
       approvedBy: extra.approvedBy || null, proposalId: extra.proposalId || null, runId: extra.runId || null,
       constraintsChecked: extra.constraintsChecked || null, evidenceAges: extra.evidenceAges || null,
       assetId: params.assetId || null, objects: res.objects, reversible: !!res.revert, reversed: false, at: now()
