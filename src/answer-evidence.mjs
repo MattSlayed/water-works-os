@@ -72,7 +72,7 @@ export function writeAnswer(ont, viewer, { answer, citations, model }, at) {
   const ids = [...new Set(citations.map((c) => String(c.id).split(/[@#]/)[0]))].filter((id) => ont.get(id));
   const quotesPrivate = !!model || ids.some((id) => ont.get(id).audience);
   const minClearance = quotesPrivate && rank(viewer.clearance) < rank("manager") ? "manager" : viewer.clearance;
-  // ids never reuse a number, even after an answer is removed
+  // the next number after the highest kept: a removed newest answer's number is used again (an older removed one's never)
   const n = Math.max(0, ...ont.list("Answer").map((x) => Number(x.id.slice(4)) || 0)) + 1;
   const a = ont.upsert({ id: `ANS-${n}`, type: "Answer", at, minClearance, by: "Site Agent", model, answer, citations });
   for (const id of ids) ont.link(a.id, "CITES", id);

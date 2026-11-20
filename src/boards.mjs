@@ -1,6 +1,6 @@
 // Boards (Industrial Canvas spec §6.2–6.5): the pure model. One clearance level per board, card operations merged on
 // the server, and what a board is about. It never writes to the ontology; the board actions in src/actions.mjs do.
-import { CLEARANCES, rank } from "./ontology.mjs";
+import { CLEARANCES, rank, PEOPLE } from "./ontology.mjs";
 import { currentPlantModel } from "./plant.mjs";
 import { sheetOf } from "./drawings/make.mjs";
 import { WINDOWS } from "./history.mjs";
@@ -12,6 +12,7 @@ export const SIZE = { sheet: [660, 440], model3d: [660, 440], trend: [340, 200],
 export const ARTIFACT_KINDS = KINDS.filter((k) => k !== "note" && k !== "chat");
 // their level can rise after they land on a lower board, which would leave their id behind
 export const NOT_CARDS = ["Board", "Decision", "Proposal", "BoardComment"];
+const NOT_ORIGINS = ["Answer", "ProjectSnapshot"];
 const PLANT = ["Asset", "Position", "MachinePlacement", "Structure"];
 const VIEWS = ["physical", "blueprint"];
 
@@ -30,7 +31,7 @@ export function checkCard(ont, board, card) {
     if (!need) return `no object ${id}`;
     if (ont.get(id).audience?.length) return `${labelOf(ont.get(id))} is private to the people named on it; it can't go on a board`;
     if (!at.get(id)) return `${labelOf(ont.get(id))} needs ${need}; this board is ${board.minClearance}`;
-    if (NOT_CARDS.includes(ont.get(id).type)) return `a ${ont.get(id).type} can't sit on a board`;
+    if (NOT_CARDS.includes(ont.get(id).type) || PEOPLE.has(ont.get(id).type)) return `a ${ont.get(id).type} can't sit on a board`;
     if (card.kind === "trend" && ont.get(id).type !== "Sensor") return `${id} is not a sensor`;
     if ((card.kind === "spec" || card.kind === "figure") && ont.get(id).type !== "Asset") return `${id} is not an asset`;
     if (card.kind === "model3d" && !PLANT.includes(ont.get(id).type)) return `${id} is not a plant item`;
@@ -58,9 +59,10 @@ const optsFor = (kind, o) => kind === "note" ? { text: noteText(o?.text ?? "") }
   : kind === "answer" ? answerOpts(o)
   : kind === "chat" ? { turns: [] } : {}; // a chat's turns are written only by agent_turn
 const str = (v, n) => (typeof v === "string" ? v.slice(0, n) : null);
-// at most 40 cites, in order, never dropping one a raise or delete follows (a board, comment, snapshot or answer)
+// every cite a raise or delete follows (a board, comment, snapshot or answer), bounded by the text's length; others
+// fill what is left of 40, in order
 const TRACKED = /^(BRD|BCM|PSN|ANS)-/;
-const capCites = (cs) => { let room = 40 - cs.filter((c) => TRACKED.test(c.id)).length; return cs.filter((c) => TRACKED.test(c.id) || room-- > 0).slice(0, 40); };
+const capCites = (cs) => { let room = 40 - cs.filter((c) => TRACKED.test(c.id)).length; return cs.filter((c) => TRACKED.test(c.id) || room-- > 0); };
 // the agent's answer (plan phase 4, ruling 3): only its own fields, each bounded; a missing or ill-typed one is null
 const answerOpts = (o) => ({ question: str(o?.question, 500), text: str(o?.text, 8000),
   citations: Array.isArray(o?.citations) ? capCites(o.citations.filter((c) => typeof c?.id === "string")).map((c) => ({ id: c.id.slice(0, 80), label: str(c.label, 120) })) : [],
@@ -146,6 +148,8 @@ export function applyOp(ont, board, op, { actor, at, version, serverMade = false
       b.cards = b.cards.filter((x) => x.id !== o.id);
       b.arrows = b.arrows.filter((x) => !gone(x));
       b.archived = b.archived.filter((x) => !gone(x.item));
+      // a deleted chat's docs stay (ruling 29) without the question they were asked; their text is the agent's own
+      for (const c of [...b.cards, ...b.archived.map((x) => x.item)]) if (c.kind === "answer" && c.opts?.agent?.chatId === o.id) c.opts.question = null;
       break;
     }
     case "add_arrow": {
@@ -301,6 +305,8 @@ export function prefill(view, ont, tel, originId) {
   if (NOT_CARDS.includes(o.type)) throw new Error(`a ${o.type} can't be opened on canvas`);
   // a board has one level for everyone on it, so a record limited to named people can't be its subject
   if (o.audience?.length) throw new Error(`${labelOf(o)} is private to the people named on it; it can't go on a board`);
+  // nor a person's data; nor a stored Answer or Snapshot, whose level can rise after, leaving the board's origin above it
+  if (PEOPLE.has(o.type) || NOT_ORIGINS.includes(o.type)) throw new Error(`a ${o.type} can't be opened on canvas`);
   const record = { kind: "record", ref: { ids: [o.id] } }, asset = o.assetId && view.get(o.assetId);
   const cards = PLANT.includes(o.type) ? plantCards(view, ont, tel, o)
     : ["Alert", "WorkOrder"].includes(o.type) ? [record, ...(asset ? plantCards(view, ont, tel, asset, o.id) : [])]

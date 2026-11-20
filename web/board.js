@@ -39,7 +39,9 @@ export function avatarsHtml(people, presenter, esc, max = 6) {
 export const tagsFor = (tags, ids) => Object.keys(tags).filter((t) => ids.includes(tags[t]));
 // What the add dialogs offer for each kind; a record private to named people never goes on a board.
 const PLANT = ["Asset", "Position", "MachinePlacement", "Structure"]; // PLANT in src/boards.mjs
-export const canPick = (kind, o) => !o.audience?.length && (kind === "spec" || kind === "figure" ? o.type === "Asset" : kind === "model3d" ? PLANT.includes(o.type) : !["Board", "Decision", "Proposal"].includes(o.type));
+// NOT_CARDS in src/boards.mjs, and PEOPLE in src/ontology.mjs (a person's data)
+export const NO_CARD = ["Board", "Decision", "Proposal", "BoardComment", "Person", "Competency", "Presence", "Participant", "Channel", "Message", "Execution", "Feedback"];
+export const canPick = (kind, o) => !o.audience?.length && (kind === "spec" || kind === "figure" ? o.type === "Asset" : kind === "model3d" ? PLANT.includes(o.type) : !NO_CARD.includes(o.type));
 const VIEW = { physical: "Physical", blueprint: "Blueprint" };
 const DRAWN = ["sheet", "cad"]; // drawing cards: their SVG items carry data-tag
 const FOOTED = [...DRAWN, "model3d", "figure"]; // a drawing, 3D or figure body has no room for a source line: it sits under the body
@@ -72,11 +74,11 @@ export function cardSource(kind, d = {}) {
 // ---- the agent on the board (plan phase 4, Task 4.9): chat and answer cards, and the source line on every card it made ----
 const agentBy = (model) => `Site Agent · ${model ? `Claude ${model}` : "deterministic brief (Claude off)"}`;
 export const agentSource = (a) => (a ? `${agentBy(a.model)} · from ${a.from?.length ? a.from.join(", ") : "the board"}` : "");
-// The id a cite would add as a record card: the cite cut at @ or #; none for a board or comment cite, or when a card
-// other than an answer card already holds it.
+// The id a cite would add as a record card: the cite cut at @ or #; none for a board or comment cite, nor a stored
+// answer or snapshot (its level rises with a board it quotes), or when a card other than an answer card already holds it.
 export function citeAdd(cite, cards) {
   const id = String(cite).split(/[@#]/)[0];
-  return /^(BRD|BCM)-/.test(id) || cards.some((c) => c.kind !== "answer" && c.ref?.ids?.includes(id)) ? null : id;
+  return /^(BRD|BCM|ANS|PSN)-/.test(id) || cards.some((c) => c.kind !== "answer" && c.ref?.ids?.includes(id)) ? null : id;
 }
 // Mirrors canonCite in src/site-agent.mjs (src/ isn't served).
 const canonCite = (c) => c.replace(/^(brd|bcm)-/i, (m) => m.toUpperCase()).replace(/^(psn|ans)-.*$/i, (m) => m.toUpperCase()).replace(/^(BRD-\d+)[@#](c\d+|conclusion)$/i, (m, b, p) => `${b}#${p.toLowerCase()}`);

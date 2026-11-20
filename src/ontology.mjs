@@ -4,6 +4,8 @@
 
 export const CLEARANCES = ["technician", "operator", "supervisor", "engineer", "manager"];
 export const rank = (c) => CLEARANCES.indexOf(c);
+// POPIA: the types that hold people data; only the people tool returns them, and none sits on a board
+export const PEOPLE = new Set(["Person", "Competency", "Presence", "Participant", "Channel", "Message", "Execution", "Feedback"]);
 
 const nowIso = () => new Date().toISOString();
 const appProv = (id) => ({ source: "APP", source_uri: `app://${id}`, source_version: "v1", extracted_at: nowIso(), confidence: 1 });

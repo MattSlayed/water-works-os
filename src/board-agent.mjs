@@ -25,7 +25,7 @@ const fail = (status, message) => Object.assign(new Error(message), { status });
 const cut = (s, n) => String(s ?? "").slice(0, n);
 // a card as one line, without its id: what it shows, never its stored result or reply
 const cardLine = (c) => c.kind === "note" ? `note: ${cut(c.opts?.text, 500)}`
-  : c.kind === "answer" ? `answer to "${cut(c.opts?.question, 500)}"`
+  : c.kind === "answer" ? (c.opts?.question == null ? "answer" : `answer to "${cut(c.opts.question, 500)}"`)
   : c.kind === "chat" ? (c.opts?.turns?.length ? `chat, last asked "${c.opts.turns.at(-1).question}"` : "chat, empty")
   : `${c.kind}${c.ref?.sheet ? ` ${c.ref.sheet}` : ""}${c.ref?.ids?.length ? `: ${c.ref.ids.join(", ")}` : ""}`;
 const idLine = (c) => `${c.id} ${cardLine(c)}`;
@@ -53,7 +53,9 @@ const there = (view, cite) => {
   if (!o || o.status === "deleted" || (o.type === "BoardComment" && !o.text)) return false;
   return !part || (part === "conclusion" ? !!o.conclusion?.text : [...(o.cards || []), ...(o.archived || []).map((a) => a.item)].some((c) => c.id === part));
 };
-const changed = (ont, board, texts, touched) => { const view = ont.view(atLevel(board)); return texts.some((t) => citeIds(t ?? "").some((c) => TRACKED.test(c) && touched.has(c.split(/[@#]/)[0]) && !there(view, c))); };
+// a card number past the board's cardSeq was never made, so a board touched by someone else during the run is no change
+const unmade = (view, cite) => { const [id, part = ""] = cite.split(/[@#]/), o = view.get(id); return !!o && /^c\d+$/.test(part) && num(part) > (o.cardSeq || 0); };
+const changed = (ont, board, texts, touched) => { const view = ont.view(atLevel(board)); return texts.some((t) => citeIds(t ?? "").some((c) => TRACKED.test(c) && touched.has(c.split(/[@#]/)[0]) && !there(view, c) && !unmade(view, c))); };
 // a citation's label is the cited object's title, which a later raise could hide: scrubbed like the text
 const cites = (view, w, text) => citationsIn(view, text).filter((c) => !TRACKED.test(c.id) || there(view, c.id)).map((c) => ({ ...c, label: w(c.label) }));
 

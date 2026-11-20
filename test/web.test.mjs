@@ -239,6 +239,7 @@ test("the add dialogs offer only what the card can hold", async () => {
   const { canPick } = await import("../web/board.js");
   assert.ok(canPick("spec", { type: "Asset" }) && !canPick("spec", { type: "Position" }) && !canPick("spec", { type: "Asset", audience: ["P-1"] }));
   assert.ok(canPick("record", { type: "WorkOrder" }) && !canPick("record", { type: "Board" }));
+  for (const type of ["Person", "Competency", "Presence", "Participant", "Feedback", "BoardComment"]) assert.ok(!canPick("record", { type }), type);
 });
 test("+ 3D offers plant items only", async () => {
   const { canPick } = await import("../web/board.js");
@@ -482,6 +483,8 @@ test("an answer card escapes its text, marks its citations, and offers Add to bo
   assert.ok(!h.includes('<span class="bcite">[withheld]'), "only cited ids are marked as cites");
   assert.ok(h.includes('href="#/object/SEN-HLP-B-vib_de"'));
   assert.deepEqual([citeAdd("SEN-RAW-turb@2026-10-14T05:00Z..2026-10-14T06:00Z", []), citeAdd("BCM-00002", []), citeAdd("SEN-HLP-B-vib_de", [{ kind: "trend", ref: { ids: ["SEN-HLP-B-vib_de"] } }])], ["SEN-RAW-turb", null, null]);
+  // a stored answer or snapshot's level rises with a board it quotes, so a cite of one is never added as a card
+  assert.deepEqual([citeAdd("ANS-7", []), citeAdd("PSN-PRJ-CL4-2", [])], [null, null]);
   assert.equal(cardSource("answer", { model: null, level: "technician" }), "Site Agent · deterministic brief (Claude off) · answered at technician");
   assert.equal(cardSource("answer", { model: "claude-opus-5-5", level: "supervisor" }), "Site Agent · Claude claude-opus-5-5 · answered at supervisor");
   // a model-made cite id or label can't break out of its attribute or link anywhere but an object page

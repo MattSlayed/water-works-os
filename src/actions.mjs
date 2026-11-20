@@ -73,13 +73,14 @@ const boardQuotes = (ont, hit) => {
 // Ruling 15 on boards: chat turns and answer cards that quote it go, whole, from every board below keep (from every board
 // when keep is null), live or archived, with their arrows; the cited id leaves the source line of any card a turn made.
 // A doc a removed turn made goes with it, cited or not, since it restates the turn; its other cards stay. A doc of an
-// @agent comment's turn goes with that comment (ruling 29). Each touched board takes a new version.
+// @agent comment's turn goes with that comment (ruling 29). A card of any kind holding a quoting Answer or Snapshot goes
+// too, since its id would be left above the board (review round 4). Each touched board takes a new version.
 const unquote = (ont, at, hit, { keep = null, commentId = null } = {}) => {
   const quotes = (x) => (commentId != null && x.commentId === commentId) || cites(x, hit);
   for (const b of ont.list("Board", (o) => o.status !== "deleted" && (keep == null || rank(o.minClearance) < rank(keep)))) {
     const made = new Set([...b.cards, ...b.archived.map((a) => a.item)].flatMap((k) => (k.kind === "chat" ? k.opts.turns.filter(quotes).flatMap((t) => t.made || []) : [])));
     const fix = (k) => {
-      if (k.kind === "answer" && (made.has(k.id) || quotes(k.opts))) return null;
+      if ((k.kind === "answer" && (made.has(k.id) || quotes(k.opts))) || refIds(k).some(hit)) return null;
       const n = k.kind === "chat" && k.opts.turns.some(quotes) ? { ...k, opts: { turns: k.opts.turns.filter((t) => !quotes(t)) } } : k, from = n.opts?.agent?.from;
       return from?.some(hit) ? { ...n, opts: { ...n.opts, agent: { ...n.opts.agent, from: from.filter((id) => !hit(id)) } } } : n;
     };

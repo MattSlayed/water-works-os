@@ -207,7 +207,7 @@ test("a cad card takes a DXF drawing in the released model, nothing else", () =>
   for (const s of ["RB-PID-08", "RB-EL-001", "RB-GA-009", undefined]) assert.throws(() => add({ kind: "cad", ref: { ids: [], sheet: s } }), /no drawing/, String(s));
 });
 test("a 3D card holds plant items only, and keeps a valid view", () => {
-  for (const id of ["P-028", "WO-26043"]) assert.throws(() => add({ kind: "model3d", ref: { ids: [id] } }), new RegExp(`${id} is not a plant item`));
+  for (const id of ["SEN-HLP-B-vib_de", "WO-26043"]) assert.throws(() => add({ kind: "model3d", ref: { ids: [id] } }), new RegExp(`${id} is not a plant item`));
   const c = add({ kind: "model3d", ref: { ids: ["POS-HLP-B"] }, opts: { view: "blueprint" } }).cards[0];
   assert.deepEqual(c.opts, { view: "blueprint" });
   assert.deepEqual(add({ kind: "model3d", ref: { ids: ["POS-HLP-B"] }, opts: { view: "xray", text: "x" } }).cards[0].opts, {});
@@ -380,4 +380,16 @@ test("a project opens with itself, its latest snapshot at its own level, and its
   assert.deepEqual(p.cards.map((c) => [c.kind, c.ref.ids]), [["record", ["PRJ-CL4"]], ["record", ["PSN-T-1"]], ["model3d", ["AST-76091"]]]);
   assert.deepEqual(prefill(ont.view(tech), ont, sys.tel, "PRJ-PS2").cards.map((c) => c.kind), ["record"]);   // PS-2 lists no assets
   ont.remove("PSN-T-1"); ont.remove("PSN-T-2");
+});
+// review round 4: a person's data never sits on a board, and a stored Answer or Snapshot is no board's origin
+test("a Person, Competency, Presence, Participant or Feedback can't sit on a board or be opened on canvas; nor can an Answer or Snapshot be an origin", () => {
+  const mgr = ont.view({ id: "P-001", clearance: "manager" });
+  for (const id of ["P-028", "CMP-001", "PRS-001", "PAR-001", "FBK-H01"]) {
+    const t = ont.get(id).type;
+    assert.throws(() => op(B(), { op: "add_card", card: { kind: "record", ref: { ids: [id] } } }), { message: `a ${t} can't sit on a board` }, id);
+    assert.throws(() => prefill(mgr, ont, sys.tel, id), { message: `a ${t} can't be opened on canvas` }, id);
+  }
+  ont.upsert({ id: "ANS-4040", type: "Answer", minClearance: "technician", answer: "x", citations: [] });
+  assert.throws(() => prefill(mgr, ont, sys.tel, "ANS-4040"), { message: "a Answer can't be opened on canvas" });
+  assert.equal(op(B(), { op: "add_card", card: { kind: "record", ref: { ids: ["ANS-4040"] } } }).cards.length, 1, "still a card");
 });

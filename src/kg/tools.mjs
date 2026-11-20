@@ -1,7 +1,7 @@
 // The agents' read-only knowledge-graph tools, over a memory or an Atlas backend. WaterOS is the clearance authority:
 // Atlas answers every zone to any token, so every item passes ont.view(viewer).get(item.id) or is dropped.
 // Events, documents, geometry and people are WaterOS-only data and are read through ont.view(viewer), never the backend.
-import { rank } from "../ontology.mjs";
+import { rank, PEOPLE } from "../ontology.mjs";
 import { graphFrom, upstreamOf, downstreamOf, processPaths, travelWindow } from "../functions.mjs";
 import { currentPlantModel } from "../plant.mjs";
 import { lintCypher } from "./cypher-lint.mjs";
@@ -11,7 +11,7 @@ import { aboutIds } from "../boards.mjs";
 
 const EVENT_KINDS = ["Alert", "WorkOrder", "Sample"];
 // POPIA: people data is reachable only through the people tool; no other tool returns these types or names their ids
-export const PEOPLE = new Set(["Person", "Competency", "Presence", "Participant", "Channel", "Message", "Execution", "Feedback"]);
+export { PEOPLE };
 const sees = (view, id) => { const o = typeof id === "string" && view.get(id); return !!o && !PEOPLE.has(o.type); };
 const kept = (view, items) => items.filter((i) => sees(view, i.id));
 const ID = /\b[A-Z][A-Z0-9]*(?:-[A-Za-z0-9]+)+\b/g;

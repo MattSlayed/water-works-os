@@ -282,3 +282,95 @@ test("the question is stored scrubbed at the board's level: a hidden object's id
   for (const s of ["CHL-A", "Chlorinator A"]) assert.ok(!seen.includes(s), s);
   assert.ok(!all.includes("Chlorinator A,") && !all.includes("about CHL-A"), "no stored copy of the question");
 });
+
+// review round 4
+test("a reply citing 45 notes of a board keeps every cite, so deleting any note, or raising the board, takes the turn and its doc", async () => {
+  for (const mode of ["first", "last", "raise"]) {
+    const { ont, as, board, upd, agent, saved } = works();
+    const X = board("P-028", "AST-85704"), Y = board("P-030", "AST-85704");
+    for (let i = 0; i < 45; i++) upd(X, { op: "add_card", card: { kind: "note", ref: { ids: [] }, opts: { text: `N${i}` } } }, "P-028");
+    const notes = ont.get(X.id).cards.filter((c) => c.kind === "note").map((c) => c.id);
+    const reply = notes.map((n, i) => `fact${i} CAPLEAK${i} [${X.id}#${n}]`).join(" ");
+    const r = await agent(scripted([put([{ kind: "doc" }]), said(reply)])).ask(as("P-030"), Y.id, "list everything");
+    const y = ont.get(Y.id);
+    assert.equal(y.cards.find((c) => c.id === r.chatId).opts.turns.at(-1).citations.length, 45, mode);
+    assert.equal(y.cards.find((c) => c.id === r.made[0]).opts.citations.length, 45, mode);
+    if (mode === "raise") upd(X, { op: "set_level", level: "supervisor" }, "P-008");
+    else upd(X, { op: "delete_card", id: mode === "first" ? notes[0] : notes.at(-1) }, "P-028");
+    assert.ok(!JSON.stringify(ont.get(Y.id)).includes("CAPLEAK"), mode);
+    if (mode !== "raise") assert.ok(!saved().includes(`CAPLEAK${mode === "first" ? 0 : 44} `), mode);
+  }
+});
+
+test("a record card of an Answer or Snapshot quoting a board goes from boards below it when it is raised, and from every board when the note goes", () => {
+  const { ont, as, board, upd } = works();
+  const B = board("P-028", "AST-85704");
+  upd(B, { op: "add_card", card: { kind: "note", ref: { ids: [] }, opts: { text: "BNOTE" } } }, "P-028");
+  const bn = `c${ont.get(B.id).cardSeq}`;
+  ont.upsert({ id: "ANS-777", type: "Answer", minClearance: "technician", answer: "BNOTE says", citations: [{ id: `${B.id}#${bn}` }] });
+  const L = board("P-030", "AST-85704"), A = board("P-030", "AST-85704");
+  upd(L, { op: "add_card", card: { kind: "record", ref: { ids: ["ANS-777"] } } }, "P-030");
+  upd(A, { op: "add_card", card: { kind: "record", ref: { ids: ["ANS-777"] } } }, "P-030");
+  upd(A, { op: "archive_card", id: `c${ont.get(A.id).cardSeq}` }, "P-030");
+  const v = [ont.get(L.id).version, ont.get(A.id).version];
+  assert.equal(upd(B, { op: "set_level", level: "supervisor" }, "P-008").status, "done");
+  assert.equal(ont.get("ANS-777").minClearance, "supervisor");
+  for (const [i, X] of [L, A].entries()) {
+    assert.ok(!JSON.stringify(ont.view(as("P-030")).get(X.id)).includes("ANS-777"), X.id);
+    assert.ok(!ont.links(X.id, { rel: "ABOUT", dir: "out" }).some((l) => l.to === "ANS-777"), X.id);
+    assert.equal(ont.get(X.id).version, v[i] + 1);
+  }
+  // a delete: the card goes from every board, its own level or not
+  const C = board("P-028", "AST-85704"), S = board("P-008", "AST-85704");
+  upd(S, { op: "set_level", level: "supervisor" }, "P-008");
+  upd(C, { op: "add_card", card: { kind: "note", ref: { ids: [] }, opts: { text: "CNOTE" } } }, "P-028");
+  const cn = `c${ont.get(C.id).cardSeq}`;
+  ont.upsert({ id: "ANS-778", type: "Answer", minClearance: "technician", answer: "CNOTE says", citations: [{ id: `${C.id}#${cn}` }] });
+  upd(S, { op: "add_card", card: { kind: "record", ref: { ids: ["ANS-778", "SEN-HLP-B-vib_de"] } } }, "P-008");
+  upd(C, { op: "delete_card", id: cn }, "P-028");
+  assert.ok(!ont.get("ANS-778") && !JSON.stringify(ont.get(S.id)).includes("ANS-778"));
+});
+
+test("a project board's prefilled snapshot that quotes a board goes from it when that board is raised above it", () => {
+  const { ont, as, board, upd } = works();
+  const proj = ont.list("Project").find((p) => ont.view(as("P-030")).get(p.id)).id;
+  const B = board("P-028", "AST-85704");
+  upd(B, { op: "add_card", card: { kind: "note", ref: { ids: [] }, opts: { text: "SNAPNOTE" } } }, "P-028");
+  ont.upsert({ id: "PSN-R4", type: "ProjectSnapshot", projectId: proj, at: "2099-01-01T00:00:00Z", minClearance: "technician", brief: "SNAPNOTE", citations: [{ id: `${B.id}#c${ont.get(B.id).cardSeq}` }] });
+  const P = board("P-030", proj);
+  assert.ok(P.cards.some((c) => c.ref.ids.includes("PSN-R4")), "prefilled");
+  upd(B, { op: "set_level", level: "supervisor" }, "P-008");
+  assert.ok(!JSON.stringify(ont.get(P.id)).includes("PSN-R4"));
+});
+
+test("an invented card cite of a board someone touched during the run is dropped, not a 409; a card made and removed during the run is a change", async () => {
+  const { ont, as, board, upd, agent } = works();
+  const P = board("P-030", "AST-85704"), Q = board("P-030", "AST-85704");
+  const r = await agent({ beta: { messages: { create: async () => {
+    upd(Q, { op: "add_card", card: { kind: "note", ref: { ids: [] }, opts: { text: "other" } } }, "P-028");
+    return said(`invented [${Q.id}#c999] [SEN-HLP-B-vib_de]`);
+  } } } }).ask(as("P-030"), P.id, "p?");
+  assert.deepEqual(ont.get(P.id).cards.find((c) => c.id === r.chatId).opts.turns.at(-1).citations.map((c) => c.id), ["SEN-HLP-B-vib_de"]);
+  const g = agent({ beta: { messages: { create: async () => {
+    upd(Q, { op: "add_card", card: { kind: "note", ref: { ids: [] }, opts: { text: "MIDRUN" } } }, "P-028");
+    const n = `c${ont.get(Q.id).cardSeq}`;
+    upd(Q, { op: "delete_card", id: n }, "P-028");
+    return said(`MIDRUN [${Q.id}#${n}]`);
+  } } } });
+  await assert.rejects(g.ask(as("P-030"), P.id, "q?"), { status: 409 });
+});
+
+test("deleting a chat card blanks the question of the docs it made, which stay (ruling 29); the preface shows them as answers", async () => {
+  const { ont, as, board, upd, agent, saved } = works();
+  const Z = board("P-028", "AST-85704");
+  const r = await agent(scripted([put([{ kind: "doc" }]), said("QQREPLY [SEN-HLP-B-vib_de]")])).ask(as("P-028"), Z.id, "QQSECRET write a doc");
+  const r2 = await agent(scripted([put([{ kind: "doc" }]), said("QQREPLY2 [SEN-HLP-B-vib_de]")])).ask(as("P-028"), Z.id, "QQSECRET2 write a doc");
+  upd(Z, { op: "archive_card", id: r2.made[0] }, "P-028");
+  upd(Z, { op: "delete_card", id: r.chatId }, "P-028");
+  assert.ok(!saved().includes("QQSECRET"));
+  const z = ont.get(Z.id), docs = [...z.cards, ...z.archived.map((a) => a.item)].filter((c) => c.kind === "answer");
+  assert.deepEqual(docs.map((d) => d.opts.question), [null, null]);
+  assert.ok(saved().includes("QQREPLY"), "the doc's text is the agent's and stays");
+  const p = boardPreface(ont, z);
+  assert.ok(p.includes(`${r.made[0]} answer`) && !p.includes('answer to "'), p);
+});
