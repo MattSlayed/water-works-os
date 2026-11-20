@@ -435,3 +435,20 @@ test("create and write check value types and required fields, as Odoo does", () 
   assert.equal(s.write("maintenance.request", [1], { duration: 7, schedule_date: "2026-03-03", maintenance_type: "preventive", x_as_found: false, user_id: false }, ADMIN), true);
   assert.deepEqual(s.fieldsGet("maintenance.request", ADMIN).maintenance_type, { type: "selection", string: "Maintenance type", selection: [["preventive", "Preventive"], ["corrective", "Corrective"]] });
 });
+
+// A1 review round 4 (minors): wildcard-heavy like can't stall the server; an explicit null kwargs is an empty one
+test("like with many % wildcards matches in linear time, with the same answers", () => {
+  const s = createStore(fixture());
+  s.write("maintenance.equipment", [1], { name: "a".repeat(120) }, ADMIN);
+  const t = Date.now();
+  assert.deepEqual(s.searchRead("maintenance.equipment", [["name", "like", "%a%a%a%a%a%Q"]], { fields: ["name"] }, ADMIN), []);
+  assert.ok(Date.now() - t < 500, `took ${Date.now() - t} ms`);
+  assert.equal(s.searchCount("maintenance.equipment", [["name", "=like", "a%a_a"]], ADMIN), 1);
+  assert.equal(s.searchCount("maintenance.equipment", [["name", "=like", "a%b"]], ADMIN), 0);
+  assert.equal(s.searchCount("maintenance.equipment", [["name", "ilike", "HIGH-LIFT%C"]], ADMIN), 1);
+});
+
+test("server: kwargs null is read as no kwargs", () => withServer(async (url) => {
+  const r = await rpc(url, "object", "execute_kw", ["riverbend", 2, apiKey("admin"), "maintenance.request", "search_count", [[]], null]);
+  assert.equal(r.result, 3);
+}));

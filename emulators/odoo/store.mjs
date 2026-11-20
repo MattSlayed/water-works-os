@@ -30,9 +30,26 @@ const label = (f) => f.replace(/^x_/, "").replace(/_ids?$/, "").replace(/_/g, " 
 const empty = (v) => v === undefined || v === null || v === false;
 const own = Object.hasOwn;
 // Odoo's like: % is any run, _ any one character, \ escapes the next one (Postgres); like/ilike wrap the value in %, =like/=ilike don't
+// A linear glob match, not a regex: a regex of many .* backtracks steeply and one search could stall the server (A1 review round 4)
 const likeRe = (op, v) => {
-  const body = String(v).replace(/\\([\s\S])|([%_])|[\s\S]/g, (ch, esc, wild) => (wild ? (wild === "%" ? ".*" : ".") : (esc ?? ch).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
-  return new RegExp(op.startsWith("=") ? `^${body}$` : body, op.includes("ilike") ? "is" : "s");
+  const norm = op.includes("ilike") ? (x) => x.toLowerCase() : (x) => x, segs = [[]], src = String(v);
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    if (c === "\\" && i + 1 < src.length) segs.at(-1).push(norm(src[++i]));
+    else if (c === "%") segs.push([]);
+    else segs.at(-1).push(c === "_" ? null : norm(c)); // null: any one character
+  }
+  const at = (t, seg, i) => i + seg.length <= t.length && seg.every((c, k) => c === null || t[i + k] === c);
+  const find = (t, seg, from, to) => { for (let i = from; i + seg.length <= to; i++) if (at(t, seg, i)) return i; return -1; };
+  // leftmost-first segment placement is exact for globs: an earlier fit never blocks a later segment
+  const inOrder = (t, list, from, to) => { let pos = from; for (const seg of list) { const i = find(t, seg, pos, to); if (i < 0) return false; pos = i + seg.length; } return true; };
+  return { test(text) {
+    const t = norm(String(text));
+    if (!op.startsWith("=")) return inOrder(t, segs, 0, t.length); // like/ilike: the value wrapped in %
+    if (segs.length === 1) return t.length === segs[0].length && at(t, segs[0], 0);
+    const first = segs[0], last = segs.at(-1), end = t.length - last.length;
+    return end >= first.length && at(t, first, 0) && at(t, last, end) && inOrder(t, segs.slice(1, -1), first.length, end);
+  } };
 };
 const stamp = (t) => new Date(t).toISOString().slice(0, 19).replace("T", " ");
 

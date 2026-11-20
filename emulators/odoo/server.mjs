@@ -23,7 +23,8 @@ export function createOdooServer(data) {
   const checkDb = (db) => { if (db !== data.db) throw new OdooError("psycopg2.OperationalError", `FATAL: database "${db}" does not exist`); };
   const pick = (args, i, kwargs, k, dflt) => args[i] ?? kwargs[k] ?? dflt;
 
-  const executeKw = (db, uid, key, model, method, args = [], kwargs = {}) => {
+  const executeKw = (db, uid, key, model, method, args = [], kw) => {
+    const kwargs = kw ?? {}; // Odoo reads an explicit null kwargs as none
     checkDb(db);
     const u = user((x) => x.id === uid);
     if (!u || !sameKey(key, u.login)) throw new OdooError("AccessDenied", "Access Denied");
