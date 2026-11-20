@@ -972,3 +972,8 @@ connection, and step ticks and field notes queue and sync as the person who made
   - Offline pack: badge, another person sees nothing, a queued tick is refused on replay and shown under Not synced,
     and a queued field note synced as KN-00081.
   - A figure part is picked only after E explodes the figure. The assembled figure ignores clicks, as its hint says.
+- [x] **Review round 2: PASS.** The fix holds: the KG `get` call finds no Notification for any viewer. The ontology change
+  regressed nothing: agents, MCP, snapshots, the state saver and Atlas never use a no-id view. Two minor fixes: the
+  refused-card regex fix from round 1 now really landed, and a record with an empty audience counts at manager level.
+- Open question for the product owner: Claude acting for a manager can still read other people's private Issues,
+  Drafts and Suggestions, because a manager sees every audience. Messages, Executions and Notifications are excluded.

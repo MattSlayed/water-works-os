@@ -387,3 +387,13 @@ test("D review 1, I-1: no Claude path reads a mention's words: the KG tools neve
   assert.ok(!o.view({ id: null, clearance: "manager" }).get(nid), "nobody is in no audience");
   assert.ok(o.view(as("P-001")).get(nid), "a manager still sees it in the app");
 });
+
+test("D review 2: a record with an empty audience still counts at the manager's level; the refused-card regex reads 'needs <level>'", async () => {
+  const { createSystem } = await import("../src/system.mjs");
+  const { neededLevel } = await import("../src/boards.mjs");
+  const { readFileSync } = await import("node:fs");
+  const s = createSystem({ seed: 7 });
+  s.ont.upsert({ id: "DRF-EMPTY", type: "Draft", title: "x", audience: [] });
+  assert.equal(neededLevel(s.ont, "DRF-EMPTY"), "manager");
+  assert.match(readFileSync(new URL("../src/boards.mjs", import.meta.url), "utf8"), /needs \\w\+; this board is/);
+});
