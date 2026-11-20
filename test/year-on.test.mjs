@@ -7,6 +7,13 @@ import { yearOn, toMarkdown, ASSUMPTIONS } from "../scripts/year-on.mjs";
 
 const data = generateOdoo(11);
 const R = yearOn(data), md = toMarkdown(R);
+
+test("year-on: prose carries no internal keys or code literals", () => {
+  const CITED = new Set(["request_permit", "verify_knowledge_note", "asset_context", "raise_deviation", "propose_procedure_version", "reserve_parts", "raise_purchase_requisition", "schedule_work"]); // action/tool names cited on purpose
+  const keys = [...md.matchAll(/\b[a-z]+_[a-z0-9_]+\b/g)].map((m) => m[0]).filter((k) => !CITED.has(k));
+  assert.deepEqual(keys, [], "internal key in report");
+  assert.doesNotMatch(md, /[{}]|\basFound\b|\bstockMoves\b/, "code literal in report");
+});
 const recs = (m) => data.models[m].records;
 const near = (a, b) => assert.ok(Math.abs(a - b) <= 1, `${a} vs ${b}`);
 const sum = (a, f) => a.reduce((s, x) => s + f(x), 0);

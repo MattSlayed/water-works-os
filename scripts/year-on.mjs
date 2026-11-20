@@ -229,6 +229,10 @@ export function yearOn(data = generateOdoo(11), A = ASSUMPTIONS) {
 const RISK_LABEL = { loto_near_miss_flush: "LOTO near-miss, seal flush", lifting_near_miss: "lifting near-miss", competency_lapse_late: "work done on a lapsed competency", isolation_hse: "isolation event" };
 const COUNT_LABEL = { asFound: "as-found readings", hse: "HSE events", pos: "purchase orders", stockMoves: "stock moves" };
 const riskLabel = (k) => RISK_LABEL[k] ?? k.replace(/_/g, " ");
+const JOB_LABEL = { pump_ring2: "second wear-ring fit", res_pm: "reservoir inspection", gen_cm: "generator repair", pump_ringfail: "wear-ring failure repair", pump_coupling: "pump coupling repair" };
+export const jobLabel = (k) => JOB_LABEL[k] ?? k.replace(/_/g, " ");
+const valueText = (v) => typeof v !== "object" ? v : Array.isArray(v) ? v.map((x) => `${x * 100}%`).join(" to ")
+  : Object.entries(v).map(([k, x]) => `${k} ${Array.isArray(x) ? x.map((y) => `${y * 100}%`).join("-") : `R${x}`}`).join(", ");
 
 export function toMarkdown(R) {
   const B = R.baseline, T = R.totals, out = [];
@@ -247,7 +251,7 @@ export function toMarkdown(R) {
     `- **Read with care:** most of the rand is downtime priced by assumption, and ${top.slice(0, 3).filter((e) => e.confidence === "low").length} of the three largest items are low-confidence. With the downtime rate at zero the likely total falls to ${fmtR(R.events.concat(R.patterns).reduce((s, e) => s + (e.loss.hours * R.assumptions.labourZarPerH.value + e.loss.partsZar + e.loss.premiumZar) * (e.share ?? R.assumptions.share.value[e.confidence])[1], 0))}.`, "");
 
   p("## Assumptions", "", "| Assumption | Value | Basis |", "|---|---|---|");
-  for (const a of Object.values(R.assumptions)) p(`| ${a.label} | ${typeof a.value === "object" ? JSON.stringify(a.value).replace(/"/g, "").replace(/,/g, ", ") : a.value} | ${a.basis} |`);
+  for (const a of Object.values(R.assumptions)) p(`| ${a.label} | ${valueText(a.value)} | ${a.basis} |`);
   p("", "Rand figures exclude VAT. Parts are valued at the stock move's unit price; the emergency premium is the PO price over the product's standard price.", "");
 
   p("## Baseline: 18 months as the data shows them", "",
@@ -258,7 +262,7 @@ export function toMarkdown(R) {
     `- **Stock-outs:** ${B.stockouts.jobs.length} jobs waited ${B.stockouts.partsWaitH} h for parts (${B.stockouts.jobs.join(", ")}); ${B.stockouts.emergencyPos} emergency POs worth ${fmtR(B.stockouts.emergencyZar)}, of which ${fmtR(B.stockouts.premiumZar)} was the emergency premium.`,
     `- **Permits:** ${B.permits.count} permits, ${B.permits.waitH} h of waiting (mean ${B.permits.meanH} h); ${B.permits.over2h} waited over 2 h, ${B.permits.issuerOffSite} with the issuer off site.`,
     `- **HSE events:** ${Object.entries(B.hse).map(([c, v]) => `${c.replace("_", " ")} ${v.count} (high ${v.high}, medium ${v.medium}, low ${v.low})`).join("; ")}.`,
-    `- **Knowledge held by one person:** ${B.formerStaff.role} did ${B.formerStaff.jobs} jobs, ${B.formerStaff.overhauls} of ${B.formerStaff.allOverhauls} pump overhauls, and holds ${B.formerStaff.knowHowLines} lessons found in no one else's notes. Job types only one person ever did: ${B.formerStaff.singlePersonJobTypes.map((t) => `${t.type} (${t.jobs})`).join(", ")}.`,
+    `- **Knowledge held by one person:** ${B.formerStaff.role} did ${B.formerStaff.jobs} jobs, ${B.formerStaff.overhauls} of ${B.formerStaff.allOverhauls} pump overhauls, and holds ${B.formerStaff.knowHowLines} lessons found in no one else's notes. Job types only one person ever did: ${B.formerStaff.singlePersonJobTypes.map((t) => `${jobLabel(t.type)} (${t.jobs})`).join(", ")}.`,
     `- **Competency:** ${B.competency.lapsedInWindow} certificates lapsed in the window; ${B.competency.jobsAfterLapse.length} jobs were done on a lapsed one (${B.competency.jobsAfterLapse.map((j) => `${j.job}, ${j.competency}`).join("; ")}).`,
     `- **Cost:** ${B.totals.hours} booked hours (${fmtR(B.totals.labourZar)} at the assumed rate; corrective ${fmtR(B.totals.correctiveLabourZar)}), parts issued ${fmtR(B.totals.partsZar)}, PO spend ${fmtR(B.totals.poZar)}, downtime ${B.totals.downtimeH} h of which ${B.totals.correctiveDowntimeH} h corrective (${fmtR(B.totals.correctiveDowntimeZar)} at the assumed rates).`, "");
 
@@ -287,7 +291,7 @@ export function toMarkdown(R) {
     "- **From the data:** every count, hour, downtime hour, parts value, PO value and premium, and the dates the lessons first appear in the notes.",
     "- **Assumed:** the labour rate, the downtime rates, the repeat window and every share avoided (the Assumptions table).",
     "- **Simulated:** the whole history. It is synthetic, with the ten events planted on purpose, so it shows what WaterOS's rules would catch in a plausible year, not what a real works will save.",
-    "- **Not counted:** the value of an injury avoided, regulatory exposure, and the preparation time per job in the artisan story (about 2.5-10 h falling to 0.5-1.7 h, estimated as the sum of each sub-task's range in the re-run report), which would add labour hours on every job if it holds.", "");
+    "- **Not counted:** the value of an injury avoided, regulatory exposure, and the preparation time per job in the artisan story (about 2.6-10.25 h falling to 0.5-1.7 h, estimated as the sum of each sub-task's range in the re-run report), which would add labour hours on every job if it holds.", "");
   return out.join("\n");
 }
 
