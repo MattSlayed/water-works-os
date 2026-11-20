@@ -561,7 +561,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       if (!title || title.length > 200) throw new HttpError(400, "a title is 1 to 200 characters");
       if (b.action === "create_work_order" && b.priority != null && !["P1", "P2", "P3", "P4"].includes(b.priority)) throw new HttpError(400, "priority is P1, P2, P3 or P4");
       // the part and the work order it is linked to (Phase C ruling 8): on the subject asset, seen at the board's level
-      const atLevel = ont.view({ id: v.id, clearance: rank(v.clearance) > rank(board.minClearance) ? board.minClearance : v.clearance });
+      const atLevel = ont.view({ clearance: rank(v.clearance) > rank(board.minClearance) ? board.minClearance : v.clearance }); // no id: nobody's private objects (review 1, M-1)
       const link = Object.fromEntries(["partId", "workOrderId"].filter((k) => b[k] != null && (k === "workOrderId" ? b.action !== "create_work_order" : b.action === "raise_issue")).map((k) => {
         const o = typeof b[k] === "string" ? atLevel.get(b[k]) : null;
         if (!o || !b.assetId || o.assetId !== b.assetId) throw new HttpError(400, `${k} ${String(b[k]).slice(0, 40)} is not on this asset`);

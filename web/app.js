@@ -2,6 +2,8 @@
 // the server prunes what that person may not see before it leaves.
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+// a citation reads by its label, its id kept for tracing (Phase C review 1)
+const citeText = (c) => (c.label && c.label !== c.id ? `${esc(c.label)} (${esc(c.id)})` : esc(c.id));
 const view = $("#view");
 const store = { get: (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
 const state = { user: store.get("wwos.user", "P-001"), me: null, twin: null, copilot: null, layers: { assets: true, alerts: true, people: true, permits: true } };
@@ -960,7 +962,7 @@ const views = {
       chat.querySelectorAll("[data-confirm]").forEach((b) => { b.disabled = true; });
       chat.insertAdjacentHTML("beforeend", `<div class="msg me">${esc(q)}</div>`);
       const r = await api(`/api/copilot/${state.copilot}/ask`, { method: "POST", body: { question: q } });
-      chat.insertAdjacentHTML("beforeend", `<div class="msg">${esc(r.answer)}${r.withheld && !r.answer.includes(r.withheld) ? `<br><span style="color:var(--amber)">${esc(r.withheld)}</span>` : ""}${r.citations?.length ? `<br><span class="cite">${r.citations.map((c) => esc(c.id)).join(" · ")}</span>` : ""}${r.model ? `<br><span class="cite">written by Claude from the records above</span>` : ""}${r.confirm ? `<br><button class="btn" data-confirm>Record ${esc(r.confirm.value)} ${esc(r.confirm.unit)}</button>` : ""}</div>`);
+      chat.insertAdjacentHTML("beforeend", `<div class="msg">${esc(r.answer)}${r.withheld && !r.answer.includes(r.withheld) ? `<br><span style="color:var(--amber)">${esc(r.withheld)}</span>` : ""}${r.citations?.length ? `<br><span class="cite">${r.citations.map((c) => citeText(c)).join(" · ")}</span>` : ""}${r.model ? `<br><span class="cite">written by Claude from the records above</span>` : ""}${r.confirm ? `<br><button class="btn" data-confirm>Record ${esc(r.confirm.value)} ${esc(r.confirm.unit)}</button>` : ""}</div>`);
       chat.scrollTop = chat.scrollHeight;
       state.twin?.highlight(r.lookHere);
       // shortcut: a figure lights one part at a time, so several look-heres show the first; light them all when figures can

@@ -739,6 +739,22 @@ boards pre-fill like pump boards. Everything works on the seed alone and gets ri
   - "Assign…" is offered to everyone on the board; `schedule_work` keeps its technician minimum (unchanged).
   - The Copilot's OEM matching is lexical, like the documents tool.
 
+### Phase C review
+
+- [x] **Review round 1: PASS** (sweeps of 2,742 seed and 7,062 synced checks were clean; 2,890 valve pre-fill cards all
+  pass `checkCard`). Browser check passed all 7 steps. Minor fixes, tested first in `test/phase-c.test.mjs`:
+  - a board's `/act` link is checked at the board's level with no id, so no one's private work order is linked;
+  - closing an already-closed work order keeps its date;
+  - the Copilot shows a citation's label with its id ("Chapter 7 … (DOC-ODOO-6#c01)"), not the bare id.
+- Known limits:
+  - The gate counts a hidden point that the pack leaves out. It reveals only that the point exists, never its
+    text, and the sync never puts a point above its asset's level.
+  - Permit Guard raises its safety alert once per work order. The alert is not updated as gaps close and does
+    not clear when the pack is complete, because no agent action resolves an alert.
+  - Permit Guard notifies every shift supervisor, unlike `request_permit`, which checks who can see the asset.
+    This is safe while no zone is above supervisor level.
+  - Carried to Phase D (G14): the valve's 3D view frames the filter, so the valve is out of view.
+
 ## Phase D — UX and offline (G13–G16)
 
 ### Board context menu (product owner request, 2026-11-20)

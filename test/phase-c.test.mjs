@@ -334,3 +334,23 @@ test("C6 (G7): the holder adopts rev D, the works manager is told and releases v
   assert.match(html, /href="#\/procedure\/PRC-CENTRIFUGAL_PUMP-v4"/);
   assert.match(html, new RegExp(`href="#/asset/${HLPB}"`));
 });
+
+// ---- review round 1 (Phase C) ----
+test("C review 1, M-1: a board links no work order private to the actor; M-3: closing a closed work order keeps its date", async () => {
+  const s = createSystem({ seed: 7 }), o = s.ont;
+  const board = act(s, "P-008", "create_board", { originId: HLPB }).objects[0];
+  o.upsert({ id: "WO-PRIV", type: "WorkOrder", assetId: HLPB, title: "private", state: "open", audience: ["P-008"] });
+  await withServer(s, async (call) => {
+    const r = await call(`/api/boards/${board}/act`, { as: "P-008", method: "POST", body: { action: "raise_issue", title: "x", assetId: HLPB, workOrderId: "WO-PRIV" } });
+    assert.equal(r.status, 400, JSON.stringify(r.json));
+  });
+  const done = o.list("WorkOrder", (w) => w.state === "closed" && w.closed)[0];
+  act(s, "P-009", "update_work_order", { workOrderId: done.id, patch: { state: "closed" } });
+  assert.equal(o.get(done.id).closed, done.closed);
+});
+
+test("C review 1, B2: the Copilot shows a citation's label with its id", async () => {
+  const { readFileSync } = await import("node:fs");
+  const app = readFileSync(new URL("../web/app.js", import.meta.url), "utf8");
+  assert.match(app, /r\.citations\.map\(\(c\) => citeText\(c\)\)/);
+});
