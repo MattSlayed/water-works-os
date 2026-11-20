@@ -449,3 +449,66 @@ test("G2 review 3 minors: verify by text targets the latest application only; th
     assert.equal(t.o.get(al.id).state, "resolved");
   } finally { t.close(); }
 });
+
+// ---- review round 4: a grant lives only with a live assignment or a running job, in its own private record ----
+const sees = (s, pid, id) => !!sight(s, pid).get(id);
+
+test("G2 review 4, I-1: undoing a reassignment after the close grants nothing; a closed work order can't be scheduled", () => {
+  const s = createSystem({ seed: 7 });
+  const wo = act(s, "P-009", "create_work_order", { assetId: CHLA, title: "diaphragm" }).objects[0];
+  act(s, "P-009", "schedule_work", { workOrderId: wo, assigneeId: "P-033" });
+  const re = act(s, "P-009", "schedule_work", { workOrderId: wo, assigneeId: "P-034" });
+  act(s, "P-009", "update_work_order", { workOrderId: wo, patch: { state: "closed" } });
+  assert.equal(s.actions.reverse(re.id, as(s, "P-009")).status, "done");
+  assert.equal(s.ont.get(wo).state, "closed");
+  for (const pid of ["P-033", "P-034"]) for (const id of [wo, CHLA, "Z06"]) assert.equal(sees(s, pid, id), false, `${pid} sees ${id}`);
+  // M-3: a closed work order is not scheduled (that reopened it, repro B)
+  assert.match(refused(s, "P-009", "schedule_work", { workOrderId: wo, assigneeId: "P-032" }), new RegExp(`${wo} is closed`));
+  // and the undo of a close brings back only the live assignee's sight
+  const w2 = act(s, "P-009", "create_work_order", { assetId: CHLA, title: "second" }).objects[0];
+  act(s, "P-009", "schedule_work", { workOrderId: w2, assigneeId: "P-033" });
+  const cl = act(s, "P-009", "update_work_order", { workOrderId: w2, patch: { state: "closed" } });
+  assert.equal(sees(s, "P-033", w2), false);
+  assert.equal(s.actions.reverse(cl.id, as(s, "P-009")).status, "done");
+  assert.equal(sees(s, "P-033", w2), true);
+});
+
+test("G2 review 4, I-2: a start's grant ends with its job (abandon) and a reassignment ends the old assignee's; the abandon's undo re-grants", () => {
+  const s = createSystem({ seed: 7 });
+  const wo = act(s, "P-009", "create_work_order", { assetId: CHLA, title: "diaphragm" }).objects[0];
+  act(s, "P-009", "schedule_work", { workOrderId: wo, assigneeId: "P-033" });
+  const ex = act(s, "P-009", "start_execution", { workOrderId: wo, personId: "P-034" }).objects[0];
+  assert.equal(sees(s, "P-034", wo), true);
+  const ab = act(s, "P-008", "abandon_execution", { executionId: ex, reason: "wrong fitter" });
+  assert.equal(sees(s, "P-034", wo), false, "the job is over, so is its sight");
+  assert.equal(sees(s, "P-034", ex), true, "their own job stays theirs");
+  // M-2: the abandon's undo runs the job again, so it grants again
+  assert.equal(s.actions.reverse(ab.id, as(s, "P-008")).status, "done");
+  assert.equal(sees(s, "P-034", wo), true);
+  act(s, "P-008", "abandon_execution", { executionId: ex, reason: "again" });
+  act(s, "P-009", "schedule_work", { workOrderId: wo, assigneeId: "P-032" });
+  assert.deepEqual(["P-032", "P-033", "P-034"].map((pid) => sees(s, pid, CHLA)), [true, false, false]);
+});
+
+test("G2 review 4, I-3: grants are private records, never on the plant objects other people read", async () => {
+  const s = createSystem({ seed: 7 }), o = s.ont;
+  const w1 = act(s, "P-009", "create_work_order", { assetId: CHLA, title: "one" }).objects[0];
+  const w2 = act(s, "P-009", "create_work_order", { assetId: CHLA, title: "two" }).objects[0];
+  act(s, "P-009", "schedule_work", { workOrderId: w1, assigneeId: "P-033" });
+  act(s, "P-009", "schedule_work", { workOrderId: w2, assigneeId: "P-034" });
+  assert.deepEqual(o.list(null, (x) => "grants" in x).map((x) => x.id), [], "no plant object carries grants");
+  const mine = sight(s, "P-033").list("Grant");
+  assert.ok(mine.length && mine.every((g) => g.to === "P-033"), "a grantee reads only their own grants");
+  assert.equal(sees(s, "P-033", w2), false);
+  // M-1: the grantee reads the notice that scheduled them
+  assert.ok(sight(s, "P-033").list("Notification", (n) => n.aboutId === w1).length > 0);
+  const { createServer } = await import("../src/server.mjs");
+  const srv = createServer(s);
+  await new Promise((ok) => srv.listen(0, "127.0.0.1", ok));
+  try {
+    for (const path of ["/api/objects/Z06", `/api/assets/${CHLA}/model`, "/api/objects?q=CHL"]) {
+      const body = await (await fetch(`http://127.0.0.1:${srv.address().port}${path}`, { headers: { "x-acting-user": "P-033" } })).text();
+      assert.ok(!body.includes("P-034") && !body.includes(w2), `${path} names another grant`);
+    }
+  } finally { srv.close(); }
+});

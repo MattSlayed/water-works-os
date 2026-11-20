@@ -4,7 +4,7 @@
 import { createHash } from "node:crypto";
 import { chunkByHeading } from "./kg/chunks.mjs";
 import { currentProcedure, stepNamed, assetIsolation } from "./functions.mjs";
-import { actionIds } from "./actions.mjs";
+import { actionIds, reconcileGrants } from "./actions.mjs";
 
 // every model read names its fields (a default read would fetch an employee's private fields too)
 const FIELDS = {
@@ -371,6 +371,7 @@ export async function syncFromOdoo(sys, odoo, { log = () => {} } = {}) {
   if (ended) byType["WorkOrder or Permit (state from Odoo)"] = ended;
   const suggested = suggestSops(sys, d, log);
   if (suggested) byType["Suggestion (SOP review)"] = suggested;
+  reconcileGrants(sys.ont); // an assignee or state Odoo changed ends a grant it no longer justifies (G2 review round 4)
   const clashes = twoPermitsAlert(sys);
   if (clashes) byType["Alert (two open permits)"] = clashes;
   return { changed: Object.values(byType).reduce((a, b) => a + b, 0), byType, ms: Date.now() - t0 };

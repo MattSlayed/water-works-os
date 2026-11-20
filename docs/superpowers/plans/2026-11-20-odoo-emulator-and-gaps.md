@@ -1722,4 +1722,34 @@ grants that person sight of that work order alone.
     job brief has fewer spec lines than a cleared fitter's.
   - An Odoo reopen of a work order does not restore its grants; reassign it.
   - Grant entries hold person ids on plant objects. The KG scrub withholds them before Claude reads them, as any
-    person id.
+    person id. (Superseded in round 4: grants moved to their own records.)
+
+#### G2 review round 4
+
+The round-4 clearance reviewer failed 0868146 on the grant's lifecycle and storage. The view rule itself was sound.
+Tests: the "G2 review 4" tests in `test/phase-g-safety.test.mjs`, each seen failing first.
+- [x] **I-3: grants are private records.** A grant is a `Grant` object: `{ id, kind, to, wo, objects, audience: [to],
+  minClearance: null }`. `Grant` is in `PEOPLE` (so the KG tools treat it as private, and it never sits on a board), and
+  only the grantee (or a manager) reads it.
+  - A job grant is `GRT-<wo>-<person>`, covering the work order, its asset and the asset's zone.
+  - An own grant is `GRT-<execution>`, covering the person's Execution and Brief, and outlives the job.
+  - Plant objects carry no `grants` field any more. `ont.view` consults an index: person to granted object ids,
+    rebuilt when a Grant is written or removed. The rule is unchanged: only the zone is lifted, the asset's open permits
+    and isolation points follow its grant, and a viewer with no id never benefits.
+  - Test: as P-033, `/api/objects/Z06`, `/api/assets/AST-50676/model` and `/api/objects?q=CHL` name neither P-034 nor
+    P-034's work order.
+- [x] **I-1, I-2: one reconcile.** `reconcileGrants(ont)` removes every job grant whose work order is not live or whose
+  person is neither its assignee nor running a job on it. Own grants are never reconciled.
+  - It runs after every action (in `apply`) and inside every decision's undo: the undo first puts back what that
+    action's reconcile removed, then reconciles the restored state. It also runs at the end of an Odoo sync.
+  - Additions happen only where the gate authorised them: `schedule_work`, `start_execution` for another person, and
+    the undo of an abandon.
+  - So a reassignment drops the old assignee's grant, an abandon drops the job's, a close drops all, and an undo
+    restores only what the live state justifies. Repro A (undo a reassignment after the close) leaves nobody granted.
+- [x] **Minors.**
+  - M-1: a notice to one person about a work order (scheduled you; Odoo ended your job) is levelled at no more than
+    their own clearance (`noticeLevel`), so a grantee reads it; the audience limits it.
+  - M-2: undoing an abandon re-runs the gate and re-grants as the start did, or is refused.
+  - M-3: `schedule_work` refuses a closed or cancelled work order, so also one Odoo ended. That was repro B's path.
+- Limits: a grant made while the work order was live is not brought back by an Odoo reopen (as before). Reconcile
+  scans every Grant on each action; grants are few.
