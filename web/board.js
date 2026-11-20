@@ -545,7 +545,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     if (disposed) return;
     const x = cards.get(r.chatId), log = x?.body.querySelector(".bchat");
     if (log) log.scrollTop = log.scrollHeight;
-    x?.ask.said(madeText(r.made, b.cards));
+    x?.ask.said(madeText(r.made, b.cards, BADGE));
     for (const y of cards.values()) y.ask?.refresh();
   }
   // Add to board: the cited record, beside the answer or chat card it was cited in (an ordinary, undoable add)

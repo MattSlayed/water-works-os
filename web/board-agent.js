@@ -1,17 +1,17 @@
 // The chat card's ask form (Industrial Canvas plan, phase 4, Task 4.10, rulings 7, 21, 29, 34): the chat card is the Ask
 // box. A turn is posted to /ask, never through the board's send, so it is on no one's undo stack. Every API string
 // reaches the DOM through textContent.
-import { BADGE } from "./board.js";
 const enc = encodeURIComponent;
 
 export const asksLeftText = ({ left, limit }) => (left > 0 ? `${left} of ${limit} asks left today` : "No asks left today; more from the next plant day.");
 // ruling 21: one line by the form, and it must be true
 export const noticeFor = (llm) => (llm ? "Asking sends this board's text to Claude, outside South Africa (POPIA s72)."
   : "Claude is off here: answers come from the works' own records, and nothing leaves the site.");
-// What a turn put on the board, over the live cards found (a card since removed isn't named).
-export function madeText(made, cards) {
+// What a turn put on the board, over the live cards found (a card since removed isn't named). badge: kind → its label
+// (board.js passes its BADGE, so this module imports nothing from board.js).
+export function madeText(made, cards, badge = {}) {
   const live = (made || []).map((id) => cards.find((c) => c.id === id)).filter(Boolean);
-  return live.length ? `Put on the board: ${live.map((c) => `${BADGE[c.kind] || c.kind} ${c.id}`).join(", ")}` : "";
+  return live.length ? `Put on the board: ${live.map((c) => `${badge[c.kind] || c.kind} ${c.id}`).join(", ")}` : "";
 }
 
 // onTurn(reply): the /ask reply (the board, chatId, made); the board redraws, then calls said() with madeText.

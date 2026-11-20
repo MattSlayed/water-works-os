@@ -515,6 +515,8 @@ test("the chat card's form says how many asks are left, what leaves the site, an
   assert.equal(noticeFor(false), "Claude is off here: answers come from the works' own records, and nothing leaves the site.");
   assert.deepEqual([madeText([], []), madeText(["c8", "c9"], [{ id: "c8", kind: "trend" }, { id: "c9", kind: "answer" }])], ["", "Put on the board: trend c8, answer c9"]);
   assert.equal(madeText(["c8", "c12"], [{ id: "c8", kind: "trend" }]), "Put on the board: trend c8", "only the live cards found");
+  assert.equal(madeText(["c8"], [{ id: "c8", kind: "model3d" }], { model3d: "3D" }), "Put on the board: 3D c8", "board.js passes its badges");
+  assert.doesNotMatch(await (await fetch(base + "/board-agent.js")).text(), /from "\.\/board\.js"/, "no import cycle with board.js");
   const { archivedMeta } = await import("../web/board.js");
   assert.equal(archivedMeta({ by: "P-028", at: "2026-10-14T06:00:00.000Z", reason: "done" }, (id) => ({ "P-028": "Nomsa Dlamini" })[id] ?? id), "archived by Nomsa Dlamini · 2026-10-14 06:00 · done");
   assert.equal(archivedMeta({ by: "P-9", at: "2026-10-14T06:00:00.000Z" }, (id) => id), "archived by P-9 · 2026-10-14 06:00");
