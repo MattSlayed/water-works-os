@@ -196,7 +196,7 @@ function openExecution(ont, wo, personId, proc, at) {
   const ex = create(ont, { id: nextId("EXE"), type: "Execution", workOrderId: wo.id, assetId: wo.assetId, personId, procedureId: proc.id, procedureVersion: proc.version, startedAt: at, finishedAt: null, state: "running", audience,
     steps: proc.steps.map((s) => ({ step: s.step, state: "todo", at: null, minutes: null, value: null, readingId: null, note: null })) }, [["FOR", wo.id], ["FOLLOWS", proc.id], ["BY", personId]]);
   const undoWo = setProps(ont, wo.id, { state: "in_progress" });
-  return { ex, revert: () => { setProps(ont, ex.id, { state: "cancelled" }); undoWo(); } };
+  return { ex, revert: () => { const st = ont.get(ex.id).state; if (st !== "running") throw new Error(`${ex.id} is ${st}`); setProps(ont, ex.id, { state: "cancelled" }); undoWo(); } };
 }
 // The lab analyst who takes raw-water samples: lab analysts work days, so the first on the roster.
 const samplerOf = (ont) => ont.list("Person", (x) => x.role === "lab_analyst").sort((a, b) => a.id.localeCompare(b.id))[0];
@@ -423,9 +423,16 @@ export const ACTIONS = {
     const keys = Object.keys(p.patch || {});
     if (!keys.length || keys.some((k) => !PATCHABLE.includes(k))) throw new Error(`patch may only change: ${PATCHABLE.join(", ")}`);
     if (keys.some((k) => p.patch[k] !== null && !["string", "number"].includes(typeof p.patch[k]))) throw new Error("patch values must be text or numbers");
+    const was = ont.get(p.workOrderId)?.state, ended = ont.list("Execution", (e) => e.workOrderId === p.workOrderId && e.state === "running").length;
     const undoJobs = ["cancelled", "closed"].includes(p.patch.state) ? cancelJobs(ont, p.workOrderId) : () => {};
     const undo = setProps(ont, p.workOrderId, p.patch);
-    return { objects: [p.workOrderId], revert: () => { undoJobs(); return undo(); } }; // undo() reports the fields kept
+    return { objects: [p.workOrderId], revert: () => {
+      // a job started since the reopen would be left running on a closed work order (review 5, I-2)
+      if (["cancelled", "closed"].includes(was) && ont.list("Execution", (e) => e.workOrderId === p.workOrderId && e.state === "running").length) throw new Error(`a job is running on ${p.workOrderId}; end it first`);
+      // the jobs the close or cancel ended come back only with the work order's old state (setProps keeps a state changed since)
+      if (ended && ont.get(p.workOrderId)?.state !== p.patch.state) throw new Error(`${p.workOrderId} has changed since; its job stays ended`);
+      undoJobs(); return undo(); // undo() reports the fields kept
+    } };
   }),
   draft_document: def("draft", "act", ["kind", "title", "body"], (ont, p, ctx) => {
     const d = create(ont, { id: nextId("DRF"), type: "Draft", minClearance: ctx.actor.kind === "agent" ? ctx.actor.clearance : null, audience: Array.isArray(p.audience) ? p.audience.map(String) : null, kind: p.kind, title: p.title, body: p.body, data: p.data || null, aboutId: p.aboutId || null, assetId: p.assetId || null, created: ctx.now(), state: "draft" }, [["ABOUT", p.aboutId]]);
@@ -560,7 +567,7 @@ export const ACTIONS = {
     const pv = ont.view({ id: person.id, clearance: person.clearance }), b = jobBrief(pv, wo.id, { now: ctx.now(), jobs: pastJobs(ont, pv, wo.assetId) });
     const br = b && create(ont, { id: nextId("BRF"), type: "Brief", executionId: ex.id, workOrderId: wo.id, assetId: wo.assetId, personId: person.id, at: ctx.now(),
       specVersions: b.specVersions, correctionIds: b.correctionIds, lines: b.lines, audience: [...new Set([person.id, person.supervisorId, sm && sm.id].filter(Boolean))] }, [["FOR", ex.id]]);
-    return { objects: [ex.id, wo.id, ...(br ? [br.id] : [])], revert: () => { if (br) ont.remove(br.id); revert(); } };
+    return { objects: [ex.id, wo.id, ...(br ? [br.id] : [])], revert: () => { revert(); if (br) ont.remove(br.id); } };
   }),
   // a job left running (after a restart its start can no longer be undone) is cancelled by a supervisor, with a reason (review 2, I-1)
   abandon_execution: def("act", "human", ["executionId", "reason"], (ont, p) => {
@@ -568,7 +575,7 @@ export const ACTIONS = {
     if (ex.state !== "running") throw new Error(`${ex.id} is ${ex.state}`);
     if (typeof p.reason !== "string" || !p.reason.trim()) throw new Error("say why the job is abandoned");
     const undo = setProps(ont, ex.id, { state: "cancelled" });
-    return { objects: [ex.id], revert: () => { oneJob(ont, ont.get(ex.assetId) || { id: ex.assetId }); return undo(); } };
+    return { objects: [ex.id], revert: () => { if (woOver(ont, ex)) throw new Error(`${ex.workOrderId} is ${ont.get(ex.workOrderId).state}`); oneJob(ont, ont.get(ex.assetId) || { id: ex.assetId }); return undo(); } };
   }, "supervisor"),
   complete_step: def("act", "act", ["executionId", "step"], (ont, p, ctx) => {
     const ex = ont.get(p.executionId);
@@ -606,6 +613,9 @@ export const ACTIONS = {
     const revert = () => {
       const now = ont.get(ex.id), doneSteps = now.steps.filter((s) => s.state === "done");
       if (doneSteps[doneSteps.length - 1].step !== next.step) throw new Error(`reverse the later steps of ${ex.id} first`);
+      if (!["running", "done"].includes(now.state)) throw new Error(`${ex.id} is ${now.state}`);
+      // the work order's close is undone only if it is still closed; a job never runs again on a cancelled one
+      if (last && ont.get(ex.workOrderId)?.state === "cancelled") throw new Error(`${ex.workOrderId} is cancelled`);
       if (sampleId && ont.get(det.id).status !== "suggested") throw new Error(`${det.id} has been reviewed with this sample; reverse the review first`);
       if (last) oneJob(ont, ont.get(ex.assetId) || { id: ex.assetId }); // the job runs again (review 4, I-1)
       ont.upsert({ id: ex.id, type: "Execution", state: "running", finishedAt: null, steps: now.steps.map((s) => (s.step === next.step ? { ...s, state: "todo", at: null, minutes: null, value: null, inBand: null, readingId: null, specId: null, specVersion: null, note: null } : s)), specNotice: moved ? null : now.specNotice || null });
@@ -698,7 +708,7 @@ export const ACTIONS = {
     const { ex, revert } = openExecution(ont, wo, who.id, proc, ctx.now());
     const st = proc.steps[0], area = ont.get(det.aoiId);
     const msg = ACTIONS.send_message.apply(ont, { channelId: `CHN-${who.id}`, text: `Sampling round ${wo.id}: satellite ${det.kind} suggested in the ${area ? area.name.toLowerCase() : det.aoiId} (${det.sceneId}, index not calibrated). Step 1/${proc.steps.length}: ${st.text}. Reply with the turbidity in NTU.` }, ctx);
-    return { objects: [wo.id, ex.id, ...msg.objects], revert: () => { revert(); setProps(ont, wo.id, { state: "cancelled" }); } };
+    return { objects: [wo.id, ex.id, ...msg.objects], revert: () => { revert(); setProps(ont, wo.id, { state: "cancelled" }); cancelJobs(ont, wo.id); } };
   }, "supervisor"),
   review_detection: def("act", "human", ["detectionId", "verdict"], (ont, p, ctx) => {
     const d = ont.get(p.detectionId);

@@ -613,6 +613,15 @@ instead of printed chat text. Everything works on the seed alone and gets richer
   job on. The job's start makes the work order a WaterOS change and the sync keeps WaterOS's state, so the job stays
   running on an in-progress work order and a cancel or Abandon ends it. Whether Odoo's Done should win is a precedence
   decision left for later; the round-2 note about a work order cancelled in Odoo is moot for the same reason.
+- [x] **Review round 5** (ruling 13), randomised: `test/one-job-fuzz.test.mjs` runs 150 seeded sequences of starts, steps,
+  work-order changes, abandons, sampling rounds and undos, and after every step checks two invariants: at most one live
+  job per asset, and no job running on a closed or cancelled work order (a dormant job a reopen would wake). It also
+  checks that a refused undo writes nothing. The fixes: a step's undo is refused unless the job is running or done, and
+  its last step's undo is refused on a cancelled work order. An abandon's undo is refused on a closed or cancelled work
+  order. Undoing a start is refused once the job is no longer running, so a finished job's history stays (M-1). The
+  sampling round's undo cancels any other job on its work order. A work-order change's undo is refused if it would put
+  a job on a closed work order, or bring back jobs whose work order changed state since. 4,500 further sequences
+  (about 235,000 steps) found no violation.
 
 ## Phase D — UX and offline (G13–G16)
 
