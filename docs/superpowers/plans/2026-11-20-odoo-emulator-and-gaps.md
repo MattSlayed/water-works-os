@@ -609,17 +609,27 @@ that card's own actions. Client only: `web/board.js` and `web/styles.css`, tests
 
    Every way of opening ends the gesture under it: a pan stops, a card move or resize goes back to where it began, and
    the pointer is let go. This matters because Android Chrome fires its own `contextmenu` at about 400 ms, before the
-   500 ms timer, and a macOS Ctrl+click starts a button-0 pan before `contextmenu`. A swallowed click that never
-   comes is dropped at the next press or key.
+   500 ms timer, and a macOS Ctrl+click starts a button-0 pan before `contextmenu`. A touch press that opens the
+   menu, by our timer or by Android's own `contextmenu`, swallows the click its lift makes; a swallowed click that
+   never comes is dropped at the next press or key. A tap's lift ends the timer, so a tap never opens the menu. A
+   `contextmenu` that arrives while the menu is open (Windows sends one on the ContextMenu key's release) is
+   cancelled, so the browser's menu never shows over ours.
 
    It closes on Escape, Tab, focus leaving it, a click elsewhere, the wheel, a pan, a window resize, the page or main
-   scrolling, or a choice. Focus goes back to the card or the surface. The surface itself never scrolls (focus could
-   scroll it, which would offset the click point and the wheel-zoom anchor).
+   scrolling, or a choice. Focus goes back to where a key open started (a button inside the card, while it is still
+   there), else to the card or the surface. A mouse press on the menu keeps focus in it, so a choice is not lost to
+   the menu closing on focus leaving it first (Firefox on macOS doesn't focus a clicked button). The surface itself
+   never scrolls (focus could scroll it, which would offset the click point and the wheel-zoom anchor), so the
+   browser can't reveal a card that keyboard focus lands on outside the view: the board pans instead, centring the
+   card as "go to" does, whenever any of it is outside. Focus from a pointer press never pans (the card is under the
+   pointer).
 8. **Keyboard and screen readers.** The menu is `role="menu"` with `role="menuitem"` buttons. Arrow keys, Home and End
    move between items, Enter or Space chooses one, and focus is always visible. It uses the board's white P&ID tokens
    and adds nothing to the app's main menu.
 9. **A new card takes focus.** After an add from the menu or the toolbar, a note's text field takes focus so typing
-   can start at once; a chat's question box takes it; any other kind focuses the card.
+   can start at once; a chat's question box takes it; any other kind focuses the card. A slow add takes focus only
+   while focus is still where the add left it, on the surface, or nowhere, so it never takes it from someone typing
+   elsewhere. A failed add focuses nothing.
 
 **Review round 1 (2026-11-20).** The decisions are pure functions in `web/board.js` (`menuTarget`, `clampMenu`,
 `chooseItem`, `cancelGesture`, `newFocus`, and `menuItems` taking whether Assess is shown), tested by behaviour;
@@ -628,3 +638,11 @@ only the event wiring is checked against the source. Removing any guard fails a 
 - Assess in the card menu toggles the Assess panel, as the card's button does.
 - A two-finger hold that stays still opens the menu.
 - Focus on click in Safari (buttons don't take focus on click there) is not verified.
+
+**Review round 2 (2026-11-20).** Tab to a card outside the view revealed nothing (the scroll reset undid the
+browser's reveal): the board now pans to it (ruling 7, `revealPan`). Both pointer opens place an add with
+`menuPoint` (the surface's offset on the page counted); the long-press decides with `menuTarget` like the other
+opens; arrows go through `menuMove`, focus back through `backTo`, and a slow add's focus through `focusFree`.
+Every guard the reviewer's mutation scripts removed now fails a test. The press on the menu is cancelled at
+`mousedown`, not `pointerdown`: focus moves as `mousedown`'s default action, and a cancelled `pointerdown` doesn't
+stop it in every browser.

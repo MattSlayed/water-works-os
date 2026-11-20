@@ -238,8 +238,22 @@ export const chooseItem = (item, { id, pt }, run) => item.disabled ? null
   : item.id.startsWith("add:") ? () => run.add(item.id.slice(4), pt) : () => run[item.id](id);
 // Opening the menu ends the gesture under it: a pan stops, a card move or resize goes back to c0, the pointer pid is let go.
 export const cancelGesture = (drag) => ({ drag: null, revert: drag?.x ? drag.c0 : null, release: drag?.pid ?? null });
-// What a new card y of kind focuses: a note's text, a chat's question, else the card.
-export const newFocus = (y, kind) => y && (kind === "note" ? y.body.querySelector("textarea") : kind === "chat" ? y.ask : y.el);
+// What a new card y of kind focuses: a note's text, a chat's question, else the card; nothing when the add failed (y false).
+export const newFocus = (y, kind) => (y ? (kind === "note" ? y.body.querySelector("textarea") : kind === "chat" ? y.ask : y.el) : null);
+// A slow add focuses its card only while focus is still where the add left it (quiet: those elements) or nowhere.
+export const focusFree = (now, quiet) => !now || quiet.includes(now);
+// The board point under a pointer event e (or a press { clientX, clientY }), rect being the surface's box on the page.
+export const menuPoint = (e, rect, v) => toBoard(v, e.clientX - rect.left, e.clientY - rect.top);
+// The view that centres card c on a w×h surface (goTo), and the one focus landing on c pans to: none while c shows whole.
+export const centreOn = (v, c, w, h) => ({ k: v.k, tx: w / 2 - (c.x + c.w / 2) * v.k, ty: h / 2 - (c.y + c.h / 2) * v.k });
+export function revealPan(v, c, w, h) {
+  const l = c.x * v.k + v.tx, t = c.y * v.k + v.ty;
+  return l >= 0 && t >= 0 && l + c.w * v.k <= w && t + c.h * v.k <= h ? null : centreOn(v, c, w, h);
+}
+// The menu's arrow, Home and End keys: the index of the n items to focus from i, wrapping round; undefined for other keys.
+export const menuMove = (key, i, n) => { const to = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: n - 1 }[key]; return to === undefined ? undefined : (to + n) % n; };
+// Where focus goes when the menu closes: the element a key open started from while it is there, else the card, else the surface.
+export const backTo = (from, card, vp) => (from?.isConnected ? from : card || vp);
 // When a card's DOM is rebuilt: its kind or ref changes, or (data cards) the board's level. A trend's window is not in it;
 // update re-reads that card in place.
 const sigOf = (c, level) => c.kind + JSON.stringify({ ...c.ref, window: undefined }) + (c.kind === "note" ? "" : level);
@@ -719,7 +733,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   function goTo(id) {
     const y = cards.get(id);
     if (!y) return;
-    v = { k: v.k, tx: vp.clientWidth / 2 - (y.card.x + y.card.w / 2) * v.k, ty: vp.clientHeight / 2 - (y.card.y + y.card.h / 2) * v.k }; apply(true);
+    v = centreOn(v, y.card, vp.clientWidth, vp.clientHeight); apply(true);
     y.el.focus({ preventScroll: true });
   }
   const RENDER = { record: renderRecord, note: renderNote, sheet: renderSheet, cad: renderSheet, model3d: renderModel, trend: renderTrend, spec: renderSpec, assessment: renderAssessment, figure: renderFigure, answer: renderAnswer, chat: renderChat, procedure: renderProcedure };
@@ -898,8 +912,11 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   // ---- adding: a note, a record from search, a released sheet ----
   // pt: the board point a right-click add was asked at (its top-left), else the view's centre; worked out at add time
   const at = (kind, pt) => { const [w, h] = SIZE[kind], c = toBoard(v, vp.clientWidth / 2, vp.clientHeight / 2); return spotFor([...cards.values()].map((x) => x.card), kind, pt ? pt.x : c.x - w / 2, pt ? pt.y : c.y - h / 2); };
-  const addCard = (card, pt) => send({ op: "add_card", card: { ...card, ...at(card.kind, pt) } })
-    .then((next) => { if (!disposed) newFocus(next && cards.get(`c${next.cardSeq}`), card.kind)?.focus(); return next; });
+  const addCard = (card, pt) => {
+    const was = document.activeElement;
+    return send({ op: "add_card", card: { ...card, ...at(card.kind, pt) } })
+      .then((next) => { if (!disposed && focusFree(document.activeElement, [was, vp, document.body])) newFocus(next && cards.get(`c${next.cardSeq}`), card.kind)?.focus(); return next; });
+  };
   // one add path for the toolbar and the right-click menu
   function addKind(kind, pt) {
     if (kind === "note") addCard({ kind: "note", ref: { ids: [] }, opts: { text: "" } }, pt);
@@ -1023,7 +1040,12 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     if (!presenting() || viewT || disposed) return;
     viewT = setTimeout(() => { viewT = 0; if (presenting() && !disposed) post("view", { ...viewCentre(v, vp.clientWidth, vp.clientHeight), sel: lastSel, card: lastCard }).catch(() => {}); }, 200);
   }
-  vp.addEventListener("focusin", (e) => { const id = e.target.closest?.(".bcard")?.dataset.id; if (id && id !== lastCard) { lastCard = id; sendView(); } });
+  vp.addEventListener("focusin", (e) => {
+    const a = e.target.closest?.(".bcard"), x = a && cards.get(a.dataset.id);
+    const to = x && !byPointer && revealPan(v, x.card, vp.clientWidth, vp.clientHeight);
+    if (to) { v = to; apply(true); } // a key's focus off the surface: the scroll reset undoes the browser's own reveal
+    if (x && x.card.id !== lastCard) { lastCard = x.card.id; sendView(); }
+  });
   async function present() {
     try { const r = await post("present", { on: !presenting() }); setRoom({ people: room.people, presenter: r.presenter }); }
     catch (err) { toast(err.message); }
@@ -1144,10 +1166,11 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   // ---- keyboard: arrows move (Shift 50), Delete removes, Enter opens ----
   let keyT = 0, keyMove = null;
   vp.addEventListener("keydown", (e) => {
-    if ((e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) && menuTarget({ target: e.target }) !== "native") {
+    const m = (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) && menuTarget({ target: e.target });
+    if (m && m !== "native") {
       e.preventDefault();
-      const a = e.target.closest(".bcard"), r = (a || vp).getBoundingClientRect();
-      openMenu(a && cards.get(a.dataset.id), null, r.left + (a ? 8 : r.width / 2), r.top + (a ? 32 : r.height / 2)); // no point: an add goes to the centre
+      const a = m.card, r = (a || vp).getBoundingClientRect();
+      openMenu(a && cards.get(a.dataset.id), null, r.left + (a ? 8 : r.width / 2), r.top + (a ? 32 : r.height / 2), e.target); // no point: an add goes to the centre
       return;
     }
     if ((e.key === "Enter" || e.key === " ") && e.target.matches?.(".bcard-b [data-tag]")) { e.preventDefault(); selectTag(e.target.closest(".bcard"), e.target.dataset.tag); return; }
@@ -1168,20 +1191,21 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   });
   // ---- the right-click menu: right-click, ContextMenu or Shift+F10, or a 500 ms long-press on a tablet ----
   const ctx = $(".bctx");
-  let menuFor = null, pressT = 0, press = null, swallow = false, selBefore = false;
+  let menuFor = null, pressT = 0, press = null, swallow = false, selBefore = false, byPointer = false;
   function closeMenu(back = false) {
     if (ctx.hidden) return;
     ctx.hidden = true; ctx.innerHTML = "";
-    if (back) (cards.get(menuFor.id)?.el || vp).focus({ preventScroll: true });
+    if (back) backTo(menuFor.from, cards.get(menuFor.id)?.el, vp).focus({ preventScroll: true });
   }
-  // x: the card (none: the surface); pt: the board point an add lands at (none: the view's centre); cx, cy: where it shows
-  function openMenu(x, pt, cx, cy) {
+  // x: the card (none: the surface); pt: the board point an add lands at (none: the view's centre); cx, cy: where it shows;
+  // from: the element a key open started from, which focus goes back to
+  function openMenu(x, pt, cx, cy, from = null) {
     clearTimeout(pressT);
     const d = drag, g = cancelGesture(d); drag = g.drag;
     if (g.revert) { d.x.card = g.revert; place(d.x); }
     if (g.release !== null && vp.hasPointerCapture(g.release)) vp.releasePointerCapture(g.release);
     const items = menuItems(x?.card.kind, open(), !x?.el.querySelector("[data-ask]")?.hidden);
-    menuFor = { id: x?.card.id, pt };
+    menuFor = { id: x?.card.id, pt, from };
     ctx.setAttribute("aria-label", x ? `${BADGE[x.card.kind]} card: ${labelOf(x.card)}` : "Add to board");
     ctx.innerHTML = items.map((i) => `<button type="button" role="menuitem" tabindex="-1" data-ctx="${i.id}"${i.disabled ? ' aria-disabled="true"' : ""}>${esc(i.label)}</button>`).join("");
     ctx.hidden = false;
@@ -1198,11 +1222,12 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   });
   ctx.addEventListener("keydown", (e) => {
     const bs = [...ctx.querySelectorAll("button")], i = bs.indexOf(document.activeElement);
-    const to = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: bs.length - 1 }[e.key];
-    if (to !== undefined) { e.preventDefault(); bs[(to + bs.length) % bs.length].focus(); }
+    const to = menuMove(e.key, i, bs.length);
+    if (to !== undefined) { e.preventDefault(); bs[to].focus(); }
     else if (e.key === "Escape" || e.key === "Tab") { e.preventDefault(); closeMenu(true); }
   });
   ctx.addEventListener("focusout", (e) => { if (!ctx.contains(e.relatedTarget)) closeMenu(); }); // a click elsewhere
+  ctx.addEventListener("mousedown", (e) => e.preventDefault()); // focus stays on the menu, so a click on an item isn't lost to focusout first (Firefox on macOS)
   $(".board-main").addEventListener("contextmenu", (e) => {
     if (!ctx.hidden || e.target.closest(".bctx")) { e.preventDefault(); return; } // the event after a key or long-press open
     const s = getSelection();
@@ -1210,23 +1235,25 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     if (m === "native") return; // the browser's own menu
     e.preventDefault();
     const x = m.card && cards.get(m.card.dataset.id), r = vp.getBoundingClientRect();
-    openMenu(x, x ? null : toBoard(v, e.clientX - r.left, e.clientY - r.top), e.clientX, e.clientY);
+    if (press) swallow = true; // Android's own long-press menu: its lift is no click either
+    openMenu(x, x ? null : menuPoint(e, r, v), e.clientX, e.clientY);
   });
   // a long-press that stays within 10 px opens the menu (which ends the pan or card move it began); its lift is no click
   vp.addEventListener("pointerdown", (e) => {
     closeMenu(); clearTimeout(pressT);
     selBefore = !getSelection().isCollapsed; // before the press: macOS selects the word under a right-click on it
-    if (e.pointerType === "mouse" || e.target.closest(NATIVE)) return;
+    press = e.pointerType === "mouse" || e.target.closest(NATIVE) ? null : { clientX: e.clientX, clientY: e.clientY };
+    if (!press) return;
     const t = e.target;
-    press = { sx: e.clientX, sy: e.clientY };
     pressT = setTimeout(() => {
       swallow = true;
-      const a = t.closest(".bcard"), x = a && cards.get(a.dataset.id), r = vp.getBoundingClientRect();
-      openMenu(x, x ? null : toBoard(v, press.sx - r.left, press.sy - r.top), press.sx, press.sy);
+      const m = menuTarget({ target: t }), x = m.card && cards.get(m.card.dataset.id), r = vp.getBoundingClientRect();
+      openMenu(x, x ? null : menuPoint(press, r, v), press.clientX, press.clientY);
     }, 500);
   });
-  vp.addEventListener("pointermove", (e) => { if (press && Math.hypot(e.clientX - press.sx, e.clientY - press.sy) >= 10) clearTimeout(pressT); });
-  for (const k of ["pointerup", "pointercancel"]) vp.addEventListener(k, () => clearTimeout(pressT));
+  vp.addEventListener("pointermove", (e) => { if (press && Math.hypot(e.clientX - press.clientX, e.clientY - press.clientY) >= 10) clearTimeout(pressT); });
+  for (const k of ["pointerup", "pointercancel"]) vp.addEventListener(k, () => { clearTimeout(pressT); press = null; });
+  for (const k of ["pointerdown", "keydown"]) bb.addEventListener(k, () => { byPointer = k === "pointerdown"; }, true); // a press's focus sits under the pointer: only a key's pans
   for (const k of ["pointerdown", "keydown"]) bb.addEventListener(k, () => { swallow = false; }, true); // a lift that made no click
   bb.addEventListener("click", (e) => { if (swallow) { swallow = false; e.stopPropagation(); e.preventDefault(); } }, true);
   bb.addEventListener("wheel", () => closeMenu(), { passive: true }); // scrolling or zooming leaves it

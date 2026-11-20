@@ -2,7 +2,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { menuItems, toBoard, spotFor, SIZE, zoomAt, menuTarget, clampMenu, chooseItem, cancelGesture, newFocus } from "../web/board.js";
+import { menuItems, toBoard, spotFor, SIZE, zoomAt, menuTarget, clampMenu, chooseItem, cancelGesture, newFocus,
+  menuPoint, revealPan, centreOn, menuMove, backTo, focusFree } from "../web/board.js";
 import { SIZE as SERVER_SIZE } from "../src/boards.mjs";
 import { inverseOp, redoOf } from "../web/undo.js";
 
@@ -127,16 +128,65 @@ test("a new card takes focus: a note's text, so typing can start; a chat's quest
   assert.equal(newFocus(y("note"), "note"), ta);
   assert.equal(newFocus(y("chat"), "chat"), ask);
   assert.equal(newFocus(y("record"), "record"), el);
-  assert.equal(newFocus(undefined, "note"), undefined);
+  assert.equal(newFocus(undefined, "note"), null);
+  assert.equal(newFocus(false, "note"), null); // a failed add: send gives false, and false?.focus() would throw
+});
+
+// ---- review round 2 ----
+test("a right-click or long-press add lands under the pointer, wherever the surface sits on the page", () => {
+  const v = { k: 2, tx: 100, ty: -40 }, rect = { left: 64, top: 120 }; // the surface starts right of the rail, below the toolbar
+  assert.deepEqual(menuPoint({ clientX: 364, clientY: 280 }, rect, v), { x: 100, y: 100 });
+  assert.deepEqual(menuPoint({ clientX: 364, clientY: 280 }, rect, v), toBoard(v, 300, 160));
+  assert.deepEqual(menuPoint({ clientX: 64, clientY: 120 }, rect, { k: 1, tx: 0, ty: 0 }), { x: 0, y: 0 });
+});
+
+test("Tab to a card off the surface pans to it, as goTo does; a card that shows whole stays put", () => {
+  const v = { k: 1, tx: 0, ty: 0 }, c = (x, y) => ({ x, y, w: 260, h: 180 });
+  assert.equal(revealPan(v, c(10, 10), 1000, 600), null);
+  assert.equal(revealPan(v, c(740, 420), 1000, 600), null); // flush with the far corner
+  assert.deepEqual(revealPan(v, c(2000, 50), 1000, 600), centreOn(v, c(2000, 50), 1000, 600));
+  assert.deepEqual(revealPan(v, c(2000, 50), 1000, 600), { k: 1, tx: 500 - 2130, ty: 300 - 140 });
+  for (const at of [c(-1, 10), c(10, -1), c(741, 10), c(10, 421)]) assert.ok(revealPan(v, at, 1000, 600), JSON.stringify(at)); // partly off
+  // pan and zoom count: at k 2 the same card is off the right edge
+  assert.ok(revealPan({ k: 2, tx: 0, ty: 0 }, c(400, 10), 1000, 600));
+  assert.equal(revealPan({ k: 0.5, tx: -100, ty: -5 }, c(400, 10), 1000, 600), null);
+  const to = revealPan({ k: 2, tx: 30, ty: 40 }, c(400, 10), 1000, 600); // the pan brings it in whole
+  assert.equal(revealPan(to, c(400, 10), 1000, 600), null);
+});
+
+test("the menu's arrows wrap round; Home and End go to the ends; other keys don't move", () => {
+  assert.equal(menuMove("ArrowDown", 0, 4), 1);
+  assert.equal(menuMove("ArrowDown", 3, 4), 0);
+  assert.equal(menuMove("ArrowUp", 0, 4), 3);
+  assert.equal(menuMove("ArrowUp", 2, 4), 1);
+  assert.equal(menuMove("Home", 2, 4), 0);
+  assert.equal(menuMove("End", 0, 4), 3);
+  for (const k of ["Enter", " ", "a", "ArrowLeft"]) assert.equal(menuMove(k, 1, 4), undefined);
+});
+
+test("closing gives focus back to where a key open started, while it is there; else the card, else the surface", () => {
+  const vp = { vp: 1 }, card = { card: 1 }, btn = { isConnected: true }, gone = { isConnected: false };
+  assert.equal(backTo(btn, card, vp), btn);
+  assert.equal(backTo(gone, card, vp), card);
+  assert.equal(backTo(null, card, vp), card); // a right-click open
+  assert.equal(backTo(gone, undefined, vp), vp);
+  assert.equal(backTo(null, undefined, vp), vp);
+});
+
+test("a slow add takes focus only while it is where the add left it, so it never steals it from typing", () => {
+  const was = {}, vp = {}, body = {}, typing = {};
+  assert.ok(focusFree(was, [was, vp, body]));
+  assert.ok(focusFree(vp, [was, vp, body]));
+  assert.ok(focusFree(body, [was, vp, body]));
+  assert.ok(focusFree(null, [was, vp, body]));
+  assert.ok(!focusFree(typing, [was, vp, body]));
 });
 
 // what can't be pulled out of the DOM events: that each handler hands the facts above to the decisions above
 test("the menu is wired: right-click, ContextMenu key and Shift+F10, long-press, keyboard and closing", () => {
   const src = readFileSync(new URL("../web/board.js", import.meta.url), "utf8");
   assert.match(src, /addEventListener\("contextmenu"/);
-  assert.match(src, /e\.key === "ContextMenu" \|\| \(e\.shiftKey && e\.key === "F10"\)\) && menuTarget\(\{ target: e\.target \}\) !== "native"/);
   assert.match(src, /pointerType === "mouse"[\s\S]{0,600}\}, 500\)/); // a touch or pen long-press
-  assert.match(src, /hypot\([^)]*\) >= 10\) clearTimeout\(pressT\)/); // moving pans instead
   assert.match(src, /role="menu"/); assert.match(src, /role", "menuitem"|role="menuitem"/);
   // the right-click asks menuTarget with the selection as it was before the press (macOS selects a word on the press)
   assert.match(src, /selBefore = !getSelection\(\)\.isCollapsed/);
@@ -153,8 +203,7 @@ test("the menu is wired: right-click, ContextMenu key and Shift+F10, long-press,
   assert.match(src, /bb\.addEventListener\("click", \(e\) => \{ if \(swallow\) \{ swallow = false; e\.stopPropagation\(\); e\.preventDefault\(\); \} \}, true\)/);
   assert.match(src, /for \(const k of \["pointerdown", "keydown"\]\) bb\.addEventListener\(k, \(\) => \{ swallow = false; \}, true\)/);
   // the menu's own keys: arrows, Home and End move; Escape and Tab close it, focus going back to the board
-  assert.match(src, /ctx\.addEventListener\("keydown"[\s\S]{0,200}ArrowDown: [\s\S]{0,30}ArrowUp: [\s\S]{0,30}Home: 0, End: [\s\S]{0,200}e\.key === "Escape" \|\| e\.key === "Tab"\) \{ e\.preventDefault\(\); closeMenu\(true\)/);
-  assert.match(src, /if \(back\) \(cards\.get\(menuFor\.id\)\?\.el \|\| vp\)\.focus\(\{ preventScroll: true \}\)/);
+  assert.match(src, /ctx\.addEventListener\("keydown"[\s\S]{0,300}e\.key === "Escape" \|\| e\.key === "Tab"\) \{ e\.preventDefault\(\); closeMenu\(true\)/);
   // a click elsewhere, the wheel, a pan, a window resize and a page scroll close it
   assert.match(src, /ctx\.addEventListener\("focusout"[^\n]*closeMenu\(\)/);
   assert.match(src, /bb\.addEventListener\("wheel", \(\) => closeMenu\(\)/);
@@ -168,5 +217,40 @@ test("the menu is wired: right-click, ContextMenu key and Shift+F10, long-press,
   // the toolbar and the menu share one add path, and the new card takes focus
   assert.match(src, /function addKind\(kind, pt\)/);
   assert.match(src, /addKind\(k\)/);
-  assert.match(src, /newFocus\(next && cards\.get\(`c\$\{next\.cardSeq\}`\), card\.kind\)\?\.focus\(\)/);
+  assert.match(src, /const was = document\.activeElement;[\s\S]{0,160}if \(!disposed && focusFree\(document\.activeElement, \[was, vp, document\.body\]\)\) newFocus\(next && cards\.get\(`c\$\{next\.cardSeq\}`\), card\.kind\)\?\.focus\(\)/);
+});
+
+// review round 2: each guard below has a user-visible job, named beside it
+test("the menu's guards are wired", () => {
+  const src = readFileSync(new URL("../web/board.js", import.meta.url), "utf8");
+  // a tap's lift ends the long-press timer, or every tap would open the menu
+  assert.match(src, /for \(const k of \["pointerup", "pointercancel"\]\) vp\.addEventListener\(k, \(\) => \{ clearTimeout\(pressT\); press = null; \}\);/);
+  // Windows sends contextmenu on the key's release, with the menu as target: no native menu over ours
+  assert.match(src, /\$\("\.board-main"\)\.addEventListener\("contextmenu", \(e\) => \{\n\s+if \(!ctx\.hidden \|\| e\.target\.closest\("\.bctx"\)\) \{ e\.preventDefault\(\); return; \}/);
+  // both pointer opens place an add with menuPoint (the surface's offset on the page counted); a card's menu has no point
+  assert.match(src, /const x = m\.card && cards\.get\(m\.card\.dataset\.id\), r = vp\.getBoundingClientRect\(\);\n\s+if \(press\) swallow = true;[^\n]*\n\s+openMenu\(x, x \? null : menuPoint\(e, r, v\), e\.clientX, e\.clientY\);/);
+  assert.match(src, /const m = menuTarget\(\{ target: t \}\), x = m\.card && cards\.get\(m\.card\.dataset\.id\), r = vp\.getBoundingClientRect\(\);\n\s+openMenu\(x, x \? null : menuPoint\(press, r, v\), press\.clientX, press\.clientY\);/);
+  assert.equal(src.match(/toBoard\(v, (e|press)\./g).length, 1); // only menuPoint maps a pointer to the board
+  // a key open: the focused card's menu (or the surface's), with focus going back to where it started
+  assert.match(src, /const m = \(e\.key === "ContextMenu" \|\| \(e\.shiftKey && e\.key === "F10"\)\) && menuTarget\(\{ target: e\.target \}\);\n\s+if \(m && m !== "native"\) \{\n\s+e\.preventDefault\(\);\n\s+const a = m\.card, r = \(a \|\| vp\)\.getBoundingClientRect\(\);\n\s+openMenu\(a && cards\.get\(a\.dataset\.id\), null, [^\n]*, e\.target\);/);
+  assert.match(src, /menuFor = \{ id: x\?\.card\.id, pt, from \};/);
+  assert.match(src, /if \(back\) backTo\(menuFor\.from, cards\.get\(menuFor\.id\)\?\.el, vp\)\.focus\(\{ preventScroll: true \}\);/);
+  // the first item takes focus; arrows go through menuMove
+  assert.match(src, /ctx\.style\.left = `\$\{left\}px`; ctx\.style\.top = `\$\{top\}px`;\n\s+ctx\.querySelector\("button"\)\.focus\(\);\n\s+\}/);
+  assert.match(src, /const to = menuMove\(e\.key, i, bs\.length\);\n\s+if \(to !== undefined\) \{ e\.preventDefault\(\); bs\[to\]\.focus\(\); \}/);
+  // focus leaving the menu closes it; a press on it keeps focus there (Firefox on macOS doesn't focus a clicked button)
+  assert.match(src, /ctx\.addEventListener\("focusout", \(e\) => \{ if \(!ctx\.contains\(e\.relatedTarget\)\) closeMenu\(\); \}\);/);
+  assert.match(src, /ctx\.addEventListener\("mousedown", \(e\) => e\.preventDefault\(\)\);/);
+  // the long-press path decides with menuTarget, like the others; a touch press is remembered until its lift
+  assert.match(src, /press = e\.pointerType === "mouse" \|\| e\.target\.closest\(NATIVE\) \? null : \{ clientX: e\.clientX, clientY: e\.clientY \};\n\s+if \(!press\) return;/);
+  assert.match(src, /if \(press && Math\.hypot\(e\.clientX - press\.clientX, e\.clientY - press\.clientY\) >= 10\) clearTimeout\(pressT\);/);
+  // labels are escaped; the board's teardown ends a pending long-press
+  assert.match(src, /role="menuitem" tabindex="-1" data-ctx="\$\{i\.id\}"\$\{i\.disabled \? ' aria-disabled="true"' : ""\}>\$\{esc\(i\.label\)\}<\/button>/);
+  assert.match(src, /dispose\(\) \{[\s\S]{0,400}clearTimeout\(pressT\);/);
+  // the toolbar's adds are disabled on a closed board (the menu's disabled state matches them)
+  assert.match(src, /for \(const k of Object\.keys\(ADDS\)\) \$\(`\[data-b="\$\{k\}"\]`\)\.disabled = !open\(\);/);
+  // Tab to a card off the surface pans to it (the scroll reset undoes the browser's own reveal); a press's focus doesn't
+  assert.match(src, /vp\.addEventListener\("focusin", \(e\) => \{\n\s+const a = e\.target\.closest\?\.\("\.bcard"\), x = a && cards\.get\(a\.dataset\.id\);\n\s+const to = x && !byPointer && revealPan\(v, x\.card, vp\.clientWidth, vp\.clientHeight\);\n\s+if \(to\) \{ v = to; apply\(true\); \}/);
+  assert.match(src, /for \(const k of \["pointerdown", "keydown"\]\) bb\.addEventListener\(k, \(\) => \{ byPointer = k === "pointerdown"; \}, true\);/);
+  assert.match(src, /function goTo\(id\) \{\n\s+const y = cards\.get\(id\);\n\s+if \(!y\) return;\n\s+v = centreOn\(v, y\.card, vp\.clientWidth, vp\.clientHeight\); apply\(true\);/);
 });
