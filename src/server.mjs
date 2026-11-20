@@ -42,6 +42,7 @@ import { createAtlasSync, atlasWriteThrough } from "./timebase/atlas-sync.mjs";
 import { readHistory, WINDOWS, SOURCES } from "./history.mjs";
 import { applyTimeouts, matchShadow, specFor, statementSentences, shadowRecord, promotionGap, MODES } from "./harness.mjs";
 import { verifyIapJwt, googleIapKeys, parseOperators, mayActAs } from "./iap.mjs";
+import { createMcpAuth, policyId, MCP_TYPES } from "./mcp-auth.mjs";
 import { createPresence } from "./presence.mjs";
 import { connectOdoo } from "./connectors/odoo.mjs";
 import { syncFromOdoo, odooWriteBack } from "./odoo-sync.mjs";
@@ -162,7 +163,10 @@ export async function odooFor(sys, env = process.env, { log: log0 = console.log,
 // iap ({ audience, keys, operators }, hosted behind Google IAP): the acting persona must be one the signed-in email may act as.
 // now: the wall clock board presence expires on (a test passes its own).
 // siteAgentClient: a Claude-shaped client for the Site Agent, for tests only (plan phase 4, ruling 20).
-export function createServer(sys, { kgTools = createKgTools({ backend: createMemoryBackend(sys), ont: sys.ont, tel: sys.tel, crosswalk: loadCrosswalk() }), iap, now = Date.now, siteAgentClient = null } = {}) {
+// mcpAuth (src/mcp-auth.mjs, WWOS_MCP_ISSUER): /mcp takes OAuth bearer tokens only, bound to personas (Phase H1).
+// mcpOnly: serve /mcp and its discovery documents and nothing else (the carve-out service outside IAP).
+// mcpResources: the MCP resources provider {list(viewer), read(uri, viewer)} (H2's context packs); none by default.
+export function createServer(sys, { kgTools = createKgTools({ backend: createMemoryBackend(sys), ont: sys.ont, tel: sys.tel, crosswalk: loadCrosswalk() }), iap, now = Date.now, siteAgentClient = null, mcpAuth = null, mcpOnly = false, mcpResources } = {}) {
   const { ont, tel, actions, runtime, copilot, audit, channels } = sys;
   const siteAgent = createSiteAgent({ ont, tel, tools: kgTools, client: siteAgentClient });
   // an assessment artifact reads the board's own trend source, as the assess route does
@@ -198,9 +202,21 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
   const viewerOf = async (req, url) => {
     const id = req.headers["x-acting-user"] || (iap && req.method !== "GET" ? null : url && url.searchParams.get("as"));
     const signedIn = iap ? await signedInAs(req, id) : undefined;
+    return asViewer(id, signedIn);
+  };
+  const asViewer = (id, signedIn) => {
     const p = id && ont.get(id);
     if (!p || p.type !== "Person") throw new HttpError(401, "unknown acting user");
     return { id: p.id, kind: "person", role: p.role, clearance: p.clearance, name: p.name, ...(signedIn && { signedIn }) };
+  };
+  // An outside assistant's token: its bound persona, viewed exactly as viewerOf would, with the outside-client profile
+  // (Phase H1). Chats and jobs open only when the client's policy and the token's scope both allow them.
+  const outsideViewer = async (req) => {
+    const t = await mcpAuth.authenticate(req);
+    const b = mcpAuth.bound(ont, t);
+    if (!b || ont.get(b.personId)?.type !== "Person") throw new HttpError(403, `bind a persona in WaterOS first: sign in to WaterOS, act as the persona your assistants should use, and run bind_mcp_persona (this token's identity: ${t.email ? "its email" : t.sub.slice(0, 120)})`);
+    const policy = !!ont.get(policyId(t.clientId))?.privateRecords, scoped = t.scopes.includes("wateros.private");
+    return { ...asViewer(b.personId), outside: { clientId: t.clientId, private: policy && scoped, stepUp: policy && !scoped } };
   };
   const body = (req) => new Promise((resolve, reject) => {
     let data = "";
@@ -972,14 +988,26 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
 
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, "http://localhost");
+    // RFC 9728: where an outside client learns which issuer signs tokens for /mcp (public metadata, so any origin may read it)
+    if (mcpAuth?.isMetadataPath(url.pathname) && req.method === "GET") {
+      res.writeHead(200, { "content-type": "application/json", "access-control-allow-origin": "*" });
+      return res.end(JSON.stringify(mcpAuth.metadata));
+    }
+    if (mcpOnly && url.pathname !== "/mcp") { res.writeHead(404, { "content-type": "text/plain" }); return res.end("not found"); }
     if (!url.pathname.startsWith("/api/") && url.pathname !== "/mcp") return serveStatic(url, res);
     try {
       if (url.pathname === "/mcp") {
         // DNS rebinding: a browser page rebound to 127.0.0.1 sends a foreign Origin; CLI clients send none. No ?as= here.
         // Behind IAP the web app's own https origin is allowed too: a rebinding page cannot get an IAP token for this audience.
-        const port = req.socket.localPort, origin = req.headers.origin, self = iap && origin === `https://${req.headers.host}`;
+        const port = req.socket.localPort, origin = req.headers.origin, self = (iap || mcpAuth) && origin === `https://${req.headers.host}`;
         if (origin !== undefined && !self && origin !== `http://localhost:${port}` && origin !== `http://127.0.0.1:${port}`) throw new HttpError(403, "origin not allowed");
-        return await handleMcp(req, res, { tools: kgTools, viewer: await viewerOf(req, null) });
+        // local mode trusts x-acting-user, so only over a loopback connection; IAP and OAuth modes check their own tokens
+        if (!mcpAuth && !iap && !["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.localAddress)) throw new HttpError(403, "x-acting-user is trusted on a loopback connection only: set WWOS_MCP_ISSUER to serve outside clients");
+        const v = mcpAuth ? await outsideViewer(req) : await viewerOf(req, null);
+        // each call and read is audited as the persona; the carve-out keeps no state, so it logs the row too (Cloud Logging)
+        const onUse = (kind, ref) => { const row = audit.append({ actor: v.id, actorKind: "mcp-client", signedIn: v.signedIn ?? null, clientId: v.outside?.clientId ?? null, action: `mcp.${kind}`, ref }); if (mcpOnly) console.log(JSON.stringify({ mcpAudit: row })); };
+        const stepUp = (r, scope) => { const e = mcpAuth.stepUp(scope); r.writeHead(e.status, { "content-type": "application/json", ...e.headers }); r.end(JSON.stringify({ error: e.message })); };
+        return await handleMcp(req, res, { tools: kgTools, viewer: v, resources: mcpResources, onUse, stepUp });
       }
       // The chat stub's webhook: the sender is the channel member, not a console user.
       // shortcut: header-trusted sender, like x-acting-user; a real WhatsApp webhook verifies Meta's signature.
@@ -1013,7 +1041,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     } catch (e) {
       const status = e.status || 500;
       if (status === 500) console.error(e);
-      res.writeHead(status, { "content-type": "application/json" });
+      res.writeHead(status, { "content-type": "application/json", ...e.headers }); // an OAuth challenge or Retry-After (src/mcp-auth.mjs)
       res.end(JSON.stringify({ error: e.message }));
     }
   });
@@ -1029,13 +1057,22 @@ if (process.argv[1] && path.resolve(process.argv[1]).toLowerCase() === SELF.toLo
   const stateFile = process.env.WWOS_STATE_FILE;
   const state = stateFile ? loadState(stateFile, 7) : null;
   const sys = createSystem({ seed: 7, state });
-  await odooFor(sys, process.env); // before the agents' start-of-shift runs read the plant
-  const iap = process.env.WWOS_IAP_AUDIENCE ? { audience: process.env.WWOS_IAP_AUDIENCE, keys: googleIapKeys(), operators: parseOperators(process.env.WWOS_OPERATORS || "") } : undefined;
-  const server = createServer(sys, { kgTools: await kgToolsFor(sys, process.env, { writeThrough: true }), iap });
+  // WWOS_MCP_ONLY=1: the carve-out outside IAP (deploy/gcp/mcp-carveout.sh). It serves /mcp only, reads the state the main
+  // service writes, and runs nothing: no Odoo sync, no agents, no plant clock, no saves (the main service is the one writer).
+  const mcpOnly = process.env.WWOS_MCP_ONLY === "1";
+  if (!mcpOnly) await odooFor(sys, process.env); // before the agents' start-of-shift runs read the plant
+  const operators = parseOperators(process.env.WWOS_OPERATORS || "");
+  const iap = process.env.WWOS_IAP_AUDIENCE ? { audience: process.env.WWOS_IAP_AUDIENCE, keys: googleIapKeys(), operators } : undefined;
+  // WWOS_MCP_ISSUER: /mcp becomes an OAuth resource server for outside assistants (docs/MCP-CONNECT.md)
+  const mcpAuth = process.env.WWOS_MCP_ISSUER ? createMcpAuth({ issuer: process.env.WWOS_MCP_ISSUER, resource: process.env.WWOS_MCP_RESOURCE, rate: Number(process.env.WWOS_MCP_RATE) || 60, operators }) : null;
+  if (mcpOnly && !mcpAuth) throw new Error("WWOS_MCP_ONLY=1 needs WWOS_MCP_ISSUER and WWOS_MCP_RESOURCE");
+  const server = createServer(sys, { kgTools: await kgToolsFor(sys, process.env, { writeThrough: !mcpOnly }), iap, mcpAuth, mcpOnly });
   // a resumed shift has had its start-of-shift runs
-  if (!state) for (const a of ["Shift Handover", "Process Watch", "Asset Watch", "Permit Guard", "Shift Cover", "Drop Pack", "Project Watch", "Procedure Steward"]) sys.runtime.run(a, { actingUser: SYSTEM_USER, trigger: { kind: "startup" } });
-  setInterval(() => server.tick(1), 2000).unref();
-  if (stateFile) {
+  if (!state && !mcpOnly) for (const a of ["Shift Handover", "Process Watch", "Asset Watch", "Permit Guard", "Shift Cover", "Drop Pack", "Project Watch", "Procedure Steward"]) sys.runtime.run(a, { actingUser: SYSTEM_USER, trigger: { kind: "startup" } });
+  if (!mcpOnly) setInterval(() => server.tick(1), 2000).unref();
+  // the carve-out picks up bindings, revocations and client policies from the main service's saves within a minute
+  if (stateFile && mcpOnly) setInterval(() => { try { for (const o of loadState(stateFile, 7)?.ont.objects || []) if (MCP_TYPES.has(o.type)) sys.ont.upsert(o); } catch (e) { console.error(`MCP bindings not refreshed: ${e.message}`); } }, 30000).unref();
+  if (stateFile && !mcpOnly) {
     const save = () => { try { saveState(stateFile, sys); } catch (e) { console.error(`state not saved: ${e.message}`); } };
     setInterval(save, 30000).unref();
     // Cloud Run sends SIGTERM 10 s before it stops an instance
