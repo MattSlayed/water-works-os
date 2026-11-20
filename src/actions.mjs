@@ -37,6 +37,12 @@ const setProps = (ont, id, patch) => {
     return { kept };
   };
 };
+// a withdrawn note takes the Finding its verify made with it, so nothing passes its words on (Phase E review 2, I-a);
+// the returned undo brings both back
+const withdrawNote = (ont, id) => {
+  const undos = [setProps(ont, id, { state: "withdrawn", status: "deprecated" }), ...ont.list("Finding", (f) => f.fromNoteId === id).map((f) => setProps(ont, f.id, { verified: false, state: "withdrawn" }))];
+  return () => undos.forEach((u) => u());
+};
 // a new id never lands on an object already there (an id Odoo holds from an earlier boot, A2 review 2): refuse, never merge
 const create = (ont, obj, linksTo = []) => {
   if (ont.get(obj.id)) throw new Error(`${obj.id} already exists`);
@@ -473,7 +479,8 @@ export const ACTIONS = {
   draft_document: def("draft", "act", ["kind", "title", "body"], (ont, p, ctx) => {
     // an agent's draft sits at its own level, or at one it names: never above its own, nor below what it is about (review 1, I2)
     const own = ctx.actor.kind === "agent" ? ctx.actor.clearance : null, level = own && p.minClearance != null ? p.minClearance : own;
-    if (level !== own && (rank(level) < 0 || rank(level) > rank(own) || [p.aboutId, p.assetId].some((id) => id && ont.get(id) && rank(level) < rank(neededLevel(ont, id))))) throw new Error("a draft's level lies between what it is about and the agent's own");
+    // a level it names needs something it is about that resolves (review 2)
+    if (level !== own && (rank(level) < 0 || rank(level) > rank(own) || !p.aboutId || [p.aboutId, p.assetId].some((id) => id && (!ont.get(id) || rank(level) < rank(neededLevel(ont, id)))))) throw new Error("a draft's level lies between what it is about and the agent's own");
     const d = create(ont, { id: nextId("DRF"), type: "Draft", minClearance: level, audience: Array.isArray(p.audience) ? p.audience.map(String) : null, kind: p.kind, title: p.title, body: p.body, data: p.data || null, aboutId: p.aboutId || null, assetId: p.assetId || null, created: ctx.now(), state: "draft" }, [["ABOUT", p.aboutId]]);
     return { objects: [d.id], revert: () => setProps(ont, d.id, { state: "withdrawn" }) };
   }),
@@ -580,9 +587,15 @@ export const ACTIONS = {
     if (!Array.isArray(p.steps) || !p.steps.length || p.steps.some((s) => !s || typeof s.text !== "string" || !s.text.trim())) throw new Error("steps must be a non-empty list with text");
     // no note above the level the procedure is read at goes into its words, whoever drafted them (Phase E review 1, C1)
     // shortcut: a note's words as written; a paraphrase passes, so the Steward checks the level before it suggests
-    const plain = (s) => String(s ?? "").toLowerCase().replace(/\s+/g, " ").trim().replace(/\.$/, ""), readers = rank(procedureLevel(ont, cur));
-    const above = (t) => ont.list("KnowledgeNote", (n) => plain(n.text) && plain(t).includes(plain(n.text))).some((n) => rank(neededLevel(ont, n.id)) > readers);
-    const carried = p.steps.findIndex((s) => above(s.text));
+    // Only a live note the proposer can see is checked: one they can't see they can't have copied, and a refusal over it
+    // would tell them it exists. A copy is a run of the note's whole words, at least 5 words or 25 characters, in any
+    // case, spacing or punctuation, in any string of a step or the reason (Phase E review 2, I-b)
+    const words = (s) => String(s ?? "").toLowerCase().match(/[\p{L}\p{N}]+/gu) || [], readers = rank(procedureLevel(ont, cur)), mine = ont.view(ctx.actor);
+    const held = ont.list("KnowledgeNote", (n) => n.state !== "withdrawn" && mine.get(n.id) && rank(neededLevel(ont, n.id)) > readers).map((n) => words(n.text));
+    const copies = (w, t) => { for (let i = 0; i < w.length; i++) for (let j = i + 1; j <= w.length; j++) { const run = w.slice(i, j).join(" "); if (j - i >= 5 || run.length >= 25) { if (t.includes(` ${run} `)) return true; break; } } return false; };
+    const strings = (v) => (typeof v === "string" ? [v] : v && typeof v === "object" ? Object.values(v).flatMap(strings) : []);
+    const above = (v) => strings(v).some((s) => { const t = ` ${words(s).join(" ")} `; return held.some((w) => copies(w, t)); });
+    const carried = p.steps.findIndex(above);
     if (carried >= 0) throw new Error(`step ${carried + 1} carries a note above the level this procedure is read at`);
     if (above(p.reason)) throw new Error("the reason carries a note above the level this procedure is read at");
     const version = Math.max(...ont.list("Procedure", (x) => x.template === cur.template).map((x) => x.version)) + 1;
@@ -720,7 +733,7 @@ export const ACTIONS = {
   add_knowledge_note: def("act", "act", ["text"], (ont, p, ctx) => {
     const part = p.partId ? ont.get(p.partId) : null;
     const kn = create(ont, { id: nextId("KN"), type: "KnowledgeNote", text: String(p.text), authorId: actorId(ctx), partId: p.partId || null, assetId: p.assetId || (part && part.assetId) || null, procedureId: p.procedureId || null, step: p.step ?? null, executionId: p.executionId || null, messageId: p.messageId || null, status: "draft", stale_after: staleAfter(ctx.now()), sources: [{ id: "field", resource: p.executionId || p.messageId || p.partId || p.assetId || "field report", title: "Field observation" }], at: ctx.now() }, [["ABOUT", p.partId || p.assetId], ["ON", p.procedureId]]);
-    return { objects: [kn.id], revert: () => setProps(ont, kn.id, { state: "withdrawn", status: "deprecated" }) };
+    return { objects: [kn.id], revert: () => withdrawNote(ont, kn.id) };
   }),
   // A Debrief's answers, each a candidate note by the person answering, at the step it names (Phase E ruling 8)
   answer_debrief: def("act", "human", ["documentId", "answers"], (ont, p, ctx) => {
@@ -736,7 +749,7 @@ export const ACTIONS = {
         status: "candidate", sources: [{ id: "debrief", resource: d.id, title: "Debrief answer" }], at: ctx.now() }, [["ABOUT", partId || wo.assetId], ["ON", proc?.id]]).id;
     });
     const undo = setProps(ont, d.id, { state: "answered", answers: p.answers, answeredBy: by, answeredAt: ctx.now() });
-    return { objects: [d.id, ...notes], revert: () => { undo(); for (const id of notes) setProps(ont, id, { state: "withdrawn", status: "deprecated" }); } };
+    return { objects: [d.id, ...notes], revert: () => { undo(); for (const id of notes) withdrawNote(ont, id); } };
   }),
   // verified for a scope, it reaches those assets and tells who has work on them (Phase E rulings 2-5); a verified note
   // comes up again once past its review date

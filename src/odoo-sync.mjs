@@ -132,7 +132,12 @@ function mapAll(ont, d, { suppliers }) {
       else Object.assign(l, first).jobs.push(job);
     });
   }
+  // a lesson already held under another id (state saved before the first-job id, review 2) is no second note; the source
+  // uri is no test, since one job's notes can hold two lessons
+  const lessonKey = (a, text) => `${a?.template || a?.id}|${String(text).trim().toLowerCase()}`;
+  const held = new Set(ont.list("KnowledgeNote").map((n) => lessonKey(ont.get(n.assetId ?? ""), n.text)));
   for (const { r, line, asset, at, jobs, firstId } of lessons.values()) {
+    if (!ont.get(firstId) && held.has(lessonKey(asset, byRole(line)))) continue;
     const proc = asset.template ? currentProcedure(ont.list("Procedure"), asset.template) : null, authorId = person(userPerson.get(m2o(r.user_id)));
     const { partId, step } = stepNamed(proc, ont.list("Part", (p) => p.assetId === asset.id), line);
     add("maintenance.request", r, { id: firstId, type: "KnowledgeNote", text: byRole(line), authorId, authorLabel: authorId ? null : "former staff, from Odoo", assetId: asset.id, partId,

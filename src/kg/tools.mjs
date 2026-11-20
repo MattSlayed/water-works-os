@@ -42,11 +42,13 @@ export const unnamer = (ont) => {
   const re = t.length ? new RegExp(`(?<![\\w-])(?:${t.join("|")})(?![\\w-])`, "gi") : null;
   return (s) => (re ? s.replace(re, "[withheld]") : s);
 };
+// Free text as Claude may read it at this view: through the withholder, then the unnamer
+const claudeText = (ont, view) => { const w = withholder(ont, view), un = unnamer(ont); return (s) => un(w(s)); };
 // Any value as Claude may read it at this view: every string in it, at any depth, through the withholder and the unnamer
-// (the Copilot's context, Phase E review 1, C2)
+// (the Copilot's context, Phase E review 1, C2; the Site Agent's own text, review 2, K1)
 export const forClaude = (ont, view) => {
-  const w = withholder(ont, view), un = unnamer(ont);
-  const go = (v) => (typeof v === "string" ? un(w(v)) : Array.isArray(v) ? v.map(go) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, go(x)])) : v);
+  const t = claudeText(ont, view);
+  const go = (v) => (typeof v === "string" ? t(v) : Array.isArray(v) ? v.map(go) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, go(x)])) : v);
   return go;
 };
 // A board's passages the view may read (spec §6.7 "Memory"): a closed board's conclusion, its notes live or archived, and
@@ -121,8 +123,9 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
   const stepFields = (st) => ({ hazard: st.hazard ?? null, requires: st.requires ?? null, expectedMinutes: st.expectedMinutes ?? null });
   // a string naming an ontology object the viewer may not see, or a person, is dropped at any depth (array entries too)
   const hidden = (view, v) => typeof v === "string" && !!ont.get(v) && !sees(view, v);
-  // and inside free text (an alert title naming a person, say), each such id or name is withheld, not the whole string dropped
-  const scrub = (view, v, w = withholder(ont, view)) => Array.isArray(v) ? v.filter((x) => !hidden(view, x)).map((x) => scrub(view, x, w))
+  // and inside free text (an alert title naming a person, say), each such id or name is withheld, not the whole string
+  // dropped, and so is a person's bare first name or surname: every tool result reaches Claude (Phase E review 2, K1)
+  const scrub = (view, v, w = claudeText(ont, view)) => Array.isArray(v) ? v.filter((x) => !hidden(view, x)).map((x) => scrub(view, x, w))
     : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).filter(([, x]) => !hidden(view, x)).map(([k, x]) => [k, scrub(view, x, w)]))
     : typeof v === "string" ? w(v) : v;
 

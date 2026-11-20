@@ -3,7 +3,7 @@
 // asker's tools; without it (or when the call fails) it briefs from the best-matching active alert.
 // Inference is cross-border and disclosed under POPIA s72 (NVT-PROJ-BBR-ARC-001 §4); the people tool is never offered.
 import { llmEnabled, llmModel, claudeClient, requestExtras } from "./llm.mjs";
-import { toolsFor, PEOPLE } from "./kg/tools.mjs";
+import { toolsFor, PEOPLE, forClaude } from "./kg/tools.mjs";
 import { currentPlantModel } from "./plant.mjs";
 import { projectIndicators } from "./project-indicators.mjs";
 import { projectsAsked } from "./agents.mjs";
@@ -144,7 +144,7 @@ Boards are where people worked a problem together: documents also finds a board'
       const results = await Promise.all(r.content.filter((b) => b.type === "tool_use").map(async (b) => {
         if (b.name === "show_on_map") {
           shown = plantFocus(ont, viewer, Array.isArray(b.input?.ids) ? b.input.ids : []);
-          return { type: "tool_result", tool_use_id: b.id, content: shown.length ? `Showing: ${shown.map((id) => ont.get(id).name).join("; ")}.` : "None of those are on the plant map; try an asset, sensor or zone id.", is_error: !shown.length };
+          return { type: "tool_result", tool_use_id: b.id, content: shown.length ? scrub(`Showing: ${shown.map((id) => ont.get(id).name).join("; ")}.`) : "None of those are on the plant map; try an asset, sensor or zone id.", is_error: !shown.length };
         }
         // it says only how many it holds, never whether an id exists or is visible
         if (propose && b.name === "put_on_board") {
@@ -168,8 +168,9 @@ Boards are where people worked a problem together: documents also finds a board'
 
   // record: false (a board ask) writes no snapshot, Answer or evidence: the caller stores the answer itself
   // propose: true (a board ask) offers put_on_board and returns its proposals, an empty list when Claude didn't answer
-  // scrub: applied to all Claude reads, the first message and each tool result (a board ask withholds bare person names)
-  async function ask({ question, viewer, preface = null, record = true, propose = false, scrub = (s) => s }) {
+  // scrub: applied to all Claude reads, the first message and each tool result; by default the withholder and the
+  // unnamer at the asker's view (Phase E review 2, K1), a board ask passes its own
+  async function ask({ question, viewer, preface = null, record = true, propose = false, scrub = forClaude(ont, ont.view(viewer)) }) {
     let r = null;
     if (client || llmEnabled()) {
       try { r = await claudeBrief(question, viewer, preface, propose, scrub); }

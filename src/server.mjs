@@ -370,7 +370,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     const related = {
       alerts: view.list("Alert", (a) => a.assetId === id || a.targetId === id),
       workOrders: view.list("WorkOrder", (w) => w.assetId === id),
-      findings: view.list("Finding", (f) => f.assetId === id || f.partId === id),
+      findings: view.list("Finding", (f) => f.state !== "withdrawn" && (f.assetId === id || f.partId === id)),
       decisions: view.list("Decision", (d) => d.assetId === id || (d.objects || []).includes(id))
     };
     return { object: o, links, sensors, runs, related };
@@ -814,7 +814,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
         scope: n.scope ? noteScopeText(view.get, n) : null, reach: n.reach ? n.reach.filter((id) => view.get(id)).length : null,
         scopes: ["asset", "family", "site"].filter((s) => s === "site" || (n.assetId && (s === "asset" || view.get(n.assetId)?.template))).map((s) => [s, noteScopeText(view.get, n, s)])
       }));
-      return { findings: view.list("Finding"), feedback: view.list("Feedback"), notes, corrections: view.list("Correction"), issues: view.list("Issue", (i) => !["done", "dropped"].includes(i.state)), canVerify: rank(v.clearance) >= rank("engineer") };
+      return { findings: view.list("Finding", (f) => f.state !== "withdrawn"), feedback: view.list("Feedback"), notes, corrections: view.list("Correction"), issues: view.list("Issue", (i) => !["done", "dropped"].includes(i.state)), canVerify: rank(v.clearance) >= rank("engineer") };
     }],
     ["GET", /^\/api\/compliance$/, (v) => ({ items: dropPackEvidence(ctxFor(v)), submissions: ont.list("Submission") })],
     ["GET", /^\/api\/audit$/, (v) => { if (rank(v.clearance) < rank("supervisor")) throw new HttpError(403, "supervisor clearance needed for the audit log"); // an entry naming an object hidden from the reader (a board above them, its decisions) is left out
