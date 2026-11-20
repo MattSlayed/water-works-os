@@ -192,6 +192,22 @@ export const archivedMeta = (a, nameOf) => `archived by ${nameOf(a.by)} · ${whe
 export const arrowName = (a, from, to) => `Arrow from ${from} to ${to}${a.label ? `: ${a.label}` : ""}`;
 const ASSESSABLE = ["record", "spec", "model3d", "trend"]; // cards that can carry an Assess menu
 const ACTABLE = [...ASSESSABLE, "sheet", "cad", "figure", "assessment"]; // cards that can carry Raise… (plan phase 5)
+// ---- the right-click menu (2026-11-20 plan, Phase D): the toolbar's adds on the surface, a card's own actions on a card ----
+const ADDS = { note: "note", chat: "chat", record: "record", sheet: "sheet", cad: "CAD", spec: "spec", model3d: "3D", figure: "figure" }; // the toolbar's add buttons
+const PICKED = ["record", "sheet", "cad", "spec", "model3d", "figure"]; // adds that open a picker first
+// What the menu offers on the surface (kind null) or on a card of kind; disabled as the matching buttons are on a closed board.
+export function menuItems(kind, open) {
+  if (!kind) return Object.entries(ADDS).map(([k, l]) => ({ id: `add:${k}`, label: `Add ${l}${PICKED.includes(k) ? "…" : ""}`, disabled: !open }));
+  return [{ id: "comment", label: "Comment" }, ...(ASSESSABLE.includes(kind) ? [{ id: "ask", label: "Assess" }] : []),
+    ...(ACTABLE.includes(kind) ? [{ id: "act", label: "Raise…" }] : []), { id: "remove", label: "Remove…" }]
+    .map((i) => ({ ...i, disabled: i.id !== "comment" && !open })); // comments can still be read on a closed board
+}
+export const SIZE = { note: [260, 180], chat: [380, 420], record: [340, 220], sheet: [660, 440], cad: [660, 440], spec: [340, 320], model3d: [660, 440], trend: [340, 200], figure: [480, 380] }; // SIZE in src/boards.mjs
+// The board point under the viewport point (px, py), and the spot a new card of kind takes with its top-left there.
+export const toBoard = (v, px, py) => ({ x: (px - v.tx) / v.k, y: (py - v.ty) / v.k });
+export const spotFor = (cards, kind, x, y) => freeSpot(cards, { x: Math.round(x), y: Math.round(y), w: SIZE[kind][0], h: SIZE[kind][1] });
+// where the browser's own menu matters: fields, links, the live 3D view (right-drag pans it), the figure's own document
+const NATIVE = "input, textarea, select, a, .live3d, iframe";
 // When a card's DOM is rebuilt: its kind or ref changes, or (data cards) the board's level. A trend's window is not in it;
 // update re-reads that card in place.
 const sigOf = (c, level) => c.kind + JSON.stringify({ ...c.ref, window: undefined }) + (c.kind === "note" ? "" : level);
@@ -217,8 +233,8 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
         <button class="btn" type="button" data-m="reopen">Reopen</button><button class="btn" type="button" data-m="delete">Remove board</button></div></details></div>
     <p class="board-closed" role="status" hidden></p><p class="board-pick" role="status"></p><div class="board-follow" hidden><span role="status"></span><button class="btn" data-follow></button></div>
     <div class="board-main"><div class="board-rail" role="toolbar" aria-label="Tools"><button class="btn" data-tool="select" aria-pressed="true">Select</button><button class="btn" data-tool="pan" aria-pressed="false">Pan</button><button class="btn" data-tool="arrow" aria-pressed="false">Arrow</button><button class="btn" data-tool="comment" aria-pressed="false">Comment</button></div>
-      <div class="board-vp" role="region" aria-label="Board surface"><div class="board-layer"><svg class="board-arrows"><defs><marker id="barrowhd" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L10,5 L0,10 z"/></marker></defs></svg></div></div>
-      <aside class="board-hist" id="bhist" aria-label="History" hidden></aside><aside class="board-cmt" id="bcmt" aria-label="Comments" hidden></aside></div>
+      <div class="board-vp" tabindex="0" role="region" aria-label="Board surface" aria-keyshortcuts="Shift+F10 ContextMenu"><div class="board-layer"><svg class="board-arrows"><defs><marker id="barrowhd" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L10,5 L0,10 z"/></marker></defs></svg></div></div>
+      <aside class="board-hist" id="bhist" aria-label="History" hidden></aside><aside class="board-cmt" id="bcmt" aria-label="Comments" hidden></aside><div class="bctx" role="menu" hidden></div></div>
     <dialog class="board-dlg" id="barr" aria-labelledby="barrh"><form method="dialog"><h3 id="barrh">Add an arrow</h3><p class="sub barr-ends"></p><label class="field">Label (optional)<input name="label" maxlength="80" autocomplete="off" autofocus></label>
       <div class="btns"><button class="btn primary" value="add">Add arrow</button><button class="btn" value="cancel">Cancel</button></div></form></dialog>
     <dialog class="board-dlg" id="brm" aria-labelledby="brmh"><form method="dialog"><h3 id="brmh">Remove card</h3><label class="field">Reason (optional)<textarea name="reason" maxlength="500" rows="2"></textarea></label>
@@ -654,7 +670,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     closed.hidden = open();
     closed.textContent = b.conclusion && !open() ? `Closed by ${who(b.conclusion.by)} on ${String(b.conclusion.at).slice(0, 16).replace("T", " ")}: ${b.conclusion.text}` : "Closed";
     el.querySelector(".bboard").classList.toggle("closed", !open());
-    for (const k of ["note", "chat", "record", "sheet", "cad", "spec", "model3d", "figure"]) $(`[data-b="${k}"]`).disabled = !open();
+    for (const k of Object.keys(ADDS)) $(`[data-b="${k}"]`).disabled = !open();
     $('[data-tool="arrow"]').disabled = !open(); // arrows still show on a closed board
     if (!open() && tool === "arrow") setTool("select");
     const menu = $(".bmenu"), ups = raiseLevels(b.minClearance, me.clearance), title = menu.querySelector("[name=t]");
@@ -804,9 +820,16 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   });
 
   // ---- adding: a note, a record from search, a released sheet ----
-  const centre = (kind) => { const [w, h] = { note: [260, 180], chat: [380, 420], record: [340, 220], sheet: [660, 440], cad: [660, 440], spec: [340, 320], model3d: [660, 440], trend: [340, 200], figure: [480, 380] }[kind]; return freeSpot([...cards.values()].map((x) => x.card), { x: Math.round((vp.clientWidth / 2 - v.tx) / v.k - w / 2), y: Math.round((vp.clientHeight / 2 - v.ty) / v.k - h / 2), w, h }); };
-  const addCard = (card) => send({ op: "add_card", card: { ...card, ...centre(card.kind) } });
-  async function addDialog(kind) {
+  // pt: the board point a right-click add was asked at (its top-left), else the view's centre; worked out at add time
+  const at = (kind, pt) => { const [w, h] = SIZE[kind], c = toBoard(v, vp.clientWidth / 2, vp.clientHeight / 2); return spotFor([...cards.values()].map((x) => x.card), kind, pt ? pt.x : c.x - w / 2, pt ? pt.y : c.y - h / 2); };
+  const addCard = (card, pt) => send({ op: "add_card", card: { ...card, ...at(card.kind, pt) } });
+  // one add path for the toolbar and the right-click menu
+  function addKind(kind, pt) {
+    if (kind === "note") addCard({ kind: "note", ref: { ids: [] }, opts: { text: "" } }, pt);
+    else if (kind === "chat") addCard({ kind: "chat", ref: { ids: [] } }, pt).then((next) => next && cards.get(`c${next.cardSeq}`)?.ask?.focus());
+    else addDialog(kind, pt).catch((err) => toast(err.message));
+  }
+  async function addDialog(kind, pt) {
     const dlg = $("#badd"), body = dlg.querySelector(".badd-body");
     dlg.querySelector("h3").textContent = { record: "Add a record", spec: "Add a spec", model3d: "Add a 3D view", sheet: "Add a sheet", cad: "Add a CAD drawing", figure: "Add a figure" }[kind];
     if (!DRAWN.includes(kind) && kind !== "figure") {
@@ -818,14 +841,14 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
         const list = q ? await api(`/api/objects?q=${enc(q)}&level=${enc(b.minClearance)}`).catch(() => []) : [];
         res.innerHTML = list.filter((o) => canPick(kind, o)).slice(0, 12).map((o) => `<li><button class="linkbtn" value="cancel" data-add="${esc(o.id)}">${esc(o.id)} · ${esc(o.type)} · ${esc(o.name || o.title || o.tag || "")}</button></li>`).join("") || (q ? `<li class="empty">Nothing visible matches.</li>` : "");
       }, 250); });
-      res.addEventListener("click", (e) => { const a = e.target.closest("[data-add]"); if (a) addCard({ kind, ref: { ids: [a.dataset.add] }, ...(kind === "model3d" ? { opts: { view: "physical" } } : {}) }); });
+      res.addEventListener("click", (e) => { const a = e.target.closest("[data-add]"); if (a) addCard({ kind, ref: { ids: [a.dataset.add] }, ...(kind === "model3d" ? { opts: { view: "physical" } } : {}) }, pt); });
     } else {
       // the released model's own lists (P&ID sheets, or its DXF drawings: GA, hydraulic profile), or the anatomy figures
       // (web/figures/index.json, technician-level assets only; the server checks the board's level on add)
       const opts = kind === "figure" ? Object.entries(await api("/figures/index.json")).map(([id, g]) => [id, `${g.positionTag} · ${id}`]).sort((p, q) => p[1].localeCompare(q[1]))
         : (await api(kind === "cad" ? "/api/plant/cad" : "/api/plant/sheets")).map((s) => [s.number, `${s.number} rev ${s.rev}`]);
       body.innerHTML = `<label class="field">${{ cad: "Drawing", sheet: "Sheet", figure: "Figure" }[kind]}<select>${opts.map(([val, l]) => `<option value="${esc(val)}">${esc(l)}</option>`).join("")}</select></label><div class="btns"><button class="btn primary" value="cancel" data-addsheet>Add</button></div>`;
-      body.querySelector("[data-addsheet]").addEventListener("click", () => { const val = body.querySelector("select").value; addCard(kind === "figure" ? { kind, ref: { ids: [val] } } : { kind, ref: { ids: [], sheet: val } }); });
+      body.querySelector("[data-addsheet]").addEventListener("click", () => { const val = body.querySelector("select").value; addCard(kind === "figure" ? { kind, ref: { ids: [val] } } : { kind, ref: { ids: [], sheet: val } }, pt); });
     }
     dlg.showModal();
   }
@@ -952,9 +975,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   el.querySelector(".board-top").addEventListener("click", (e) => {
     const k = e.target.closest("[data-b]")?.dataset.b;
     if (k === "back") history.back();
-    else if (k === "note") addCard({ kind: "note", ref: { ids: [] }, opts: { text: "" } });
-    else if (k === "chat") addCard({ kind: "chat", ref: { ids: [] } }).then((next) => next && cards.get(`c${next.cardSeq}`)?.ask?.focus());
-    else if (["record", "sheet", "cad", "spec", "model3d", "figure"].includes(k)) addDialog(k).catch((err) => toast(err.message));
+    else if (Object.hasOwn(ADDS, k)) addKind(k);
     else if (k === "history") showSide(hist.hidden ? "history" : null);
     else if (k === "comments") { if (cmtEl.hidden) openComments(null); else showSide(null); }
     else if (k === "fit") fit();
@@ -1030,6 +1051,12 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   // ---- keyboard: arrows move (Shift 50), Delete removes, Enter opens ----
   let keyT = 0, keyMove = null;
   vp.addEventListener("keydown", (e) => {
+    if ((e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) && !e.target.closest(NATIVE)) {
+      e.preventDefault();
+      const a = e.target.closest(".bcard"), r = (a || vp).getBoundingClientRect();
+      openMenu(a && cards.get(a.dataset.id), null, r.left + (a ? 8 : r.width / 2), r.top + (a ? 32 : r.height / 2)); // no point: an add goes to the centre
+      return;
+    }
     if ((e.key === "Enter" || e.key === " ") && e.target.matches?.(".bcard-b [data-tag]")) { e.preventDefault(); selectTag(e.target.closest(".bcard"), e.target.dataset.tag); return; }
     if (e.key === "Escape" && (tool === "arrow" || tool === "comment")) { e.preventDefault(); if (arrowFrom) { arrowFrom = null; pickSay(); } else setTool("select"); return; }
     const arw = e.target.closest?.(".barrow");
@@ -1046,9 +1073,72 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     else if (e.key === "Enter" && tool === "comment") { e.preventDefault(); openComments(x.card.id); }
     else if (e.key === "Enter") { e.preventDefault(); x.open?.(); if (x.card.kind === "record") location.hash = `#/object/${enc(x.card.ref.ids[0])}`; }
   });
+  // ---- the right-click menu: right-click, ContextMenu or Shift+F10, or a 500 ms long-press on a tablet ----
+  const ctx = $(".bctx");
+  let menuFor = null, pressT = 0, press = null, swallow = false;
+  function closeMenu(back = false) {
+    if (ctx.hidden) return;
+    ctx.hidden = true; ctx.innerHTML = "";
+    if (back) (cards.get(menuFor.id)?.el || vp).focus({ preventScroll: true });
+  }
+  // x: the card (none: the surface); pt: the board point an add lands at (none: the view's centre); cx, cy: where it shows
+  function openMenu(x, pt, cx, cy) {
+    clearTimeout(pressT);
+    const items = menuItems(x?.card.kind, open()).filter((i) => i.id !== "ask" || !x.el.querySelector("[data-ask]").hidden);
+    menuFor = { id: x?.card.id, pt };
+    ctx.setAttribute("aria-label", x ? `${BADGE[x.card.kind]} card: ${labelOf(x.card)}` : "Add to board");
+    ctx.innerHTML = items.map((i) => `<button type="button" role="menuitem" tabindex="-1" data-ctx="${i.id}"${i.disabled ? ' aria-disabled="true"' : ""}>${esc(i.label)}</button>`).join("");
+    ctx.hidden = false;
+    ctx.style.left = `${Math.max(0, Math.min(cx, innerWidth - ctx.offsetWidth))}px`; // kept inside the window
+    ctx.style.top = `${Math.max(0, Math.min(cy, innerHeight - ctx.offsetHeight))}px`;
+    ctx.querySelector("button").focus();
+  }
+  ctx.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-ctx]");
+    if (!btn || btn.getAttribute("aria-disabled") === "true") return;
+    const { id, pt } = menuFor, x = cards.get(id), act = btn.dataset.ctx;
+    closeMenu(true);
+    // the toolbar's and the card buttons' own handlers
+    if (act.startsWith("add:")) addKind(act.slice(4), pt);
+    else if (x) ({ comment: () => openComments(x.card.id), ask: () => openAssess(x), act: () => openAct(x), remove: () => remove(x.card.id) })[act]();
+  });
+  ctx.addEventListener("keydown", (e) => {
+    const bs = [...ctx.querySelectorAll("button")], i = bs.indexOf(document.activeElement);
+    const to = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: bs.length - 1 }[e.key];
+    if (to !== undefined) { e.preventDefault(); bs[(to + bs.length) % bs.length].focus(); }
+    else if (e.key === "Escape" || e.key === "Tab") { e.preventDefault(); closeMenu(true); }
+  });
+  ctx.addEventListener("focusout", (e) => { if (!ctx.contains(e.relatedTarget)) closeMenu(); }); // a click elsewhere
+  $(".board-main").addEventListener("contextmenu", (e) => {
+    if (!ctx.hidden || e.target.closest(".bctx")) { e.preventDefault(); return; } // the event after a key or long-press open
+    const s = getSelection();
+    if (!vp.contains(e.target) || e.target.closest(NATIVE) || (!s.isCollapsed && e.target !== vp && e.target !== layer && s.containsNode(e.target, true))) return; // the browser's own menu
+    e.preventDefault();
+    const a = e.target.closest(".bcard"), x = a && cards.get(a.dataset.id), r = vp.getBoundingClientRect();
+    openMenu(x, x ? null : toBoard(v, e.clientX - r.left, e.clientY - r.top), e.clientX, e.clientY);
+  });
+  // a long-press that stays within 10 px opens the menu; it undoes the card move it began, and its lift is no click
+  vp.addEventListener("pointerdown", (e) => {
+    closeMenu(); clearTimeout(pressT);
+    if (e.pointerType === "mouse" || e.target.closest(NATIVE)) return;
+    const t = e.target;
+    press = { sx: e.clientX, sy: e.clientY };
+    pressT = setTimeout(() => {
+      if (drag?.x) { drag.x.card = drag.c0; place(drag.x); }
+      drag = null; swallow = true;
+      const a = t.closest(".bcard"), x = a && cards.get(a.dataset.id), r = vp.getBoundingClientRect();
+      openMenu(x, x ? null : toBoard(v, press.sx - r.left, press.sy - r.top), press.sx, press.sy);
+    }, 500);
+  });
+  vp.addEventListener("pointermove", (e) => { if (press && Math.hypot(e.clientX - press.sx, e.clientY - press.sy) >= 10) clearTimeout(pressT); });
+  for (const k of ["pointerup", "pointercancel"]) vp.addEventListener(k, () => clearTimeout(pressT));
+  bb.addEventListener("pointerdown", () => { swallow = false; }, true);
+  bb.addEventListener("click", (e) => { if (swallow) { swallow = false; e.stopPropagation(); e.preventDefault(); } }, true);
+  bb.addEventListener("wheel", () => closeMenu(), { passive: true }); // scrolling or zooming leaves it
+
   const typing = (t) => t && (t.tagName === "TEXTAREA" || t.tagName === "INPUT" || t.tagName === "SELECT");
   const onKey = (e) => {
-    if (e.key === " " && !typing(e.target)) { space = e.type === "keydown"; vp.classList.toggle("panning", space || tool === "pan"); if (space && e.target === document.body) e.preventDefault(); }
+    if (e.key === " " && !typing(e.target)) { space = e.type === "keydown"; vp.classList.toggle("panning", space || tool === "pan"); if (space && (e.target === document.body || e.target === vp)) e.preventDefault(); }
     // Ctrl+Z undoes, Ctrl+Shift+Z or Ctrl+Y redoes; in a text field (a note) the browser's own undo of the typing runs
     const k = e.key.toLowerCase();
     if (e.type === "keydown" && (e.ctrlKey || e.metaKey) && !e.altKey && (k === "z" || k === "y") && !typing(e.target) && !e.target.closest?.("dialog")) { e.preventDefault(); step(k === "y" || e.shiftKey); }
@@ -1084,7 +1174,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     },
     dispose() {
       // leaving keeps typed note text and the last keyboard move; their answers are then ignored
-      clearTimeout(refetchT); clearTimeout(specT); clearTimeout(keyT); clearTimeout(cmT); cancelAnimationFrame(arrowRaf); keyMove?.();
+      clearTimeout(refetchT); clearTimeout(specT); clearTimeout(keyT); clearTimeout(cmT); clearTimeout(pressT); cancelAnimationFrame(arrowRaf); keyMove?.();
       cm.dispose();
       // leaving the board leaves its room (and its presenter's seat) at once; keepalive lets it go out as the page unloads
       clearInterval(beatT); clearTimeout(viewT); ro.disconnect(); boardroom(false); undo.clear();
