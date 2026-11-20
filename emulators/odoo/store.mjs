@@ -218,8 +218,15 @@ export function createStore(data) {
     const r = model(name).records.find((x) => x.id === id) || fail("MissingError", `Record does not exist or has been deleted. (Record: ${name}(${id},))`);
     return canSee(r, user) ? r : fail("AccessError", `You are not allowed to access '${name}' (${name}) records. (Record: ${id})`);
   };
+  // a permit's isolation line written without an id is a new line: it gets the next line id and the write's time as its
+  // applied time, as Odoo's one2many lines do (G1b review 5); a line that keeps its id keeps its applied time
+  const stampLines = (name, rec, now) => {
+    if (name !== "x_permit" || !Array.isArray(rec.isolations)) return;
+    let top = Math.max(0, ...data.models.x_permit.records.flatMap((p) => (Array.isArray(p.isolations) ? p.isolations.map((i) => i?.id || 0) : [])));
+    rec.isolations = rec.isolations.map((i) => (i && i.id ? i : { ...i, id: ++top, applied_at: now }));
+  };
   // stock.move keeps stock.quant: an assigned move out of a bin reserves it, a done move moves the quantity (ruling 21)
-  const internal = (loc) => own(data.models, "stock.location") && data.models["stock.location"].records.some((l) => l.id === loc && l.usage === "internal");
+  const internal =(loc) => own(data.models, "stock.location") && data.models["stock.location"].records.some((l) => l.id === loc && l.usage === "internal");
   const quantEffect = (m, sign, now) => {
     if (!own(data.models, "stock.quant")) return;
     const bump = (loc, dq, dr) => {
@@ -271,6 +278,7 @@ export function createStore(data) {
       const ids = checked.map((clean) => {
         const id = m.records.reduce((mx, r) => Math.max(mx, r.id), 0) + 1, now = tick();
         const rec = { ...clean, id, create_date: now, write_date: now };
+        stampLines(name, rec, now);
         m.records.push(rec);
         if (name === "stock.move") quantEffect(rec, 1, now);
         return id;
@@ -289,6 +297,7 @@ export function createStore(data) {
       recs.forEach((r, i) => {
         if (name === "stock.move") quantEffect(r, -1, now);
         Object.assign(r, next[i], { write_date: now });
+        stampLines(name, r, now);
         if (name === "stock.move") quantEffect(r, 1, now);
       });
       return true;

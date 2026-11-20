@@ -718,3 +718,97 @@ test("G1b review 4, M-1: undoing a permit close does not re-raise the open-permi
   assert.equal(s.ont.get(pt).state, "open");
   assert.equal(active().length, 0);
 });
+
+// review 5: PTW-1180 with isolation /5 unverified in Odoo, verified in WaterOS by P-010
+async function verified5({ applier } = {}) {
+  const emu = await emulator(), s = createSystem({ seed: 7 });
+  const pRec = emu.rec("x_permit", (p) => p.name === "PTW-1180");
+  pRec.isolations = pRec.isolations.map((i, k) => (k === 4 ? { ...i, verified: false, ...(applier ? { applied_by_id: applier } : {}) } : i));
+  await syncFromOdoo(s, emu.odoo);
+  const wb = odooWriteBack(s, emu.odoo, { log: (l) => assert.fail(l) });
+  const asset = s.ont.get("PTW-1180").assetId;
+  act(s, "P-010", "verify_isolation", { permitId: "PTW-1180", isoId: "PTW-1180/5" });
+  assert.equal(assetIsolation(s.ont, asset).isolated, true);
+  const write = (vals) => emu.odoo.call("x_permit", "write", [[pRec.id], vals]);
+  return { emu, s, wb, asset, pRec, write, orig: pRec.isolations.map((i) => ({ ...i })) };
+}
+
+test("G1b review 5, I-1/I-2: an Odoo edit of the permit since WaterOS's verify drops it; nothing edited, it stays", async () => {
+  // the same person's lock lifted and put back between two reads (a run test), and a lock moved between two contractors
+  // WaterOS does not hold: the verify does not carry, on the poll or at a restart
+  const emps = (emu) => emu.data.models["hr.employee"].records;
+  for (const mode of ["relock", "unmapped"]) {
+    const probe = await emulator(), outsiders = emps(probe).filter((e) => !e.x_wwos_person).map((e) => e.id);
+    const { emu, s, wb, asset, write, orig } = await verified5(mode === "unmapped" ? { applier: outsiders[0] } : {});
+    if (mode === "unmapped") assert.equal(s.ont.get("PTW-1180").isolations[4].appliedBy, null);
+    await write({ isolations: orig.slice(0, 4) });
+    const back = mode === "relock" ? orig : [...orig.slice(0, 4), { ...orig[4], applied_by_id: outsiders[1] ?? outsiders[0] }];
+    await write({ isolations: back });
+    await wb.poll();
+    assert.equal(s.ont.get("PTW-1180").isolations[4].verifiedBy ?? null, null, mode);
+    assert.equal(assetIsolation(s.ont, asset).isolated, false, mode);
+    await syncFromOdoo(s, emu.odoo);
+    assert.equal(assetIsolation(s.ont, asset).isolated, false, mode);
+  }
+  // any Odoo edit of the permit fails safe (a re-verify is the safe direction)
+  {
+    const { s, wb, asset, write } = await verified5();
+    await write({ x_note: "radio check at 10:00" });
+    await wb.poll();
+    assert.equal(assetIsolation(s.ont, asset).isolated, false);
+  }
+  // no Odoo edit: the verify stays through polls and a restart sync
+  {
+    const { emu, s, wb, asset } = await verified5();
+    await wb.poll();
+    await syncFromOdoo(s, emu.odoo);
+    assert.equal(s.ont.get("PTW-1180").isolations[4].verifiedBy, "P-010");
+    assert.equal(assetIsolation(s.ont, asset).isolated, true);
+  }
+});
+
+test("G1b review 5, I-2a: the emulator gives each isolation a line id and an applied time; a new one gets its own", async () => {
+  const a = generateOdoo(), b = generateOdoo();
+  assert.deepEqual(a.models.x_permit.records.map((p) => p.isolations), b.models.x_permit.records.map((p) => p.isolations));
+  const all = a.models.x_permit.records.flatMap((p) => p.isolations || []);
+  assert.ok(all.length && all.every((i) => Number.isInteger(i.id) && i.applied_at));
+  assert.equal(new Set(all.map((i) => i.id)).size, all.length);
+  const emu = await emulator(), pRec = emu.rec("x_permit", (p) => p.name === "PTW-1180"), before = pRec.isolations.map((i) => i.id);
+  await emu.odoo.call("x_permit", "write", [[pRec.id], { isolations: [...pRec.isolations, { point: "Inlet valve V-3", type: "mechanical", lock_no: "L-901", applied_by_id: pRec.isolations[0].applied_by_id, verified: false }] }]);
+  const added = pRec.isolations.at(-1);
+  assert.deepEqual(pRec.isolations.slice(0, -1).map((i) => i.id), before);
+  assert.ok(Number.isInteger(added.id) && !before.includes(added.id) && added.applied_at === pRec.write_date);
+  const s = createSystem({ seed: 7 });
+  await syncFromOdoo(s, emu.odoo);
+  const mine = s.ont.get("PTW-1180").isolations.at(-1);
+  assert.deepEqual([mine.odooLine, mine.appliedAt], [added.id, added.applied_at]);
+});
+
+test("G1b review 5, I-3: the poll reads Odoo's people afresh: a new outsider's name is withheld, a corrected link holds", async () => {
+  {
+    const emu = await emulator(), s = createSystem({ seed: 7 });
+    const emps = emu.data.models["hr.employee"].records, pRec = emu.rec("x_permit", (p) => p.name === "PTW-1180");
+    await syncFromOdoo(s, emu.odoo);
+    const wb = odooWriteBack(s, emu.odoo, { log: (l) => assert.fail(l) });
+    const like = emps.find((e) => !e.x_wwos_person);
+    emps.push({ ...like, id: Math.max(...emps.map((e) => e.id)) + 1, name: "Sipho Dlamini", x_wwos_person: false });
+    await emu.odoo.call("x_permit", "write", [[pRec.id], { isolations: [...pRec.isolations, { point: "Drain valve DV-2 chained, tagged by Sipho Dlamini", type: "mechanical", lock_no: "L-900", applied_by_id: pRec.isolations[0].applied_by_id, verified: false }] }]);
+    await wb.poll();
+    const pt = s.ont.get("PTW-1180").isolations.at(-1).point;
+    assert.ok(!/Sipho|Dlamini/.test(pt), pt);
+    assert.match(pt, /\[withheld\]/);
+  }
+  {
+    const emu = await emulator(), s = createSystem({ seed: 7 });
+    const emps = emu.data.models["hr.employee"].records, pRec = emu.rec("x_permit", (p) => p.name === "PTW-1180");
+    await syncFromOdoo(s, emu.odoo);
+    const wb = odooWriteBack(s, emu.odoo, { log: (l) => assert.fail(l) });
+    const e = emps.find((x) => x.x_wwos_person === "P-008");
+    e.x_wwos_person = "P-010"; // Odoo corrects the link: the record was P-010's
+    await emu.odoo.call("x_permit", "write", [[pRec.id], { isolations: [...pRec.isolations, { point: "Inlet valve V-3", type: "mechanical", lock_no: "L-901", applied_by_id: e.id, verified: false }] }]);
+    await wb.poll();
+    const iso = s.ont.get("PTW-1180").isolations.at(-1);
+    assert.equal(iso.appliedBy, "P-010");
+    assert.equal(s.actions.invoke({ action: "verify_isolation", params: { permitId: "PTW-1180", isoId: iso.isoId }, actor: as(s, "P-010") }).status, "refused");
+  }
+});

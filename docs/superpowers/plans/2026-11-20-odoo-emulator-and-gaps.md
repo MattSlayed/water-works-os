@@ -1411,8 +1411,8 @@ Tests: `test/phase-g-odoo.test.mjs` (the emulator on port 0).
   - The isolation mapping is now one helper (`isolationsOf`) shared by the sync and the poll. It keeps Odoo's line id
     (`odooLine`) and applied time (`appliedAt`) when Odoo sends them.
   - The emulator's ids are unchanged (G2's tests key on `PTW-1180/n`).
-  - *Limit:* the emulator sends neither field. So the same lock number put back by the same person on the same point,
-    at the same position, still reads as the old lock. Real Odoo's line ids settle it.
+  - *Limit (closed in review 5):* the emulator then sent neither field. So the same lock number put back by the same
+    person on the same point, at the same position, read as the old lock.
 - [x] **I-2, a same-state stage move dropped WaterOS's mark.** A stage that means the same state as WaterOS's (a second
   done-flagged stage, say) now moves the mark there as agreed, in the poll, the sync and `setStage`. A later Odoo
   reopen is then followed, not written over.
@@ -1426,10 +1426,34 @@ Tests: `test/phase-g-odoo.test.mjs` (the emulator on port 0).
   with their isolations.
   - A closed or cancelled permit closes, as before.
   - An issued one takes `odooIsolations` as a tracked change, so a lift or un-verify locks steps within one poll.
-  - Appliers come from an employee map cached at the boot sync, read again from Odoo only when an applier is missing.
+  - Appliers come from Odoo's employees, read afresh in each poll that has a live Odoo permit (review 5 dropped the
+    cache).
 - [x] **M-1.** Undoing a `close_permit` brings back an open-permit alert only while its work order is still closed or
   cancelled.
+
+**Review round 5** (failed 3164a95: no Critical, 3 Important), test-first in the same file:
+- [x] **I-1, a verify carried between two outsiders.** When neither applier is a WaterOS person, both read as
+  `appliedBy: null`. Each isolation now also keeps Odoo's own applier id (`odooApplier`), and the identity match
+  compares it.
+- [x] **I-2, the same lock lifted and put back between two reads.** Two fixes, both tested:
+  - (a) The emulator now gives every isolation line an `id` and an `applied_at`. Generated lines are numbered in record
+    order with their permit's issue time, so there are no new random draws and the determinism tests hold. A line
+    written without an id gets the next id and the write's time; a line that keeps its id keeps its time. The sync maps
+    them to `odooLine` and `appliedAt`.
+  - (b) **Fail safe by default.** Each permit keeps Odoo's `write_date` from WaterOS's last read (`odooIsoAt`). The sync
+    and the poll read it. WaterOS never writes a permit to Odoo, so a moved `write_date` is always an Odoo edit.
+  - A WaterOS verify is carried only while that `write_date` is unchanged. So **any Odoo edit of the permit clears
+    WaterOS's verifies**: steps lock and a supervisor verifies again, the safe direction. This applies even when line
+    ids are present, since a write can reuse an id.
+- [x] **I-3, the name cleaner was cached.** The employee cache is gone. Each poll with a live Odoo permit reads
+  `hr.employee` once. So a person added in Odoo after the start and named in an isolation's text is withheld (POPIA
+  ruling 8). A link Odoo corrects holds at once: the real applier can't verify their own isolation. A dangling applier
+  id costs nothing extra.
 - Known limits, recorded:
+  - Any Odoo edit of a permit (a note, say) clears WaterOS's verifies on it; a supervisor verifies again.
+  - A permit saved before round 5 has no `odooIsoAt`, so its WaterOS verifies are dropped at the first read after the
+    upgrade (the safe direction).
+- Known limits (earlier rounds), recorded:
   - M3 remains for an ended work order WaterOS never changed (not saved state; it is followed at the next start's
     sync) and for one closed more than 90 days ago (its reopen waits for the next start's sync).
   - M4: Odoo's Done with no close date takes today's date in WaterOS, and that date is not written back to Odoo.

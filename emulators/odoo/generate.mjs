@@ -861,6 +861,10 @@ export function generateOdoo(seed = 11) {
     ["Sludge pump round sling", "SL-Z08-01", "sling", 1, "Z08", "SLP-A", false, false] // no certificate on file
   ]) add("x_lifting.equipment", { name, x_tag, x_kind, x_swl_t, x_zone, equipment_id: tag ? eq[tag].id : false, x_cert_no: cert ? certNo() : false, x_cert_expiry });
 
+  // each isolation line has an id and the time it was applied (its permit's issue), as Odoo's lines do (G1b review 5);
+  // numbered in record order, no draw, so nothing else moves
+  let line = 0;
+  for (const p of models.x_permit.records) p.isolations = (p.isolations || []).map((i) => ({ ...i, id: ++line, applied_at: p.issued_at || p.x_requested_at }));
   // create_date / write_date: the record's first and last timestamps up to the clock (rulings 3, 22)
   const NOW = `${END} 23:59:59`, DT = /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/;
   for (const m of Object.values(models)) for (const rec of m.records) {
