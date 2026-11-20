@@ -418,10 +418,13 @@ export const ACTIONS = {
     return { objects: [c.id], revert: () => ont.remove(c.id) };
   }, "manager"),
   record_suggestion: def("draft", "act", ["personId", "signal", "key", "title"], (ont, p, ctx) => {
-    if (actorId(ctx) !== p.personId) throw new Error("a suggestion is only made for the person whose work it reads");
+    // the one exception: the Procedure Steward puts a verified note's SOP change to a c-author holder (Phase E ruling 9)
+    const steward = ctx.actor.kind === "agent" && ctx.actor.id === "Procedure Steward" && p.signal === "verified-note"
+      && ont.list("Competency", (c) => c.personId === p.personId && c.competency === "c-author" && c.validTo >= ctx.now().slice(0, 10)).length > 0;
+    if (actorId(ctx) !== p.personId && !steward) throw new Error("a suggestion is only made for the person whose work it reads");
     const audience = Array.isArray(p.audience) && p.audience.includes(p.personId) ? p.audience.map(String) : [p.personId];
     const s = create(ont, { id: nextId("SUG"), type: "Suggestion", personId: p.personId, signal: p.signal, key: p.key, title: String(p.title), evidence: Array.isArray(p.evidence) ? p.evidence.map(String) : [],
-      statement: p.statement || null, savedMinPerWeek: Number(p.savedMinPerWeek) || 0, basis: p.basis || null, state: "open", audience, at: ctx.now() });
+      statement: p.statement || null, savedMinPerWeek: Number(p.savedMinPerWeek) || 0, basis: p.basis || null, ...(steward && p.proposal ? { proposal: p.proposal } : {}), state: "open", audience, at: ctx.now() });
     return { objects: [s.id], revert: () => setProps(ont, s.id, { state: "withdrawn" }) };
   }),
   accept_suggestion: def("act", "human", ["suggestionId"], (ont, p, ctx) => {

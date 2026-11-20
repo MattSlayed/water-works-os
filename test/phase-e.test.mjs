@@ -249,3 +249,63 @@ test("E4: closing a work order over HTTP runs Debrief once, as the person who cl
     assert.equal(debriefs(sys, wo).length, 1);
   } finally { srv.close(); }
 });
+
+// E5: the Procedure Steward's suggestion, stale notes, the Shift Handover
+const SYS = { kind: "person", id: "SYSTEM", clearance: "manager", role: "system" };
+const STEP8 = "Inspect the shaft sleeve for scoring and measure the OD. Sleeve oval, not undersize: measure the OD at three points.";
+
+test("E5: the Procedure Steward turns a family-verified note into one step 8 suggestion per c-author holder; it never proposes a version itself", () => {
+  const t = setup(), id = t.nomsaNote();
+  t.ok(t.act("verify_knowledge_note", { noteId: id, scope: "family" }, "P-002"));
+  const run = t.sys.runtime.run("Procedure Steward", { actingUser: SYS, chain: false });
+  const sugs = t.o.list("Suggestion", (s) => s.signal === "verified-note" && s.key === id);
+  assert.deepEqual(sugs.map((s) => s.personId).sort(), ["P-002", "P-003"]);
+  assert.ok(sugs.every((s) => s.audience.length === 1 && s.audience[0] === s.personId));
+  const v3 = t.o.get("PRC-CENTRIFUGAL_PUMP-v3"), prop = sugs.find((s) => s.personId === "P-002").proposal;
+  assert.equal(prop.procedureId, v3.id);
+  assert.equal(prop.reason, `Verified field note ${id}: ${NOTE}`);
+  assert.equal(prop.steps[7].text, STEP8);
+  assert.deepEqual(prop.steps[7].requires, v3.steps[7].requires);
+  assert.deepEqual(prop.steps.filter((s, i) => i !== 7).map((s) => s.text), v3.steps.filter((s, i) => i !== 7).map((s) => s.text));
+  assert.ok(!run.calls.some((c) => c.tool === "propose_procedure_version"));
+  t.sys.runtime.run("Procedure Steward", { actingUser: SYS, chain: false });
+  assert.equal(t.o.list("Suggestion", (s) => s.signal === "verified-note" && s.key === id).length, 2, "once per note and person");
+
+  // Megan accepts it as Studio does: her own proposal of v4, then the suggestion
+  const s = sugs.find((x) => x.personId === "P-002");
+  const [v4] = t.ok(t.act("propose_procedure_version", s.proposal, "P-002"));
+  t.ok(t.act("accept_suggestion", { suggestionId: s.id }, "P-002"));
+  const p4 = t.o.get(v4);
+  assert.deepEqual([p4.version, p4.state, p4.proposedBy, p4.steps[7].text], [4, "draft", "P-002", STEP8]);
+  assert.deepEqual(p4.steps[7].requires, v3.steps[7].requires);
+  assert.ok(t.o.list("Notification", (n) => n.aboutId === v4 && n.to.includes("P-001")).length, "the works manager is told to release it");
+  t.o.list("Suggestion", (x) => x.key === id && x.personId === "P-003").forEach((x) => t.o.remove(x.id));
+  t.sys.runtime.run("Procedure Steward", { actingUser: SYS, chain: false });
+  assert.equal(t.o.list("Suggestion", (x) => x.key === id && x.personId === "P-003").length, 0, "a note already proposed is not put again");
+});
+
+test("E5: only the Steward, only for a c-author holder, only this signal, may record a suggestion for someone else", () => {
+  const t = setup(), steward = { kind: "agent", id: "Procedure Steward", clearance: "manager", onBehalfOf: "SYSTEM" };
+  const rec = (personId, signal) => t.sys.actions.invoke({ action: "record_suggestion", params: { personId, signal, key: "k", title: "t" }, actor: steward, autonomy: "act" });
+  assert.equal(rec("P-028", "verified-note").status, "refused");
+  assert.equal(rec("P-002", "odoo-sop").status, "refused");
+  assert.equal(rec("P-002", "verified-note").status, "done");
+});
+
+test("E5: the Steward names a procedure's verified notes past their review date for the engineers", () => {
+  const t = setup(), id = t.nomsaNote();
+  t.ok(t.act("verify_knowledge_note", { noteId: id, scope: "asset" }, "P-002"));
+  t.o.upsert({ id, type: "KnowledgeNote", stale_after: "2026-01-01T00:00:00.000Z" });
+  t.sys.runtime.run("Procedure Steward", { actingUser: SYS, chain: false });
+  const n = t.o.list("Notification", (x) => x.aboutId === "PRC-CENTRIFUGAL_PUMP-v3" && x.message.includes(id))[0];
+  assert.ok(n, "told");
+  assert.match(n.message, /1 verified note\(s\) past their review date/);
+});
+
+test("E5: the next Shift Handover lists the notes verified since the last one, at its view", () => {
+  const t = setup(), id = t.nomsaNote();
+  t.ok(t.act("verify_knowledge_note", { noteId: id, scope: "family" }, "P-002"));
+  const handover = () => { t.sys.runtime.run("Shift Handover", { actingUser: SYS, chain: false }); return t.o.list("Draft", (d) => d.kind === "handover").at(-1).body; };
+  assert.ok(handover().includes(`Verified note ${id} for the Hydrava HSC 350-500 family, from HLP-B: ${NOTE}`));
+  assert.ok(!handover().includes(id), "said once");
+});

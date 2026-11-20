@@ -33,7 +33,7 @@ export const AGENT_SPECS = [
   v({ name: "Chat Intake", purpose: "Turn a message on the works number into job steps, readings, issues, field notes and progress claims, and reply once", trigger: { kind: "event", on: "Inbound message" }, tools: ["start_execution", "complete_step", "raise_issue", "add_knowledge_note", "record_progress_claim", "send_message", "raise_deviation"], autonomy: { start_execution: "act", complete_step: "act", raise_issue: "act", add_knowledge_note: "act", record_progress_claim: "act", send_message: "act", raise_deviation: "propose" } }),
   v({ name: "Scribe", purpose: "Write the paperwork from what happened: job cards, issue close-outs and weekly project reports; submit only with consent", trigger: { kind: "event", on: "Job finished, issue done, or weekly for a project" }, tools: ["draft_document", "submit_document", "send_message", "notify"], autonomy: { draft_document: "act", submit_document: "act", send_message: "act", notify: "act" } }),
   v({ name: "Project Watch", purpose: "Keep projects and contracts visible: flag quiet ones daily and post a weekly status to the project group", trigger: { kind: "schedule", every: "daily; Fridays from 15:00 for the weekly status" }, tools: ["send_message", "notify"], autonomy: { send_message: "act", notify: "act" } }),
-  v({ name: "Procedure Steward", purpose: "Point engineers at procedure steps that run long or collect notes and issues", trigger: { kind: "schedule", every: "weekly" }, tools: ["notify"], autonomy: { notify: "act" } }),
+  v({ name: "Procedure Steward", purpose: "Point engineers at procedure steps that run long or collect notes and issues, and put each verified note's step change to the SOP authors", trigger: { kind: "schedule", every: "weekly" }, tools: ["notify", "record_suggestion"], autonomy: { notify: "act", record_suggestion: "act" } }),
   v({ name: "Geo Watch", purpose: "Watch the dam and catchment in each new scene; raise and triage index anomalies and extent changes; ask for a raw-water sample", trigger: { kind: "event", on: "Scene ingested" }, tools: ["record_detection", "raise_alert", "propose_dose_change", "start_sampling_round", "notify"], autonomy: { record_detection: "act", raise_alert: "act", propose_dose_change: "propose", start_sampling_round: "propose", notify: "act" } }),
   v({ name: "Root Cause", purpose: "Explain an alert: rank the local and upstream causes from the process graph, the region and history, with their evidence and the hypotheses rejected", trigger: { kind: "event", on: "Alert ranked high" }, tools: ["draft_document"], autonomy: { draft_document: "act" } }),
   v({ name: "Tag Matcher", purpose: "Match historian tags to positions and report unmatched keys", trigger: { kind: "event", on: "Connector import" }, tools: ["draft_document"], autonomy: { draft_document: "act" } }),
@@ -397,6 +397,9 @@ const LOGIC = {
     for (const c of ctx.list("Chemical", (x) => x.levelPct < x.reorderPct)) lines.push(`Chemical below reorder: ${c.name} at ${c.levelPct}%.`);
     const open = ctx.list("WorkOrder", (w) => !["closed", "cancelled"].includes(w.state));
     lines.push(`Open work orders: ${open.length}.`);
+    // the notes verified since the last handover, else the last 24 hours (Phase E ruling 11)
+    const since = ctx.list("Draft", (d) => d.kind === "handover").map((d) => String(d.created)).sort().at(-1) || new Date(Date.parse(ctx.now) - 864e5).toISOString();
+    for (const n of ctx.list("KnowledgeNote", (x) => x.verified && String(x.verifiedAt) > since)) lines.push(`Verified note ${n.id} for ${noteScopeText(ctx.get, n)}${n.assetId ? `, from ${(ctx.get(n.assetId) || {}).positionTag || n.assetId}` : ""}: ${n.text}`);
     ctx.think(`Collected ${lines.length} handover lines.`);
     ctx.act("draft_document", { kind: "handover", title: `Shift handover ${next.id}`, body: lines.join("\n"), aboutId: next.id });
   },
@@ -692,10 +695,25 @@ const LOGIC = {
       const perf = ctx.fn("performanceFor", { procedureId: pr.id }, all.executions, all.procedures, all.issues, all.notes);
       const long = (s) => s.ratio != null && s.ratio >= 1.5, talked = (s) => s.notes + s.issues >= 3;
       const flagged = perf.steps.filter((s) => long(s) || talked(s));
-      const overdue = F.isStale(pr, ctx.now);
-      if ((!flagged.length && !overdue) || ctx.list("Notification", (n) => n.aboutId === pr.id && weekOf(n.at) === weekOf(ctx.now)).length) continue;
-      const lines = [...(overdue ? [`past its review date (${pr.stale_after.slice(0, 10)})`] : []), ...flagged.map((s) => `step ${s.step} (${s.text}): ${[long(s) ? `median ${s.median} min against ${s.expected} expected (${s.ratio}x)` : null, talked(s) ? `${s.notes} field note(s) and ${s.issues} issue(s)` : null].filter(Boolean).join("; ")}`)];
+      const overdue = F.isStale(pr, ctx.now), due = all.notes.filter((n) => n.procedureId === pr.id && n.verified && F.isStale(n, ctx.now)); // Phase E ruling 10
+      if ((!flagged.length && !overdue && !due.length) || ctx.list("Notification", (n) => n.aboutId === pr.id && weekOf(n.at) === weekOf(ctx.now)).length) continue;
+      const lines = [...(overdue ? [`past its review date (${pr.stale_after.slice(0, 10)})`] : []), ...flagged.map((s) => `step ${s.step} (${s.text}): ${[long(s) ? `median ${s.median} min against ${s.expected} expected (${s.ratio}x)` : null, talked(s) ? `${s.notes} field note(s) and ${s.issues} issue(s)` : null].filter(Boolean).join("; ")}`),
+        ...(due.length ? [`${due.length} verified note(s) past their review date (${due.map((n) => n.id).join(", ")}): verify them again in the Knowledge Hub`] : [])];
       ctx.act("notify", { to: engineers, message: `${pr.title} v${pr.version} may need revising: ${lines.join(" · ")}.`, aboutId: pr.id });
+    }
+    // a verified family or site note on a released step is put to each SOP author as that step's change; the author's
+    // own propose_procedure_version is the decision, never the agent's (Phase E ruling 9)
+    const authors = [...new Set(ctx.list("Competency", (c) => c.competency === "c-author" && c.validTo >= ctx.today).map((c) => c.personId))];
+    for (const pr of all.procedures.filter((p) => p.state === "released")) {
+      for (const n of all.notes.filter((x) => x.procedureId === pr.id && x.verified && x.step != null && ["family", "site"].includes(x.scope) && pr.steps.some((s) => s.step === x.step))) {
+        if (all.procedures.some((p) => String(p.reason || "").includes(n.id))) continue; // already proposed
+        const next = Math.max(...all.procedures.filter((x) => x.template === pr.template).map((x) => x.version)) + 1, said = n.text.trim().replace(/\.$/, "");
+        const steps = pr.steps.map((s) => ({ text: s.step === n.step ? `${s.text}. ${said[0].toUpperCase()}${said.slice(1)}.` : s.text, intrusive: s.intrusive, hazard: s.hazard, expectedMinutes: s.expectedMinutes, requires: s.requires }));
+        for (const personId of authors.filter((pid) => !ctx.list("Suggestion", (x) => x.signal === "verified-note" && x.key === n.id && x.personId === pid).length)) {
+          ctx.act("record_suggestion", { personId, signal: "verified-note", key: n.id, title: `Verified note ${n.id} changes step ${n.step} of ${pr.title}: review it and propose v${next}`, evidence: [n.id, pr.id], basis: n.text,
+            proposal: { procedureId: pr.id, steps, reason: `Verified field note ${n.id}: ${n.text}` } });
+        }
+      }
     }
   },
   // Region design §5.4: each scene in the telemetry window, once it is processed (3 h after acquisition). A detection is
