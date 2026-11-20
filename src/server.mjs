@@ -761,6 +761,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       const b = await body(req);
       const r = actions.resolve(id, { verdict: b.verdict, params: b.params, reason: b.reason, by: v });
       if (r.status === "refused") throw new HttpError(/already/.test(r.reason) ? 409 : 400, r.reason);
+      if (r.status === "done") runtime.debriefClosed(r.decision.objects, v); // an approved close too (Phase E ruling 8)
       return r;
     }],
     ["POST", /^\/api\/actions\/([^/]+)$/, async (v, m, url, req) => {
@@ -770,6 +771,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       if (r.status === "refused") throw new HttpError(/ needs \w+ clearance$/.test(r.reason) ? 403 : 400, r.reason);
       if (action === "update_board" && r.status === "done" && b.params?.op?.op === "set_level") tellRoom(b.params.boardId); // as /ops does
       if (action === "update_issue" && b.params.patch && b.params.patch.state === "done") runtime.run("Scribe", { actingUser: v, scope: { issueId: b.params.issueId }, trigger: { kind: "event", on: "issue done" } });
+      if (r.status === "done") runtime.debriefClosed(r.decision.objects, v); // a close runs Debrief (Phase E ruling 8)
       return r;
     }],
     ["POST", /^\/api\/decisions\/([^/]+)\/reverse$/, (v, m) => { const r = actions.reverse(decodeURIComponent(m[1]), v); if (r.status === "refused") throw new HttpError(409, r.reason); return r; }],

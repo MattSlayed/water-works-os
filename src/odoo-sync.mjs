@@ -3,7 +3,7 @@
 // (rulings 3-17). odooWriteBack sends Odoo only what WaterOS made: new work orders, their close, reservations (ruling 19).
 import { createHash } from "node:crypto";
 import { chunkByHeading } from "./kg/chunks.mjs";
-import { currentProcedure } from "./functions.mjs";
+import { currentProcedure, stepNamed } from "./functions.mjs";
 import { actionIds } from "./actions.mjs";
 
 // every model read names its fields (a default read would fetch an employee's private fields too)
@@ -56,16 +56,6 @@ function cleaner(d) {
 // A technician-note line that gives advice (Phase E ruling 7): a sentence or clause starting with one of these verbs, or
 // "always." or "never". shortcut: the verbs the Riverbend notes use; widen them from a real site's notes.
 const LESSON = /(?:^|[.:;]\s+)(?:measure|rig|rod|break|torque|check|order|clear)\s+(?:the|it|at|stock|both|\d)\b|\balways[.!]|\bnever\b/i;
-// The step a lesson is about: the procedure step naming most of the parts the line names, by whole name or by a last word
-// of six letters or more ("sleeve", not "guard" or "motor"); none named, no step.
-function lessonStep(ont, proc, asset, line) {
-  const t = line.toLowerCase(), hit = (w) => new RegExp(`\\b${w.toLowerCase()}s?\\b`).test(t), last = (n) => n.split(" ").at(-1);
-  const names = [...new Set((proc?.steps || []).flatMap((s) => s.partNames))].filter((n) => ((n.includes(" ") || n.length >= 6) && hit(n)) || (last(n).length >= 6 && hit(last(n))));
-  if (!names.length) return { partId: null, step: null };
-  const st = [...proc.steps].sort((a, b) => b.partNames.filter((n) => names.includes(n)).length - a.partNames.filter((n) => names.includes(n)).length || a.step - b.step)[0];
-  const part = ont.list("Part", (p) => p.assetId === asset.id && p.name === st.partNames.find((n) => names.includes(n)))[0];
-  return { partId: part?.id ?? null, step: st.step };
-}
 
 // The ontology objects (and links) an Odoo pull stands for. Pure: it reads the ontology, writes nothing.
 function mapAll(ont, d, { suppliers }) {
@@ -137,7 +127,7 @@ function mapAll(ont, d, { suppliers }) {
   }
   for (const { r, i, line, asset, at, jobs } of lessons.values()) {
     const proc = asset.template ? currentProcedure(ont.list("Procedure"), asset.template) : null, authorId = person(userPerson.get(m2o(r.user_id)));
-    const { partId, step } = lessonStep(ont, proc, asset, line);
+    const { partId, step } = stepNamed(proc, ont.list("Part", (p) => p.assetId === asset.id), line);
     add("maintenance.request", r, { id: `KN-ODOO-${r.id}-${i + 1}`, type: "KnowledgeNote", text: line, authorId, authorLabel: authorId ? null : "former staff, from Odoo", assetId: asset.id, partId,
       procedureId: proc?.id ?? null, step, executionId: null, messageId: null, workOrderId: woIdOf(r.name), status: "candidate", at: `${at}T00:00:00.000Z`,
       sources: jobs.sort().map((w) => ({ id: "odoo", resource: w, title: "Odoo technician notes" })) }, [["ABOUT", partId || asset.id], ["ON", proc?.id]]);

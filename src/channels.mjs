@@ -39,6 +39,7 @@ export function createChannels({ ont, tel, actions, runtime, copilot, audit }) {
     ont.link(id, "IN", ch.id);
     const before = new Set(ont.list("Message", (m) => m.channelId === ch.id && m.direction === "out").map((m) => m.id));
     const run = runtime.run("Chat Intake", { actingUser: user, scope: { messageId: id }, audience: ch.audience || null, trigger: { kind: "message", messageId: id } });
+    if (execution) runtime.debriefClosed([execution.workOrderId], user); // the job's last step closed it (Phase E ruling 8)
     const reply = (by, params) => actions.invoke({ action: "send_message", params: { channelId: ch.id, inReplyTo: id, ...params }, actor: { kind: "agent", id: by, clearance: user.clearance, onBehalfOf: user.id }, autonomy: "act" });
 
     for (const q of run.outputs.filter((o) => o.kind === "question")) {

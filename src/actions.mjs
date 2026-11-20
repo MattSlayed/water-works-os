@@ -1,7 +1,7 @@
 // Typed ontology actions, shared by people and agents (PRD §6.3, AD-02), and the action service that applies the
 // autonomy dial (BR-04, BR-05, FR-AGT-004) and writes Decisions, Proposals and Feedback (FR-GOV-002).
 import { rank, PEOPLE } from "./ontology.mjs";
-import { currentProcedure, stepLock, isolationOf, bandCheck, partNamesIn, stepRequires, staleAfter, reviewEvent, isStale } from "./functions.mjs";
+import { currentProcedure, stepLock, isolationOf, bandCheck, partNamesIn, stepRequires, staleAfter, reviewEvent, isStale, stepNamed } from "./functions.mjs";
 import { packageHash, currentPlantModel, writePlant } from "./plant.mjs";
 import { specFor, specId, promotionGap, MODES, checkWrite, approvalTerms, expectedEffect, shadowId } from "./harness.mjs";
 import { digestDoc } from "./digest.mjs";
@@ -702,6 +702,22 @@ export const ACTIONS = {
     const part = p.partId ? ont.get(p.partId) : null;
     const kn = create(ont, { id: nextId("KN"), type: "KnowledgeNote", text: String(p.text), authorId: actorId(ctx), partId: p.partId || null, assetId: p.assetId || (part && part.assetId) || null, procedureId: p.procedureId || null, step: p.step ?? null, executionId: p.executionId || null, messageId: p.messageId || null, status: "draft", stale_after: staleAfter(ctx.now()), sources: [{ id: "field", resource: p.executionId || p.messageId || p.partId || p.assetId || "field report", title: "Field observation" }], at: ctx.now() }, [["ABOUT", p.partId || p.assetId], ["ON", p.procedureId]]);
     return { objects: [kn.id], revert: () => setProps(ont, kn.id, { state: "withdrawn", status: "deprecated" }) };
+  }),
+  // A Debrief's answers, each a candidate note by the person answering, at the step it names (Phase E ruling 8)
+  answer_debrief: def("act", "human", ["documentId", "answers"], (ont, p, ctx) => {
+    const d = ont.get(p.documentId), wo = ont.get(d.aboutId ?? ""), by = actorId(ctx);
+    if (d.kind !== "debrief" || d.state !== "draft" || wo?.type !== "WorkOrder") throw new Error(`${d.id} is not an open debrief`);
+    if (wo.assigneeId !== by && !atLeast(ctx, "supervisor")) throw new Error("the person who did the job, or a supervisor, answers its debrief");
+    if (!Array.isArray(p.answers) || p.answers.some((a) => typeof a !== "string" || a.length > 2000)) throw new Error("answers are a list of text, each up to 2000 characters");
+    const asset = ont.get(wo.assetId), proc = asset?.template ? currentProcedure(ont.list("Procedure"), asset.template) : null, parts = ont.list("Part", (x) => x.assetId === wo.assetId);
+    const said = p.answers.map((a) => a.trim().replace(/^(yes|yeah)\b[,.:;]?\s*/i, "")).filter((a) => a && !/^(no|none|nothing|n\/?a|-)[.!]?$/i.test(a));
+    const notes = said.map((a) => {
+      const { partId, step } = stepNamed(proc, parts, a), text = a.replace(/^step \d+\s*[:,.-]\s*/i, "");
+      return create(ont, { id: nextId("KN"), type: "KnowledgeNote", text, authorId: by, partId, assetId: wo.assetId, procedureId: proc?.id ?? null, step, executionId: null, messageId: null, workOrderId: wo.id, debriefId: d.id,
+        status: "candidate", sources: [{ id: "debrief", resource: d.id, title: "Debrief answer" }], at: ctx.now() }, [["ABOUT", partId || wo.assetId], ["ON", proc?.id]]).id;
+    });
+    const undo = setProps(ont, d.id, { state: "answered", answers: p.answers, answeredBy: by, answeredAt: ctx.now() });
+    return { objects: [d.id, ...notes], revert: () => { undo(); for (const id of notes) setProps(ont, id, { state: "withdrawn", status: "deprecated" }); } };
   }),
   // verified for a scope, it reaches those assets and tells who has work on them (Phase E rulings 2-5); a verified note
   // comes up again once past its review date

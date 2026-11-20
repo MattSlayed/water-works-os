@@ -197,3 +197,55 @@ test("E3: the 18 months of Odoo technician notes are mined into candidates: one 
   assert.equal(sys.ont.get(sleeve.id).status, "stable");
   assert.ok(assetContext(sys.ont, as(sys, "P-029"), tagged(sys, "HLP-D").id).notes.some((n) => n.id === sleeve.id && n.by === "former staff, from Odoo"));
 });
+
+// E4: Debrief when a work order closes, and its answers as candidate notes
+import { createServer } from "../src/server.mjs";
+
+const debriefs = (sys, wo) => sys.ont.list("Draft", (d) => d.kind === "debrief" && d.aboutId === wo);
+
+test("E4: a chat job's last step closes the work order and runs Debrief once, as the technician; the answers become her candidate notes", async () => {
+  const t = setup(), hlpb = tagged(t.sys, "HLP-B");
+  const p = t.act("open_permit", { assetId: hlpb.id, kind: "general", holderId: "P-028" }, "P-009");
+  t.act("record_isolation", { permitId: p.decision.objects[0], point: "MCC-2 feeder 4" }, "P-009");
+  const say = (text) => t.sys.channels.inbound("CHN-P-028", "P-028", { text });
+  await say("start");
+  const values = { 7: "110.02", 8: "64.98", 10: "0.5" };
+  for (let n = 1; n <= 11; n++) await say(values[n] ? `done ${values[n]}` : "done");
+  assert.equal(t.o.get("WO-26043").state, "closed");
+  const [d] = debriefs(t.sys, "WO-26043");
+  assert.ok(d, "Debrief drafted its questions at the close");
+  assert.equal(t.o.list("AgentRun", (r) => r.agent === "Debrief" && r.scope.workOrderId === "WO-26043")[0].actingUserId, "P-028");
+  await say("Measure the sleeve at three points next time");
+  assert.equal(debriefs(t.sys, "WO-26043").length, 1, "once per work order");
+
+  assert.match(t.act("answer_debrief", { documentId: d.id, answers: ["x"] }, "P-029").reason, /did the job, or a supervisor/);
+  const objs = t.ok(t.act("answer_debrief", { documentId: d.id, answers: ["The sleeve was oval, not undersize", "Measured at one point only", "n/a", "Yes, step 8: measure the OD at three points"] }, "P-028"));
+  const notes = objs.slice(1).map((id) => t.o.get(id));
+  assert.deepEqual(notes.map((n) => [n.text, n.step, n.status, n.authorId]), [
+    ["The sleeve was oval, not undersize", 8, "candidate", "P-028"],
+    ["Measured at one point only", null, "candidate", "P-028"],
+    ["measure the OD at three points", 8, "candidate", "P-028"]
+  ]);
+  assert.equal(t.o.get(notes[0].partId).name, "Shaft sleeve");
+  assert.deepEqual([notes[0].workOrderId, notes[0].debriefId, notes[0].procedureId], ["WO-26043", d.id, "PRC-CENTRIFUGAL_PUMP-v3"]);
+  assert.equal(t.o.get(d.id).state, "answered");
+  assert.match(t.act("answer_debrief", { documentId: d.id, answers: ["again"] }, "P-028").reason, /not an open debrief/);
+  // an agent never answers for a person
+  assert.equal(t.sys.actions.invoke({ action: "answer_debrief", params: { documentId: d.id, answers: ["x"] }, actor: { kind: "agent", id: "Debrief", clearance: "manager", onBehalfOf: "P-028" } }).reason, "answer_debrief is human-only");
+});
+
+test("E4: closing a work order over HTTP runs Debrief once, as the person who closed it", async () => {
+  const sys = createSystem({ seed: 7 }), srv = createServer(sys);
+  await new Promise((r) => srv.listen(0, r));
+  try {
+    const post = (action, params) => fetch(`http://127.0.0.1:${srv.address().port}/api/actions/${action}`, { method: "POST", headers: { "content-type": "application/json", "x-acting-user": "P-009" }, body: JSON.stringify({ params }) }).then((r) => r.json());
+    const made = await post("create_work_order", { assetId: tagged(sys, "HLP-D").id, title: "HLP-D: seal" });
+    const wo = made.decision.objects[0];
+    assert.equal(debriefs(sys, wo).length, 0);
+    await post("update_work_order", { workOrderId: wo, patch: { state: "closed" } });
+    assert.equal(debriefs(sys, wo).length, 1);
+    assert.equal(sys.ont.list("AgentRun", (r) => r.agent === "Debrief" && r.scope.workOrderId === wo)[0].actingUserId, "P-009");
+    await post("update_work_order", { workOrderId: wo, patch: { title: "HLP-D: seal, done" } });
+    assert.equal(debriefs(sys, wo).length, 1);
+  } finally { srv.close(); }
+});

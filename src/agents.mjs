@@ -917,6 +917,13 @@ export function createRuntime({ ont, tel, actions, audit, connectors = null, sta
       return s;
     },
     run,
+    // Debrief runs once when a work order closes, as the person whose action closed it (Phase E ruling 8); ids are the
+    // objects a decision touched
+    debriefClosed(ids, actingUser) {
+      for (const id of ids) if (ont.get(id)?.type === "WorkOrder" && ont.get(id).state === "closed" && !ont.list("Draft", (d) => d.kind === "debrief" && d.aboutId === id).length) {
+        run("Debrief", { actingUser, scope: { workOrderId: id }, chain: false, trigger: { kind: "event", on: "Work order closing" } });
+      }
+    },
     state: () => ({ n, autonomy: Object.fromEntries([...specs].map(([k, s]) => [k, s.autonomy])) }),
     runs: () => runs,
     getRun: (id) => runs.find((r) => r.id === id) || null

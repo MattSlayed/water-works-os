@@ -172,6 +172,17 @@ export function partNamesIn(text, names) {
   const t = String(text).toLowerCase();
   return names.filter((n) => { const w = n.toLowerCase().split(/[\s-]+/).pop(); return t.includes(n.toLowerCase()) || (w.length >= 4 && new RegExp(`\\b${w}`).test(t)); });
 }
+// The step free text is about (Phase E rulings 7-8): "step 8" when it says so, else the procedure step naming most of the
+// parts it names, by whole name or by a last word of six letters or more ("sleeve", not "guard" or "motor"). parts are
+// the asset's; the part is one of them. { partId, step }, both null when nothing is named.
+export function stepNamed(proc, parts, text) {
+  const t = String(text).toLowerCase(), hit = (w) => new RegExp(`\\b${w.toLowerCase()}s?\\b`).test(t), last = (n) => n.split(" ").at(-1);
+  const names = [...new Set((proc?.steps || []).flatMap((s) => s.partNames))].filter((n) => ((n.includes(" ") || n.length >= 6) && hit(n)) || (last(n).length >= 6 && hit(last(n))));
+  const said = (proc?.steps || []).find((s) => s.step === Number(/\bstep (\d+)\b/.exec(t)?.[1]));
+  const st = said || (names.length ? [...proc.steps].sort((a, b) => b.partNames.filter((n) => names.includes(n)).length - a.partNames.filter((n) => names.includes(n)).length || a.step - b.step)[0] : null);
+  const name = st && (st.partNames.find((n) => names.includes(n)) || (said && said.partNames[0]));
+  return { partId: (name && parts.find((p) => p.name === name)?.id) || null, step: st ? st.step : null };
+}
 // What a step needs before it can be signed off, from its text: a permit and isolation, and a reading for a measured part.
 export function stepRequires(text, intrusive, partNames, bandOf) {
   const gated = !!intrusive || /permit to work/i.test(text);
