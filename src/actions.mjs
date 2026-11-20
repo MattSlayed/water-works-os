@@ -186,12 +186,6 @@ function cancelJobs(ont, woId) {
   const undo = exs.map((e) => setProps(ont, e.id, { state: "cancelled" }));
   return () => { exs.forEach((e) => oneJob(ont, ont.get(e.assetId) || { id: e.assetId })); undo.forEach((f) => f()); };
 }
-// A job left running on a work order closed outside WaterOS (an Odoo sync) is over; returns how many were ended (review 3, M-1).
-export function endStaleJobs(ont) {
-  const stale = ont.list("Execution", (e) => e.state === "running" && woOver(ont, e));
-  stale.forEach((e) => setProps(ont, e.id, { state: "cancelled" }));
-  return stale.length;
-}
 // The person's running job, the latest started first, so chat intake picks the same one every time (review 2, M-1).
 export const runningJobOf = (src, personId) => src.list("Execution", (e) => e.personId === personId && e.state === "running" && !woOver(src, e))
   .sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)) || String(b.id).localeCompare(String(a.id)))[0] || null;
@@ -612,10 +606,11 @@ export const ACTIONS = {
     const revert = () => {
       const now = ont.get(ex.id), doneSteps = now.steps.filter((s) => s.state === "done");
       if (doneSteps[doneSteps.length - 1].step !== next.step) throw new Error(`reverse the later steps of ${ex.id} first`);
+      if (sampleId && ont.get(det.id).status !== "suggested") throw new Error(`${det.id} has been reviewed with this sample; reverse the review first`);
+      if (last) oneJob(ont, ont.get(ex.assetId) || { id: ex.assetId }); // the job runs again (review 4, I-1)
       ont.upsert({ id: ex.id, type: "Execution", state: "running", finishedAt: null, steps: now.steps.map((s) => (s.step === next.step ? { ...s, state: "todo", at: null, minutes: null, value: null, inBand: null, readingId: null, specId: null, specVersion: null, note: null } : s)), specNotice: moved ? null : now.specNotice || null });
       if (readingId) setProps(ont, readingId, { state: "withdrawn" });
       if (sampleId) {
-        if (ont.get(det.id).status !== "suggested") throw new Error(`${det.id} has been reviewed with this sample; reverse the review first`);
         setProps(ont, sampleId, { state: "withdrawn" });
         undoDet();
       }

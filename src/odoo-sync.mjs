@@ -4,7 +4,7 @@
 import { createHash } from "node:crypto";
 import { chunkByHeading } from "./kg/chunks.mjs";
 import { currentProcedure } from "./functions.mjs";
-import { actionIds, endStaleJobs } from "./actions.mjs";
+import { actionIds } from "./actions.mjs";
 
 // every model read names its fields (a default read would fetch an employee's private fields too)
 const FIELDS = {
@@ -226,8 +226,6 @@ export async function syncFromOdoo(sys, odoo, { log = () => {} } = {}) {
   const items = mapAll(sys.ont, d, { suppliers: sys.connectors.erp.suppliers() });
   const byType = sys.changes.untracked(() => apply(sys.ont, sys.changes, items));
   sys.changes.relink(); // saved links to what the sync just made (tracked: they are people's)
-  const ended = endStaleJobs(sys.ont); // a work order closed in Odoo ends the job left running on it (tracked: people data)
-  if (ended) byType["Execution (ended)"] = ended;
   const suggested = suggestSops(sys, d, log);
   if (suggested) byType["Suggestion (SOP review)"] = suggested;
   return { changed: Object.values(byType).reduce((a, b) => a + b, 0), byType, ms: Date.now() - t0 };

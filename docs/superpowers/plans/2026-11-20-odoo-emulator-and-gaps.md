@@ -607,8 +607,12 @@ instead of printed chat text. Everything works on the seed alone and gets richer
 - [x] **Review round 3** (ruling 13), test-first in `test/phase-b-review-3.test.mjs`. I-1: undoing a cancel or an
   abandon is refused while another job holds the asset, so an undo never puts a second running job on it. M-1: closing a
   work order cancels its running job like a cancel; a step on a closed work order is refused; `runningJobOf` skips jobs
-  on closed or cancelled work orders; the Odoo sync ends a job left running on a work order Odoo closed (`endStaleJobs`),
-  which closes the round-2 known limit. M-2: an abandon's reason must be text.
+  on closed or cancelled work orders. M-2: an abandon's reason must be text.
+- [x] **Review round 4** (ruling 13), test-first in the same file. I-1: undoing a job's last step is refused while another
+  job holds the asset (all checks run before any write). M-1, a known limit: Odoo cannot close a work order WaterOS has a
+  job on. The job's start makes the work order a WaterOS change and the sync keeps WaterOS's state, so the job stays
+  running on an in-progress work order and a cancel or Abandon ends it. Whether Odoo's Done should win is a precedence
+  decision left for later; the round-2 note about a work order cancelled in Odoo is moot for the same reason.
 
 ## Phase D — UX and offline (G13–G16)
 

@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createSystem } from "../src/system.mjs";
-import { runningJobOf, endStaleJobs } from "../src/actions.mjs";
+import { runningJobOf } from "../src/actions.mjs";
 
 for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WWOS_LLM", "WWOS_LLM_PROVIDER"]) delete process.env[k];
 
@@ -45,20 +45,34 @@ test("review 3, M-1: closing a work order ends its running job; steps on a close
   assert.equal(runningJobOf(s.ont, mgr), null);
 });
 
-test("review 3, M-1: a work order closed outside WaterOS (an Odoo sync) has its stale job ended, and its steps refused", () => {
+test("review 3, M-1: a job on a work order closed some other way is not routed to and takes no steps", () => {
   const { s, a } = second();
   s.ont.upsert({ id: "WO-26043", type: "WorkOrder", state: "closed" });
   assert.equal(runningJobOf(s.ont, mgr), null, "chat intake does not route to it");
   const r = act(s, "complete_step", { executionId: a, step: 1, value: 1 });
   assert.equal(r.status, "refused");
   assert.match(r.reason, /WO-26043 was closed/);
-  assert.equal(endStaleJobs(s.ont), 1);
-  assert.equal(s.ont.get(a).state, "cancelled");
-  assert.equal(endStaleJobs(s.ont), 0);
 });
 
 test("review 3, M-2: an abandon's reason must be text", () => {
   const { s, a } = second();
   assert.equal(act(s, "abandon_execution", { executionId: a, reason: { a: 1 } }).status, "refused");
   assert.equal(s.ont.get(a).state, "running");
+});
+
+test("review 4, I-1: undoing a job's last step is refused while another job holds the asset, with nothing half-undone", () => {
+  const { s, w2, a } = second();
+  const pt = act(s, "open_permit", { assetId: HLPB, kind: "general", holderId: mgr }).decision.objects[0];
+  act(s, "record_isolation", { permitId: pt, point: "MCC" });
+  let lastStep;
+  for (const st of s.ont.get(a).steps) lastStep = act(s, "complete_step", { executionId: a, step: st.step, value: 1 });
+  assert.equal(s.ont.get(a).state, "done");
+  assert.equal(act(s, "start_execution", { workOrderId: w2, personId: mgr }).status, "done");
+  const r = s.actions.reverse(lastStep.decision.id, as(s, mgr));
+  assert.equal(r.status, "refused");
+  assert.match(r.reason, /HLP-B already has a running job/);
+  assert.equal(running(s).length, 1);
+  assert.equal(s.ont.get(a).state, "done");
+  assert.ok(s.ont.get(a).steps.every((x) => x.state === "done"), "steps untouched");
+  assert.equal(s.ont.get("WO-26043").state, "closed");
 });
