@@ -8,6 +8,7 @@ import { lintCypher } from "./cypher-lint.mjs";
 import { labelOf, sameRel } from "./backend-memory.mjs";
 import { projectIndicators } from "../project-indicators.mjs";
 import { aboutIds } from "../boards.mjs";
+import { assetContext } from "../agents.mjs";
 
 const EVENT_KINDS = ["Alert", "WorkOrder", "Sample"];
 // POPIA: people data is reachable only through the people tool; no other tool returns these types or names their ids
@@ -93,6 +94,13 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
     const o = view.get(s) || view.get(renamed.get(s)) || exact(view, s) || exact(view, oldOf.get(s));
     return o && !PEOPLE.has(o.type) ? o.id : null;
   };
+  // an asset, its position, or a tag naming either: the Asset installed there (plan Phase B, ruling 1)
+  const assetFor = (view, id) => {
+    const o = view.get(resolve(view, id));
+    return o?.type === "Asset" ? o : o?.type === "Position" ? view.list("Asset", (a) => a.positionId === o.id)[0] || null : null;
+  };
+  // a procedure step as the tools give it: what it needs and how long it takes, besides its text
+  const stepFields = (st) => ({ hazard: st.hazard ?? null, requires: st.requires ?? null, expectedMinutes: st.expectedMinutes ?? null });
   // a string naming an ontology object the viewer may not see, or a person, is dropped at any depth (array entries too)
   const hidden = (view, v) => typeof v === "string" && !!ont.get(v) && !sees(view, v);
   // and inside free text (an alert title naming a person, say), each such id or name is withheld, not the whole string dropped
@@ -209,11 +217,12 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
       description: `Alerts, work orders and samples, optionally for one object or zone and a time window. kinds: ${EVENT_KINDS.join(", ")}.`,
       inputSchema: schema({ scope: str, from: str, to: str, kinds: { type: "array", items: { enum: EVENT_KINDS } } }),
       async run({ scope, from, to, kinds = EVENT_KINDS }, viewer) {
-        const view = ont.view(viewer), sid = scope ? resolve(view, scope) : null;
+        const view = ont.view(viewer), sid = scope ? resolve(view, scope) : null, a = scope ? assetFor(view, scope) : null;
         if (scope && !sid) return { found: false, items: [] };
+        const ids = new Set([sid, a?.id, a?.positionId].filter(Boolean));
         const when = (o) => o.at || o.takenAt || o.planned || o.closed || null;
         const inTime = (o) => { const t = Date.parse(when(o)); return (!from || t >= Date.parse(from)) && (!to || t <= Date.parse(to)); };
-        const inScope = (o) => !sid || [o.zoneId, o.assetId, o.targetId, o.processUnitId, o.positionId].includes(sid) || view.zoneOf(o.id) === sid;
+        const inScope = (o) => !sid || [o.zoneId, o.assetId, o.targetId, o.processUnitId, o.positionId].some((x) => ids.has(x)) || ids.has(view.zoneOf(o.id));
         const items = kinds.filter((k) => EVENT_KINDS.includes(k)).flatMap((k) => view.list(k, (o) => inScope(o) && inTime(o)))
           .map((o) => ({ ...strip(o), at: when(o), cite: o.id })).sort((a, b) => String(a.at).localeCompare(String(b.at)));
         return { items: kept(view, items) };
@@ -224,23 +233,25 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
       description: "Document passages about an object and/or matching text, each cited by chunk id. Documents without chunks are searched through their procedure steps, cited <procedureId>#<stepId>. Boards are searched too: a closed board's conclusion (<boardId>#conclusion), its notes (<boardId>#<cardId>) and comments (<commentId>), each marked archived when it is history, not current.",
       inputSchema: schema({ aboutId: str, q: str }),
       async run({ aboutId, q }, viewer) {
-        const view = ont.view(viewer), about = aboutId ? resolve(view, aboutId) : null, s = String(q ?? "").toLowerCase();
+        const view = ont.view(viewer), a = aboutId ? assetFor(view, aboutId) : null, about = a ? a.id : aboutId ? resolve(view, aboutId) : null, s = String(q ?? "").toLowerCase();
         if (aboutId && !about) return { items: [] };
         // every word, not the exact phrase, each by its stem ("rating" finds "rated")
         // shortcut: lexical AND with suffix stripping; upgrade to embeddings when the documents are real
         const words = s.split(/\s+/).map((w) => w.replace(/^\W+|\W+$/g, "")).filter(Boolean).map((w) => (w.length > 4 ? w.replace(/(ing|ed|es|s)$/, "") : w));
         const has = (text) => words.every((w) => text.toLowerCase().includes(w));
         const near = new Set([about, view.get(about)?.positionId].filter(Boolean));
-        const isAbout = (c) => !about || c.documentId === about || view.links(c.id, { rel: "ABOUT", dir: "out" }).some((l) => near.has(l.to));
+        // an asset's SOP and OEM manual GOVERN it; a synced document's chunks carry its asset
+        const governs = new Set(a ? view.links(a.id, { rel: "GOVERNS", dir: "in" }).map((l) => l.from) : []);
+        const isAbout = (c) => !about || c.documentId === about || governs.has(c.documentId) || near.has(c.assetId) || view.links(c.id, { rel: "ABOUT", dir: "out" }).some((l) => near.has(l.to));
         const all = view.list("Chunk"), chunked = new Set(all.map((c) => c.documentId)), heads = (c) => has(c.heading);
         const at = (c) => ont.get(c.documentId)?.at || "";
         const chunks = all.filter((c) => isAbout(c) && (!s || has(`${c.heading}\n${c.text}`)))
           // dated documents (progress reports) about one object read newest first
           .sort((a, b) => (s ? heads(b) - heads(a) : 0) || (about ? at(b).localeCompare(at(a)) : 0) || a.order - b.order)
           .map((c) => ({ id: c.id, type: "Chunk", documentId: c.documentId, heading: c.heading, snippet: c.text.slice(0, 240), cite: c.id }));
-        const steps = view.list("Procedure", (p) => !chunked.has(p.documentId) && (!about || about === p.id || about === p.documentId)).flatMap((p) =>
+        const steps = view.list("Procedure", (p) => !chunked.has(p.documentId) && (!about || about === p.id || about === p.documentId || governs.has(p.documentId))).flatMap((p) =>
           (p.steps || []).filter((st) => !s || has(`${p.title}\n${st.text}`))
-            .map((st) => ({ id: p.id, type: "ProcedureStep", documentId: p.documentId, step: st.step, snippet: st.text, cite: `${p.id}#${st.id}` })));
+            .map((st) => ({ id: p.id, type: "ProcedureStep", documentId: p.documentId, step: st.step, snippet: st.text, ...stepFields(st), cite: `${p.id}#${st.id}` })));
         // a board is about itself and its aboutIds; conclusions first, then notes and comments, each newest first
         const boards = view.list("Board", (b) => !about || about === b.id || aboutIds(b).some((x) => near.has(x))).flatMap((b) => passagesOf(view, b))
           .filter((p) => has(`${p.heading}\n${p.text}`))
@@ -270,7 +281,7 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
         const [pid, sid] = String(chunkId).split("#"), p = view.get(pid), st = p?.type === "Procedure" && (p.steps || []).find((x) => x.id === sid);
         const b = c?.type === "BoardComment" ? view.get(c.boardId) : p?.type === "Board" ? p : null, bp = b && passagesOf(view, b).find((x) => x.cite === chunkId);
         if (bp) return { found: true, id: bp.id, boardId: bp.boardId, heading: bp.heading, text: bp.text, archived: bp.archived, cite: bp.cite };
-        return st ? { found: true, id: p.id, documentId: p.documentId, step: st.step, text: st.text, cite: chunkId } : { found: false };
+        return st ? { found: true, id: p.id, documentId: p.documentId, step: st.step, text: st.text, ...stepFields(st), cite: chunkId } : { found: false };
       }
     },
     {
@@ -286,6 +297,15 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
         if (!ids.length) ids = holders.flatMap(geo);
         if (!ids.length && o.anchor) ids = [o.anchor.geometryId];
         return { items: [...new Set(ids)].map((g) => view.get(g)).filter(Boolean).map((g) => ({ ...strip(g), cite: g.id })) };
+      }
+    },
+    {
+      name: "asset_context",
+      description: "Everything about one asset for a maintenance job, at your level, in one call: specs (band, version, latest reading), parts with stock (stores on hand, bin, lead time and reservations, or the part's own count), open issues, field notes and verified findings from it and its make-and-model sisters (each with sourceTag), past as-found readings, permit, isolation points and zone hazard, the open work order's brief, and the released procedure's steps (hazard, permit and isolation, expected minutes) with step medians. asset is an asset id, a position id or a tag such as HLP-B.",
+      inputSchema: schema({ asset: str }, ["asset"]),
+      async run({ asset }, viewer) {
+        const a = assetFor(ont.view(viewer), asset), c = a && assetContext(ont, viewer, a.id, { now: tel.now() });
+        return c ? { found: true, ...c, cite: a.id } : { found: false };
       }
     },
     {

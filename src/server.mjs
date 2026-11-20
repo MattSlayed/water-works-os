@@ -8,7 +8,7 @@ import { createSystem } from "./system.mjs";
 import { loadState, saveState } from "./state.mjs";
 import { dropPackEvidence } from "./agents.mjs";
 import { catalogueAllows } from "./actions.mjs";
-import { jobBrief, correctionsFor } from "./brief.mjs";
+import { jobBrief, correctionsFor, specsWithLatest } from "./brief.mjs";
 import { WORKS_MAILBOX } from "./connectors/engineering.mjs";
 import { runEvals } from "./evals.mjs";
 import { rank, CLEARANCES } from "./ontology.mjs";
@@ -263,13 +263,10 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
   function specsPayload(v, assetId) {
     const view = ont.view(v), asset = view.get(assetId);
     if (!asset) throw new HttpError(404, "not found");
-    // each measure's latest numeric field reading the viewer may see, matched and filtered as band_check does (src/assess.mjs)
-    const readings = view.list("Reading", (r) => r.assetId === assetId && Number.isFinite(Number(r.value))).sort((a, b) => String(b.at).localeCompare(String(a.at)));
-    const latestOf = (m) => { const r = readings.find((x) => String(x.measure).toLowerCase() === String(m).toLowerCase()); return r ? { id: r.id, value: r.value, unit: r.unit, at: r.at, source: r.source || "field" } : null; };
-    const specs = view.list("Spec", (x) => x.assetId === assetId).map((sp) => {
+    const specs = specsWithLatest(view, assetId).map((sp) => {
       const p = ont.list("Proposal", (x) => x.action === "update_spec" && x.state === "open" && x.params.specId === sp.id).sort((a, b) => String(b.created).localeCompare(String(a.created)))[0];
       const c = p && ont.get(p.params.candidateId);
-      return { ...sp, latest: latestOf(sp.measure), pending: p ? { proposalId: p.id, lo: p.params.lo, hi: p.params.hi, target: p.params.target, why: p.params.why, flag: p.params.flag || null,
+      return { ...sp, pending: p ? { proposalId: p.id, lo: p.params.lo, hi: p.params.hi, target: p.params.target, why: p.params.why, flag: p.params.flag || null,
           sourceTitle: c ? c.source.title : null, at: c ? c.source.at : null, text: c && readsSource(v, c.source) ? sourceText(c.source) : null } : null,
         sources: ont.list("SpecCandidate", (x) => x.specId === sp.id && x.verdict === "supports" && !(sp.sourceRefs || []).some((r) => r.id === x.source.id)).map((x) => cite(v, x)) };
     });

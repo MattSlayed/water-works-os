@@ -112,6 +112,7 @@ export function createSiteAgent({ ont, tel, tools, client = null }) {
   const system = (propose) => `You are the Site Agent in the 3D twin of the Riverbend water treatment works. The plant clock is ${tel.now()}: "now" means that time.
 Investigate the operator's question with the tools: find the alert or reading it concerns, check the live data around it, and read the relevant documents.${propose ? "" : "\nCall show_on_map once with the ids of the place it concerns (assets, positions, sensors or zones), so the 3D view flies there."}
 Then brief the operator: what happened, where, what the readings show, and what to check first. At most six short sentences.
+For any maintenance question about an asset (its job, specs, parts and stock, history, safety or procedure), call asset_context first with its tag or id; it holds the confirmed bands, stock, past as-found readings and the procedure's steps.
 For a question about a maintenance project: call project_status and read its latest progress report with documents (aboutId = the project),${propose ? "" : " call show_on_map with the project's assets or zones,"} then brief: progress against milestones, each area that is not green, and what to check first. At most eight sentences.
 Cite every fact in square brackets with the cite field of the tool item it came from, for example [SEN-RAW-turb]. Cite only what the tools returned.
 If a few searches find nothing, stop and say you cannot find it among what you can see; do not guess.

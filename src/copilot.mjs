@@ -1,7 +1,7 @@
 // Technician Copilot (PRD FR-AVZ-005..011): on-scene insight and guided troubleshooting at an asset or part.
 // Deterministic answers from the ontology; when Claude is configured, the answer text is written by the model from the
 // same insight, and the structured checks, citations and look-here stay deterministic.
-import { assetInsight } from "./agents.mjs";
+import { assetInsight, assetContext } from "./agents.mjs";
 import { askClaude } from "./llm.mjs";
 import { bandCheck, isStale } from "./functions.mjs";
 
@@ -150,8 +150,10 @@ export function createCopilot({ ont, tel, actions, runtime, llm = askClaude }) {
     if (named.length) res.lookHere = named.map((p) => p.id);
     if (focus) res.focus = focus.id;
     res = { checks: undefined, withheld: null, ...res };
-    const context = { parts: parts.map(({ id, name, din, group, material, erpNo, stock, reserved, band }) => ({ id, name, din, group, material, erpNo, stock, reserved, band })), recorded: s.recorded };
-    const model = await llm({ system: SYSTEM, context: { ...context, asset: s.insight.asset, part: s.insight.part, alerts: s.insight.alerts, sensors: s.insight.sensors, findings: s.insight.findings, permit: s.insight.permit, isolated: s.insight.isolated, draftAnswer: res.answer, checks: res.checks }, question: q });
+    // the procedure, the specs and the stock come from the same builder as the board agent's asset_context (G11)
+    const ac = assetContext(ont, s.user, s.assetId, { now: tel.now() }), held = new Map(ac.parts.map((p) => [p.id, p.stock]));
+    const context = { parts: parts.map(({ id, name, din, group, material, erpNo, band }) => ({ id, name, din, group, material, erpNo, stock: held.get(id), band })), recorded: s.recorded };
+    const model = await llm({ system: SYSTEM, context: { ...context, procedure: ac.procedure, specs: ac.specs, asset: s.insight.asset, part: s.insight.part, alerts: s.insight.alerts, sensors: s.insight.sensors, findings: s.insight.findings, permit: s.insight.permit, isolated: s.insight.isolated, draftAnswer: res.answer, checks: res.checks }, question: q });
     if (model) res = { ...res, answer: model, model: true };
     return finish(res);
   }

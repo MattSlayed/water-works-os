@@ -104,6 +104,37 @@ export function jobBrief(view, workOrderId, { execution = null, now = null } = {
   return { lines, full, specVersions: specs.map((x) => ({ specId: x.id, version: x.version })), correctionIds: cors.slice(0, 3).map((c) => c.id) };
 }
 
+// The asset's specs, each with the latest numeric field reading the view may see, matched and filtered as band_check
+// does (src/assess.mjs). Shared by the Specs tab and asset_context.
+export function specsWithLatest(view, assetId) {
+  const readings = view.list("Reading", (r) => r.assetId === assetId && Number.isFinite(Number(r.value))).sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  const latestOf = (m) => { const r = readings.find((x) => String(x.measure).toLowerCase() === String(m).toLowerCase()); return r ? { id: r.id, value: r.value, unit: r.unit, at: r.at, source: r.source || "field" } : null; };
+  return view.list("Spec", (x) => x.assetId === assetId).map((sp) => ({ ...sp, latest: latestOf(sp.measure) }));
+}
+
+// Past jobs on an asset as person-free summaries, newest first: { date, workOrderId, readings: [{ step, measure, value,
+// unit, inBand }] }. A done Execution is people data (src/ontology.mjs PEOPLE), so it never leaves as itself: it is read
+// from the whole ontology and summarised like a synced AsFound, with no person, execution id or free text (plan Phase B,
+// ruling 3). Only for an asset and work orders the view sees; one summary per work order, the Execution's first.
+export function pastJobs(ont, view, assetId) {
+  if (!view.get(assetId)) return [];
+  const band = (v, lo, hi) => (lo == null || hi == null ? null : v >= lo && v <= hi);
+  const runs = ont.list("Execution", (e) => e.assetId === assetId && e.state === "done" && view.get(e.workOrderId)).map((e) => {
+    const proc = view.get(e.procedureId);
+    return { at: e.finishedAt, workOrderId: e.workOrderId, readings: e.steps.filter((s) => s.value != null).map((s) => {
+      const st = proc && (proc.steps || []).find((x) => x.step === s.step), need = st && readingNeed(view, e, st);
+      return { step: s.step, measure: need ? need.measure : null, value: s.value, unit: need ? need.unit : null, inBand: s.inBand ?? (need ? band(s.value, need.lo, need.hi) : null) };
+    }) };
+  });
+  const found = view.list("AsFound", (a) => a.assetId === assetId && view.get(a.workOrderId)).map((a) => ({ at: a.at, workOrderId: a.workOrderId, readings: (a.readings || []).map((r) => {
+    const sp = r.specId && view.get(r.specId);
+    return { step: sp ? sp.step : null, measure: sp ? sp.measure : r.key, value: r.value, unit: sp ? sp.unit : null, inBand: sp ? band(r.value, sp.lo, sp.hi) : null };
+  }) }));
+  const seen = new Set();
+  return [...runs, ...found].filter((j) => !seen.has(j.workOrderId) && seen.add(j.workOrderId))
+    .sort(newestFirst("at")).map(({ at, workOrderId, readings }) => ({ date: String(at).slice(0, 10), workOrderId, readings }));
+}
+
 // What a step asks the person to measure, and the band it is held to: the spec pinned when the job started, else the
 // Part's own band (jobs started before specs existed). view may be the ontology, a view or an agent's context.
 export function readingNeed(view, ex, procStep) {

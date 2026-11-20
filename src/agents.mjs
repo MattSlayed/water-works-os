@@ -11,7 +11,7 @@ import { TEMPLATES } from "./templates.mjs";
 import { manifestFromSpec } from "./studio.mjs";
 import { signalsFor } from "./recommend.mjs";
 import { matchAssets, readValue, authorityOf, rank, decide } from "./specs.mjs";
-import { correctionsFor, jobBrief, readingNeed } from "./brief.mjs";
+import { correctionsFor, jobBrief, readingNeed, pastJobs, specsWithLatest } from "./brief.mjs";
 import { WORKS_MAILBOX, DOSE_SHEET } from "./connectors/engineering.mjs";
 
 const v = (s) => ({ version: "1.0.0", owner: "P-002", ...s }); // P-002, a reliability engineer, owns the default agents (agents design §4.1)
@@ -70,6 +70,50 @@ export function assetInsight(ctx, assetId, partId) {
   const manual = ctx.list("Document", (d) => d.kind === "manual" && d.template === asset.template)[0] || null;
   const notes = ctx.list("KnowledgeNote", (n) => n.assetId === assetId && n.state !== "withdrawn");
   return { asset, part, sensors, alerts, findings, notes, history, deviations, permit, isolated, hazards: zone ? zone.hazard : null, zone, procedure, allSteps: steps, manual };
+}
+
+// One asset's whole job at a viewer's view (plan Phase B, rulings 1-3), for the asset_context tool and the Copilot's
+// Claude context: specs, stock, issues, sourced notes and findings, past as-found readings, safety, the open job's brief
+// and the procedure. Fields are picked, never spread, so no person id rides along; Executions only as pastJobs summaries
+// and step medians. null when the viewer cannot see the asset.
+export function assetContext(ont, viewer, assetId, { now = null } = {}) {
+  const view = ont.view(viewer), asset = view.get(assetId);
+  if (!asset || asset.type !== "Asset") return null;
+  // sensors are the readings tool's: none are read here
+  const ins = assetInsight({ get: view.get, list: view.list, sensorsFor: () => [] }, asset.id);
+  const tagOf = (id) => (view.get(id) || {}).positionTag || id;
+  const sisters = new Set(asset.template ? view.list("Asset", (a) => a.template === asset.template).map((a) => a.id) : [asset.id]);
+  const stock = (p) => {
+    const s = p.stockItemId && view.get(p.stockItemId);
+    return s ? { source: "StockItem", stockItemId: s.id, onHand: s.onHand, reserved: s.reserved, bin: s.bin, leadDays: s.leadDays } : { source: "Part", onHand: p.stock ?? 0, reserved: p.reserved ?? 0 };
+  };
+  const open = view.list("WorkOrder", (w) => w.assetId === asset.id && !["closed", "cancelled"].includes(w.state)).sort((a, b) => String(b.planned).localeCompare(String(a.planned)))[0];
+  const brief = open && jobBrief(view, open.id, { now });
+  const proc = F.currentProcedure(view.list("Procedure"), asset.template);
+  // medians over the done runs on assets the viewer sees; performanceFor names no person for a procedure scope
+  const perf = proc && F.performanceFor({ procedureId: proc.id }, ont.list("Execution", (e) => !!view.get(e.assetId)), [proc], [], []);
+  const { permit, zone } = ins;
+  return {
+    asset: { id: asset.id, tag: asset.positionTag, name: asset.name, template: asset.template || null, make: asset.make || null, model: asset.model || null, positionId: asset.positionId || null, zoneId: asset.zoneId || null, state: asset.state || null, criticality: asset.criticality || null },
+    specs: specsWithLatest(view, asset.id).map((x) => ({ id: x.id, partName: x.partName, step: x.step, measure: x.measure, unit: x.unit, lo: x.lo, hi: x.hi, target: x.target, condition: x.condition, version: x.version, state: x.state, latest: x.latest })),
+    parts: view.list("Part", (p) => p.assetId === asset.id).map((p) => ({ id: p.id, name: p.name, erpNo: p.erpNo || null, band: p.band || null, stock: stock(p) })),
+    openIssues: view.list("Issue", (i) => i.assetId === asset.id && !["done", "dropped"].includes(i.state)).map((i) => ({ id: i.id, title: i.title, state: i.state, at: i.at })),
+    notes: view.list("KnowledgeNote", (n) => sisters.has(n.assetId) && n.state !== "withdrawn").map((n) => ({ id: n.id, sourceTag: tagOf(n.assetId), step: n.step ?? null, text: n.text, at: n.at })),
+    findings: ins.findings.map((f) => ({ id: f.id, sourceTag: tagOf(f.assetId), partName: f.partName, text: f.text, at: f.at, workOrderId: f.workOrderId || null })),
+    asFound: pastJobs(ont, view, asset.id),
+    safety: {
+      zone: zone ? { id: zone.id, name: zone.name } : null, hazard: ins.hazards,
+      permit: permit ? { id: permit.id, kind: permit.kind || null, state: permit.state, isolations: (permit.isolations || []).map((i) => ({ point: i.point, kind: i.kind || null, state: i.state })) } : null,
+      isolated: ins.isolated,
+      isolationPoints: view.list("IsolationPoint", (x) => x.assetId === asset.id).sort((a, b) => a.order - b.order).map((x) => ({ id: x.id, order: x.order, point: x.point, kind: x.kind }))
+    },
+    brief: open ? { workOrderId: open.id, lines: brief ? brief.lines : [] } : null,
+    procedure: proc ? {
+      id: proc.id, title: proc.title, version: proc.version, documentId: proc.documentId || null,
+      steps: proc.steps.map((st) => ({ id: st.id, step: st.step, text: st.text, hazard: st.hazard || null, intrusive: !!st.intrusive, requires: st.requires || null, expectedMinutes: st.expectedMinutes ?? null, partNames: st.partNames || [] })),
+      medians: perf.steps.map((x) => ({ step: x.step, expectedMinutes: x.expected, medianMinutes: x.median }))
+    } : null
+  };
 }
 
 const ASSET_TAG = /\b(HLP|RWP|BWP|SLP|DP|CL|BLW|CHL|GEN)-?([A-D]|\d{1,2})\b/i;
