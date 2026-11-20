@@ -182,6 +182,9 @@ export function createBoardAgent({ ont, tel, actions, siteAgent, read = (id, w) 
       if (!ARTIFACT_KINDS.includes(p.kind) || p.kind === "answer" || (!ids.length && p.kind !== "sheet" && p.kind !== "cad")) return null;
       if (p.kind === "trend") return { kind: "trend", ref: { ids: ids.slice(0, 4), ...(Object.hasOwn(WINDOWS, p.window) ? { window: p.window } : {}) } };
       if (p.kind === "sheet" || p.kind === "cad") return { kind: p.kind, ref: { ids, sheet: p.sheet } };
+      // parts of one asset with a figure light on its figure, since the plant model has no parts (Phase D ruling 7)
+      const parts = p.kind === "model3d" && ids.every((id) => view.get(id)?.type === "Part") ? [...new Set(ids.map((id) => view.get(id).assetId))] : [];
+      if (parts.length === 1 && !checkCard(ont, board, { kind: "figure", ref: { ids: parts } })) return { kind: "figure", ref: { ids: parts }, opts: { parts: ids.slice(0, 20) } };
       if (p.kind !== "assessment") return { kind: p.kind, ref: { ids } };
       return p === one && ran ? { kind: "assessment", ref: { ids: [ids[0]] }, opts: { result: { ...leaves(ran, w), by: viewer.id, at } } } : null;
     };

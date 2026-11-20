@@ -340,7 +340,8 @@ test("a chat card: a client adds an empty one; only an agent turn writes a turn,
   assert.deepEqual(trend.ref, { ids: ["SEN-RAW-turb"], window: "7d" });
   assert.deepEqual(trend.opts, { agent: { model: null, from: ["SEN-RAW-turb"], chatId: "c1", by: "P-028", at } });
   assert.equal(answer.opts.agent.chatId, "c1");
-  assert.deepEqual(chat.opts.turns, [{ question: "Chart it", text: "Turbidity [SEN-RAW-turb]", citations: turn.citations, model: null, level: "technician", by: "P-028", at, commentId: null, made: ["c2", "c3"] }]);
+  assert.deepEqual(chat.opts.turns, [{ question: "Chart it", text: "Turbidity [SEN-RAW-turb]", citations: turn.citations, model: null, level: "technician", by: "P-028", at, commentId: null, made: ["c2", "c3"],
+    refused: [{ kind: "record", why: "not on record at this board's level" }] }]); // said, naming nothing (Phase D ruling 8)
   assert.deepEqual([b1.cardSeq, b1.version], [3, 5]);
 });
 test("an agent turn with no chat starts one in a free spot; a missing or full chat is refused", () => {

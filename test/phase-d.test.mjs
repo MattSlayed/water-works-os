@@ -121,3 +121,39 @@ test("D2 (G13): the bell counts what is newer than its last opening; the toast l
   assert.match(app, /wwos\.seen\.\$\{state\.user\}/); // per person
   assert.match(app, /toast\(l\[0\]\.message, noteHref\(l\[0\]\)\)/);
 });
+
+// ---- D3 (G14): parts light on a figure card; a refused card is said, naming nothing ----
+import { createKgTools } from "../src/kg/tools.mjs";
+import { createMemoryBackend } from "../src/kg/backend-memory.mjs";
+import { createSiteAgent } from "../src/site-agent.mjs";
+import { createBoardAgent } from "../src/board-agent.mjs";
+import { checkCard } from "../src/boards.mjs";
+const scripted = (replies, calls = []) => ({ calls, beta: { messages: { create: async (req) => { calls.push(structuredClone(req)); return replies[calls.length - 1]; } } } });
+const put = (cards) => ({ stop_reason: "tool_use", content: [{ type: "tool_use", id: "p1", name: "put_on_board", input: { cards } }] });
+const said = (text) => ({ stop_reason: "end_turn", content: [{ type: "text", text }] });
+const agentOf = (s, client) => createBoardAgent({ ont: s.ont, tel: s.tel, actions: s.actions, siteAgent: createSiteAgent({ ont: s.ont, tel: s.tel, tools: createKgTools({ backend: createMemoryBackend(s), ont: s.ont, tel: s.tel, crosswalk: {} }), client }), today: () => "2026-10-14" });
+const REFUSALS = ["a 3D view shows plant items, and these parts have no figure", "not on record at this board's level", "the board is full", "it can't sit on this board"];
+
+test("D3 (G14): a 3D proposal of one asset's parts lands as its figure card lighting them; one without a figure is refused, said", async () => {
+  const s = createSystem({ seed: 7 }), o = s.ont;
+  const b = o.get(act(s, "P-028", "create_board", { originId: "AST-85704" }).decision.objects[0]);
+  const smp = o.list("Part", (p) => p.assetId === "AST-SMP-RAW").map((p) => p.id).slice(0, 1);
+  const r = await agentOf(s, scripted([put([{ kind: "model3d", ids: ["PRT-HLP-B-13", "PRT-HLP-B-09"] }, { kind: "model3d", ids: smp }, { kind: "record", ids: ["AST-50676"] }]), said("The wear ring [PRT-HLP-B-13] and sleeve [PRT-HLP-B-09].")])).ask(as(s, "P-028"), b.id, "show me the wear ring in 3D");
+  const now = o.get(b.id), turn = now.cards.find((c) => c.id === r.chatId).opts.turns.at(-1);
+  const fig = now.cards.find((c) => r.made.includes(c.id) && c.kind === "figure");
+  assert.deepEqual([fig.ref.ids, fig.opts.parts], [["AST-85704"], ["PRT-HLP-B-13", "PRT-HLP-B-09"]]);
+  assert.deepEqual(turn.refused, [{ kind: "model3d", why: REFUSALS[0] }, { kind: "record", why: REFUSALS[1] }]);
+  assert.ok(!JSON.stringify(turn.refused).match(/AST-50676|CHL-A|SMP/));
+});
+
+test("D3 (G14): a figure card's parts are its asset's, visible at the board's level", () => {
+  const s = createSystem({ seed: 7 }), o = s.ont, lvl = { minClearance: "technician" };
+  assert.equal(checkCard(o, lvl, { kind: "figure", ref: { ids: ["AST-85704"] }, opts: { parts: ["PRT-HLP-B-13"] } }), null);
+  assert.match(checkCard(o, lvl, { kind: "figure", ref: { ids: ["AST-85704"] }, opts: { parts: ["PRT-HLP-A-13"] } }), /is not a part of HLP-B/);
+  assert.match(checkCard(o, lvl, { kind: "figure", ref: { ids: ["AST-85704"] }, opts: { parts: ["PRT-CHL-A-01"] } }), /^no object PRT-CHL-A-01$/);
+  // a client add keeps the parts, bounded
+  const b = o.get(act(s, "P-028", "create_board", {}).decision.objects[0]);
+  const d = act(s, "P-028", "update_board", { boardId: b.id, version: b.version, op: { op: "add_card", card: { kind: "figure", ref: { ids: ["AST-85704"] }, opts: { parts: ["PRT-HLP-B-13", 7] } } } });
+  assert.equal(d.status, "done", d.reason);
+  assert.deepEqual(o.get(b.id).cards.at(-1).opts, { parts: ["PRT-HLP-B-13"] });
+});

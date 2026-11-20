@@ -38,6 +38,11 @@ export function checkCard(ont, board, card) {
   }
   if (["spec", "figure", "safety"].includes(card.kind) && refIds(card).length !== 1) return `a ${card.kind} card is one asset`;
   if (card.kind === "figure" && !figureFor(refIds(card)[0])) return `${labelOf(ont.get(refIds(card)[0]))} has no figure`;
+  // the parts a figure lights (Phase D ruling 7): its own asset's, each visible at the board's level
+  for (const id of card.kind === "figure" ? card.opts?.parts || [] : []) {
+    if (!at.get(id)) return `no object ${id}`;
+    if (ont.get(id).type !== "Part" || ont.get(id).assetId !== refIds(card)[0]) return `${id} is not a part of ${labelOf(ont.get(refIds(card)[0]))}`;
+  }
   // a procedure card is the procedure and the asset it is run on, which the Start job and the spec bands need (Phase B ruling 9)
   if (card.kind === "procedure") {
     const [p, a] = refIds(card).map((id) => ont.get(id));
@@ -63,6 +68,7 @@ function cardFrom(c, id) {
 }
 const optsFor = (kind, o) => kind === "note" ? { text: noteText(o?.text ?? "") }
   : kind === "model3d" && VIEWS.includes(o?.view) ? { view: o.view }
+  : kind === "figure" && Array.isArray(o?.parts) ? { parts: o.parts.filter((x) => typeof x === "string").slice(0, 20).map((x) => x.slice(0, 80)) }
   : kind === "assessment" && o?.result ? { result: o.result }
   : kind === "answer" ? answerOpts(o)
   : kind === "chat" ? { turns: [] } : {}; // a chat's turns are written only by agent_turn
@@ -85,6 +91,7 @@ export function freeSpot(cards, { x, y, w, h }) {
 }
 const noteText = (t) => { if (typeof t !== "string" || t.length > 4000) throw new Error("a note is text of at most 4000 characters"); return t; };
 
+export const REFUSED = { parts: "a 3D view shows plant items, and these parts have no figure", level: "not on record at this board's level", full: "the board is full", cant: "it can't sit on this board" };
 // Applies one operation to a copy of the board. Edits to the same card are last-write-wins; an edit to a card that
 // went away after the client's version is stale (409). serverMade: only the assess route and the board agent set it.
 export function applyOp(ont, board, op, { actor, at, version, serverMade = false }) {
@@ -237,10 +244,17 @@ export function applyOp(ont, board, op, { actor, at, version, serverMade = false
         chat = { ...cardFrom({ kind: "chat" }, `c${++seq}`), ...freeSpot(b.cards, { x: 40, y: 40, w: 380, h: 420 }) };
         fresh.push(chat);
       }
+      const refused = []; // said under the turn in fixed words, never naming an object (Phase D ruling 8)
       for (const c of (Array.isArray(o.cards) ? o.cards : []).slice(0, 4)) {
-        if (!ARTIFACT_KINDS.includes(c?.kind) || full(fresh.length)) continue;
+        const no = (why) => refused.push({ kind: KINDS.includes(c?.kind) ? c.kind : "card", why });
+        if (!ARTIFACT_KINDS.includes(c?.kind)) { no(REFUSED.cant); continue; }
+        if (full(fresh.length)) { no(REFUSED.full); continue; }
         let card;
-        try { card = cardFrom(c, `c${seq + 1}`); fits(card); } catch { continue; }
+        try { card = cardFrom(c, `c${seq + 1}`); fits(card); } catch (e) {
+          const parts = c.kind === "model3d" && (c.ref?.ids || []).length && c.ref.ids.every((id) => ont.view(actor).get(id)?.type === "Part");
+          no(parts ? REFUSED.parts : /^no object|needs w+; this board is|private to the people/.test(e.message) ? REFUSED.level : REFUSED.cant);
+          continue;
+        }
         const live = [...b.cards, ...fresh];
         if (!["answer", "assessment"].includes(card.kind) && live.some((x) => x.kind === card.kind && JSON.stringify(x.ref) === JSON.stringify(card.ref))) continue;
         seq++;
@@ -250,7 +264,7 @@ export function applyOp(ont, board, op, { actor, at, version, serverMade = false
       b.cards.push(...fresh);
       b.cardSeq = seq;
       chat.opts = { turns: [...chat.opts.turns, { question: a.question, text: str(t.text, 4000), citations: a.citations, model: a.model, level: b.minClearance,
-        by: actor.id, at, commentId: a.commentId, made: fresh.filter((x) => x !== chat).map((x) => x.id) }] };
+        by: actor.id, at, commentId: a.commentId, made: fresh.filter((x) => x !== chat).map((x) => x.id), ...(refused.length ? { refused } : {}) }] };
       break;
     }
     default:
