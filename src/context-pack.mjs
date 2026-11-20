@@ -3,6 +3,8 @@
 // CONTEXT.md; _config/ and skills/ are shared. Rules and routing only, never records: no names, no person, work-order,
 // finding or message ids. Generated from the knowledge graph through the viewer's own view, so a technician's pack lists
 // only the zones they can see. A ContextPack object holds a released snapshot of the sources; that is what is served.
+// The wording (personas, stages, skills, TOOL_ROUTES, who()) ships with the code, outside the snapshot: a code change that
+// rewords the pack changes the reference hash, so the released pack shows behind and needs a new release.
 // Everything imported is used only inside functions: actions.mjs imports this module (an import cycle).
 import { createHash } from "node:crypto";
 import { CLEARANCES, rank } from "./ontology.mjs";
@@ -64,6 +66,7 @@ const PERSONA = {
     output: "Short answers for a phone: the step, what it needs, the band to read against, and the cite; a locked step says why and who unlocks it." }
 };
 
+const CLOSE_PERMIT = "Remove the isolations in the field, then close the permit; WaterOS raises an alert if a work order closes while its permit is still open with isolations applied.";
 const STAGE = {
   "01-request": { title: "Request", state: "requested",
     entry: "An alert, an inspection, a person or a chat message asks for work on an asset.",
@@ -83,7 +86,7 @@ const STAGE = {
     actions: ["start_execution", "complete_step", "record_reading", "tag_part", "raise_deviation", "add_knowledge_note", "raise_issue"], exit: "Every step done, or the job abandoned with a reason.", next: "05-close-and-learn" },
   "05-close-and-learn": { title: "Close and learn", state: "closed or cancelled",
     entry: "The job's steps are done, or the work is cancelled.",
-    does: ["Hand back the permit and remove the isolations, then close it; a work order closed with its permit still open raises an alert.", "The debrief asks close-out questions; each answer becomes a candidate note.", "An engineer verifies a note for the asset, its family or the site.", "The Procedure Steward puts verified notes to the SOP authors; an author with c-author proposes the next version; a manager releases it."],
+    does: [CLOSE_PERMIT, "The debrief asks close-out questions; each answer becomes a candidate note.", "An engineer verifies a note for the asset, its family or the site.", "The Procedure Steward puts verified notes to the SOP authors; an author with c-author proposes the next version; a manager releases it."],
     actions: ["close_permit", "update_work_order", "answer_debrief", "verify_knowledge_note", "propose_procedure_version", "release_procedure"], exit: "Work order `closed`; what was learned is in the next procedure version.", next: null }
 };
 
@@ -95,6 +98,10 @@ const SKILL = {
 };
 
 const words = (s) => String(s).replace(/_/g, " ");
+// Every string read from the graph goes in as one plain line: no newlines (no headings or instructions of its own), no
+// backticks or table pipes, capped, so a hostile name or title can't restructure a file an AI reads.
+const clean = (v, max = 160) => { const t = String(v ?? "").replace(/[`|]/g, "").replace(/\s+/g, " ").trim(); return t.length > max ? `${t.slice(0, max - 1)}\u2026` : t; };
+const deepClean = (v) => (typeof v === "string" ? clean(v) : Array.isArray(v) ? v.map(deepClean) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, deepClean(x)])) : v);
 const sortBy = (k) => (a, b) => String(a[k]).localeCompare(String(b[k]));
 const who = (name) => {
   const a = ACTIONS[name];
@@ -121,8 +128,8 @@ export function packSources(ont) {
 }
 
 // The files for one viewer: sees(id) says whether the viewer's view holds a zone, procedure, requirement or agent.
-export function renderPack(src, sees) {
-  const zones = src.zones.filter((z) => sees(z.id)), hazards = [...new Set(zones.map((z) => z.hazard))].filter((h) => h !== "none");
+export function renderPack(raw, sees) {
+  const src = deepClean(raw), zones = src.zones.filter((z) => sees(z.id)), hazards = [...new Set(zones.map((z) => z.hazard))].filter((h) => h !== "none");
   const agents = new Map(src.agents.filter((a) => sees(a.id)).map((a) => [a.name, a]));
   const files = {};
   const layer0 = [
@@ -159,15 +166,16 @@ export function renderPack(src, sees) {
 
   files["_config/clearance.md"] = ["# Clearance", "", `Five levels, lowest first: ${CLEARANCES.join(", ")}. Each sees its own level and below.`, "",
     "| Role | Clearance |", "| --- | --- |", ...src.roles.map(([r, c]) => `| \`${r}\` | ${c} |`), "",
-    "- An object in a zone above the viewer, or with an audience the viewer is not in, is not shown.",
+    "- An object in a zone above the viewer is not shown.",
+    "- An object naming an audience is shown only to the people on it and to managers.",
     "- Assignment grants sight: a person given work in a zone above them sees that work order, its asset, the zone and the asset's open permit and isolation points, until the work order ends. Only a person at supervisor or above gives that grant.",
-    "- Private records (chats, a person's jobs) stay with the people named on them.", ""].join("\n");
+    "- A job's step records are seen by the person who did it, their supervisor, the engineers and the managers; a chat by its members and the managers.", ""].join("\n");
 
   files["_config/competence.md"] = ["# Competence", "",
     "A job asks two things of the person doing it, checked when the job is scheduled and when it starts:",
     "1. The trade of the asset, at level 2 (level 3 for a P1): `trade:<trade>`.",
     `2. The zone's hazard competence, at level 1:${hazards.filter((h) => src.hazardCompetence[h]).map((h) => ` ${h} needs \`${src.hazardCompetence[h]}\`;`).join("") || " none in your zones;"} other hazards ask for none beyond the trade.`, "",
-    "| Asset family | Trade |", "| --- | --- |", ...Object.entries(src.trades).sort().map(([t, tr]) => `| ${words(t)} | ${tr} |`), "| any other | fitter |", "",
+    "| Asset family | Trade |", "| --- | --- |", ...Object.entries(src.trades).sort().map(([t, tr]) => `| ${words(t)} | ${tr} |`), "| raw-water sampling round | no trade |", "| any other | fitter |", "",
     `- Verifying an isolation: a second person, at supervisor or above, in one of these roles: ${src.verifiers.map((r) => `\`${r}\``).join(", ")}.`,
     "- Proposing a procedure or context pack version: an engineer holding `c-author`.",
     "- A refusal names the competence missing, never the person.", ""].join("\n");
@@ -177,8 +185,8 @@ export function renderPack(src, sees) {
     "- One open permit per asset. Two open on one asset is a clash: no step unlocks until one closes.",
     "- An intrusive step is locked until the permit is open and every point on the asset's isolation list is applied and verified.",
     "- The person who applied an isolation never verifies it; a second person does.",
-    "- An agent proposes changes to an asset under an open permit unless the person behind it holds the permit, or is a supervisor or above.",
-    "- Close the permit only after the isolations are removed; a closed work order with its permit open raises an alert.", "",
+    `- Agents (\`permit-holder\`): ${src.constraints.find((c) => c.id === "permit-holder")?.text ?? ""}`,
+    `- ${CLOSE_PERMIT}`, "",
     "## Who does what", ...["request_permit", "open_permit", "record_isolation", "verify_isolation", "close_permit"].map(who), ""].join("\n");
 
   const fw = [...new Set(src.frameworks.filter((f) => !f.zoneId || sees(f.zoneId)).map((f) => f.framework))];
@@ -237,13 +245,30 @@ export function seedContextPack(ont) {
     releasedBy: "P-001", releasedAt: at, reason: "Initial pack", created: at, prov: { source: "CONFIG", source_uri: "synth://config/CTX-v1", source_version: "v1", extracted_at: at, confidence: 1 } });
 }
 
-// For an author only (scripts/context-pack.mjs --draft): the pack as the graph holds it now, headed as a draft. Never served.
-export const DRAFT_HEAD = "# DRAFT — not released";
-export function draftPack(ont, viewer) {
-  const files = buildPack(ont, viewer), head = `${DRAFT_HEAD}\n\nThe pack as the knowledge graph holds it now, for its author to read. Assistants are not served it until a manager releases it.\n\n`;
-  for (const p of ["CLAUDE.md", "AGENTS.md", "GEMINI.md"]) files[p] = head + files[p];
-  return files;
+const narrow = (files, persona, path) => {
+  if (persona && !PERSONAS.includes(persona)) throw Object.assign(new Error(`persona is one of ${PERSONAS.join(", ")}`), { status: 400 });
+  let out = persona ? Object.fromEntries(Object.entries(files).filter(([p]) => !p.startsWith("personas/") || p.startsWith(`personas/${persona}/`))) : files;
+  if (path != null) {
+    if (!Object.hasOwn(out, path)) throw Object.assign(new Error(`${String(path).slice(0, 80)} not found`), { status: 404, code: -32002 });
+    out = { [path]: out[path] };
+  }
+  return out;
+};
+
+// The latest draft, as its reviewer reads it before release: its own stored sources (never the live graph), through the
+// reader's view, every file headed as a draft. Engineers and above see a draft; never served to assistants.
+export const DRAFT_HEAD = "# DRAFT \u2014 not released";
+const latestDraft = (ont, viewer) => ont.view(viewer).list("ContextPack", (p) => p.state === "draft").sort((a, b) => b.version - a.version)[0] || null;
+export function draftView(ont, viewer, { persona = null, path = null } = {}) {
+  const d = latestDraft(ont, viewer);
+  if (!d) throw Object.assign(new Error("no draft context pack"), { status: 404 });
+  const head = `${DRAFT_HEAD}\n\nContext pack v${d.version} as proposed, for review before release. Assistants are not served it.\n\n`;
+  const files = Object.fromEntries(Object.entries(narrow(renderPack(d.sources, seer(ont, viewer)), persona, path)).map(([p, t]) => [p, head + t]));
+  return { id: d.id, version: d.version, state: d.state, files };
 }
+export const draftPack = (ont, viewer, opts) => draftView(ont, viewer, opts).files;
+// What a release must match: the draft rendered for the reference viewer with today's wording.
+export const draftHash = (ont, d) => packHash(renderPack(d.sources, seer(ont, REF_VIEWER)));
 
 // Which version is served, and whether the KG has moved on since (a zone hazard, a procedure release): behind.
 export function packStatus(ont) {
@@ -258,22 +283,21 @@ export function servedPack(ont, viewer, { persona = null, path = null } = {}) {
   if (persona && !PERSONAS.includes(persona)) throw Object.assign(new Error(`persona is one of ${PERSONAS.join(", ")}`), { status: 400 });
   const r = released(ont), st = packStatus(ont);
   if (!r) throw Object.assign(new Error("no context pack is released"), { status: 404, code: -32002 });
-  let files = renderPack(r.sources, seer(ont, viewer));
-  if (persona) files = Object.fromEntries(Object.entries(files).filter(([p]) => !p.startsWith("personas/") || p.startsWith(`personas/${persona}/`)));
-  if (path != null) {
-    if (!Object.hasOwn(files, path)) throw Object.assign(new Error(`${String(path).slice(0, 80)} not found`), { status: 404, code: -32002 });
-    files = { [path]: files[path] };
-  }
-  return { version: st.version, state: st.state, behind: st.behind, files };
+  return { version: st.version, state: st.state, behind: st.behind, files: narrow(renderPack(r.sources, seer(ont, viewer)), persona, path) };
 }
 
-// The Agents panel's controls: the draft waiting for release (engineer and above see it), whether this person may propose
-// (engineer with a current c-author) and release (manager, by hand, with a draft waiting).
+// The Agents panel's controls: the draft waiting for release (engineer and above see it) with what it changes against
+// the released pack and the hash a release must match, whether this person may propose (engineer with a current c-author)
+// and release (manager, by hand, with a draft waiting).
 export function packControls(ont, viewer, now) {
-  const d = ont.view(viewer).list("ContextPack", (p) => p.state === "draft").sort((a, b) => b.version - a.version)[0];
+  const d = latestDraft(ont, viewer), r = released(ont);
   const may = (a) => rank(viewer?.clearance) >= rank(ACTIONS[a].minClearance);
   const author = !!viewer?.id && ont.list("Competency", (c) => c.personId === viewer.id && c.competency === "c-author" && c.validTo >= String(now).slice(0, 10)).length > 0;
-  return { draft: d ? { id: d.id, version: d.version, reason: d.reason } : null, mayPropose: may("propose_context_pack") && author, mayRelease: may("release_context_pack") && !!d };
+  const diff = () => {
+    const a = r ? renderPack(r.sources, seer(ont, viewer)) : {}, b = renderPack(d.sources, seer(ont, viewer));
+    return { changed: Object.keys(b).filter((p) => p in a && a[p] !== b[p]), added: Object.keys(b).filter((p) => !(p in a)), removed: Object.keys(a).filter((p) => !(p in b)) };
+  };
+  return { draft: d ? { id: d.id, version: d.version, reason: d.reason, hash: draftHash(ont, d), ...diff() } : null, mayPropose: may("propose_context_pack") && author, mayRelease: may("release_context_pack") && !!d };
 }
 
 // MCP resources provider for src/mcp-server.mjs: { list(viewer), read(uri, viewer) }.

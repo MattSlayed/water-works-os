@@ -212,23 +212,32 @@ function askHtml(question, r, picked, today, width) {
 }
 
 // ---------- Connect an assistant (Phase H2): the released ICM context pack, rendered for you, and its release ----------
-async function drawPack(host, persona = "") {
-  let p;
-  try { p = await api(`/api/context-pack${persona ? `?persona=${encodeURIComponent(persona)}` : ""}`); } catch (e) { host.innerHTML = `<h2>Connect an assistant</h2><p class="meta">${esc(e.message)}</p>`; return; }
+// draft: show the latest draft's own files (as it would be released) instead of the released pack; Release sits only there.
+async function drawPack(host, persona = "", draft = false) {
+  let p, shown;
+  const q = persona ? `persona=${encodeURIComponent(persona)}` : "";
+  try {
+    p = await api(`/api/context-pack${q ? `?${q}` : ""}`);
+    shown = draft && p.draft ? await api(`/api/context-pack?draft=1${q ? `&${q}` : ""}`) : p;
+  } catch (e) { host.innerHTML = `<h2>Connect an assistant</h2><p class="meta">${esc(e.message)}</p>`; return; }
+  const d = p.draft, isDraft = shown !== p, list = (xs) => (xs.length ? xs.map(esc).join(", ") : "none");
   host.innerHTML = `<div class="row"><h2>Connect an assistant</h2>${p.behind ? pill("behind", "watch") : pill(p.state)}</div>
-    <p class="meta">Context pack ${esc(packSummary(p))}. Rules and routing for an AI assistant, rendered for you: it never widens what you can see. Served over MCP as wateros://context/ resources and by the get_context tool.</p>
-    <label class="field">Persona <select id="ctxpersona"><option value="">All personas</option>${PACK_PERSONAS.map((x) => `<option${x === persona ? " selected" : ""}>${x}</option>`).join("")}</select></label>
+    <p class="meta">Context pack ${esc(packSummary(p))}. Rules and routing for an AI assistant, rendered for you: it never widens what you can see. Served over MCP (wateros://context/… resources and the get_context tool) once the MCP connection is configured. A code change to the pack's wording also marks it behind and needs a new release.</p>
+    <div class="btns"><label class="field">Persona <select id="ctxpersona"><option value="">All personas</option>${PACK_PERSONAS.map((x) => `<option${x === persona ? " selected" : ""}>${x}</option>`).join("")}</select></label>
+      ${d ? `<button class="btn" id="ctxmode">${isDraft ? `Show released v${esc(p.version)}` : `Show draft v${esc(d.version)}`}</button>` : ""}</div>
+    ${d ? `<h3>New version</h3><p class="meta">Draft v${esc(d.version)} waits for release: ${esc(d.reason)}. ${d.changed.length + d.added.length + d.removed.length ? `Against the released pack: changed ${list(d.changed)}; added ${list(d.added)}; removed ${list(d.removed)}.` : "Its files are the same as the released pack's."}</p>` : ""}
+    ${isDraft ? `<p class="meta"><b>You are reading the draft</b>, as it would be released.</p>${p.mayRelease ? `<div class="btns"><button class="btn primary" id="ctxrelease">Release v${esc(d.version)}</button><span class="meta">Human-only: you release it yourself; no agent can.</span></div>` : ""}`
+      : p.mayRelease ? `<p class="meta">Read the draft before you release it.</p>` : ""}
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-top:10px">
-      <nav aria-label="Pack files"><ul class="list">${packGroups(p.files).map((g) => `<li><div class="meta">${esc(g.group)}</div><div class="btns">${g.paths.map((f) => `<button class="btn" data-ctxfile="${esc(f)}">${esc(g.group === "Layer 0" ? f : f.slice(g.group.length + 1))}</button>`).join("")}</div></li>`).join("")}</ul></nav>
+      <nav aria-label="Pack files"><ul class="list">${packGroups(shown.files).map((g) => `<li><div class="meta">${esc(g.group)}</div><div class="btns">${g.paths.map((f) => `<button class="btn" data-ctxfile="${esc(f)}">${esc(g.group === "Layer 0" ? f : f.slice(g.group.length + 1))}</button>`).join("")}</div></li>`).join("")}</ul></nav>
       <div><div class="row"><b class="mono" id="ctxname"></b><button class="btn" id="ctxcopy">Copy</button></div><pre id="ctxtext" tabindex="0"></pre></div>
     </div>
-    ${p.draft ? `<h3>New version</h3><p class="meta">Draft v${esc(p.draft.version)} waits for release: ${esc(p.draft.reason)}</p>` : ""}
-    ${p.mayRelease ? `<div class="btns"><button class="btn primary" id="ctxrelease">Release v${esc(p.draft.version)}</button><span class="meta">Human-only: you release it yourself; no agent can.</span></div>` : ""}
     ${p.mayPropose ? `<form id="ctxpropose" class="btns"><label class="field">Reason<input id="ctxreason" required placeholder="What changed in the plant's rules"></label><button class="btn">Propose new version</button></form>` : ""}
     <h3>Outside assistants</h3><p class="meta" id="ctxoutside">Available when the MCP sign-in is configured.</p>`;
-  const show = (f) => { $("#ctxname", host).textContent = f; $("#ctxtext", host).textContent = p.files[f]; host.querySelectorAll("[data-ctxfile]").forEach((b) => b.classList.toggle("primary", b.dataset.ctxfile === f)); };
-  show(p.files["CLAUDE.md"] != null ? "CLAUDE.md" : Object.keys(p.files)[0]);
-  $("#ctxpersona", host).addEventListener("change", (e) => drawPack(host, e.target.value));
+  const show = (f) => { $("#ctxname", host).textContent = f; $("#ctxtext", host).textContent = shown.files[f]; host.querySelectorAll("[data-ctxfile]").forEach((b) => b.classList.toggle("primary", b.dataset.ctxfile === f)); };
+  show(shown.files["CLAUDE.md"] != null ? "CLAUDE.md" : Object.keys(shown.files)[0]);
+  $("#ctxpersona", host).addEventListener("change", (e) => drawPack(host, e.target.value, isDraft));
+  $("#ctxmode", host)?.addEventListener("click", () => drawPack(host, persona, !isDraft));
   host.querySelectorAll("[data-ctxfile]").forEach((b) => b.addEventListener("click", () => show(b.dataset.ctxfile)));
   // the clipboard needs a secure context; elsewhere the text is selected for Ctrl+C
   $("#ctxcopy", host).addEventListener("click", () => {
@@ -237,7 +246,8 @@ async function drawPack(host, persona = "") {
     if (navigator.clipboard?.writeText) navigator.clipboard.writeText(pre.textContent).then(() => toast(`${name} copied.`), select); else select();
   });
   const act = async (action, params, done) => { try { await api(`/api/actions/${action}`, { method: "POST", body: { params } }); toast(done); } catch (e) { toast(e.message); } drawPack(host, persona); };
-  $("#ctxrelease", host)?.addEventListener("click", (e) => { e.target.disabled = true; act("release_context_pack", { packId: p.draft.id }, `Context pack v${p.draft.version} released.`); });
+  // the hash ties the release to the draft as shown: if it changed since, the server refuses
+  $("#ctxrelease", host)?.addEventListener("click", (e) => { e.target.disabled = true; act("release_context_pack", { packId: p.draft.id, hash: p.draft.hash }, `Context pack v${p.draft.version} released.`); });
   $("#ctxpropose", host)?.addEventListener("submit", (e) => {
     e.preventDefault();
     const reason = $("#ctxreason", host).value.trim();

@@ -9,7 +9,7 @@ import { jobBrief, readingNeed, pastJobs, noteScopeText } from "./brief.mjs";
 import { validateStatement, replay } from "./studio.mjs";
 import { TEMPLATES } from "./templates.mjs";
 import { applyOp, prefill, neededLevel, procedureLevel, refIds, aboutIds } from "./boards.mjs";
-import { packSources, renderPack, packHash, REF_VIEWER } from "./context-pack.mjs";
+import { packSources, renderPack, packHash, REF_VIEWER, draftHash } from "./context-pack.mjs";
 
 export const LEVELS = ["read", "draft", "notify", "propose", "act"];
 const lv = (l) => LEVELS.indexOf(l);
@@ -1433,6 +1433,9 @@ Object.assign(ACTIONS, {
     if (next?.type !== "ContextPack") throw new Error(`packId ${String(p.packId).slice(0, 40)} not found`);
     if (next.state !== "draft") throw new Error(`${next.id} is ${next.state}, not a draft`);
     const prev = ont.list("ContextPack", (x) => x.state === "released")[0];
+    // no rollback by an old draft; and what is released is exactly what the releaser was shown (hash, when sent)
+    if (prev && next.version < prev.version) throw new Error(`v${next.version} is older than the released v${prev.version}; propose a new version instead`);
+    if (p.hash != null && p.hash !== draftHash(ont, next)) throw new Error(`${next.id} changed since you read it; reload it before releasing`);
     const undo = [setProps(ont, next.id, { state: "released", releasedBy: ctx.actor.id, releasedAt: ctx.now() })];
     if (prev) undo.push(setProps(ont, prev.id, { state: "superseded" }));
     return { objects: [next.id, ...(prev ? [prev.id] : [])], revert: () => undo.forEach((f) => f()) };

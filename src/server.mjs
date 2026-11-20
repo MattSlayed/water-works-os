@@ -45,7 +45,7 @@ import { verifyIapJwt, googleIapKeys, parseOperators, mayActAs } from "./iap.mjs
 import { createPresence } from "./presence.mjs";
 import { connectOdoo } from "./connectors/odoo.mjs";
 import { syncFromOdoo, odooWriteBack } from "./odoo-sync.mjs";
-import { servedPack, packControls } from "./context-pack.mjs";
+import { servedPack, packControls, draftView } from "./context-pack.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const WEB = path.resolve(here, "..", "web");
@@ -666,7 +666,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       if (!Object.hasOwn(WINDOWS, window) || !SOURCES.includes(source)) throw new HttpError(400, "window is 4h, 24h or 7d; source is auto, historian or wateros");
       return { id, now: tel.now(), ...(await readHistory({ tel, ont, historian: sys.historian }, id, window, source)) };
     }],
-    ["GET", /^\/api\/context-pack$/, (v, m, url) => ({ ...servedPack(ont, v, { persona: url.searchParams.get("persona") }), ...packControls(ont, v, tel.now()) })],
+    ["GET", /^\/api\/context-pack$/, (v, m, url) => (url.searchParams.get("draft") ? draftView(ont, v, { persona: url.searchParams.get("persona") }) : { ...servedPack(ont, v, { persona: url.searchParams.get("persona") }), ...packControls(ont, v, tel.now()) })],
     ["GET", /^\/api\/agents$/, () => runtime.specs().map((s) => {
       const props = ont.list("Proposal", (p) => p.actorId === s.name);
       const decided = props.filter((p) => p.state !== "open");
