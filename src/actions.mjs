@@ -796,6 +796,12 @@ export const ACTIONS = {
     // deleting your own words stays open on a closed board (ruling 5)
     if (!mine && b.status !== "open") throw new Error(`${b.id} is closed; reopen it to edit`);
     ont.upsert({ id: c.id, type: "BoardComment", text: "", mentions: [] });
+    // an @agent turn asked with these words goes from its chat, reply too (it answers them, and may echo them), as a
+    // deleted chat card's turns do; a doc it made stays its own card, without the question (plan phase 4, ruling 29)
+    const scrub = (k) => k.kind === "chat" && k.opts.turns.some((t) => t.commentId === c.id) ? { ...k, opts: { turns: k.opts.turns.filter((t) => t.commentId !== c.id) } }
+      : k.kind === "answer" && k.opts.commentId === c.id ? { ...k, opts: { ...k.opts, question: null, commentId: null } } : k;
+    const cards = b.cards.map(scrub), archived = b.archived.map((a) => ({ ...a, item: scrub(a.item) }));
+    if (cards.some((k, i) => k !== b.cards[i]) || archived.some((a, i) => a.item !== b.archived[i].item)) ont.upsert({ id: b.id, type: "Board", cards, archived, version: b.version + 1, updatedAt: ctx.now() });
     dropNotes(ont, new Set([c.id]));
     for (const o of boardQuotes(ont, new Set([c.id]))) ont.remove(o.id); // a stored answer quoting it would outlive it
     ont.remove(c.id);

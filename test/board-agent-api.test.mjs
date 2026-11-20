@@ -76,6 +76,22 @@ test("@agent in a comment is a turn in the board's chat; past the cap the commen
   assert.equal((await post(`/api/boards/${b.id}/conclusion-draft`, {}, "P-029")).status, 429);
   assert.equal((await call(`/api/boards/${b.id}/ask`, { as: "P-001" })).json.left, 30, "another person starts fresh"); // P-001 has not asked yet
 });
+test("deleting an @agent comment takes its turn out of the chat and its words off the doc it made; other turns stay", async () => {
+  const b = (await post("/api/boards", { originId: "AST-85704" }, "P-030")).json;
+  const first = (await post(`/api/boards/${b.id}/ask`, { question: "ZEBRA-KEEP what next?" }, "P-030")).json;
+  const c = (await post(`/api/boards/${b.id}/comments`, { text: "@agent write a report ZEBRA-CMT" }, "P-030")).json;
+  const doc = c.answer.made[0];
+  let board = (await call(`/api/boards/${b.id}`, { as: "P-030" })).json;
+  assert.deepEqual([c.answer.chatId, board.cards.find((x) => x.id === doc).opts.commentId], [first.chatId, c.id]);
+  await post(`/api/boards/${b.id}/ops`, { op: "archive_card", id: doc, version: board.version }, "P-030"); // an archived doc is cleaned too
+  assert.ok(JSON.stringify(snapshotOf(sys)).includes("ZEBRA-CMT"));
+  assert.equal((await post(`/api/boards/${b.id}/comments/${c.id}/delete`, {}, "P-030")).status, 200);
+  assert.ok(!JSON.stringify(snapshotOf(sys)).includes("ZEBRA-CMT"), "the comment's words are nowhere");
+  board = (await call(`/api/boards/${b.id}`, { as: "P-030" })).json;
+  assert.deepEqual(board.cards.find((x) => x.id === first.chatId).opts.turns.map((t) => t.question), ["ZEBRA-KEEP what next?"]);
+  assert.equal(board.archived.find((a) => a.item.id === doc).item.opts.question, null, "the doc it made stays, without the question");
+  assert.equal(board.version, 5, "one more version, so open tabs refetch");
+});
 test("a conclusion draft stores nothing and counts one ask", async () => {
   const b = (await post("/api/boards", { originId: "AST-85704" }, "P-001")).json;
   await post(`/api/boards/${b.id}/ops`, { op: "add_card", card: { kind: "note", ref: { ids: [] }, opts: { text: "ZEBRA-DRAFT" } }, version: 1 }, "P-001");
