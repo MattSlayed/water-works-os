@@ -25,7 +25,7 @@ const call = async (name, args, opts) => {
   return { ...r, result: r.json?.result, data: r.json?.result && JSON.parse(r.json.result.content[0].text) };
 };
 
-test("initialize then list: a technician gets 13 tools and no cypher", async () => {
+test("initialize then list: a technician gets 14 tools (13 KG tools and get_context) and no cypher", async () => {
   const init = await rpc({ id: 1, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "t", version: "0" } } });
   assert.equal(init.status, 200);
   assert.ok(init.headers.get("mcp-session-id"));
@@ -37,7 +37,8 @@ test("initialize then list: a technician gets 13 tools and no cypher", async () 
   assert.equal(note.json, null);
   const list = await rpc({ id: 2, method: "tools/list" });
   const names = list.json.result.tools.map((t) => t.name);
-  assert.equal(names.length, 13);
+  assert.equal(names.length, 14);
+  assert.ok(names.includes("get_context"), "the context pack tool sits beside the KG tools");
   assert.ok(!names.includes("cypher"));
   for (const t of list.json.result.tools) assert.ok(t.description && t.inputSchema.type === "object");
 });
@@ -126,7 +127,7 @@ test("2026-07-28: server/discover, results marked complete with ttl and cache sc
   assert.equal(r._meta["io.modelcontextprotocol/serverInfo"].name, "wateros");
   const list = (await modern("tools/list")).json.result;
   assert.equal(list.resultType, "complete");
-  assert.equal(list.tools.length, 13);
+  assert.equal(list.tools.length, 14);
   assert.ok(list.ttlMs > 0);
   assert.equal(list.cacheScope, "private");
   const c = await modern("tools/call", { name: "search", arguments: { q: "HLP-B" } });
@@ -156,10 +157,11 @@ test("2026-07-28: header checks are 400 HeaderMismatch, an unsupported version i
   assert.equal((await rpc({ id: 1, method: "ping" })).status, 200, "and kept for legacy clients");
 });
 
-test("resources: empty by default; a provider hook lists and reads with the viewer", async () => {
-  assert.deepEqual((await modern("resources/list")).json.result.resources, []);
+test("resources: the released context pack by default; a provider hook lists and reads with the viewer", async () => {
+  assert.ok((await modern("resources/list")).json.result.resources.some((r) => r.uri === "wateros://context/CLAUDE.md"));
   const nf = await modern("resources/read", { uri: "wateros://x" });
-  assert.equal(nf.json.error.code, -32002);
+  assert.equal(nf.json.error.code, -32602, "2026-07-28: not found is invalid params");
+  assert.equal((await rpc({ id: 1, method: "resources/read", params: { uri: "wateros://x" } })).json.error.code, -32002, "and -32002 for a 2025 client");
   const seen = [];
   const resources = {
     list: (v) => { seen.push(["list", v.id]); return [{ uri: "wateros://packs/safety", name: "safety", mimeType: "text/markdown" }]; },

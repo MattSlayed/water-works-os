@@ -301,12 +301,13 @@ test("the panel sits in the Agents section: no new menu item, copy with a fallba
   assert.match(agents, /id="ctxpack"/);
   assert.match(agents, /drawPack\(\$\("#ctxpack"\)\)/);
   const panel = app.slice(app.indexOf("async function drawPack("), app.indexOf("const views = {"));
-  for (const s of ["/api/context-pack", "navigator.clipboard?.writeText", "selectNodeContents", "release_context_pack", "propose_context_pack", "Outside assistants", "Available when the MCP sign-in is configured.", "Human-only", 'id="ctxpersona"',
+  for (const s of ["/api/context-pack", "navigator.clipboard?.writeText", "selectNodeContents", "release_context_pack", "propose_context_pack", "Outside assistants", "outsideHtml(p.mcp)", "bind_mcp_persona", "revoke_mcp_binding", "set_mcp_client_policy", "Human-only", 'id="ctxpersona"',
     "Served over MCP (wateros://context/… resources and the get_context tool) once the MCP connection is configured.", "?draft=1", "packId: shown.id, hash: shown.hash", "A code change to the pack's wording also marks it behind"]) assert.ok(panel.includes(s), s);
   assert.match(app, /import \{ PACK_PERSONAS, packSummary, packGroups \} from "\/context-pack\.js";/);
   const r = await fetch(`${base}/context-pack.js`);
   assert.match(r.headers.get("content-type"), /javascript/);
-  assert.match(fs.readFileSync(path.join(ROOT, "web", "sw.js"), "utf8"), /"\/context-pack\.js"/);
+  assert.match(fs.readFileSync(path.join(ROOT, "web", "sw.js"), "utf8"), /"\/context-pack\.js", "\/mcp-connect\.js"/);
+  assert.match(app, /import \{ outsideHtml \} from "\/mcp-connect\.js";/);
 });
 
 test("the script: --draft writes the stored draft for a persona, every file headed; a non-empty --out needs --force", async () => {

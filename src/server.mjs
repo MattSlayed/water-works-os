@@ -46,7 +46,7 @@ import { createMcpAuth, policyId } from "./mcp-auth.mjs";
 import { createPresence } from "./presence.mjs";
 import { connectOdoo } from "./connectors/odoo.mjs";
 import { syncFromOdoo, odooWriteBack } from "./odoo-sync.mjs";
-import { servedPack, packControls, draftView } from "./context-pack.mjs";
+import { servedPack, packControls, draftView, contextResources, getContextTool } from "./context-pack.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const WEB = path.resolve(here, "..", "web");
@@ -166,9 +166,21 @@ export async function odooFor(sys, env = process.env, { log: log0 = console.log,
 // siteAgentClient: a Claude-shaped client for the Site Agent, for tests only (plan phase 4, ruling 20).
 // mcpAuth (src/mcp-auth.mjs, WWOS_MCP_ISSUER): /mcp takes OAuth bearer tokens only, bound to personas (Phase H1).
 // mcpOnly: serve /mcp and its discovery documents and nothing else (the carve-out service outside IAP).
-// mcpResources: the MCP resources provider {list(viewer), read(uri, viewer)} (H2's context packs); none by default.
-export function createServer(sys, { kgTools = createKgTools({ backend: createMemoryBackend(sys), ont: sys.ont, tel: sys.tel, crosswalk: loadCrosswalk() }), iap, now = Date.now, siteAgentClient = null, mcpAuth = null, mcpOnly = false, mcpResources } = {}) {
+// mcpResources: the MCP resources provider {list(viewer), read(uri, viewer)}; H2's released context pack by default, in
+// every mode (local, IAP, OAuth and the carve-out), with its get_context tool beside the KG tools on /mcp.
+// mcpResource: the outside /mcp URL (WWOS_MCP_RESOURCE) when another service verifies its tokens (the main service behind
+// IAP, with the carve-out outside it): the Agents panel then offers binding. With mcpAuth it is that resource.
+export function createServer(sys, { kgTools = createKgTools({ backend: createMemoryBackend(sys), ont: sys.ont, tel: sys.tel, crosswalk: loadCrosswalk() }), iap, now = Date.now, siteAgentClient = null, mcpAuth = null, mcpOnly = false, mcpResources = contextResources(sys.ont), mcpResource = null } = {}) {
   const { ont, tel, actions, runtime, copilot, audit, channels } = sys;
+  const mcpTools = [...kgTools, getContextTool(ont)];
+  // The panel's "Outside assistants": whether MCP sign-in is set up, my own active binding (ids and dates only: the
+  // ontology keeps no email) and, for a manager, the client policies. Nothing a viewer could not read by right.
+  const mcpUrl = mcpAuth?.metadata.resource ?? mcpResource;
+  const mcpStatus = (v) => (!mcpUrl ? { oauth: false } : {
+    oauth: true, resource: mcpUrl, signedIn: !!v.signedIn,
+    bindings: ont.list("McpBinding", (b) => b.personId === v.id && b.state === "active").map((b) => ({ id: b.id, persona: b.personId, at: b.at })),
+    policies: rank(v.clearance) >= rank("manager") ? ont.list("McpClientPolicy").map((p) => ({ clientId: p.clientId, privateRecords: p.privateRecords === true, at: p.at })) : null
+  });
   const siteAgent = createSiteAgent({ ont, tel, tools: kgTools, client: siteAgentClient });
   // an assessment artifact reads the board's own trend source, as the assess route does
   const boardAgent = createBoardAgent({ ont, tel, actions, siteAgent, read: (id, w) => readHistory({ tel, ont, historian: sys.historian }, id, w) });
@@ -682,7 +694,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       if (!Object.hasOwn(WINDOWS, window) || !SOURCES.includes(source)) throw new HttpError(400, "window is 4h, 24h or 7d; source is auto, historian or wateros");
       return { id, now: tel.now(), ...(await readHistory({ tel, ont, historian: sys.historian }, id, window, source)) };
     }],
-    ["GET", /^\/api\/context-pack$/, (v, m, url) => (url.searchParams.get("draft") ? draftView(ont, v, { persona: url.searchParams.get("persona") }) : { ...servedPack(ont, v, { persona: url.searchParams.get("persona") }), ...packControls(ont, v, tel.now()) })],
+    ["GET", /^\/api\/context-pack$/, (v, m, url) => (url.searchParams.get("draft") ? draftView(ont, v, { persona: url.searchParams.get("persona") }) : { ...servedPack(ont, v, { persona: url.searchParams.get("persona") }), ...packControls(ont, v, tel.now()), mcp: mcpStatus(v) })],
     ["GET", /^\/api\/agents$/, () => runtime.specs().map((s) => {
       const props = ont.list("Proposal", (p) => p.actorId === s.name);
       const decided = props.filter((p) => p.state !== "open");
@@ -1009,7 +1021,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
         // each call and read is audited as the persona; the carve-out keeps no state, so it logs the row too (Cloud Logging)
         const onUse = (kind, ref) => { const row = audit.append({ actor: v.id, actorKind: "mcp-client", signedIn: v.signedIn ?? null, clientId: v.outside?.clientId ?? null, action: `mcp.${kind}`, ref }); if (mcpOnly) console.log(JSON.stringify({ mcpAudit: row })); };
         const stepUp = (r, scope) => { const e = mcpAuth.stepUp(scope); r.writeHead(e.status, { "content-type": "application/json", ...e.headers }); r.end(JSON.stringify({ error: e.message })); };
-        return await handleMcp(req, res, { tools: kgTools, viewer: v, resources: mcpResources, onUse, stepUp });
+        return await handleMcp(req, res, { tools: mcpTools, viewer: v, resources: mcpResources, onUse, stepUp });
       }
       // The chat stub's webhook: the sender is the channel member, not a console user.
       // shortcut: header-trusted sender, like x-acting-user; a real WhatsApp webhook verifies Meta's signature.
@@ -1100,7 +1112,7 @@ if (process.argv[1] && path.resolve(process.argv[1]).toLowerCase() === SELF.toLo
   const sys = createSystem({ seed: 7, state });
   await odooFor(sys, process.env); // before the agents' start-of-shift runs read the plant
   const iap = process.env.WWOS_IAP_AUDIENCE ? { audience: process.env.WWOS_IAP_AUDIENCE, keys: googleIapKeys(), operators } : undefined;
-  const server = createServer(sys, { kgTools: await kgToolsFor(sys, process.env, { writeThrough: true }), iap, mcpAuth });
+  const server = createServer(sys, { kgTools: await kgToolsFor(sys, process.env, { writeThrough: true }), iap, mcpAuth, mcpResource: process.env.WWOS_MCP_RESOURCE || null });
   // a resumed shift has had its start-of-shift runs
   if (!state) for (const a of ["Shift Handover", "Process Watch", "Asset Watch", "Permit Guard", "Shift Cover", "Drop Pack", "Project Watch", "Procedure Steward"]) sys.runtime.run(a, { actingUser: SYSTEM_USER, trigger: { kind: "startup" } });
   setInterval(() => server.tick(1), 2000).unref();

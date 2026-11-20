@@ -13,6 +13,11 @@ There are three modes. Which one runs depends on the environment:
 ## What an outside assistant gets
 
 - **Tools:** the read-only KG tools, at the bound persona's clearance, zones and grants: `search`, `get`, `neighbors`, `upstream`, `downstream`, `readings`, `events`, `documents`, `project_status`, `read`, `locate`, `asset_context`.
+- **The plant's context pack (ICM):** the house rules, zones and hazards, permits, competence, the five personas (project manager, quality, safety, risk, artisan), the work-order stages and skills. It holds rules and routing, never records, and each file is rendered for the bound persona: a technician's pack leaves out the zones a technician can't see. Only the released version is served, never a draft. It comes in two forms, in every mode (local, IAP and OAuth):
+  - **Resources:** `resources/list` and `resources/read` on `wateros://context/<path>`, for example `wateros://context/CLAUDE.md` or `wateros://context/personas/safety/AGENT.md`. A path that is not in the pack answers `-32602` to a 2026-07-28 client and `-32002` to a 2025 one.
+  - **The `get_context` tool** (`{persona?, path?}`), for clients that ignore resources, such as ChatGPT. It returns the same files.
+
+  For an outside client, a resource's text is the data line, a blank line, then the file exactly.
 - **Off for outside clients:** `people` (the one door to names) and `cypher`, at any clearance.
 - **Chats, messages and job records** (Channel, Message, Execution) are left out of every result. A client gets them only when both of these hold:
   - a manager has set its client policy (`set_mcp_client_policy`, `privateRecords: true`);
@@ -34,7 +39,11 @@ There are three modes. Which one runs depends on the environment:
 A token names an email (or the identity provider's `sub`), never a WaterOS person. So each operator binds once, from inside WaterOS:
 
 1. Sign in to WaterOS and act as the persona your assistants should use.
-2. Run the `bind_mcp_persona` action. Behind IAP, the outside identity is your signed-in email. Locally, pass `{"subject": "you@example.com"}`. From the browser console of the signed-in app:
+2. Open **Agents → Connect an assistant → Outside assistants** and press **Bind my persona**. Behind IAP it binds your signed-in email. Locally, type the outside identity (the email or `sub` you sign in to the assistant with) first. The panel shows your active binding, as "Bound" with its date and never an email, and a **Revoke** button. A works manager also sees each client policy there, with a private-records switch per client id and a field to add one.
+
+   The panel appears once MCP sign-in is configured: `WWOS_MCP_ISSUER` on this service, or, on the main service behind IAP (where the carve-out checks the tokens), `WWOS_MCP_RESOURCE` set to the carve-out's `/mcp` URL. Without either, it reads "Available when the MCP sign-in is configured."
+
+   Or run the `bind_mcp_persona` action yourself. Behind IAP, the outside identity is your signed-in email. Locally, pass `{"subject": "you@example.com"}`. From the browser console of the signed-in app:
 
    ```js
    fetch("/api/actions/bind_mcp_persona", { method: "POST", headers: { "content-type": "application/json", "x-acting-user": "P-0xx" }, body: JSON.stringify({ params: {} }) }).then((r) => r.json())

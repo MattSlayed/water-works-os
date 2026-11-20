@@ -3,6 +3,7 @@
 import { noteHref, notificationsHtml, unreadCount } from "/board-comments.js";
 import { createOfflineApi } from "/offline.js";
 import { PACK_PERSONAS, packSummary, packGroups } from "/context-pack.js";
+import { outsideHtml } from "/mcp-connect.js";
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 // a citation reads by its label, its id kept for tracing (Phase C review 1)
@@ -233,7 +234,7 @@ async function drawPack(host, persona = "", draft = false) {
       <div><div class="row"><b class="mono" id="ctxname"></b><button class="btn" id="ctxcopy">Copy</button></div><pre id="ctxtext" tabindex="0"></pre></div>
     </div>
     ${p.mayPropose ? `<form id="ctxpropose" class="btns"><label class="field">Reason<input id="ctxreason" required placeholder="What changed in the plant's rules"></label><button class="btn">Propose new version</button></form>` : ""}
-    <h3>Outside assistants</h3><p class="meta" id="ctxoutside">Available when the MCP sign-in is configured.</p>`;
+    <h3>Outside assistants</h3>${outsideHtml(p.mcp)}`;
   const show = (f) => { $("#ctxname", host).textContent = f; $("#ctxtext", host).textContent = shown.files[f]; host.querySelectorAll("[data-ctxfile]").forEach((b) => b.classList.toggle("primary", b.dataset.ctxfile === f)); };
   show(shown.files["CLAUDE.md"] != null ? "CLAUDE.md" : Object.keys(shown.files)[0]);
   $("#ctxpersona", host).addEventListener("change", (e) => drawPack(host, e.target.value, isDraft));
@@ -253,6 +254,21 @@ async function drawPack(host, persona = "", draft = false) {
     const reason = $("#ctxreason", host).value.trim();
     if (!reason) { toast("Say why: a reason is required."); return; }
     act("propose_context_pack", { reason }, "New context pack version proposed; the works manager is told.");
+  });
+  // Outside assistants (web/mcp-connect.js): bind, revoke, and a manager's per-client switches
+  $("#mcpbind", host)?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const input = $("#mcpsubject", host), subject = input?.value.trim();
+    if (input && !subject) { toast("Type the outside identity: the email or sub you sign in to the assistant with."); return; }
+    act("bind_mcp_persona", input ? { subject } : {}, "Persona bound: your outside assistants act as you.");
+  });
+  host.querySelectorAll("[data-mcprevoke]").forEach((b) => b.addEventListener("click", () => { b.disabled = true; act("revoke_mcp_binding", { bindingId: b.dataset.mcprevoke }, "Binding revoked: those assistants are cut off."); }));
+  host.querySelectorAll("[data-mcpclient]").forEach((c) => c.addEventListener("change", () => act("set_mcp_client_policy", { clientId: c.dataset.mcpclient, privateRecords: c.checked }, `Private records ${c.checked ? "on" : "off"} for that client.`)));
+  $("#mcpaddclient", host)?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const clientId = $("#mcpclient", host).value.trim();
+    if (!clientId) { toast("Type the client id: the token's azp or client_id."); return; }
+    act("set_mcp_client_policy", { clientId, privateRecords: false }, "Client added, private records off.");
   });
 }
 
