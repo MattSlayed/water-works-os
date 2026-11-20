@@ -737,17 +737,17 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone, offl
         ${ex ? `<p class="meta" role="status">Your job on ${esc(wo)}: ${done} of ${ex.steps.length} steps done</p>` : busy ? `<p class="meta" role="status">A job is under way on ${esc(busy)}. One job runs on an asset at a time.</p>${stale ? `<div class="btns"><button class="btn" type="button" data-abandon>Abandon job</button></div>` : ""}` : !start.length ? `<p class="meta">No open work order on this asset.</p>`
           : `${start.length > 1 ? `<p class="meta">${start.length} open jobs here. Pick the one you are starting:</p>` : ""}<div class="btns">${start.map((id) => `<button class="btn${start.length === 1 ? " primary" : ""}" type="button" data-start="${esc(id)}">Start job · ${esc(id)}</button>`).join("")}</div><p class="meta">One job runs on an asset at a time.</p>`}
         ${procedureHtml(procedureRows(pr, ctx.specs, ex), esc, { next })}
-        ${ex ? `<form class="bnote-f" data-note><label class="field">Field note${next != null ? ` at step ${esc(next)}` : ""}<textarea rows="2" maxlength="2000" required></textarea></label><div class="btns"><button class="btn" type="submit">Add field note</button></div></form>` : ""}<p class="bprov">Released procedure · spec bands seeded, synthetic · readings: WaterOS field records · synthetic</p>`;
+        ${ex ? `<form class="bnote-f" data-note><label class="field">At step <select data-note-step>${pr.steps.map((s) => `<option value="${esc(s.step)}"${s.step === (next ?? pr.steps.at(-1).step) ? " selected" : ""}>${esc(s.step)}. ${esc(String(s.text).slice(0, 60))}</option>`).join("")}</select></label><label class="field">Field note<textarea rows="2" maxlength="2000" required></textarea></label><div class="btns"><button class="btn" type="submit">Add field note</button></div></form>` : ""}<p class="bprov">Released procedure · spec bands seeded, synthetic · readings: WaterOS field records · synthetic</p>`;
       if (x.wired) return;
       x.wired = true;
       // a field note at the step (Phase D ruling 16): add_knowledge_note as me; queued when offline
       x.body.addEventListener("submit", async (e) => {
         if (!e.target.matches("[data-note]")) return;
         e.preventDefault();
-        const ta = e.target.querySelector("textarea"), text = ta.value.trim();
+        const ta = e.target.querySelector("textarea"), text = ta.value.trim(), step = Number(e.target.querySelector("[data-note-step]").value); // any step of the job (Phase E ruling 13)
         if (!text || !x.note) return;
         try {
-          const r = await api("/api/actions/add_knowledge_note", { method: "POST", body: { params: { text, ...x.note } } });
+          const r = await api("/api/actions/add_knowledge_note", { method: "POST", body: { params: { text, ...x.note, step } } });
           ta.value = "";
           toast(r.status === "queued" ? "Field note queued: it syncs when you're back online." : `Field note saved: ${r.decision?.objects?.[0] ?? ""}`);
         } catch (err) { toast(err.message); }

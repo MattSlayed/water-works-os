@@ -309,3 +309,49 @@ test("E5: the next Shift Handover lists the notes verified since the last one, a
   assert.ok(handover().includes(`Verified note ${id} for the Hydrava HSC 350-500 family, from HLP-B: ${NOTE}`));
   assert.ok(!handover().includes(id), "said once");
 });
+
+// E6: the Knowledge Hub's API and the UI's wiring (pure server reads; browser wiring by source checks, as in Phase D)
+import { readFileSync } from "node:fs";
+const webSrc = (f) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
+const serve = async (sys) => {
+  const srv = createServer(sys);
+  await new Promise((r) => srv.listen(0, r));
+  const get = (path, who) => fetch(`http://127.0.0.1:${srv.address().port}${path}`, { headers: { "x-acting-user": who } }).then((r) => r.json());
+  return { srv, get };
+};
+
+test("E6: /api/knowledge groups notes to verify, due and verified, with source, scope, reach and the author's name, plus corrections and open issues", async () => {
+  const t = setup(), id = t.nomsaNote(), due = t.nomsaNote("due note");
+  t.ok(t.act("verify_knowledge_note", { noteId: id, scope: "family" }, "P-002"));
+  t.ok(t.act("verify_knowledge_note", { noteId: due, scope: "asset" }, "P-002"));
+  t.o.upsert({ id: due, type: "KnowledgeNote", stale_after: "2026-01-01T00:00:00.000Z" });
+  const [chl] = t.ok(t.act("add_knowledge_note", { text: "Chlorinator spring first.", assetId: tagged(t.sys, "CHL-A").id }, "P-009"));
+  const { srv, get } = await serve(t.sys);
+  try {
+    const k = await get("/api/knowledge", "P-002");
+    assert.equal(k.canVerify, true);
+    const n = k.notes.find((x) => x.id === id);
+    assert.deepEqual({ group: n.group, sourceTag: n.sourceTag, step: n.step, author: n.author, scope: n.scope, reach: n.reach }, { group: "verified", sourceTag: "HLP-B", step: 8, author: "Nomsa Dlamini", scope: "the Hydrava HSC 350-500 family", reach: 11 });
+    assert.deepEqual(n.scopes, [["asset", "HLP-B only"], ["family", "the Hydrava HSC 350-500 family"], ["site", "the whole site"]]);
+    assert.equal(k.notes.find((x) => x.id === due).group, "due");
+    assert.ok(k.notes.some((x) => x.id === "KN-H01" && x.group === "verify"));
+    assert.ok(Array.isArray(k.corrections) && k.corrections.length > 0);
+    assert.ok(k.issues.some((i) => i.id === "ISS-H01") && !k.issues.some((i) => ["done", "dropped"].includes(i.state)));
+    const tech = await get("/api/knowledge", "P-029");
+    assert.equal(tech.canVerify, false);
+    assert.ok(!tech.notes.some((x) => x.id === chl), "the chlorine-house note stays above a technician");
+    assert.ok(tech.notes.some((x) => x.id === id));
+  } finally { srv.close(); }
+});
+
+test("E6: the Hub verifies with a scope, My work answers debriefs, and the field note picks its step (wiring)", () => {
+  const app = webSrc("web/app.js"), board = webSrc("web/board.js");
+  assert.match(app, /\/api\/actions\/verify_knowledge_note/);
+  assert.match(app, /data-scope=/);
+  assert.match(app, /Due for re-verification/);
+  assert.match(app, /\/api\/actions\/answer_debrief/);
+  assert.match(board, /data-note-step/);
+  // no new menu item: the Hub stays the Records section's Knowledge tab
+  assert.match(app, /\["knowledge", "Knowledge"\]/);
+  assert.equal((app.match(/\{ nav: "/g) || []).length, 7);
+});

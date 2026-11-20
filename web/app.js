@@ -1159,9 +1159,21 @@ const views = {
 
   async knowledge() {
     const k = await api("/api/knowledge");
+    // notes to verify, due again and verified (Phase E ruling 12); an engineer verifies with a scope
+    const noteLi = (n) => `<li><div>${esc(n.text)}</div><div class="meta">${link(n.id)} · ${esc(n.sourceTag || "no asset")}${n.step != null ? `, step ${esc(n.step)}` : ""} · ${pill(n.status === "candidate" ? "candidate" : n.group === "verify" ? "unverified" : n.group === "due" ? "review due" : "verified", n.group === "verified" ? "done" : "medium")}${n.author ? ` · ${esc(n.author)}` : ""}${n.scope ? ` · for ${esc(n.scope)}, ${esc(n.reach)} asset(s)` : ""}</div>
+      ${k.canVerify && n.group !== "verified" ? `<div class="btns"><label class="sr" for="sc-${esc(n.id)}">Scope for ${esc(n.id)}</label><select id="sc-${esc(n.id)}" data-scope="${esc(n.id)}">${n.scopes.map(([s, label]) => `<option value="${esc(s)}"${s === (n.scopes.some(([x]) => x === "family") ? "family" : n.scopes[0][0]) ? " selected" : ""}>${esc(label)}</option>`).join("")}</select><button class="btn primary" data-verify="${esc(n.id)}">Verify</button></div>` : ""}</li>`;
+    const group = (g, title, empty) => { const ns = k.notes.filter((n) => n.group === g); return `<section class="panel" aria-label="${esc(title)}"><h2>${esc(title)} · ${ns.length}</h2><ul class="list">${ns.map(noteLi).join("") || `<li class="empty">${esc(empty)}</li>`}</ul></section>`; };
     view.innerHTML = `<h2>tribal knowledge as a governed loop</h2><h1>Knowledge Hub</h1>
-      <div class="grid console"><section class="panel"><h2>Findings · ${k.findings.length}</h2><ul class="list">${k.findings.slice().reverse().map((f) => `<li><div class="row"><b>${link(f.id)}</b>${f.verified ? pill("verified", "done") : pill("unverified", "medium")}</div><div>${esc(f.text)}</div><div class="meta">${f.partId ? link(f.partId) : ""} · ${esc(f.authorRole || f.authorId || "")} · ${esc(f.at)}</div></li>`).join("")}</ul></section>
+      <div class="grid console">${group("verify", "Notes to verify", "None waiting.")}${group("due", "Due for re-verification", "None due.")}</div>
+      <div class="grid console" style="margin-top:14px">${group("verified", "Verified notes", "None verified yet.")}<section class="panel" aria-label="Corrections"><h2>Corrections · ${k.corrections.length}</h2>${correctionsHtml(k.corrections)}</section></div>
+      <div class="grid console" style="margin-top:14px"><section class="panel" aria-label="Open issues"><h2>Open issues · ${k.issues.length}</h2><ul class="list">${k.issues.map((i) => `<li><div class="row"><b>${esc(i.title)}</b>${pill(i.state)}</div><div class="meta">${link(i.id)}${i.step != null ? ` · step ${esc(i.step)}` : ""}</div></li>`).join("") || `<li class="empty">None open.</li>`}</ul></section></div>
+      <div class="grid console" style="margin-top:14px"><section class="panel"><h2>Findings · ${k.findings.length}</h2><ul class="list">${k.findings.slice().reverse().map((f) => `<li><div class="row"><b>${link(f.id)}</b>${f.verified ? pill("verified", "done") : pill("unverified", "medium")}</div><div>${esc(f.text)}</div><div class="meta">${f.partId ? link(f.partId) : ""} · ${esc(f.authorRole || f.authorId || "")} · ${esc(f.at)}</div></li>`).join("")}</ul></section>
       <section class="panel"><h2>Feedback on agents · ${k.feedback.length}</h2><ul class="list">${k.feedback.slice().reverse().map((f) => `<li><div class="row"><b>${esc(f.verdict)}</b><span class="meta">${link(f.targetId)}</span></div><div>${esc(f.comment || "")}</div><div class="meta">${esc(f.authorId)} · ${time(f.at)}</div></li>`).join("") || `<li class="empty">No feedback yet. Reject or edit a proposal with a reason to add some.</li>`}</ul></section></div>`;
+    view.querySelectorAll("[data-verify]").forEach((b) => b.addEventListener("click", async () => {
+      const noteId = b.dataset.verify, scope = view.querySelector(`[data-scope="${CSS.escape(noteId)}"]`).value;
+      b.disabled = true;
+      try { await api("/api/actions/verify_knowledge_note", { method: "POST", body: { params: { noteId, scope } } }); toast(`${noteId} verified. Everyone with open work in scope is told.`); views.knowledge(); } catch (e) { toast(e.message); b.disabled = false; }
+    }));
   },
 
   async compliance() {
@@ -1327,7 +1339,9 @@ const views = {
 
   async mywork() {
     const me = state.me;
-    const [perf, notes, tells] = await Promise.all([api(`/api/performance/person/${encodeURIComponent(me.id)}`), api("/api/objects?type=KnowledgeNote"), api("/api/me/notifications").catch(() => [])]);
+    const [perf, notes, tells, drafts, wos] = await Promise.all([api(`/api/performance/person/${encodeURIComponent(me.id)}`), api("/api/objects?type=KnowledgeNote"), api("/api/me/notifications").catch(() => []), api("/api/objects?type=Draft").catch(() => []), api("/api/objects?type=WorkOrder").catch(() => [])]);
+    // the Debriefs on my closed jobs, to answer (Phase E ruling 8)
+    const myWos = new Set(wos.filter((w) => w.assigneeId === me.id).map((w) => w.id)), debriefs = drafts.filter((d) => d.kind === "debrief" && d.state === "draft" && myWos.has(d.aboutId));
     const crew = ["supervisor", "engineer", "manager"].includes(me.clearance) ? await api("/api/performance/crew").catch(() => null) : null;
     const mine = notes.filter((n) => n.authorId === me.id);
     const pct = (x) => (x == null ? "—" : `${Math.round(x * 100)}%`);
@@ -1341,10 +1355,16 @@ const views = {
           <section class="panel" aria-label="Summary"><h2>Summary</h2><dl class="kv"><dt>Jobs</dt><dd>${esc(perf.executions)}</dd><dt>First time right</dt><dd>${pct(perf.firstTimeRight)}</dd><dt>Issues raised</dt><dd>${esc(perf.issuesRaised)}</dd><dt>Field notes</dt><dd>${esc(perf.notesContributed)}</dd></dl>
             <label class="consent"><input type="checkbox" id="consent" ${me.autoSubmit ? "checked" : ""}> Let the Scribe submit my job cards without asking</label></section>
           <section class="panel" aria-label="Notifications"><h2>Notifications · ${tells.length}</h2>${notificationsHtml(tells, esc)}</section>
+          ${debriefs.length ? `<section class="panel" aria-label="Debriefs to answer"><h2>Debriefs to answer · ${debriefs.length}</h2>${debriefs.map((d) => `<form data-debrief="${esc(d.id)}"><p><b>${esc(d.title)}</b> <span class="meta">${link(d.aboutId)}</span></p>${String(d.body).split("\n").map((q) => `<label class="field">${esc(q)}<textarea rows="2" maxlength="2000"></textarea></label>`).join("")}<div class="btns"><button class="btn primary" type="submit">Send answers</button></div></form>`).join("")}<p class="meta">Each answer becomes a note for an engineer to verify before anyone else sees it.</p></section>` : ""}
           <section class="panel" aria-label="My field notes"><h2>My field notes · ${mine.length}</h2><ul class="list">${mine.map((n) => `<li>${esc(n.text)}<div class="meta">${link(n.id)} ${n.verified ? pill("verified", "done") : pill("unverified", "medium")}</div></li>`).join("") || `<li class="empty">None yet. Finish a job by chat and answer the last question.</li>`}</ul></section>
           ${crew ? `<section class="panel" aria-label="Crew rollup"><h2>Crew, by procedure</h2><table><thead><tr><th>Procedure</th><th>Jobs</th><th>First time right</th><th>Long steps</th></tr></thead><tbody>${crew.procedures.map((c) => `<tr><td>${esc(c.title)} v${esc(c.version)}</td><td>${esc(c.executions)}</td><td>${pct(c.firstTimeRight)}</td><td>${c.longSteps.map((s) => `step ${esc(s.step)} (${esc(s.ratio)}x)`).join(", ") || "—"}</td></tr>`).join("")}</tbody></table></section>` : ""}
         </div>
       </div>`;
+    view.querySelectorAll("[data-debrief]").forEach((f) => f.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const answers = [...f.querySelectorAll("textarea")].map((t) => t.value.trim());
+      try { const r = await api("/api/actions/answer_debrief", { method: "POST", body: { params: { documentId: f.dataset.debrief, answers } } }); toast(`Sent: ${r.decision.objects.length - 1} note(s) for an engineer to verify.`); views.mywork(); } catch (err) { toast(err.message); }
+    }));
     $("#consent").addEventListener("change", async (e) => {
       try { await api("/api/me/consent", { method: "PUT", body: { autoSubmit: e.target.checked } }); state.me.autoSubmit = e.target.checked; toast(e.target.checked ? "The Scribe will submit your job cards." : "The Scribe will ask before submitting."); } catch (err) { toast(err.message); e.target.checked = !e.target.checked; }
     });

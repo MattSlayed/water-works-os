@@ -8,7 +8,7 @@ import { createSystem } from "./system.mjs";
 import { loadState, saveState } from "./state.mjs";
 import { dropPackEvidence } from "./agents.mjs";
 import { catalogueAllows } from "./actions.mjs";
-import { jobBrief, correctionsFor, specsWithLatest, pastJobs } from "./brief.mjs";
+import { jobBrief, correctionsFor, specsWithLatest, pastJobs, noteScopeText } from "./brief.mjs";
 import { WORKS_MAILBOX } from "./connectors/engineering.mjs";
 import { runEvals } from "./evals.mjs";
 import { rank, CLEARANCES } from "./ontology.mjs";
@@ -804,7 +804,18 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       try { return copilot.tag({ sessionId: s.id, ...(await body(req)) }); } catch (e) { throw new HttpError(400, e.message); }
     }],
     ["GET", /^\/api\/evals\/([^/]+)$/, (v, m) => runEvals(() => createSystem({ seed: sys.seed }), decodeURIComponent(m[1]), ont)],
-    ["GET", /^\/api\/knowledge$/, (v) => { const view = ont.view(v); return { findings: view.list("Finding"), feedback: view.list("Feedback") }; }],
+    // the Knowledge Hub (Phase E ruling 12): notes to verify, due again and verified, at the viewer's view; the author's
+    // name is for this member's screen only (no Claude path reads this route)
+    ["GET", /^\/api\/knowledge$/, (v) => {
+      const view = ont.view(v), now = tel.now(), tag = (id) => view.get(id)?.positionTag || id;
+      const notes = view.list("KnowledgeNote", (n) => n.state !== "withdrawn").sort((a, b) => String(b.at).localeCompare(String(a.at))).map((n) => ({
+        id: n.id, text: n.text, status: n.status, sourceTag: n.assetId ? tag(n.assetId) : null, step: n.step ?? null, procedureId: n.procedureId || null, at: n.at,
+        author: ont.get(n.authorId)?.name || n.authorLabel || null, group: !n.verified ? "verify" : isStale(n, now) ? "due" : "verified",
+        scope: n.scope ? noteScopeText(view.get, n) : null, reach: n.reach ? n.reach.filter((id) => view.get(id)).length : null,
+        scopes: ["asset", "family", "site"].filter((s) => s === "site" || (n.assetId && (s === "asset" || view.get(n.assetId)?.template))).map((s) => [s, noteScopeText(view.get, n, s)])
+      }));
+      return { findings: view.list("Finding"), feedback: view.list("Feedback"), notes, corrections: view.list("Correction"), issues: view.list("Issue", (i) => !["done", "dropped"].includes(i.state)), canVerify: rank(v.clearance) >= rank("engineer") };
+    }],
     ["GET", /^\/api\/compliance$/, (v) => ({ items: dropPackEvidence(ctxFor(v)), submissions: ont.list("Submission") })],
     ["GET", /^\/api\/audit$/, (v) => { if (rank(v.clearance) < rank("supervisor")) throw new HttpError(403, "supervisor clearance needed for the audit log"); // an entry naming an object hidden from the reader (a board above them, its decisions) is left out
       const view = ont.view(v), gone = new Map();
