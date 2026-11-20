@@ -58,9 +58,12 @@ const optsFor = (kind, o) => kind === "note" ? { text: noteText(o?.text ?? "") }
   : kind === "answer" ? answerOpts(o)
   : kind === "chat" ? { turns: [] } : {}; // a chat's turns are written only by agent_turn
 const str = (v, n) => (typeof v === "string" ? v.slice(0, n) : null);
+// at most 40 cites, in order, never dropping one a raise or delete follows (a board, comment, snapshot or answer)
+const TRACKED = /^(BRD|BCM|PSN|ANS)-/;
+const capCites = (cs) => { let room = 40 - cs.filter((c) => TRACKED.test(c.id)).length; return cs.filter((c) => TRACKED.test(c.id) || room-- > 0).slice(0, 40); };
 // the agent's answer (plan phase 4, ruling 3): only its own fields, each bounded; a missing or ill-typed one is null
 const answerOpts = (o) => ({ question: str(o?.question, 500), text: str(o?.text, 8000),
-  citations: Array.isArray(o?.citations) ? o.citations.filter((c) => typeof c?.id === "string").slice(0, 40).map((c) => ({ id: c.id.slice(0, 80), label: str(c.label, 120) })) : [],
+  citations: Array.isArray(o?.citations) ? capCites(o.citations.filter((c) => typeof c?.id === "string")).map((c) => ({ id: c.id.slice(0, 80), label: str(c.label, 120) })) : [],
   model: str(o?.model, 80), level: CLEARANCES.includes(o?.level) ? o.level : null, by: str(o?.by, 80), at: str(o?.at, 40),
   commentId: typeof o?.commentId === "string" && /^BCM-\d+$/.test(o.commentId) ? o.commentId : null });
 const clamp = (n) => Math.min(2400, Math.max(120, n)), pos = (n) => Math.min(1e6, Math.max(-1e6, n));

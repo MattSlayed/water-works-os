@@ -44,6 +44,10 @@ const strip = ({ prov, ...o }) => (o.type === "PlantModel" ? (({ items, cells, s
 // raise or delete finds it; its chat turns and docs are not handed out at all (plan phase 4, ruling 11)
 const boardHead = (b) => ({ id: b.id, type: "Board", title: b.title, level: b.minClearance, status: b.status, origin: b.origin, aboutIds: aboutIds(b), cite: b.id,
   passages: "Its notes, comments and conclusion are passages: find them with documents (aboutId = this board) and read each by its cite." });
+// On a board ask (read as nobody), a stored Answer or Snapshot that quotes a board, a comment or another such one gives
+// no text: a quote of a quote is the hardest to follow on a raise or delete, and the passages are there to cite instead
+const QUOTES_BOARD = "Its text quotes a board: read and cite the board's passages instead (documents).";
+const quotesBoard = (viewer, o) => viewer?.id == null && ["Answer", "ProjectSnapshot"].includes(o.type) && (o.citations || []).some((c) => /^(BRD|BCM|PSN|ANS)-/i.test(String(c?.id)));
 const str = { type: "string" };
 const schema = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
 export const toolsFor = (tools, viewer) => tools.filter((t) => !t.minClearance || rank(viewer?.clearance) >= rank(t.minClearance));
@@ -148,7 +152,7 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
       inputSchema: schema({ id: str }, ["id"]),
       async run({ id }, viewer) {
         const view = ont.view(viewer), o = await backend.get(resolve(view, id) || id);
-        if (o && sees(view, o.id)) return { found: true, item: o.type === "Board" ? scrub(view, boardHead(o)) : { ...strip(o), cite: o.id } };
+        if (o && sees(view, o.id)) return { found: true, item: o.type === "Board" ? scrub(view, boardHead(o)) : quotesBoard(viewer, o) ? (({ brief, answer, ...s }) => ({ ...s, cite: o.id, text: QUOTES_BOARD }))(strip(o)) : { ...strip(o), cite: o.id } };
         const ids = (crosswalk.retired || []).filter((r) => r === id || r === `POS-${id}`);
         if (!ids.length) return { found: false };
         const canonical = (crosswalk.assets || []).find((a) => a.canonical === id || a.old === id);

@@ -2,7 +2,7 @@
 // board's level (ruling 2), its reply and every artifact are scrubbed at that level (rulings 4 and 26), and it lands as
 // one server-made agent_turn of the asking person, so it is audited, levelled and redacted like any card (ruling 23).
 import { withholder } from "./kg/tools.mjs";
-import { citationsIn, canonCite } from "./site-agent.mjs";
+import { citationsIn, citeIds } from "./site-agent.mjs";
 import { aboutIds, checkCard, NOT_CARDS, ARTIFACT_KINDS } from "./boards.mjs";
 import { assess, ASSESS_KINDS } from "./assess.mjs";
 import { readHistory, WINDOWS } from "./history.mjs";
@@ -29,8 +29,6 @@ const cardLine = (c) => c.kind === "note" ? `note: ${cut(c.opts?.text, 500)}`
   : c.kind === "chat" ? (c.opts?.turns?.length ? `chat, last asked "${c.opts.turns.at(-1).question}"` : "chat, empty")
   : `${c.kind}${c.ref?.sheet ? ` ${c.ref.sheet}` : ""}${c.ref?.ids?.length ? `: ${c.ref.ids.join(", ")}` : ""}`;
 const idLine = (c) => `${c.id} ${cardLine(c)}`;
-// a citation's label is the cited object's title, which a later raise could hide: scrubbed like the text
-const cites = (view, w, text) => citationsIn(view, text).map((c) => ({ ...c, label: w(c.label) }));
 const leaves = (v, w) => (typeof v === "string" ? w(v) : Array.isArray(v) ? v.map((x) => leaves(x, w))
   : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, leaves(x, w)])) : v);
 // the cited objects that may sit on a board as the doc's refs (ruling 3); board cites stay in its citations only
@@ -45,16 +43,19 @@ const unnamer = (ont) => {
   const re = t.length ? new RegExp(`(?<![\\w-])(?:${t.join("|")})(?![\\w-])`, "gi") : null;
   return (s) => (re ? s.replace(re, "[withheld]") : s);
 };
-// A run is slow, so a board, note, conclusion or comment it cites may be gone, or raised above this board, by the time
-// it is written: such a turn is refused, not stored (review round 2).
-const BOARD_CITE = /\[((?:brd|bcm)-\d+[^\]\s]*)\]/gi;
+// A run is slow, so a board, note, conclusion or comment it cites, or a stored snapshot or answer quoting one, may be
+// gone, or raised above this board, by the time it is written: such a turn is refused, not stored (review rounds 2, 3).
+// A cite whose object changed during the run and is not there now is such a change; one that is not there and did not
+// change never existed (Claude made it up): it quotes nothing, so the turn lands without it in its citations.
+const TRACKED = /^(BRD|BCM|PSN|ANS)-/;
 const there = (view, cite) => {
-  const [id, part] = canonCite(cite).split(/[@#]/), o = view.get(id);
+  const [id, part] = cite.split(/[@#]/), o = view.get(id);
   if (!o || o.status === "deleted" || (o.type === "BoardComment" && !o.text)) return false;
-  // a card number past the board's last never existed, so it quotes nothing
-  return !part || (part === "conclusion" ? !!o.conclusion?.text : num(part) > o.cardSeq || [...(o.cards || []), ...(o.archived || []).map((a) => a.item)].some((c) => c.id === part));
+  return !part || (part === "conclusion" ? !!o.conclusion?.text : [...(o.cards || []), ...(o.archived || []).map((a) => a.item)].some((c) => c.id === part));
 };
-const changed = (ont, board, texts) => { const view = ont.view(atLevel(board)); return texts.some((t) => [...String(t ?? "").matchAll(BOARD_CITE)].some(([, c]) => !there(view, c))); };
+const changed = (ont, board, texts, touched) => { const view = ont.view(atLevel(board)); return texts.some((t) => citeIds(t ?? "").some((c) => TRACKED.test(c) && touched.has(c.split(/[@#]/)[0]) && !there(view, c))); };
+// a citation's label is the cited object's title, which a later raise could hide: scrubbed like the text
+const cites = (view, w, text) => citationsIn(view, text).filter((c) => !TRACKED.test(c.id) || there(view, c.id)).map((c) => ({ ...c, label: w(c.label) }));
 
 // The board as the agent reads it (rulings 9 and 31): plain text at the board's level, "Member <n>" for people, at most 12 000.
 export function boardPreface(ont, board, chatId = null) {
@@ -118,6 +119,10 @@ export function createBoardAgent({ ont, tel, actions, siteAgent, read = (id, w) 
   }
   // a turn refused because the board changed under it is not the person's doing, so it gives the ask back
   const uncount = (k) => { if (counts.get(k) > 0) counts.set(k, counts.get(k) - 1); };
+  // the ids each run in flight has seen written or removed, so a gone cite can be told from one never there
+  const runs = new Set();
+  ont.on((e) => { for (const s of runs) s.add(e.id); });
+  const during = async (f) => { const s = new Set(); runs.add(s); try { return await f(s); } finally { runs.delete(s); } };
   function openBoard(viewer, boardId) {
     const b = ont.view(viewer).get(boardId);
     if (b?.type !== "Board" || b.status === "deleted") throw fail(404, GONE);
@@ -132,7 +137,7 @@ export function createBoardAgent({ ont, tel, actions, siteAgent, read = (id, w) 
       .map((o) => `Earlier board "${o.title}" concluded: ${cut(o.conclusion.text, 300)} [${o.id}#conclusion]`);
   };
 
-  async function ask(viewer, boardId, question, { chatId = null, commentId = null } = {}) {
+  async function askIn(touched, viewer, boardId, question, { chatId = null, commentId = null } = {}) {
     const board = openBoard(viewer, boardId), q = typeof question === "string" ? question.trim() : "";
     if (!q || q.length > 500) throw fail(400, "a question is 1 to 500 characters");
     const chat = chatId == null ? newestChat(board) : board.cards.find((c) => c.id === chatId && c.kind === "chat");
@@ -167,27 +172,30 @@ export function createBoardAgent({ ont, tel, actions, siteAgent, read = (id, w) 
     };
     const cards = [], props = (r.model ? r.proposals : proposalsFor(q, text, view)).slice(0, 4);
     for (const p of props) { const c = await artifact(p); if (c) cards.push(c); }
-    // the run can be slow: the board may have been deleted, hidden or closed meanwhile, and so may what it cites
-    const still = openBoard(viewer, boardId);
-    if (changed(ont, board, [r.answer, text, ...props.map((p) => p.text)])) { uncount(k); throw fail(409, CHANGED); }
-    const res = actions.invoke({ action: "update_board", actor: { ...viewer, clearance: still.minClearance }, serverMade: true,
-      params: { boardId, version: still.version, op: { op: "agent_turn", chatId: chatId ?? newestChat(still)?.id ?? null, turn: { question: q, text, citations, model, commentId }, cards } } });
-    if (res.status !== "done") throw fail(/no longer|is closed/.test(res.reason) ? 409 : 400, res.reason);
+    // the run can be slow: the board may have been deleted, hidden or closed meanwhile, its chat filled, and what it cites
+    // gone; a turn that can't land then isn't the person's doing, so it gives the ask back
+    try {
+      const still = openBoard(viewer, boardId);
+      if (changed(ont, board, [r.answer, text, ...props.map((p) => p.text)], touched)) throw fail(409, CHANGED);
+      const res = actions.invoke({ action: "update_board", actor: { ...viewer, clearance: still.minClearance }, serverMade: true,
+        params: { boardId, version: still.version, op: { op: "agent_turn", chatId: chatId ?? newestChat(still)?.id ?? null, turn: { question: q, text, citations, model, commentId }, cards } } });
+      if (res.status !== "done") throw fail(/no longer|is closed/.test(res.reason) ? 409 : 400, res.reason);
+    } catch (e) { uncount(k); throw e; }
     const after = ont.get(boardId), into = chatId ?? newestChat(after).id;
     return { chatId: into, made: after.cards.find((c) => c.id === into).opts.turns.at(-1).made, board: ont.view(viewer).get(boardId) };
   }
 
   // Nothing is written: the person edits the draft and confirms it with close_board (ruling 8).
-  async function draftConclusion(viewer, boardId) {
+  async function draftIn(touched, viewer, boardId) {
     const board = openBoard(viewer, boardId);
     const k = count(viewer);
     const view = ont.view(atLevel(board)), w = withholder(ont, view);
     const r = await siteAgent.ask({ question: DRAFT_QUESTION, viewer: atLevel(board), preface: boardPreface(ont, board), record: false, scrub: unnamer(ont) });
     if (!r.model) return { text: w(draftFrom(board)), citations: [], model: null };
-    if (changed(ont, board, [r.answer])) { uncount(k); throw fail(409, CHANGED); }
+    if (changed(ont, board, [r.answer], touched)) { uncount(k); throw fail(409, CHANGED); }
     const text = w(r.answer).slice(0, 4000);
     return { text, citations: cites(view, w, text), model: llmModel() };
   }
 
-  return { left, ask, draftConclusion };
+  return { left, ask: (...a) => during((s) => askIn(s, ...a)), draftConclusion: (...a) => during((s) => draftIn(s, ...a)) };
 }

@@ -78,11 +78,14 @@ export function citeAdd(cite, cards) {
   const id = String(cite).split(/[@#]/)[0];
   return /^(BRD|BCM)-/.test(id) || cards.some((c) => c.kind !== "answer" && c.ref?.ids?.includes(id)) ? null : id;
 }
+// Mirrors canonCite in src/site-agent.mjs (src/ isn't served).
+const canonCite = (c) => c.replace(/^(brd|bcm)-/i, (m) => m.toUpperCase()).replace(/^(psn|ans)-.*$/i, (m) => m.toUpperCase()).replace(/^(BRD-\d+)[@#](c\d+|conclusion)$/i, (m, b, p) => `${b}#${p.toLowerCase()}`);
 // A reply's text, escaped, each [cite] of its citations marked (underlined, not colour alone); then the citations: an
 // object links to its page, a board to the board, and anything not yet a card offers Add to board.
 function replyHtml(t, { esc, cards }) {
   const cited = new Set((t.citations || []).map((c) => c.id));
-  const text = esc(t.text).replace(/\[([^\]\s]{1,120})\]/g, (m, id) => cited.has(id) ? `<span class="bcite">${m}</span>` : m); // "[withheld]" is no cite
+  // a bracket may hold several cites in any case or form, read as the server reads them; "[withheld]" is no cite
+  const text = esc(t.text).replace(/\[([^\]]{1,400})\]/g, (m, s) => s.split(/[;,]\s*/).some((id) => cited.has(canonCite(id.trim()))) ? `<span class="bcite">${m}</span>` : m);
   const cites = (t.citations || []).map((c) => {
     const base = String(c.id).split(/[@#]/)[0], add = citeAdd(c.id, cards);
     // an object links to its page, a board to the board; a comment links nowhere (its board isn't in its id)

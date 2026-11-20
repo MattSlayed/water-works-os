@@ -537,3 +537,10 @@ test("on a board, a primary button (Ask, Post) is white on blue, and a click on 
   const js = await (await fetch(base + "/board.js")).text();
   assert.match(js, /if \(bg && typing\(document\.activeElement\)\) document\.activeElement\.blur\(\);/); // else Ctrl+Z after + Chat undoes typing, not the add
 });
+test("a reply marks a cite written in any case or form, alone or in a bracket of several", async () => {
+  const { answerHtml } = await import("../web/board.js");
+  const html = answerHtml({ opts: { text: "see [brd-12@C7, SEN-X] and [BRD-12#c7;SEN-X] and [withheld]", citations: [{ id: "BRD-12#c7" }, { id: "SEN-X" }] } }, { esc: (s) => String(s ?? ""), nameOf: () => "x", cards: [] });
+  assert.match(html, /<span class="bcite">\[brd-12@C7, SEN-X\]<\/span>/);
+  assert.match(html, /<span class="bcite">\[BRD-12#c7;SEN-X\]<\/span>/);
+  assert.ok(!html.includes(`<span class="bcite">[withheld]`));
+});

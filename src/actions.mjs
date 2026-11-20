@@ -60,7 +60,16 @@ const actorId = (ctx) => ctx.actor.onBehalfOf || ctx.actor.id;
 // hit(citedId) says whether a cited id names what is being raised or deleted.
 const named = (ids) => (id) => ids.has(String(id).split(/[@#]/)[0]);
 const cites = (o, hit) => (o?.citations || []).some((c) => hit(String(c?.id)));
-const boardQuotes = (ont, hit) => [...ont.list("Answer"), ...ont.list("ProjectSnapshot")].filter((o) => cites(o, hit));
+// A stored one quoting it is quoted in turn by its own id (a turn citing a snapshot, a snapshot citing an answer), so
+// the hit grows by their ids to a fixed point (review round 3): the stored quotes, and a hit that names them too.
+const boardQuotes = (ont, hit) => {
+  const found = new Map(), all = (id) => hit(id) || found.has(String(id).split(/[@#]/)[0]);
+  for (let more = true; more;) {
+    more = false;
+    for (const o of [...ont.list("Answer"), ...ont.list("ProjectSnapshot")]) if (!found.has(o.id) && cites(o, all)) { found.set(o.id, o); more = true; }
+  }
+  return { quotes: [...found.values()], hit: all };
+};
 // Ruling 15 on boards: chat turns and answer cards that quote it go, whole, from every board below keep (from every board
 // when keep is null), live or archived, with their arrows; the cited id leaves the source line of any card a turn made.
 // A doc a removed turn made goes with it, cited or not, since it restates the turn; its other cards stay. A doc of an
@@ -756,14 +765,15 @@ export const ACTIONS = {
       for (const d of [...ont.list("Decision"), ...ont.list("Proposal")]) if (d.params?.boardId === next.id || about.has(d.params?.aboutId) || d.objects?.includes(next.id)) ont.upsert({ ...d, minClearance: next.minClearance });
       for (const o of [...ont.list("BoardComment", (c) => c.boardId === next.id), ...ont.list("Notification", (n) => about.has(n.aboutId))]) ont.upsert({ ...o, minClearance: next.minClearance });
       // stored answers that quote it rise with it, and are never lowered below what they already need
-      for (const o of boardQuotes(ont, named(about))) if (rank(o.minClearance) < rank(next.minClearance)) ont.upsert({ ...o, minClearance: next.minClearance });
+      const { quotes, hit } = boardQuotes(ont, named(about));
+      for (const o of quotes) if (rank(o.minClearance) < rank(next.minClearance)) ont.upsert({ ...o, minClearance: next.minClearance });
       // a quote on a board below can't rise with it: it goes
-      unquote(ont, ctx.now(), named(about), { keep: next.minClearance });
+      unquote(ont, ctx.now(), hit, { keep: next.minClearance });
     }
     // a note deleted for good takes every quote of it (§6.9): stored answers, and turns and docs on any board
     if (p.op?.op === "delete_card") {
-      const hit = (id) => id === `${next.id}#${p.op.id}`;
-      for (const o of boardQuotes(ont, hit)) ont.remove(o.id);
+      const { quotes, hit } = boardQuotes(ont, (id) => id === `${next.id}#${p.op.id}`);
+      for (const o of quotes) ont.remove(o.id);
       unquote(ont, ctx.now(), hit);
     }
     return { objects: [next.id], minClearance: next.minClearance, ...(p.op?.op === "add_card" ? { cardId: `c${next.cardSeq}` } : p.op?.op === "add_arrow" ? { arrowId: `a${next.arrowSeq}` } : {}) };
@@ -791,8 +801,8 @@ export const ACTIONS = {
     const comments = ont.list("BoardComment", (c) => c.boardId === b.id).map((c) => c.id);
     dropNotes(ont, new Set([b.id, ...comments]));
     // and so does every stored answer or snapshot quoting it, and every turn or doc on another board (ruling 15)
-    const hit = named(new Set([b.id, ...comments]));
-    for (const o of boardQuotes(ont, hit)) ont.remove(o.id);
+    const { quotes, hit } = boardQuotes(ont, named(new Set([b.id, ...comments])));
+    for (const o of quotes) ont.remove(o.id);
     unquote(ont, ctx.now(), hit);
     for (const id of comments) ont.remove(id);
     ont.remove(b.id);
@@ -831,10 +841,10 @@ export const ACTIONS = {
     ont.upsert({ id: c.id, type: "BoardComment", text: "", mentions: [] });
     // an @agent turn asked with these words goes from its chat, reply too (it answers them, and may echo them), as a
     // deleted chat card's turns do, and so does the doc that turn made; so does any turn or doc quoting it (ruling 29)
-    const hit = named(new Set([c.id]));
+    const { quotes, hit } = boardQuotes(ont, named(new Set([c.id])));
     unquote(ont, ctx.now(), hit, { commentId: c.id });
     dropNotes(ont, new Set([c.id]));
-    for (const o of boardQuotes(ont, hit)) ont.remove(o.id); // a stored answer quoting it would outlive it
+    for (const o of quotes) ont.remove(o.id); // a stored answer quoting it would outlive it
     ont.remove(c.id);
     return { objects: [c.id], minClearance: b.minClearance };
   }), redact: commentRedact }

@@ -46,10 +46,13 @@ export function plantFocus(ont, viewer, ids = []) {
 }
 
 // a board cite as stored, so a raise or delete matches it exactly: [brd-12@C7] is BRD-12#c7 (review round 2)
-export const canonCite = (c) => c.replace(/^(brd|bcm)-/i, (m) => m.toUpperCase()).replace(/^(BRD-\d+)[@#](c\d+|conclusion)$/i, (m, b, p) => `${b}#${p.toLowerCase()}`);
+// a stored snapshot or answer id is upper case throughout (PSN-PRJ-CL4-1, ANS-3)
+export const canonCite = (c) => c.replace(/^(brd|bcm)-/i, (m) => m.toUpperCase()).replace(/^(psn|ans)-.*$/i, (m) => m.toUpperCase()).replace(/^(BRD-\d+)[@#](c\d+|conclusion)$/i, (m, b, p) => `${b}#${p.toLowerCase()}`);
+// every cite in the text, canonical: a bracket may hold several, [A, B], [A; B] or [A,B], as the grader reads them (review round 3)
+export const citeIds = (text) => [...String(text).matchAll(/\[([^\]]{1,400})\]/g)].flatMap((x) => x[1].split(/[;,]\s*/)).map((c) => c.trim()).filter((c) => c && !/\s/.test(c)).map(canonCite);
 // [cite] ids in the answer that resolve for the viewer, labelled for the UI; never a person (POPIA)
 export function citationsIn(view, text) {
-  const ids = [...new Set([...String(text).matchAll(/\[([^\]\s]+)\]/g)].map((x) => canonCite(x[1])))];
+  const ids = [...new Set(citeIds(text))];
   return ids.filter((c) => { const o = view.get(c.split(/[@#]/)[0]); return o && !PEOPLE.has(o.type); }).map((c) => { const o = view.get(c.split(/[@#]/)[0]); return { id: c, label: o.title || o.name || o.heading || o.type }; });
 }
 

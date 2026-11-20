@@ -171,3 +171,96 @@ test("a board that changes while the agent answers refuses the turn, uncounted; 
   const d = agent({ beta: { messages: { create: async () => { upd(X, { op: "delete_card", id: xn }, "P-028"); return said(`RACE-draft [${X.id}#${xn}]`); } } } });
   await assert.rejects(d.draftConclusion(as("P-030"), Y.id), { status: 409 });
 });
+
+// review round 3: a stored Ask-page Snapshot or Answer that quotes a board is itself a quote of it, to any depth
+test("a turn citing a ProjectSnapshot or Answer that quotes a board's note goes when the note is deleted, or the board raised", async () => {
+  const { ont, as, board, upd, site, agent, saved } = works();
+  const proj = ont.list("Project")[0].id, techSees = (id, s) => JSON.stringify(ont.view(as("P-030")).get(id) ?? null).includes(s);
+  const noteOn = (B, text) => { upd(B, { op: "add_card", card: { kind: "note", ref: { ids: [] }, opts: { text } } }, "P-028"); return `${B.id}#c${ont.get(B.id).cardSeq}`; };
+  const status = (id) => ({ stop_reason: "tool_use", content: [{ type: "tool_use", id, name: "project_status", input: { projectId: proj } }] });
+  const Y = board("P-030", "AST-85704");
+  // the Ask page's project brief quotes board B's note: the snapshot is stored at technician level
+  const B = board("P-028", proj), bn = noteOn(B, "PSNNOTE valve V-9 is passing");
+  await site(scripted([status("s1"), said(`A board notes PSNNOTE valve V-9 is passing [${bn}].`)])).ask({ question: `status of ${proj}`, viewer: as("P-030") });
+  const psn = ont.list("ProjectSnapshot").filter((s) => s.projectId === proj).at(-1);
+  assert.ok(psn.brief.includes("PSNNOTE") && psn.minClearance === "technician");
+  await agent(scripted([said(`The snapshot says PSNNOTE valve V-9 is passing [${psn.id}].`)])).ask(as("P-030"), Y.id, "what does the snapshot say?");
+  assert.ok(techSees(Y.id, "PSNNOTE"));
+  assert.equal(upd(B, { op: "delete_card", id: bn.split("#")[1] }, "P-028").status, "done");
+  assert.ok(!techSees(Y.id, "PSNNOTE") && !saved().includes("PSNNOTE"), "deleted note: nowhere");
+  // raised instead: the snapshot rises with it, so a technician board citing it loses the turn
+  const B2 = board("P-028", proj), b2n = noteOn(B2, "RAISENOTE pump P-4 cavitating");
+  await site(scripted([status("s2"), said(`A board notes RAISENOTE pump P-4 cavitating [${b2n}].`)])).ask({ question: `status of ${proj}`, viewer: as("P-030") });
+  const psn2 = ont.list("ProjectSnapshot").filter((s) => s.projectId === proj).at(-1);
+  await agent(scripted([said(`The snapshot says RAISENOTE pump P-4 cavitating [${psn2.id}].`)])).ask(as("P-030"), Y.id, "and the newest?");
+  assert.equal(upd(B2, { op: "set_level", level: "supervisor" }, "P-008").status, "done");
+  assert.equal(ont.get(psn2.id).minClearance, "supervisor");
+  assert.ok(!techSees(Y.id, "RAISENOTE"), "raised board: a technician reads none of it on Y");
+  // an Answer quoting a snapshot quoting a note: the chain is followed to its end
+  const C = board("P-028", proj), cn = noteOn(C, "CHAINNOTE weir blocked");
+  ont.upsert({ id: "PSN-CHAIN-1", type: "ProjectSnapshot", projectId: proj, minClearance: "technician", brief: "CHAINNOTE weir blocked", citations: [{ id: cn }] });
+  ont.upsert({ id: "ANS-900", type: "Answer", minClearance: "technician", answer: "CHAINNOTE weir blocked", citations: [{ id: "PSN-CHAIN-1" }] });
+  await agent(scripted([said("CHAINNOTE weir blocked [ANS-900].")])).ask(as("P-030"), Y.id, "and the answer?");
+  assert.ok(techSees(Y.id, "CHAINNOTE"));
+  upd(C, { op: "delete_card", id: cn.split("#")[1] }, "P-028");
+  assert.ok(!saved().includes("CHAINNOTE") && !ont.get("ANS-900") && !ont.get("PSN-CHAIN-1"));
+});
+
+test("a board ask's get gives a stored Snapshot or Answer that quotes a board without its text", async () => {
+  const { ont, as, board, agent } = works();
+  ont.upsert({ id: "ANS-901", type: "Answer", minClearance: "technician", answer: "GETNOTE words", citations: [{ id: "BRD-00001#c1" }] });
+  const Y = board("P-030", "AST-85704"), calls = [];
+  await agent(scripted([{ stop_reason: "tool_use", content: [{ type: "tool_use", id: "g1", name: "get", input: { id: "ANS-901" } }] }, said("ok")], calls)).ask(as("P-030"), Y.id, "what does ANS-901 say?");
+  const got = JSON.stringify(calls[1].messages.at(-1).content);
+  assert.ok(got.includes("ANS-901") && !got.includes("GETNOTE"), got);
+});
+
+test("a bracket of several cites, [A, B], [A; B] or [A,B], is each of them: tracked, and no false 'board changed'", async () => {
+  const { ont, as, board, upd, agent, saved } = works();
+  const C = board("P-028", "AST-85704"), Z = board("P-030", "AST-85704");
+  for (const [i, sep] of [", ", "; ", ","].entries()) {
+    upd(C, { op: "add_card", card: { kind: "note", ref: { ids: [] }, opts: { text: `MULTI${i}` } } }, "P-028");
+    const cn = `${C.id}#c${ont.get(C.id).cardSeq}`;
+    const r = await agent(scripted([said(`Another board found MULTI${i} [${cn}${sep}SEN-HLP-B-vib_de].`)])).ask(as("P-030"), Z.id, `q${i}?`);
+    assert.deepEqual(ont.get(Z.id).cards.find((c) => c.id === r.chatId).opts.turns.at(-1).citations.map((c) => c.id), [cn, "SEN-HLP-B-vib_de"], sep);
+    upd(C, { op: "delete_card", id: cn.split("#")[1] }, "P-028");
+    assert.ok(!saved().includes(`MULTI${i}`), sep);
+  }
+});
+
+test("a cite of a board, comment, card, snapshot or answer that never existed is no change: the turn lands without it", async () => {
+  const { ont, as, board, agent } = works();
+  const Y = board("P-030", "AST-85704");
+  for (const cite of ["BRD-99999#c1", "BCM-99999", `${Y.id}#zz`, `${Y.id}#conclusion`, `${Y.id}#c999`, "PSN-NOPE-1", "ANS-99999"]) {
+    const r = await agent(scripted([said(`fact [${cite}] [SEN-HLP-B-vib_de]`)])).ask(as("P-030"), Y.id, "q?");
+    assert.deepEqual(ont.get(Y.id).cards.find((c) => c.id === r.chatId).opts.turns.at(-1).citations.map((c) => c.id), ["SEN-HLP-B-vib_de"], cite);
+  }
+});
+
+test("an ask that fails after the run gives the ask back: its board closed meanwhile, or its chat filled", async () => {
+  const { ont, as, act, board, agent, sys } = works();
+  const Y = board("P-030", "AST-85704");
+  const g = agent({ beta: { messages: { create: async () => { act("close_board", { boardId: Y.id, conclusion: "done" }, "P-030"); return said("ok"); } } } });
+  const left = g.left(as("P-030"));
+  await assert.rejects(g.ask(as("P-030"), Y.id, "q?"), { status: 409 });
+  assert.equal(g.left(as("P-030")), left);
+  const Z = board("P-030", "AST-85704"), first = await agent(scripted([said("ok")])).ask(as("P-030"), Z.id, "q?");
+  const turns = () => ont.get(Z.id).cards.find((c) => c.id === first.chatId).opts.turns.length;
+  const fill = () => { while (turns() < 40) sys.actions.invoke({ action: "update_board", actor: as("P-030"), serverMade: true, params: { boardId: Z.id, version: ont.get(Z.id).version, op: { op: "agent_turn", chatId: first.chatId, turn: { question: "f", text: "f", citations: [] }, cards: [] } } }); };
+  const h = agent({ beta: { messages: { create: async () => { fill(); return said("ok"); } } } });
+  const left2 = h.left(as("P-030"));
+  await assert.rejects(h.ask(as("P-030"), Z.id, "q?", { chatId: first.chatId }));
+  assert.equal(h.left(as("P-030")), left2);
+});
+
+test("a turn of more than 40 citations keeps every board, comment, snapshot and answer cite", async () => {
+  const { ont, as, board, upd, agent, saved } = works();
+  const N = board("P-028", "AST-85704"), Y = board("P-030", "AST-85704");
+  upd(N, { op: "add_card", card: { kind: "note", ref: { ids: [] }, opts: { text: "CAPNOTE" } } }, "P-028");
+  const cn = `${N.id}#c${ont.get(N.id).cardSeq}`, sensors = ont.view({ id: null, clearance: "technician" }).list("Sensor").slice(0, 45).map((s) => `[${s.id}]`);
+  assert.equal(sensors.length, 45);
+  const r = await agent(scripted([said(`CAPNOTE ${sensors.join(" ")} [${cn}]`)])).ask(as("P-030"), Y.id, "q?");
+  assert.ok(ont.get(Y.id).cards.find((c) => c.id === r.chatId).opts.turns.at(-1).citations.some((c) => c.id === cn));
+  upd(N, { op: "delete_card", id: cn.split("#")[1] }, "P-028");
+  assert.ok(!saved().includes("CAPNOTE"));
+});
