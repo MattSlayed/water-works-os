@@ -1,0 +1,241 @@
+// WaterOS <-> Odoo (plan phase A2). syncFromOdoo pulls the CMMS/ERP one way into the ontology, in the atlas-sync diff
+// pattern turned round: Odoo is the source of truth for what it holds, and never overwrites what WaterOS changed
+// (rulings 3-17). odooWriteBack sends Odoo only what WaterOS made: new work orders, their close, reservations (ruling 19).
+import { createHash } from "node:crypto";
+import { chunkByHeading } from "./kg/chunks.mjs";
+import { currentProcedure } from "./functions.mjs";
+
+// every model read names its fields (a default read would fetch an employee's private fields too)
+const FIELDS = {
+  "res.users": ["x_wwos_person"],
+  "hr.employee": ["name", "x_wwos_person"],
+  "hr.skill": ["x_key"],
+  "hr.employee.skill": ["employee_id", "skill_id", "x_expiry"],
+  "maintenance.stage": ["name"],
+  "maintenance.equipment.category": ["name", "x_template"],
+  "maintenance.equipment": ["name", "x_tag", "x_wwos_asset", "x_wwos_valve", "category_id", "serial_no", "model", "x_make", "effective_date", "x_zone", "x_criticality", "x_state", "x_bom"],
+  "product.product": ["name", "default_code", "standard_price", "x_lead_days", "seller_id", "x_bin", "x_wwos_erp_no"],
+  "stock.location": ["usage"],
+  "stock.quant": ["product_id", "location_id", "quantity", "reserved_quantity"],
+  "maintenance.request": ["name", "x_subject", "maintenance_type", "equipment_id", "stage_id", "priority", "user_id", "schedule_date", "close_date", "duration", "x_requested_at", "x_started_at",
+    "x_as_found", "x_failure_code", "x_root_cause", "x_tech_notes", "x_permit_ref", "x_downtime_h", "x_parts_wait_h"],
+  "x_permit": ["name", "kind", "equipment_id", "request_id", "issued_at", "closed_at", "x_requested_at", "state", "receiver_id", "x_wait_h", "isolations", "x_note"],
+  "x_hse.event": ["name", "state", "equipment_id", "request_id", "date", "category", "severity", "description", "root_cause", "corrective_action"],
+  "documents.document": ["name", "x_kind", "x_equipment_category", "equipment_id", "x_revision", "x_status", "x_effective_date", "x_body", "x_steps", "x_points", "x_min_access"]
+};
+const STATE = { "New Request": "requested", Approved: "open", Planned: "scheduled", Permit: "scheduled", "In Progress": "in_progress", Done: "closed", Cancelled: "cancelled" };
+const PRIORITY = { 3: "P1", 2: "P2", 1: "P3", 0: "P4" };
+const sha = (s) => createHash("sha256").update(s).digest("hex");
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const val = (v) => (v === false || v === undefined ? null : v); // Odoo reads an empty value as false
+const m2o = (v) => (Array.isArray(v) ? v[0] : val(v));
+const iso = (t) => (t ? `${t.replace(" ", "T")}Z` : null);
+const dt = (isoStr) => String(isoStr).slice(0, 19).replace("T", " ");
+const woIdOf = (name) => (name.startsWith("WO-") ? name : `WO-${name.replace(/\//g, "-")}`);
+
+// one read per model, of the wanted fields it has (write_date too where it exists: an Odoo emulator may have none)
+async function pull(odoo) {
+  const out = {};
+  await Promise.all(Object.entries(FIELDS).map(async ([model, wanted]) => {
+    const has = await odoo.call(model, "fields_get", [], { attributes: ["type"] });
+    const fields = [...wanted, "write_date"].filter((f) => f in has);
+    out[model] = await odoo.searchRead(model, [], fields, model === "hr.employee" ? { context: { active_test: false } } : {});
+  }));
+  return out;
+}
+
+// The ontology objects (and links) an Odoo pull stands for. Pure: it reads the ontology, writes nothing.
+function mapAll(ont, d, { suppliers }) {
+  const byId = (model) => new Map(d[model].map((r) => [r.id, r]));
+  const userPerson = new Map(d["res.users"].map((u) => [u.id, val(u.x_wwos_person)]));
+  const empPerson = new Map(d["hr.employee"].map((e) => [e.id, val(e.x_wwos_person)]));
+  const person = (id) => (id && ont.get(id)?.type === "Person" ? id : null);
+  // a person WaterOS does not hold (the retired millwright) is named in no imported text (ruling 8)
+  const strangers = d["hr.employee"].filter((e) => !e.x_wwos_person).flatMap((e) => [e.name, e.name.split(" ")[0]]).filter(Boolean).sort((a, b) => b.length - a.length);
+  const named = strangers.length ? new RegExp(`(?<![\\w-])(?:${strangers.map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?![\\w-])`, "g") : null;
+  const clean = (s) => (s ? (named ? String(s).replace(named, "[withheld]") : String(s)) : null);
+  const cats = byId("maintenance.equipment.category"), stages = byId("maintenance.stage"), products = byId("product.product");
+  // equipment -> its WaterOS asset: a seeded asset by x_wwos_asset, or the valve asset the sync makes
+  const equip = new Map(d["maintenance.equipment"].map((e) => [e.id, { rec: e, assetId: val(e.x_wwos_asset) || (e.x_wwos_valve ? `AST-VLV-${e.x_tag}` : null), tag: e.x_tag }]));
+  const assetOf = (eqId) => equip.get(m2o(eqId))?.assetId ?? null;
+  const reqs = byId("maintenance.request");
+  const woOf = (reqId) => (m2o(reqId) && reqs.get(m2o(reqId)) ? woIdOf(reqs.get(m2o(reqId)).name) : null);
+  const items = [];
+  // mode: "own" (Odoo's object), "fill" (WaterOS's seed object, only filled in), override: fields Odoo wins on even then
+  const add = (model, rec, obj, links = [], override = []) => items.push({ obj, model, rec, links, override });
+
+  for (const { rec: e, assetId } of equip.values()) {
+    if (!e.x_wwos_valve || !assetId) continue;
+    const valve = ont.get(e.x_wwos_valve), cat = cats.get(m2o(e.category_id));
+    add("maintenance.equipment", e, { id: assetId, type: "Asset", name: e.name, positionTag: e.x_tag, positionId: valve ? valve.id : null, zoneId: valve?.zoneId ?? val(e.x_zone),
+      template: val(cat?.x_template), assetClass: val(cat?.name), make: val(e.x_make), model: val(e.model), serial: val(e.serial_no), hero: false,
+      criticality: val(e.x_criticality), state: val(e.x_state), installed: val(e.effective_date) });
+  }
+
+  const internal = new Set(d["stock.location"].filter((l) => l.usage === "internal").map((l) => l.id));
+  const sum = (pid, f) => d["stock.quant"].filter((q) => m2o(q.product_id) === pid && internal.has(m2o(q.location_id))).reduce((a, q) => a + (q[f] || 0), 0);
+  for (const p of products.values()) {
+    if (!p.default_code) continue;
+    const supplierName = Array.isArray(p.seller_id) ? p.seller_id[1] : null;
+    add("product.product", p, { id: p.default_code, type: "StockItem", code: p.default_code, name: p.name, onHand: sum(p.id, "quantity"), reserved: sum(p.id, "reserved_quantity"),
+      bin: val(p.x_bin), leadDays: val(p.x_lead_days), supplierId: suppliers.find((s) => s.name === supplierName)?.id ?? null, supplierName, unitPrice: val(p.standard_price) });
+  }
+  // a part's old code names its stock item only among its own equipment's BOM: the old codes collide across families
+  for (const { rec: e, assetId } of equip.values()) {
+    if (!assetId || !Array.isArray(e.x_bom)) continue;
+    const bom = e.x_bom.map((l) => products.get(l.product_id)).filter(Boolean);
+    for (const part of ont.list("Part", (x) => x.assetId === assetId && x.erpNo)) {
+      const p = bom.find((b) => (b.x_wwos_erp_no || []).includes(part.erpNo));
+      if (p) add("product.product", p, { id: part.id, type: "Part", stockItemId: p.default_code });
+    }
+  }
+
+  for (const r of reqs.values()) {
+    const id = woIdOf(r.name), assetId = assetOf(r.equipment_id), assigneeId = person(userPerson.get(m2o(r.user_id)));
+    add("maintenance.request", r, { id, type: "WorkOrder", kind: r.maintenance_type === "preventive" ? "PM" : "CM", assetId, title: r.x_subject || r.name, state: STATE[stages.get(m2o(r.stage_id))?.name] ?? null,
+      priority: PRIORITY[r.priority] ?? null, assigneeId, requested: iso(val(r.x_requested_at)), planned: val(r.schedule_date)?.slice(0, 10) ?? null, closed: val(r.close_date), hours: val(r.duration) || null,
+      failureCode: val(r.x_failure_code), rootCause: clean(val(r.x_root_cause)), notes: clean(val(r.x_tech_notes)), downtimeH: val(r.x_downtime_h), partsWaitH: val(r.x_parts_wait_h), permitId: val(r.x_permit_ref) },
+    [["TARGETS", assetId], ["ASSIGNED_TO", assigneeId]]);
+    if (!r.x_as_found) continue;
+    const tag = equip.get(m2o(r.equipment_id))?.tag;
+    const readings = Object.entries(r.x_as_found).map(([key, value]) => ({ key, value, specId: ont.get(`SPC-${tag}-${key}`) ? `SPC-${tag}-${key}` : null }));
+    add("maintenance.request", r, { id: `AF-${id}`, type: "AsFound", workOrderId: id, assetId, at: iso(val(r.x_started_at)) || iso(val(r.schedule_date)), readings, failureCode: val(r.x_failure_code), rootCause: clean(val(r.x_root_cause)) }, [["FOR", id]]);
+  }
+
+  for (const p of d["x_permit"]) {
+    const assetId = assetOf(p.equipment_id);
+    add("x_permit", p, { id: p.name, type: "Permit", kind: val(p.kind), state: p.state === "issued" ? "open" : val(p.state), assetId, zoneId: (assetId && ont.get(assetId)?.zoneId) || equip.get(m2o(p.equipment_id))?.rec.x_zone || null,
+      holderId: person(empPerson.get(m2o(p.receiver_id))), workOrderId: woOf(p.request_id), opened: iso(val(p.issued_at)) || iso(val(p.x_requested_at)), closed: iso(val(p.closed_at)), waitH: val(p.x_wait_h), note: clean(val(p.x_note)),
+      isolations: (p.isolations || []).map((i) => ({ point: clean(i.point), kind: i.type ?? null, lockNo: i.lock_no ?? null, state: "applied", verified: !!i.verified })) }, [["COVERS", assetId]]);
+  }
+  for (const h of d["x_hse.event"]) {
+    add("x_hse.event", h, { id: h.name, type: "HseEvent", minClearance: "supervisor", category: val(h.category), severity: val(h.severity), state: val(h.state), at: iso(val(h.date)), assetId: assetOf(h.equipment_id),
+      workOrderId: woOf(h.request_id), description: clean(val(h.description)), rootCause: clean(val(h.root_cause)), correctiveAction: clean(val(h.corrective_action)) });
+  }
+  for (const doc of d["documents.document"]) {
+    const id = `DOC-ODOO-${doc.id}`, eq = equip.get(m2o(doc.equipment_id)), minClearance = val(doc.x_min_access), body = clean(val(doc.x_body)) || "";
+    add("documents.document", doc, { id, type: "Document", kind: val(doc.x_kind), title: clean(doc.name), revision: val(doc.x_revision), status: val(doc.x_status), effective: val(doc.x_effective_date),
+      template: val(cats.get(m2o(doc.x_equipment_category))?.x_template), assetId: eq?.assetId ?? null, body, minClearance });
+    for (const c of chunkByHeading(id, `## ${clean(doc.name)}\n\n${body}`)) add("documents.document", doc, { ...c, minClearance }, [["HAS_CHUNK", c.id, id]]);
+    if (doc.x_kind === "ISOLATION" && eq?.assetId) (doc.x_points || []).forEach((pt, i) => {
+      add("documents.document", doc, { id: `ISP-${eq.tag}-${String(i + 1).padStart(2, "0")}`, type: "IsolationPoint", assetId: eq.assetId, documentId: id, order: i + 1, point: clean(pt.point), kind: pt.type ?? null });
+    });
+  }
+
+  // HR is the system of record for expiries: a matching WaterOS competency takes Odoo's (ruling 17)
+  const skillKey = new Map(d["hr.skill"].map((s) => [s.id, s.x_key]));
+  for (const s of d["hr.employee.skill"]) {
+    const personId = empPerson.get(m2o(s.employee_id)), key = skillKey.get(m2o(s.skill_id));
+    if (!s.x_expiry || !personId) continue;
+    for (const c of ont.list("Competency", (c) => c.personId === personId && c.competency === key)) add("hr.employee.skill", s, { id: c.id, type: "Competency", validTo: s.x_expiry }, [], ["validTo"]);
+  }
+  return items;
+}
+
+// Applies the mapped objects: new ones are created, Odoo's own are updated field by field, WaterOS's seed objects are only
+// filled in, and anything WaterOS changed after the seed is left alone (ruling 3). Returns what changed, by type.
+function apply(ont, changes, items) {
+  const byType = {};
+  const bump = (t) => { byType[t] = (byType[t] || 0) + 1; };
+  const at = new Date().toISOString();
+  for (const { obj, model, rec, links, override } of items) {
+    const prov = { source: "ODOO", source_uri: `odoo://${model}/${rec.id}`, source_version: rec.write_date || sha(JSON.stringify(rec)).slice(0, 12), extracted_at: at, confidence: 1 };
+    const cur = ont.get(obj.id);
+    if (cur && changes.has(obj.id)) continue;
+    if (!cur) { ont.upsert({ ...obj, prov }); bump(obj.type); }
+    else {
+      const own = cur.prov?.source === "ODOO";
+      const patch = Object.fromEntries(Object.entries(obj).filter(([k, v]) => k !== "id" && k !== "type" && (own || override.includes(k) ? !same(cur[k], v) : cur[k] === undefined && v != null)));
+      if (Object.keys(patch).length) { ont.upsert({ id: obj.id, type: cur.type, ...patch, ...(own ? { prov } : {}) }); bump(obj.type); }
+    }
+    for (const [rel, to, from = obj.id] of links) {
+      if (!to || !ont.get(to) || !ont.get(from) || ont.links(from, { rel, dir: "out" }).some((l) => l.to === to)) continue;
+      ont.link(from, rel, to, undefined, prov);
+      bump(`link:${rel}`);
+    }
+  }
+  return byType;
+}
+
+// An Odoo SOP carrying steps becomes the next proposed Procedure version of its template, through the action service
+// as the first person holding c-author; a manager releases it (ruling 13). Tracked: it is a real WaterOS decision.
+function proposeSops(sys, d, log) {
+  const { ont } = sys, today = sys.tel.now().slice(0, 10), cats = new Map(d["maintenance.equipment.category"].map((c) => [c.id, c]));
+  let n = 0;
+  for (const doc of d["documents.document"]) {
+    if (doc.x_kind !== "SOP" || doc.x_status !== "current" || !Array.isArray(doc.x_steps) || !doc.x_steps.length) continue;
+    const uri = `odoo://documents.document/${doc.id}`, template = cats.get(m2o(doc.x_equipment_category))?.x_template;
+    const cur = template && currentProcedure(ont.list("Procedure"), template);
+    if (!cur || ont.list("Procedure", (p) => p.template === template && String(p.reason || "").includes(uri)).length) continue;
+    const author = ont.list("Person").sort((a, b) => a.id.localeCompare(b.id)).find((p) => ont.list("Competency", (c) => c.personId === p.id && c.competency === "c-author" && c.validTo >= today).length);
+    if (!author) { log(`Odoo sync: ${doc.name} not proposed: nobody holds c-author`); continue; }
+    const steps = doc.x_steps.map((s) => ({ text: s.text, intrusive: !!(s.requires?.permit || s.requires?.isolation), hazard: s.hazard, expectedMinutes: s.expectedMinutes }));
+    const r = sys.actions.invoke({ action: "propose_procedure_version", params: { procedureId: cur.id, steps, reason: `${doc.name}, from Odoo (${uri})` }, actor: { kind: "person", id: author.id, clearance: author.clearance, role: author.role } });
+    if (r.status === "done") n++; else log(`Odoo sync: ${doc.name} not proposed: ${r.reason}`);
+  }
+  return n;
+}
+
+export async function syncFromOdoo(sys, odoo, { log = () => {} } = {}) {
+  const t0 = Date.now(), d = await pull(odoo);
+  const items = mapAll(sys.ont, d, { suppliers: sys.connectors.erp.suppliers() });
+  const byType = sys.changes.untracked(() => apply(sys.ont, sys.changes, items));
+  const proposed = proposeSops(sys, d, log);
+  if (proposed) byType["Procedure (proposed)"] = proposed;
+  return { changed: Object.values(byType).reduce((a, b) => a + b, 0), byType, ms: Date.now() - t0 };
+}
+
+// Write-back (ruling 19): after an action succeeds, in order, never blocking WaterOS; a failure is one log line.
+export function odooWriteBack(sys, odoo, { log = console.error } = {}) {
+  const { ont } = sys, seen = new Set(), closing = new Set();
+  let queue = Promise.resolve();
+  const later = (what, fn) => { queue = queue.then(fn).catch((e) => log(`Odoo write-back (${what}) failed: ${String(e?.message).slice(0, 200)}`)); };
+  const one = async (model, domain, fields = ["id"]) => (await odoo.call(model, "search_read", [domain], { fields, limit: 1 }))[0] || null;
+  const stage = async (name) => (await one("maintenance.stage", [["name", "=", name]]))?.id;
+  const request = (woId) => one("maintenance.request", [["name", "=", woId]], ["id", "stage_id"]);
+
+  const createRequest = async (woId) => {
+    const w = ont.get(woId), a = w && ont.get(w.assetId);
+    if (!w || await request(woId)) return;
+    const eq = a && await one("maintenance.equipment", a.id.startsWith("AST-VLV-") ? [["x_tag", "=", a.positionTag]] : [["x_wwos_asset", "=", a.id]], ["id", "category_id", "maintenance_team_id"]);
+    if (!eq) throw new Error(`${woId}: no Odoo equipment for ${w.assetId}`);
+    const priority = { P1: "3", P2: "2", P3: "1", P4: "0" }[w.priority] ?? "1";
+    await odoo.call("maintenance.request", "create", [{ name: w.id, x_subject: w.title, description: w.title, maintenance_type: w.kind === "PM" ? "preventive" : "corrective", equipment_id: eq.id,
+      category_id: m2o(eq.category_id) || false, maintenance_team_id: m2o(eq.maintenance_team_id) || false, stage_id: await stage("New Request"), priority, request_date: w.requested.slice(0, 10), x_requested_at: dt(w.requested) }]);
+  };
+  const closeRequest = async (woId) => {
+    const w = ont.get(woId), r = await request(woId), done = await stage("Done");
+    if (!r || m2o(r.stage_id) === done) return;
+    await odoo.call("maintenance.request", "write", [[r.id], { stage_id: done, close_date: String(w.closed || sys.tel.now()).slice(0, 10), x_done_at: dt(sys.tel.now()) }]);
+  };
+  const reserve = async (rsvId) => {
+    const rsv = ont.get(rsvId), ref = `WWOS/${rsvId}`;
+    if (!rsv || await one("stock.move", [["reference", "=", ref]])) return;
+    const qty = new Map();
+    for (const id of rsv.partIds) { const s = ont.get(id)?.stockItemId; if (s) qty.set(s, (qty.get(s) || 0) + 1); }
+    const req = rsv.workOrderId && await request(rsv.workOrderId), dest = await one("stock.location", [["usage", "=", "production"]]);
+    for (const [code, n] of qty) {
+      const p = await one("product.product", [["default_code", "=", code]], ["id", "name", "x_bin", "standard_price"]);
+      const bin = p && await one("stock.location", [["complete_name", "=", p.x_bin]]);
+      if (!p || !bin || !dest) throw new Error(`${rsvId}: no Odoo product or location for ${code}`);
+      await odoo.call("stock.move", "create", [{ name: p.name, reference: ref, origin: rsv.workOrderId || false, product_id: p.id, product_uom_qty: n, quantity: 0, location_id: bin.id, location_dest_id: dest.id,
+        date: dt(rsv.at), state: "assigned", x_request_id: req ? req.id : false, price_unit: p.standard_price }]);
+    }
+  };
+
+  ont.on((e) => {
+    if (e.kind !== "upsert") return;
+    if (e.type === "Decision" && !seen.has(e.id)) {
+      seen.add(e.id);
+      const dec = ont.get(e.id);
+      if (dec.action === "create_work_order") later(`create ${dec.objects[0]}`, () => createRequest(dec.objects[0]));
+      if (dec.action === "reserve_parts") later(`reserve ${dec.objects[0]}`, () => reserve(dec.objects[0]));
+    }
+    if (e.type === "WorkOrder") {
+      const w = ont.get(e.id);
+      // Odoo's own work orders are Odoo's to close
+      if (w.state === "closed" && w.prov?.source !== "ODOO" && !closing.has(w.id)) { closing.add(w.id); later(`close ${w.id}`, () => closeRequest(w.id)); }
+    }
+  });
+  return { pending: async () => { let q; do { q = queue; await q; } while (q !== queue); } };
+}

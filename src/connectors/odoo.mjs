@@ -28,10 +28,11 @@ export function connectOdoo({ url, db, login, key, timeoutMs = 10000, fetch: f =
   };
   const call = async (model, method, args = [], kwargs = {}) => rpc("object", "execute_kw", [db, await auth(), key, model, method, args, kwargs]);
   // every page names its fields (a default read would fetch, say, an employee's private fields) and is ordered by id
-  async function searchRead(model, domain = [], fields = [], { pageSize = 200 } = {}) {
+  // context: Odoo's, e.g. { active_test: false } to include archived records
+  async function searchRead(model, domain = [], fields = [], { pageSize = 200, context } = {}) {
     const out = [];
     for (let offset = 0; ; offset += pageSize) {
-      const page = await call(model, "search_read", [domain], { fields, offset, limit: pageSize, order: "id" });
+      const page = await call(model, "search_read", [domain], { fields, offset, limit: pageSize, order: "id", ...(context ? { context } : {}) });
       out.push(...page);
       if (page.length < pageSize) return out;
     }

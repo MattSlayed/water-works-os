@@ -279,13 +279,13 @@ Small edits:
 
 ### Tasks
 
-- [ ] **A2.1 Client** (`src/connectors/odoo.mjs`). Tests (`test/odoo-connector.test.mjs`), against the emulator on
+- [x] **A2.1 Client** (`src/connectors/odoo.mjs`). Tests (`test/odoo-connector.test.mjs`), against the emulator on
   port 0:
   - authenticate and `searchRead` paging;
   - an Odoo error is thrown as `OdooError` with Odoo's name;
   - a bad key is refused, and the key is in no message;
   - a hung server times out.
-- [ ] **A2.2 Sync** (`src/odoo-sync.mjs`, `src/state.mjs`, `src/actions.mjs`). Tests (`test/odoo-sync.test.mjs`), with
+- [x] **A2.2 Sync** (`src/odoo-sync.mjs`, `src/state.mjs`, `src/actions.mjs`). Tests (`test/odoo-sync.test.mjs`), with
   `createSystem({ seed: 7 })` and the emulator at seed 11:
   - WO-26042's failure code;
   - AsFound for WO-26005 with 0.484 and no person in it;
@@ -299,8 +299,8 @@ Small edits:
   - a WaterOS change is never overwritten, and an Odoo change to a synced object is pulled;
   - sync writes are not in `changes()`;
   - every start-of-shift agent runs clean after a sync.
-- [ ] **A2.3 Connector reads** (`erp.stockItems`, `cmms`): through the view, and on the READS allowlist.
-- [ ] **A2.4 Boot and write-back** (`src/server.mjs` `odooFor`, `src/odoo-sync.mjs` `odooWriteBack`). Tests:
+- [x] **A2.3 Connector reads** (`erp.stockItems`, `cmms`): through the view, and on the READS allowlist.
+- [x] **A2.4 Boot and write-back** (`src/server.mjs` `odooFor`, `src/odoo-sync.mjs` `odooWriteBack`). Tests:
   - no URL → null and no log;
   - a non-loopback URL without a key is off, with one line;
   - a loopback URL syncs;
@@ -308,4 +308,26 @@ Small edits:
   - a close → stage Done;
   - `reserve_parts` → a stock move;
   - the key appears in no log line.
-- [ ] **A2.5 Full suite** green (1006 before), with the existing tests untouched.
+- [x] **A2.5 Full suite** green (1006 before), with the existing tests untouched.
+
+**Outcome (2026-11-20):**
+- Suite: 1022 tests, all passing (1006 before plus 16 new).
+- First sync (WaterOS seed 7, emulator seed 11): 2,636 changes in about 150–190 ms. A second sync takes about 90 ms and
+  changes nothing.
+- What the sync made:
+  - 281 work orders (`WO-MR-…`), plus 44 seeded ones filled in;
+  - 241 as-found summaries;
+  - 34 stock items, and a `stockItemId` on 142 parts;
+  - 48 valve assets;
+  - 184 permits, plus `PTW-0412` filled in;
+  - 13 HSE events;
+  - 112 documents with 112 chunks;
+  - 353 isolation points;
+  - 1 proposed procedure, `PRC-CENTRIFUGAL_PUMP-v4`.
+- Competencies changed: 0, because the emulator's expiries already match the seed.
+- Memory as two processes after boot: WaterOS about 107 MB working set, the emulator about 58 MB.
+- Known limits:
+  - On a restart with saved state, a saved link to a synced object is dropped, because the overlay runs before the
+    sync.
+  - The emulator does not recompute `stock.quant` when a `stock.move` is created, so a written-back reservation shows
+    in Odoo's moves but not in `StockItem.reserved`.

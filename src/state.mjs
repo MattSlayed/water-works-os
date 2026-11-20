@@ -10,14 +10,20 @@ const V = 1;
 // Records what changes from here on. Only that is saved, so a redeploy's fixes to untouched seed objects still show.
 export function trackChanges(ont) {
   const ids = new Set(), removed = new Set(), links = new Map();
+  let quiet = false;
   ont.on((e) => {
+    if (quiet) return;
     if (e.kind === "upsert") { ids.add(e.id); removed.delete(e.id); }
     else if (e.kind === "remove") { ids.delete(e.id); removed.add(e.id); }
     else if (e.kind === "link") links.set(`${e.id}|${e.rel}|${e.to}`, ont.links(e.id, { rel: e.rel, dir: "out" }).find((l) => l.to === e.to));
     else if (e.kind === "unlink") links.delete(`${e.id}|${e.rel}|${e.to}`);
   });
   // a link to a removed object goes with it, so a deleted board leaves only its id (in removed)
-  return () => ({ objects: [...ids].map((id) => ont.get(id)).filter(Boolean), links: [...links.values()].filter((l) => l && ont.get(l.from) && ont.get(l.to)), removed: [...removed] });
+  const changes = () => ({ objects: [...ids].map((id) => ont.get(id)).filter(Boolean), links: [...links.values()].filter((l) => l && ont.get(l.from) && ont.get(l.to)), removed: [...removed] });
+  // a pull from a system of record (src/odoo-sync.mjs) is redone at every start, so its writes are not changes to keep
+  changes.untracked = (fn) => { quiet = true; try { return fn(); } finally { quiet = false; } };
+  changes.has = (id) => ids.has(id) || removed.has(id);
+  return changes;
 }
 
 export const snapshotOf = (sys) => ({

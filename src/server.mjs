@@ -43,6 +43,8 @@ import { readHistory, WINDOWS, SOURCES } from "./history.mjs";
 import { applyTimeouts, matchShadow, specFor, statementSentences, shadowRecord, promotionGap, MODES } from "./harness.mjs";
 import { verifyIapJwt, googleIapKeys, parseOperators, mayActAs } from "./iap.mjs";
 import { createPresence } from "./presence.mjs";
+import { connectOdoo } from "./connectors/odoo.mjs";
+import { syncFromOdoo, odooWriteBack } from "./odoo-sync.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const WEB = path.resolve(here, "..", "web");
@@ -121,6 +123,30 @@ export async function kgToolsFor(sys, env = process.env, { fallback = true, writ
   const tools = createKgTools({ backend: backend ?? createMemoryBackend(sys), ont: sys.ont, tel: sys.tel, crosswalk, env });
   tools.sync = sync; // the graph view reports whether Atlas is in step
   return tools;
+}
+
+// Odoo (plan phase A2, ruling 2): with WWOS_ODOO_URL set, pull the CMMS/ERP into the ontology once at start and write back
+// what WaterOS makes. Any failure logs one line (never the key) and the server runs as without it. Unset, nothing here runs.
+export async function odooFor(sys, env = process.env, { log = console.log } = {}) {
+  const url = env.WWOS_ODOO_URL;
+  if (!url) return null;
+  const login = env.WWOS_ODOO_LOGIN || "admin";
+  let key = env.WWOS_ODOO_KEY;
+  if (!key) {
+    let host = "";
+    try { host = new URL(url).hostname; } catch { /* reported below as no key */ }
+    if (!["localhost", "127.0.0.1", "[::1]"].includes(host)) { log("Odoo sync off: WWOS_ODOO_KEY is not set (a key is derived only for an emulator on a loopback URL)"); return null; }
+    key = (await import("../emulators/odoo/server.mjs")).apiKey(login); // the emulator's documented scheme (plan A1, ruling 4)
+  }
+  try {
+    const odoo = connectOdoo({ url, db: env.WWOS_ODOO_DB || "riverbend", login, key });
+    const r = await syncFromOdoo(sys, odoo, { log });
+    log(`Odoo sync from ${url}: ${r.changed} changed in ${r.ms} ms`);
+    return { odoo, result: r, writeBack: odooWriteBack(sys, odoo, { log }) };
+  } catch (e) {
+    log(`Odoo sync failed, running without it: ${String(e?.message).slice(0, 200)}`);
+    return null;
+  }
 }
 
 // iap ({ audience, keys, operators }, hosted behind Google IAP): the acting persona must be one the signed-in email may act as.
@@ -968,6 +994,7 @@ if (process.argv[1] && path.resolve(process.argv[1]).toLowerCase() === SELF.toLo
   const stateFile = process.env.WWOS_STATE_FILE;
   const state = stateFile ? loadState(stateFile, 7) : null;
   const sys = createSystem({ seed: 7, state });
+  await odooFor(sys, process.env); // before the agents' start-of-shift runs read the plant
   const iap = process.env.WWOS_IAP_AUDIENCE ? { audience: process.env.WWOS_IAP_AUDIENCE, keys: googleIapKeys(), operators: parseOperators(process.env.WWOS_OPERATORS || "") } : undefined;
   const server = createServer(sys, { kgTools: await kgToolsFor(sys, process.env, { writeThrough: true }), iap });
   // a resumed shift has had its start-of-shift runs

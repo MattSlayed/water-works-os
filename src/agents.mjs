@@ -714,7 +714,7 @@ export function dropPackEvidence(ctx) {
 
 // The read functions of each connector an agent may be given (never its writes: those go through typed actions).
 const READS = { "m365.mail": ["list"], "m365.files": ["list", "moves"], "m365.teams": ["messages"], "google.mail": ["list"], "google.drive": ["list"], "google.sheets": ["values"],
-  erp: ["suppliers", "purchaseOrders", "goodsReceipts", "invoices"] };
+  erp: ["suppliers", "purchaseOrders", "goodsReceipts", "invoices", "stockItems"], cmms: ["workHistory", "asFound", "documents"] };
 
 // state: what state() returned before a restart (src/state.mjs); the runs themselves come back from the ontology.
 export function createRuntime({ ont, tel, actions, audit, connectors = null, state = null }) {
@@ -767,7 +767,8 @@ export function createRuntime({ ont, tel, actions, audit, connectors = null, sta
         if (!(statement.reads || []).some((x) => x.source === `connector:${kind}`)) throw new Error(`connector ${kind} is not in its evidence contract`);
         const ok = catalogueAllows(ont, { kind, op: "read", role: (ont.get(opts.actingUser.id) || {}).role || opts.actingUser.role });
         if (!ok.ok) throw new Error(ok.reason);
-        const [app, store] = kind.split("."), c = connectors && (store ? connectors[app][store] : connectors[app]);
+        const [app, store] = kind.split("."), c0 = connectors && (store ? connectors[app][store] : connectors[app]);
+        const c = typeof c0 === "function" ? c0(view) : c0; // the CMMS reads the ontology, so through the run's view
         if (!c || !READS[kind]) throw new Error(`no connector ${kind}`);
         source(`connector:${kind}`, now);
         return Object.fromEntries(READS[kind].map((f) => [f, (...a) => c[f](...a)]));

@@ -492,9 +492,9 @@ export const ACTIONS = {
     const steps = p.steps.map((s, i) => {
       const text = String(s.text).trim();
       const same = cur.steps.find((x) => x.text === text);
-      // shortcut: a new or reworded step is treated as intrusive (locked until permit and isolation); let authors set it when they ask
+      // a new or reworded step is treated as intrusive (locked until permit and isolation) unless its author says intrusive: false
       const partNames = same ? same.partNames : partNamesIn(text, [...bands.keys()]);
-      const base = same || { intrusive: true, hazard: null, expectedMinutes: 25 };
+      const base = same || { intrusive: s.intrusive !== false, hazard: typeof s.hazard === "string" ? s.hazard : null, expectedMinutes: Number(s.expectedMinutes) > 0 ? Number(s.expectedMinutes) : 25 };
       return { ...base, text, partNames, documentId: cur.documentId, requires: stepRequires(text, base.intrusive, partNames, bandOf), id: `${id}-S${String(i + 1).padStart(2, "0")}`, step: i + 1 };
     });
     const pr = create(ont, { id, type: "Procedure", template: cur.template, documentId: cur.documentId, title: cur.title, version, state: "draft", status: "draft", sources: [...(cur.sources || []), { id: `v${cur.version}`, resource: cur.id, title: String(p.reason) }], steps, basedOn: cur.id, proposedBy: ctx.actor.id, reason: p.reason, created: ctx.now() }, [["PART_OF", cur.documentId], ["REVISES", cur.id]]);

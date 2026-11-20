@@ -24,7 +24,7 @@ export function createSystem({ seed = 7, state = null } = {}) {
   const tel = createTelemetry({ ont, seed, start: "2026-10-01T00:00:00Z", startCursorMin: state?.cursor });
   const trackers = createTrackers({ ont, seed, start: "2026-10-01T00:00:00Z", minutes: 14 * 24 * 60 });
   const audit = createAudit(state?.audit);
-  const connectors = createConnectors({ seed, nowIso: tel.now });
+  const connectors = createConnectors({ seed, nowIso: tel.now, ont });
   trackers.syncTo(ont, tel.cursor(), audit);
   const actions = createActionService({ ont, audit, clock: tel.now, tel, connectors });
   const runtime = createRuntime({ ont, tel, actions, audit, connectors, state: state?.runtime });
