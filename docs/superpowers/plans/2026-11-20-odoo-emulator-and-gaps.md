@@ -462,3 +462,49 @@ in `test/odoo-sync.test.mjs` follow the revised ruling 13):
 - Minors: one `authenticate` per connection; title, SOP steps and a surname alone scrubbed (ruling 8); seed work
   orders not written back; lost creates caught up at the next start (ruling 19); URL userinfo out of the logs; the
   `connector:cmms` runtime path tested through a stub agent; the skip-if-exists create tested by sending twice.
+
+## Phase D — UX and offline (G13–G16)
+
+### Board context menu (product owner request, 2026-11-20)
+
+"Add a right click function where they can then select from the right click menu the artifacts they want to input,
+like the note." Right-clicking the board surface opens a small menu of what can be added; right-clicking a card opens
+that card's own actions. Client only: `web/board.js` and `web/styles.css`, tests in `test/board-context-menu.test.mjs`.
+
+**Rulings:**
+1. **The surface menu is the toolbar's adds.** It offers the toolbar's eight kinds, in the same order: Note, Chat,
+   Record…, Sheet…, CAD…, Spec…, 3D…, Figure…. A kind with "…" opens the toolbar's own picker. Each choice runs the
+   toolbar's add path, so it sends the same `add_card` operation and nothing new reaches the server.
+2. **Same permissions as the toolbar.** On a closed board the add items are shown disabled (`aria-disabled`), exactly
+   when the toolbar's add buttons are disabled. A board has no separate edit right: anyone whose level may open it may
+   edit it, and the server still checks every operation. So "a viewer who can't edit" means a closed board here.
+3. **Placement.** A right-click add puts the card's top-left corner at the board point clicked, with pan and zoom
+   accounted for. If a card is already there, it goes to the nearest free spot to the right, using `freeSpot` from that
+   point. The size is the server's default for the kind (`SIZE` in `src/boards.mjs`). The spot is worked out when the
+   card is added, after any picker closes, so a card added meanwhile is not covered. A keyboard open on the surface has
+   no point, so the card goes to the centre of the view, as from the toolbar.
+4. **Undo.** A right-click add is an ordinary `add_card` with x and y, so Undo archives it and Redo restores it, as
+   for any add (ruling 17 of the canvas plan).
+5. **The card menu is the card's own actions.** It offers:
+   - Comment: opens the comments panel on the card. It stays enabled on a closed board, where comments can still be read.
+   - Assess: only on kinds with an Assess button, and only when that button is shown. A record card shows it only once
+     its object can be assessed.
+   - Raise…: only on kinds with a Raise… button.
+   - Remove…: opens the Archive or Delete dialog.
+
+   Assess, Raise… and Remove… are disabled on a closed board, as their buttons are. Each item calls the same function
+   as the card's button, so no logic is duplicated.
+6. **The browser's own menu stays** on text inputs, textareas and selects, on links, on the live 3D view (its orbit
+   controls pan with right-drag), on the figure frame (a separate document), when text is selected, and outside the
+   surface (the rail and the History and Comments panels).
+7. **Opening and closing.** The menu opens three ways:
+   - a right-click;
+   - the ContextMenu key or Shift+F10 on a focused card, or on the surface (the surface is now a tab stop);
+   - a touch or pen long-press of 500 ms that moves less than 10 px. The long-press cancels the pan or card move it
+     started, and swallows the click its release makes, so normal panning is unchanged.
+
+   It closes on Escape, Tab, focus leaving it, a click elsewhere, the wheel, a pan, or a choice. Focus goes back to the
+   card or the surface.
+8. **Keyboard and screen readers.** The menu is `role="menu"` with `role="menuitem"` buttons. Arrow keys, Home and End
+   move between items, Enter or Space chooses one, and focus is always visible. It uses the board's white P&ID tokens
+   and adds nothing to the app's main menu.
