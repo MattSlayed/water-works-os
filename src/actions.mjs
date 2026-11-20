@@ -530,7 +530,9 @@ export const ACTIONS = {
     if (!proc) throw new Error(`no released procedure for ${wo.id}`);
     const { ex, revert } = openExecution(ont, wo, p.personId, proc, ctx.now());
     // the job is held to the specs confirmed when it starts; a later change never moves it (job brief design §6)
-    const stepOf = (x) => (x.stepText ? proc.steps.find((st) => st.text === x.stepText) : proc.steps.find((st) => st.step === x.step));
+    // a new version may reword the step (rev D did): then the step that takes this part's measure holds the spec (A2 review round 3)
+    const byReading = (x) => proc.steps.find((st) => st.requires?.reading?.partName === x.partName && st.requires.reading.measure === x.measure);
+    const stepOf = (x) => (x.stepText ? proc.steps.find((st) => st.text === x.stepText) : proc.steps.find((st) => st.step === x.step)) || byReading(x);
     const specPins = ont.list("Spec", (x) => x.assetId === wo.assetId && x.step != null && stepOf(x))
       .map((x) => ({ specId: x.id, version: x.version, step: stepOf(x).step, partName: x.partName, measure: x.measure, unit: x.unit, lo: x.lo, hi: x.hi }));
     ont.upsert({ id: ex.id, type: "Execution", specPins });
