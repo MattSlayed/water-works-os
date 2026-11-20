@@ -2,6 +2,7 @@
 // the client saw; the server merges it (src/boards.mjs). Helpers come in through mountBoard's options, never app.js.
 import { DELETE_ASK, mountComments } from "./board-comments.js";
 import { createUndo, inverseOp, redoOf } from "./undo.js";
+import { madeText, mountAsk } from "./board-agent.js";
 export const BADGE = { sheet: "sheet", model3d: "3D", trend: "trend", record: "record", note: "note", spec: "spec", cad: "CAD", assessment: "assessment", figure: "figure", answer: "answer", chat: "chat" };
 const LEVELS = ["technician", "operator", "supervisor", "engineer", "manager"]; // CLEARANCES in src/ontology.mjs
 // The levels a board may be raised to: above its own, up to the viewer's (the server refuses anything else too).
@@ -165,6 +166,8 @@ export function arrowLine(a, b) {
   const ta = t(a), tb = t(b), x1 = ax + dx * ta, y1 = ay + dy * ta, x2 = bx - dx * tb, y2 = by - dy * tb;
   return { x1, y1, x2, y2, mx: (x1 + x2) / 2, my: (y1 + y2) / 2 };
 }
+// History's line under an archived card or arrow: who (by name), when, and why.
+export const archivedMeta = (a, nameOf) => `archived by ${nameOf(a.by)} · ${when(a.at)}${a.reason ? ` · ${a.reason}` : ""}`;
 export const arrowName = (a, from, to) => `Arrow from ${from} to ${to}${a.label ? `: ${a.label}` : ""}`;
 const ASSESSABLE = ["record", "spec", "model3d", "trend"]; // cards that can carry an Assess menu
 // When a card's DOM is rebuilt: its kind or ref changes, or (data cards) the board's level. A trend's window is not in it;
@@ -182,13 +185,13 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   const cards = new Map(); // card id -> { card, el, body, sig }
   el.innerHTML = `<div class="bboard">
     <div class="board-top"><button class="btn" data-b="back">Back</button><h1 class="board-title"></h1><span class="pill board-level"></span><span class="bppl" role="group" aria-label="On this board"></span>
-      <span class="btns"><button class="btn" data-b="share">Share</button><button class="btn" data-b="boardroom" aria-pressed="false">Boardroom</button><button class="btn" data-b="present" aria-pressed="false">Present</button><button class="btn" data-b="undo" aria-disabled="true" aria-keyshortcuts="Control+Z">Undo</button><button class="btn" data-b="redo" aria-disabled="true" aria-keyshortcuts="Control+Shift+Z Control+Y">Redo</button><button class="btn" data-b="note">+ Note</button><button class="btn" data-b="record">+ Record</button><button class="btn" data-b="sheet">+ Sheet</button><button class="btn" data-b="cad">+ CAD</button><button class="btn" data-b="spec">+ Spec</button><button class="btn" data-b="model3d">+ 3D</button><button class="btn" data-b="figure">+ Figure</button>
+      <span class="btns"><button class="btn" data-b="share">Share</button><button class="btn" data-b="boardroom" aria-pressed="false">Boardroom</button><button class="btn" data-b="present" aria-pressed="false">Present</button><button class="btn" data-b="undo" aria-disabled="true" aria-keyshortcuts="Control+Z">Undo</button><button class="btn" data-b="redo" aria-disabled="true" aria-keyshortcuts="Control+Shift+Z Control+Y">Redo</button><button class="btn" data-b="note">+ Note</button><button class="btn" data-b="chat">+ Chat</button><button class="btn" data-b="record">+ Record</button><button class="btn" data-b="sheet">+ Sheet</button><button class="btn" data-b="cad">+ CAD</button><button class="btn" data-b="spec">+ Spec</button><button class="btn" data-b="model3d">+ 3D</button><button class="btn" data-b="figure">+ Figure</button>
       <button class="btn" data-b="comments" aria-expanded="false" aria-controls="bcmt">Comments</button><button class="btn" data-b="history" aria-expanded="false" aria-controls="bhist">History</button><button class="btn" data-b="fit">Fit</button>
       <button class="btn" data-b="in" aria-label="Zoom in">+</button><button class="btn" data-b="out" aria-label="Zoom out">−</button></span>
       <details class="bmenu"><summary class="btn">Board menu</summary><div class="bmenu-pop">
         <form data-m="rename"><label class="field">Rename<input name="t" maxlength="120" required></label><button class="btn">Rename</button></form>
         <form data-m="level"><label class="field">Raise level<select name="l"></select></label><button class="btn">Raise</button></form>
-        <form data-m="close"><label class="field">Close with conclusion<textarea name="c" maxlength="4000" rows="3" required></textarea></label><button class="btn">Close board</button></form>
+        <form data-m="close"><label class="field">Close with conclusion<textarea name="c" maxlength="4000" rows="3" required></textarea></label><div class="btns"><button class="btn" type="button" data-m="draft">Draft with the agent</button><button class="btn">Close board</button></div></form>
         <button class="btn" type="button" data-m="reopen">Reopen</button><button class="btn" type="button" data-m="delete">Remove board</button></div></details></div>
     <p class="board-closed" role="status" hidden></p><p class="board-pick" role="status"></p><div class="board-follow" hidden><span role="status"></span><button class="btn" data-follow></button></div>
     <div class="board-main"><div class="board-rail" role="toolbar" aria-label="Tools"><button class="btn" data-tool="select" aria-pressed="true">Select</button><button class="btn" data-tool="pan" aria-pressed="false">Pan</button><button class="btn" data-tool="arrow" aria-pressed="false">Arrow</button><button class="btn" data-tool="comment" aria-pressed="false">Comment</button></div>
@@ -504,7 +507,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     } catch { x.body.innerHTML = `<p class="meta">${esc(id)} is gone, has no figure, or is not visible to you.</p>`; }
   }
   // ---- the agent's cards (Task 4.9): redrawn in place when the board changes (a new turn, a card made or removed) ----
-  const who = (id) => id; // shortcut: person ids until the comments panel's names are wired (Task 4.10)
+  const who = (id) => cm.nameOf(id); // names from the comments panel's people (ruling 19)
   const redrawn = (x, h) => {
     if (h !== x.html) { x.html = h; return true; }
     return false;
@@ -516,6 +519,9 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   }
   function renderChat(x) {
     x.body.classList.add("bchatb");
+    const foot = document.createElement("div");
+    foot.className = "bask-foot";
+    x.body.append(foot);
     x.redraw = () => {
       if (redrawn(x, chatHtml(x.card, { esc, nameOf: who, cards: b.cards, archived: b.archived.map((a) => a.item.id) }))) {
         // a reader at the newest turn stays there; one scrolled back up keeps their place
@@ -525,8 +531,22 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
         n.scrollTop = end ? n.scrollHeight : top;
       }
       addable(x);
+      x.ask?.update(b);
     };
     x.redraw();
+    // the ask form under the thread (ruling 34); a turn goes to /ask, never through send, so it is not undoable
+    x.ask = mountAsk(foot, { board: b, chatId: x.card.id, api, toast, onTurn });
+    x.dispose = () => x.ask.dispose();
+  }
+  // A turn landed (from a chat's form, or an @agent comment): the board redraws, that chat shows its newest turn and
+  // says what the turn put on the board, and every form re-reads the asks left (one count across chats).
+  async function onTurn(r) {
+    if (r.cards) { const { chatId, made, asksLeft, ...next } = r; update(next); } else await refetch();
+    if (disposed) return;
+    const x = cards.get(r.chatId), log = x?.body.querySelector(".bchat");
+    if (log) log.scrollTop = log.scrollHeight;
+    x?.ask.said(madeText(r.made, b.cards));
+    for (const y of cards.values()) y.ask?.refresh();
   }
   // Add to board: the cited record, beside the answer or chat card it was cited in (an ordinary, undoable add)
   async function addCite(x, id) {
@@ -563,9 +583,9 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     $(".board-level").textContent = b.minClearance;
     const closed = $(".board-closed");
     closed.hidden = open();
-    closed.textContent = b.conclusion && !open() ? `Closed by ${b.conclusion.by} on ${String(b.conclusion.at).slice(0, 16).replace("T", " ")}: ${b.conclusion.text}` : "Closed";
+    closed.textContent = b.conclusion && !open() ? `Closed by ${who(b.conclusion.by)} on ${String(b.conclusion.at).slice(0, 16).replace("T", " ")}: ${b.conclusion.text}` : "Closed";
     el.querySelector(".bboard").classList.toggle("closed", !open());
-    for (const k of ["note", "record", "sheet", "cad", "spec", "model3d", "figure"]) $(`[data-b="${k}"]`).disabled = !open();
+    for (const k of ["note", "chat", "record", "sheet", "cad", "spec", "model3d", "figure"]) $(`[data-b="${k}"]`).disabled = !open();
     $('[data-tool="arrow"]').disabled = !open(); // arrows still show on a closed board
     if (!open() && tool === "arrow") setTool("select");
     const menu = $(".bmenu"), ups = raiseLevels(b.minClearance, me.clearance), title = menu.querySelector("[name=t]");
@@ -688,7 +708,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
       dlg.onclose = null; // and sends it once
       const how = dlg.returnValue, reason = dlg.querySelector("textarea").value.trim();
       if (how === "archive" && arrow) send({ op: "archive_arrow", id, ...(reason ? { reason } : {}) });
-      else if (how === "archive") { const x = cards.get(id); if (x?.dispose) { x.dispose(); render(x); } send({ op: "archive_card", id, ...(reason ? { reason } : {}) }); }
+      else if (how === "archive") { const x = cards.get(id); if (live?.x === x) { x.dispose(); render(x); } send({ op: "archive_card", id, ...(reason ? { reason } : {}) }); }
       else if (how === "delete" && confirm(DELETE_ASK)) send({ op: arrow ? "delete_arrow" : "delete_card", id });
       else (arrow ? arrowEls.get(id) : cards.get(id)?.el)?.focus();
     };
@@ -702,7 +722,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     const ar = (i) => (i.from !== undefined ? " data-arrow" : "");
     const cmh = cm.historyHtml(); // archived comments: readable, never restored (ruling 3)
     hist.innerHTML = `<h2>History</h2>${rows.length || cmh ? `<ul class="list">${rows.map((a) => `<li>${what(a.item)}
-      <div class="meta">archived by ${esc(a.by)} · ${esc(String(a.at).slice(0, 16).replace("T", " "))}${a.reason ? ` · ${esc(a.reason)}` : ""}</div>
+      <div class="meta">${esc(archivedMeta(a, who))}</div>
       ${open() ? `<div class="btns"><button class="btn" data-restore="${esc(a.item.id)}"${ar(a.item)}>Restore</button><button class="btn" data-del="${esc(a.item.id)}"${ar(a.item)}>Delete for good</button></div>` : ""}</li>`).join("")}${cmh}</ul>` : `<p class="empty">Nothing archived.</p>`}`;
   }
   hist.addEventListener("click", (e) => {
@@ -713,7 +733,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   });
 
   // ---- adding: a note, a record from search, a released sheet ----
-  const centre = (kind) => { const [w, h] = { note: [260, 180], record: [340, 220], sheet: [660, 440], cad: [660, 440], spec: [340, 320], model3d: [660, 440], trend: [340, 200], figure: [480, 380] }[kind]; return freeSpot([...cards.values()].map((x) => x.card), { x: Math.round((vp.clientWidth / 2 - v.tx) / v.k - w / 2), y: Math.round((vp.clientHeight / 2 - v.ty) / v.k - h / 2), w, h }); };
+  const centre = (kind) => { const [w, h] = { note: [260, 180], chat: [380, 420], record: [340, 220], sheet: [660, 440], cad: [660, 440], spec: [340, 320], model3d: [660, 440], trend: [340, 200], figure: [480, 380] }[kind]; return freeSpot([...cards.values()].map((x) => x.card), { x: Math.round((vp.clientWidth / 2 - v.tx) / v.k - w / 2), y: Math.round((vp.clientHeight / 2 - v.ty) / v.k - h / 2), w, h }); };
   const addCard = (card) => send({ op: "add_card", card: { ...card, ...centre(card.kind) } });
   async function addDialog(kind) {
     const dlg = $("#badd"), body = dlg.querySelector(".badd-body");
@@ -750,10 +770,23 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     if (m === "close") { try { update(await post("close", { conclusion: f.c.value.trim() })); f.c.value = ""; } catch (err) { toast(err.message); } }
     menu.open = false;
   });
+  // the agent drafts, the person edits and confirms with Close board (ruling 8): nothing is stored until then
+  async function draft(btn) {
+    const ta = menu.querySelector('[data-m="close"] textarea');
+    btn.disabled = true; btn.textContent = "Drafting…";
+    try {
+      const d = await post("conclusion-draft");
+      if (disposed) return;
+      ta.value = d.text; ta.focus();
+      toast("Draft from the agent: edit it, then Close board.");
+      for (const y of cards.values()) y.ask?.refresh(); // a draft counts one ask
+    } finally { btn.disabled = false; btn.textContent = "Draft with the agent"; }
+  }
   menu.addEventListener("click", async (e) => {
     const m = e.target.closest("button[data-m]")?.dataset.m;
     try {
       if (m === "reopen") { update(await post("reopen")); menu.open = false; }
+      if (m === "draft") await draft(e.target.closest("button"));
       if (m === "delete") {
         // removing a board offers Archive (close with a conclusion) first; Delete for good asks once more (spec §6.9)
         const dlg = $("#bdel"); menu.open = false; dlg.returnValue = "";
@@ -849,6 +882,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     const k = e.target.closest("[data-b]")?.dataset.b;
     if (k === "back") history.back();
     else if (k === "note") addCard({ kind: "note", ref: { ids: [] }, opts: { text: "" } });
+    else if (k === "chat") addCard({ kind: "chat", ref: { ids: [] } }).then((next) => next && cards.get(`c${next.cardSeq}`)?.ask?.focus());
     else if (["record", "sheet", "cad", "spec", "model3d", "figure"].includes(k)) addDialog(k).catch((err) => toast(err.message));
     else if (k === "history") showSide(hist.hidden ? "history" : null);
     else if (k === "comments") { if (cmtEl.hidden) openComments(null); else showSide(null); }
@@ -949,7 +983,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   document.addEventListener("keydown", onKey); document.addEventListener("keyup", onKey);
 
   const cmtEl = $(".board-cmt");
-  const cm = mountComments(cmtEl, { board: b, me, api, esc, toast, labelOf, onCount(counts) { cmCounts = counts; showCounts(); if (!hist.hidden) drawHistory(); } });
+  const cm = mountComments(cmtEl, { board: b, me, api, esc, toast, labelOf, onTurn, onNames: () => { if (!disposed) update(b); }, onCount(counts) { cmCounts = counts; showCounts(); if (!hist.hidden) drawHistory(); } });
   update(b);
   apply();
   beat();

@@ -1056,6 +1056,7 @@ const views = {
     const ev = (e) => `<li>${link(e.id)} <span class="meta">${e.ageMin == null ? "" : `${e.ageMin} min old · `}${esc(e.note)}</span></li>`;
     view.innerHTML = `<h2>Root cause · ${esc(d.id)}</h2><h1>${esc(d.title.replace(/^Root cause: /, ""))}</h1>
       <p class="sub">${pill(r.verdict, r.verdict === "explained" ? "done" : "medium")} ${r.symptom && r.symptom.sensorId ? `Symptom ${link(r.symptom.sensorId)}${r.symptom.onsetAt ? `, onset ${time(r.symptom.onsetAt)}` : ""}.` : ""} ${r.window ? `Travel window from the intake ${r.window.onsetH}–${r.window.tailH} h (mean ${r.window.meanH} h).` : ""} ${r.why ? esc(r.why) + "." : ""}</p>
+      <p><button class="btn" data-canvas="${esc(d.id)}">Open on canvas</button></p>
       <div class="grid console"><section class="panel"><h2>Causes, ranked</h2><ol>${r.causes.map((c) => `<li><div class="row"><b>${esc(c.label)}</b>${pill(c.kind, c.kind === "local" ? "high" : "watch")}<span class="meta">weight ${esc(c.weight)}</span><a class="btn" href="${esc(c.showMe)}">Show me</a></div><ul class="list">${c.evidence.map(ev).join("")}</ul></li>`).join("") || `<li class="empty">None: ${esc(r.verdict)}.</li>`}</ol></section>
       <section class="panel"><h2>Rejected</h2><ul class="list">${r.rejected.map((x) => `<li><b>${esc(x.label)}</b><div class="meta">${esc(x.reason)}</div></li>`).join("") || `<li class="empty">None.</li>`}</ul>
         <p class="meta">Deterministic: change onsets, the released plant model's process graph and its travel windows. Nothing here is guessed.</p></section></div>`;
@@ -1243,7 +1244,7 @@ const views = {
     const [d, ind, snaps] = await Promise.all([api(`/api/projects/${enc(id)}`), api(`/api/projects/${enc(id)}/indicators`).catch(() => null), api(`/api/projects/${enc(id)}/snapshots`).catch(() => [])]);
     const p = d.project, st = d.status;
     const canConfirm = ["supervisor", "engineer", "manager"].includes(state.me.clearance);
-    view.innerHTML = `<h2>project</h2><h1>${esc(p.title)}</h1><p class="sub">${esc(p.contractorEmployer || "")} · ${esc(p.start)} to ${esc(p.end)} · last contractor report ${st.lastReportAt ? `${esc(st.daysSinceReport)} days ago` : "never"}${st.quiet ? ` ${pill("quiet", "medium")}` : ""}</p>
+    view.innerHTML = `<h2>project</h2><h1>${esc(p.title)}</h1><p><button class="btn" data-canvas="${esc(p.id)}">Open on canvas</button></p><p class="sub">${esc(p.contractorEmployer || "")} · ${esc(p.start)} to ${esc(p.end)} · last contractor report ${st.lastReportAt ? `${esc(st.daysSinceReport)} days ago` : "never"}${st.quiet ? ` ${pill("quiet", "medium")}` : ""}</p>
       ${ind ? indicatorCards(ind) : ""}
       <div class="grid console">
         <section class="panel" aria-label="Milestones"><h2>Milestones</h2><table><thead><tr><th>Milestone</th><th>Due</th><th>State</th><th></th></tr></thead><tbody>${p.milestones.map((m) => `<tr><td>${esc(m.id)} ${esc(m.title)}</td><td>${esc(m.due)}${st.overdue.includes(m.id) ? ` ${pill("overdue", "high")}` : ""}</td><td>${m.confirmedAt ? pill("confirmed", "done") : m.claimedAt ? pill("claimed", "proposed") : pill("open")}</td><td>${m.claimedAt && !m.confirmedAt && canConfirm ? `<button class="btn decide" data-confirm="${esc(m.id)}">Confirm</button>` : ""}</td></tr>`).join("")}</tbody></table>

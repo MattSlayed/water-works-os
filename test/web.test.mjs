@@ -506,3 +506,25 @@ test("a chat card shows its turns escaped, what each put on the board, and every
   assert.deepEqual([agentSource(trend.opts.agent), agentSource({ model: "claude-opus-5-5", from: [] }), agentSource(undefined)],
     ["Site Agent · deterministic brief (Claude off) · from SEN-RAW-turb", "Site Agent · Claude claude-opus-5-5 · from the board", ""]);
 });
+// phase 4.10: the chat card's ask form, @agent, the conclusion draft, names in History, Open on canvas
+test("the chat card's form says how many asks are left, what leaves the site, and what a turn put on the board; History names people", async () => {
+  const { asksLeftText, noticeFor, madeText } = await import("../web/board-agent.js");
+  assert.equal(asksLeftText({ left: 28, limit: 30 }), "28 of 30 asks left today");
+  assert.equal(asksLeftText({ left: 0, limit: 30 }), "No asks left today; more from the next plant day.");
+  assert.equal(noticeFor(true), "Asking sends this board's text to Claude, outside South Africa (POPIA s72).");
+  assert.equal(noticeFor(false), "Claude is off here: answers come from the works' own records, and nothing leaves the site.");
+  assert.deepEqual([madeText([], []), madeText(["c8", "c9"], [{ id: "c8", kind: "trend" }, { id: "c9", kind: "answer" }])], ["", "Put on the board: trend c8, answer c9"]);
+  assert.equal(madeText(["c8", "c12"], [{ id: "c8", kind: "trend" }]), "Put on the board: trend c8", "only the live cards found");
+  const { archivedMeta } = await import("../web/board.js");
+  assert.equal(archivedMeta({ by: "P-028", at: "2026-10-14T06:00:00.000Z", reason: "done" }, (id) => ({ "P-028": "Nomsa Dlamini" })[id] ?? id), "archived by Nomsa Dlamini · 2026-10-14 06:00 · done");
+  assert.equal(archivedMeta({ by: "P-9", at: "2026-10-14T06:00:00.000Z" }, (id) => id), "archived by P-9 · 2026-10-14 06:00");
+  const js = await (await fetch(base + "/board.js")).text();
+  assert.match(js, /data-b="chat"/);
+  assert.match(js, /Draft with the agent/);
+  const cm = await (await fetch(base + "/board-comments.js")).text();
+  assert.match(cm, /Type @agent to ask the Site Agent\./);
+  const app = await (await fetch(base + "/app.js")).text();
+  assert.match(app, /async rca\(id\)[\s\S]*?data-canvas/);
+  assert.match(app, /async project\(id\)[\s\S]*?data-canvas/);
+  assert.equal((await fetch(base + "/board-agent.js")).status, 200);
+});

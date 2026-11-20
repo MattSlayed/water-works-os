@@ -545,3 +545,9 @@ button.srcn:hover { border-color: var(--teal); }
 .bchat { flex: 1; min-height: 0; overflow: auto; padding: 8px 10px; }
 .bturn { padding-bottom: 8px; margin-bottom: 8px; border-bottom: 1px solid #6b7280; }
 .bturn:last-child { border-bottom: 0; margin-bottom: 0; }
+/* phase 4.10: the ask form at the foot of each chat card; the count and the notice are #4b5563 on white (7.6:1) */
+.bask-foot { flex: none; padding: 6px 10px 8px; border-top: 1px solid #1f2937; background: #ffffff; }
+.bask-form .field { font-size: 12px; color: #1f2937; }
+.board-main .bcard-b .bask-form textarea { height: auto; min-height: 44px; }
+.bask-form .btns { margin-top: 4px; }
+.bask-st:empty { display: none; }

@@ -40,7 +40,8 @@ export const notificationsHtml = (list, esc) => `<ul class="list">${list.map((n)
 }).join("") || `<li class="empty">No notifications.</li>`}</ul>`;
 
 // onCount(counts, archived): live comments per card id, and the archived comments, for card headers and History.
-export function mountComments(el, { board, me, api, esc, toast, labelOf, onCount }) {
+// onTurn(answer): an @agent comment's turn landed ({ chatId, made }); onNames(): people's names arrived, for nameOf.
+export function mountComments(el, { board, me, api, esc, toast, labelOf, onCount, onTurn = () => {}, onNames = () => {} }) {
   let b = board, list = [], only = null, opts = [], active = -1, peopleT = 0, seq = 0, disposed = false;
   const names = new Map(), picked = new Map(); // id -> name (for bold mentions); name -> id (picked this draft)
   const senior = LEVELS.indexOf(me.clearance) >= LEVELS.indexOf("supervisor");
@@ -63,7 +64,7 @@ export function mountComments(el, { board, me, api, esc, toast, labelOf, onCount
     $("[data-all]").hidden = !only;
     thread.innerHTML = live.map((c) => commentHtml(c, { esc, names, where: only ? "" : whereOf(c, b, labelOf), removable: open() || canDelete(c) })).join("") || `<li class="empty">No comments yet.</li>`;
     ta.disabled = post.disabled = !open();
-    $("#bcm-hint").textContent = open() ? `Type @ to mention someone. Only people at ${b.minClearance} or above can open this board, so only they are offered.` : "This board is closed; reopen it to comment.";
+    $("#bcm-hint").textContent = open() ? `Type @ to mention someone. Only people at ${b.minClearance} or above can open this board, so only they are offered. Type @agent to ask the Site Agent.` : "This board is closed; reopen it to comment.";
   }
   // History: archived comments, readable, and deletable for good by whoever may delete them
   const historyHtml = () => list.filter((c) => c.archived).map((c) => commentHtml(c, { esc, names, where: whereOf(c, b, labelOf), removable: canDelete(c), archived: true })).join("");
@@ -123,8 +124,11 @@ export function mountComments(el, { board, me, api, esc, toast, labelOf, onCount
     if (!text.trim() || !open()) return;
     post.disabled = true;
     try {
-      await api(`/api/boards/${enc(b.id)}/comments`, { method: "POST", body: { text, ...(only ? { cardId: only } : {}), mentions: mentionsIn(text, picked) } });
+      const c = await api(`/api/boards/${enc(b.id)}/comments`, { method: "POST", body: { text, ...(only ? { cardId: only } : {}), mentions: mentionsIn(text, picked) } });
       ta.value = ""; picked.clear(); closeList();
+      // @agent (ruling 6): the comment stands; its turn is on the canvas, or the server says why there is none
+      if (c.answer) onTurn(c.answer);
+      if (c.askError) toast(`The agent didn't answer: ${c.askError}`);
       await refetch();
     } catch (err) { toast(err.message); }
     finally { post.disabled = !open(); ta.focus(); }
@@ -161,12 +165,13 @@ export function mountComments(el, { board, me, api, esc, toast, labelOf, onCount
     (ta.disabled ? $("#bcmh") : ta).focus();
   }
   draw();
-  api("/api/people").then((ps) => { for (const p of ps) if (!names.has(p.id)) names.set(p.id, p.name); if (!disposed) draw(); }, () => {});
+  api("/api/people").then((ps) => { for (const p of ps) if (!names.has(p.id)) names.set(p.id, p.name); if (!disposed) { draw(); onNames(); } }, () => {});
   refetch();
   return {
     // a card that left takes the filter with it: posting to it would be refused
     update(next) { b = next; if (only && !b.cards.some((c) => c.id === only)) only = null; draw(); },
     refetch, focusCard, historyHtml, del,
+    nameOf: (id) => names.get(id) || id,
     dispose() { disposed = true; clearTimeout(peopleT); }
   };
 }
