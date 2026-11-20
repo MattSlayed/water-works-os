@@ -76,3 +76,26 @@ test("review 4, I-1: undoing a job's last step is refused while another job hold
   assert.ok(s.ont.get(a).steps.every((x) => x.state === "done"), "steps untouched");
   assert.equal(s.ont.get("WO-26043").state, "closed");
 });
+
+test("review 6, I-1: undoing a plain edit to a work order with a job on it is not refused", () => {
+  const { s } = second();
+  for (const patch of [{ title: "renamed" }, { priority: "P1" }]) {
+    const r = act(s, "update_work_order", { workOrderId: "WO-26043", patch });
+    assert.equal(s.actions.reverse(r.decision.id, as(s, mgr)).status, "done", JSON.stringify(patch));
+  }
+  assert.equal(running(s).length, 1);
+});
+
+test("review 6, M-1: a redone work order's past-job summary is the newest job's", async () => {
+  const { pastJobs } = await import("../src/brief.mjs");
+  const s = createSystem({ seed: 7 });
+  act(s, "record_isolation", { permitId: act(s, "open_permit", { assetId: HLPB, kind: "general", holderId: mgr }).decision.objects[0], point: "MCC" });
+  const w = act(s, "create_work_order", { assetId: HLPB, title: "redo" }).decision.objects[0];
+  const run = (val) => { const id = act(s, "start_execution", { workOrderId: w, personId: mgr }).decision.objects[0]; for (const st of s.ont.get(id).steps) act(s, "complete_step", { executionId: id, step: st.step, value: val }); return id; };
+  run(9999);
+  act(s, "update_work_order", { workOrderId: w, patch: { state: "open" } });
+  run(7);
+  const pj = pastJobs(s.ont, s.ont.view({ id: mgr, clearance: "manager" }), HLPB).filter((j) => j.workOrderId === w);
+  assert.equal(pj.length, 1);
+  assert.ok(pj[0].readings.length && pj[0].readings.every((r) => r.value === 7), JSON.stringify(pj[0].readings));
+});

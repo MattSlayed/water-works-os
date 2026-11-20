@@ -622,6 +622,10 @@ instead of printed chat text. Everything works on the seed alone and gets richer
   sampling round's undo cancels any other job on its work order. A work-order change's undo is refused if it would put
   a job on a closed work order, or bring back jobs whose work order changed state since. 4,500 further sequences
   (about 235,000 steps) found no violation.
+- [x] **Review round 6.** I-1: the round-5 guard refused undoing a plain edit (title, priority) to a work order with a job
+  running; only a close or cancel counts its jobs now, and the fuzz test also tries plain edits. M-1: a redone work
+  order's past-job summary (asset_context, the Brief's "Last time") is its newest job's. Minor, from before Phase B: the
+  Copilot no longer sends Findings' `authorId` and `verifiedBy` to Claude.
 
 ## Phase D — UX and offline (G13–G16)
 

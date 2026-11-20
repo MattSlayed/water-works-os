@@ -33,7 +33,7 @@ test("one job per asset holds over 150 random sequences of actions and undos", (
       else if (k < 0.32) { const w = pick(wos()), p = pick(PEOPLE); if (w) op = ["start_execution", { workOrderId: w, personId: p }, r() < 0.5 ? p : "P-001"]; }
       else if (k < 0.37) op = ["start_sampling_round", { detectionId: `GEO-F${Math.floor(r() * 3)}` }];
       else if (k < 0.57) { const e = pick(exs()); if (e) op = ["complete_step", { executionId: e.id, step: e.steps.find((x) => x.state === "todo")?.step ?? 1, value: 1 }, r() < 0.5 ? e.personId : "P-001"]; }
-      else if (k < 0.72) { const w = pick(wos()); if (w) op = ["update_work_order", { workOrderId: w, patch: { state: pick(STATES) } }]; }
+      else if (k < 0.72) { const w = pick(wos()); if (w) op = ["update_work_order", { workOrderId: w, patch: r() < 0.8 ? { state: pick(STATES) } : { title: "renamed" } }]; }
       else if (k < 0.80) { const e = pick(exs((x) => x.state === "running")); if (e) op = ["abandon_execution", { executionId: e.id, reason: "f" }, pick(["P-001", "P-008"])]; }
       else {
         const d = pick(decs); if (!d) continue;

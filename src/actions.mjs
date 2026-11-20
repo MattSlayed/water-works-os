@@ -423,8 +423,9 @@ export const ACTIONS = {
     const keys = Object.keys(p.patch || {});
     if (!keys.length || keys.some((k) => !PATCHABLE.includes(k))) throw new Error(`patch may only change: ${PATCHABLE.join(", ")}`);
     if (keys.some((k) => p.patch[k] !== null && !["string", "number"].includes(typeof p.patch[k]))) throw new Error("patch values must be text or numbers");
-    const was = ont.get(p.workOrderId)?.state, ended = ont.list("Execution", (e) => e.workOrderId === p.workOrderId && e.state === "running").length;
-    const undoJobs = ["cancelled", "closed"].includes(p.patch.state) ? cancelJobs(ont, p.workOrderId) : () => {};
+    const was = ont.get(p.workOrderId)?.state, ends = ["cancelled", "closed"].includes(p.patch.state);
+    const ended = ends && ont.list("Execution", (e) => e.workOrderId === p.workOrderId && e.state === "running").length; // only a close or cancel ends a job (review 6)
+    const undoJobs = ends ? cancelJobs(ont, p.workOrderId) : () => {};
     const undo = setProps(ont, p.workOrderId, p.patch);
     return { objects: [p.workOrderId], revert: () => {
       // a job started since the reopen would be left running on a closed work order (review 5, I-2)

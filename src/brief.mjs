@@ -123,7 +123,7 @@ export function specsWithLatest(view, assetId) {
 // Past jobs on an asset as person-free summaries, newest first: { date, workOrderId, from, readings: [{ step, measure,
 // value, unit, inBand }] }, from "Execution" (as-left readings) or "AsFound" (as-found readings, synced). A done Execution is people data (src/ontology.mjs PEOPLE), so it never leaves as itself: it is read
 // from the whole ontology and summarised like a synced AsFound, with no person, execution id or free text (plan Phase B,
-// ruling 3). Only for an asset and work orders the view sees; one summary per work order, the Execution's first.
+// ruling 3). Only for an asset and work orders the view sees; one summary per work order, its newest Execution's (review 6).
 export function pastJobs(ont, view, assetId) {
   if (!view.get(assetId)) return [];
   const band = (v, lo, hi) => (lo == null || hi == null ? null : v >= lo && v <= hi);
@@ -139,7 +139,7 @@ export function pastJobs(ont, view, assetId) {
     return { step: sp ? sp.step : null, measure: sp ? sp.measure : r.key, value: r.value, unit: sp ? sp.unit : null, inBand: sp ? band(r.value, sp.lo, sp.hi) : null };
   }) }));
   const seen = new Set();
-  return [...runs, ...found].filter((j) => !seen.has(j.workOrderId) && seen.add(j.workOrderId))
+  return [...runs.reverse(), ...found].filter((j) => !seen.has(j.workOrderId) && seen.add(j.workOrderId))
     .sort(newestFirst("at")).map(({ at, workOrderId, from, readings }) => ({ date: String(at).slice(0, 10), workOrderId, from, readings }));
 }
 
