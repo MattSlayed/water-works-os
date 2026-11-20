@@ -14,7 +14,8 @@ import { createKgTools } from "../src/kg/tools.mjs";
 import { createMemoryBackend } from "../src/kg/backend-memory.mjs";
 import { ACTIONS } from "../src/actions.mjs";
 import { HARD_CONSTRAINTS } from "../src/harness.mjs";
-import { buildPack, PACK_PATHS, PERSONAS, packStatus, servedPack, contextResources, getContextTool, OPENING, TOOL_ROUTES } from "../src/context-pack.mjs";
+import { buildPack, draftPack, PACK_PATHS, PERSONAS, packStatus, servedPack, contextResources, getContextTool, OPENING, TOOL_ROUTES, DRAFT_HEAD } from "../src/context-pack.mjs";
+import { PACK_PERSONAS, packSummary, packGroups } from "../web/context-pack.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const sys = createSystem({ seed: 7 });
@@ -82,38 +83,31 @@ test("lifecycle: propose needs c-author, release is a manager's and human-only, 
   const s = createSystem({ seed: 7 }), eng = s.ont.list("Person", (p) => p.role === "reliability_engineer").map(viewerOf);
   const mgr = viewerOf(s.ont.list("Person", (p) => p.role === "works_manager")[0]);
   for (const c of s.ont.list("Competency", (c) => c.personId === eng[1].id && c.competency === "c-author")) s.ont.upsert({ id: c.id, type: "Competency", validTo: "2000-01-01" });
-  assert.equal(packStatus(s.ont).state, "unreleased");
+  const v1 = s.ont.get("CTX-v1");
+  assert.deepEqual([v1.type, v1.version, v1.state, v1.releasedBy, v1.reason, v1.basedOn], ["ContextPack", 1, "released", "P-001", "Initial pack", null]);
+  assert.deepEqual([packStatus(s.ont).version, packStatus(s.ont).state, packStatus(s.ont).behind], [1, "released", false]);
   const no = act(s, "propose_context_pack", { reason: "first pack" }, eng[1]);
   assert.equal(no.status, "refused");
   assert.match(no.reason, /c-author/);
   assert.equal(act(s, "propose_context_pack", { reason: "first pack" }, { ...eng[0], kind: "agent", id: "Ask" }).status, "refused");
-  const p1 = act(s, "propose_context_pack", { reason: "first pack" }, eng[0]);
-  assert.equal(p1.status, "done");
-  const v1 = s.ont.get(p1.decision.objects[0]);
-  assert.equal(v1.type, "ContextPack");
-  assert.equal(v1.state, "draft");
-  assert.equal(v1.version, 1);
-  assert.match(v1.hash, /^[0-9a-f]{64}$/);
-  assert.equal(v1.proposedBy, eng[0].id);
-  assert.ok(s.ont.list("Notification", (n) => n.aboutId === v1.id && n.to.includes(mgr.id)).length, "works managers are told");
-  assert.equal(act(s, "release_context_pack", { packId: v1.id }, eng[0]).status, "refused");
-  assert.match(act(s, "release_context_pack", { packId: v1.id }, { ...mgr, kind: "agent", id: "Ask" }).reason, /human-only/);
-  assert.equal(act(s, "release_context_pack", { packId: v1.id }, mgr).status, "done");
-  assert.equal(s.ont.get(v1.id).state, "released");
-  assert.equal(s.ont.get(v1.id).releasedBy, mgr.id);
-  assert.deepEqual([packStatus(s.ont).version, packStatus(s.ont).state, packStatus(s.ont).behind], [1, "released", false]);
-  assert.equal(act(s, "release_context_pack", { packId: v1.id }, mgr).status, "refused");
   // a technician can't read the pack's sources (they hold every zone)
   assert.equal(s.ont.view(tech).get(v1.id), null);
   s.ont.upsert({ id: "Z05", type: "Zone", hazard: "chemical" });
   assert.equal(packStatus(s.ont).behind, true);
-  // what is served stays the released version until a new one is released
+  const p2 = act(s, "propose_context_pack", { reason: "Z05 hazard" }, eng[0]);
+  assert.equal(p2.status, "done");
+  const v2 = s.ont.get(p2.decision.objects[0]);
+  assert.deepEqual([v2.type, v2.version, v2.state, v2.basedOn, v2.proposedBy], ["ContextPack", 2, "draft", v1.id, eng[0].id]);
+  assert.match(v2.hash, /^[0-9a-f]{64}$/);
+  assert.ok(s.ont.list("Notification", (n) => n.aboutId === v2.id && n.to.includes(mgr.id)).length, "works managers are told");
+  // a draft is never served: the released version is, until a new one is released
+  assert.equal(servedPack(s.ont, mgr).version, 1);
   assert.ok(!servedPack(s.ont, mgr).files["_config/zones-and-hazards.md"].includes("| Z05 | Filtration | technician | chemical"));
-  const v2 = s.ont.get(act(s, "propose_context_pack", { reason: "Z05 hazard" }, eng[0]).decision.objects[0]);
-  assert.equal(v2.version, 2);
-  assert.equal(v2.basedOn, v1.id);
+  assert.equal(act(s, "release_context_pack", { packId: v2.id }, eng[0]).status, "refused");
+  assert.match(act(s, "release_context_pack", { packId: v2.id }, { ...mgr, kind: "agent", id: "Ask" }).reason, /human-only/);
   assert.equal(act(s, "release_context_pack", { packId: v2.id }, mgr).status, "done");
-  assert.equal(s.ont.get(v1.id).state, "superseded");
+  assert.deepEqual([s.ont.get(v2.id).state, s.ont.get(v2.id).releasedBy, s.ont.get(v1.id).state], ["released", mgr.id, "superseded"]);
+  assert.equal(act(s, "release_context_pack", { packId: v2.id }, mgr).status, "refused");
   assert.deepEqual([packStatus(s.ont).version, packStatus(s.ont).behind], [2, false]);
   assert.ok(servedPack(s.ont, mgr).files["_config/zones-and-hazards.md"].includes("| Z05 | Filtration | technician | chemical"));
 });
@@ -132,7 +126,7 @@ after(() => srv.close());
 
 test("route, script, resources and tool serve the same files for the same viewer", async () => {
   const route = await (await fetch(`${base}/api/context-pack`, { headers: { "x-acting-user": tech.id } })).json();
-  assert.equal(route.state, "unreleased");
+  assert.deepEqual([route.version, route.state, route.behind], [1, "released", false]);
   assert.deepEqual(route.files, buildPack(sys.ont, tech));
   const tool = await getContextTool(sys.ont).run({}, tech);
   assert.deepEqual(tool.files, route.files);
@@ -148,7 +142,53 @@ test("route, script, resources and tool serve the same files for the same viewer
   const dir = path.join(out, "pack");
   await promisify(execFile)(process.execPath, [path.join(ROOT, "scripts", "context-pack.mjs"), "--as", tech.id, "--out", dir], { cwd: ROOT });
   for (const [p, text] of Object.entries(route.files)) assert.equal(fs.readFileSync(path.join(dir, p), "utf8"), text, p);
+  // --draft renders the generated pack for its author, headed as a draft; never the default
+  const draft = path.join(out, "draft");
+  await promisify(execFile)(process.execPath, [path.join(ROOT, "scripts", "context-pack.mjs"), "--as", tech.id, "--out", draft, "--draft"], { cwd: ROOT });
+  assert.ok(fs.readFileSync(path.join(draft, "CLAUDE.md"), "utf8").startsWith(DRAFT_HEAD));
+  assert.ok(!route.files["CLAUDE.md"].includes("DRAFT"));
   fs.rmSync(out, { recursive: true, force: true });
+});
+
+test("a draft is never served over the route, resources or the tool", async () => {
+  const s = createSystem({ seed: 7 }), eng = viewerOf(s.ont.list("Person", (p) => p.role === "reliability_engineer")[0]);
+  s.ont.upsert({ id: "Z05", type: "Zone", hazard: "chemical" });
+  assert.equal(act(s, "propose_context_pack", { reason: "Z05 hazard" }, eng).status, "done");
+  const draft = draftPack(s.ont, manager);
+  assert.ok(draft["CLAUDE.md"].startsWith(DRAFT_HEAD));
+  assert.ok(draft["_config/zones-and-hazards.md"].includes("| Z05 | Filtration | technician | chemical"));
+  const v1 = buildPack(createSystem({ seed: 7 }).ont, manager);
+  const server = createServer(s);
+  await new Promise((r) => server.listen(0, r));
+  const get = async (who) => (await fetch(`http://127.0.0.1:${server.address().port}/api/context-pack`, { headers: { "x-acting-user": who } })).json();
+  try {
+    const r = await get(manager.id);
+    assert.deepEqual([r.version, r.state, r.behind], [1, "released", true]);
+    assert.deepEqual(r.files, v1);
+    assert.deepEqual((await getContextTool(s.ont).run({}, manager)).files, v1);
+    const res = contextResources(s.ont);
+    for (const x of res.list(manager)) assert.equal(res.read(x.uri, manager).contents[0].text, v1[x.name]);
+    // the panel's controls: the draft to release (a manager's), and who may propose
+    assert.deepEqual([r.draft?.version, r.mayRelease, r.mayPropose], [2, true, false]);
+    const e = await get(eng.id);
+    assert.deepEqual([e.draft?.version, e.mayRelease, e.mayPropose], [2, false, true]);
+    const t = await get(tech.id);
+    assert.deepEqual([t.draft, t.mayRelease, t.mayPropose], [null, false, false]);
+  } finally { server.close(); }
+  // with nothing released, nothing is served
+  s.ont.upsert({ id: "CTX-v1", type: "ContextPack", state: "superseded" });
+  assert.throws(() => servedPack(s.ont, manager), /no context pack is released/);
+  assert.deepEqual(contextResources(s.ont).list(manager), []);
+});
+
+test("the Agents panel helpers: personas, summary and file groups", () => {
+  assert.deepEqual(PACK_PERSONAS, PERSONAS);
+  assert.equal(packSummary({ version: 2, state: "released", behind: false }), "v2, released");
+  assert.equal(packSummary({ version: 2, state: "released", behind: true }), "v2, released, behind the knowledge graph: propose a new version");
+  const g = packGroups(buildPack(sys.ont, manager));
+  assert.deepEqual(g.map((x) => x.group), ["Layer 0", "_config", "personas/artisan", "personas/project-manager", "personas/quality", "personas/risk", "personas/safety", "skills", "stages"]);
+  assert.deepEqual(g[0].paths, ["AGENTS.md", "CLAUDE.md", "GEMINI.md"]);
+  assert.equal(g.flatMap((x) => x.paths).length, PACK_PATHS.length);
 });
 
 test("a persona narrows the files; a path picks one; unknown ones are refused", async () => {
@@ -162,6 +202,18 @@ test("a persona narrows the files; a path picks one; unknown ones are refused", 
   assert.equal((await fetch(`${base}/api/context-pack?persona=boss`, { headers: { "x-acting-user": tech.id } })).status, 400);
   await assert.rejects(tool.run({ persona: "boss" }, tech), /persona/);
   await assert.rejects(tool.run({ path: "nope.md" }, tech), /not found/);
+});
+
+test("the panel sits in the Agents section: no new menu item, copy with a fallback, release and propose by action", async () => {
+  const app = fs.readFileSync(path.join(ROOT, "web", "app.js"), "utf8"), agents = app.slice(app.indexOf("  async agents() {"), app.indexOf("  async run(id) {"));
+  assert.match(agents, /id="ctxpack"/);
+  assert.match(agents, /drawPack\(\$\("#ctxpack"\)\)/);
+  const panel = app.slice(app.indexOf("async function drawPack("), app.indexOf("const views = {"));
+  for (const s of ["/api/context-pack", "navigator.clipboard?.writeText", "selectNodeContents", "release_context_pack", "propose_context_pack", "Outside assistants", "Available when the MCP sign-in is configured.", "Human-only", 'id="ctxpersona"']) assert.ok(panel.includes(s), s);
+  assert.match(app, /import \{ PACK_PERSONAS, packSummary, packGroups \} from "\/context-pack\.js";/);
+  const r = await fetch(`${base}/context-pack.js`);
+  assert.match(r.headers.get("content-type"), /javascript/);
+  assert.match(fs.readFileSync(path.join(ROOT, "web", "sw.js"), "utf8"), /"\/context-pack\.js"/);
 });
 
 test("markdown is served as text/markdown", async () => {

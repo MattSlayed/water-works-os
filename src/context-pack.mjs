@@ -229,19 +229,36 @@ export const buildPack = (ont, viewer) => renderPack(packSources(ont), seer(ont,
 export const packHash = (files) => createHash("sha256").update(JSON.stringify(files)).digest("hex");
 const released = (ont) => ont.list("ContextPack", (p) => p.state === "released")[0] || null;
 
+// The pack every fresh works starts with, released as seeded procedures are: built from the seed's sources, at a fixed
+// time and id, with no random draw, so no other seed id moves. Laid down before changes are tracked.
+export function seedContextPack(ont) {
+  const sources = packSources(ont), at = "2025-02-01T00:00:00Z";
+  ont.upsert({ id: "CTX-v1", type: "ContextPack", version: 1, hash: packHash(renderPack(sources, seer(ont, REF_VIEWER))), state: "released", minClearance: "engineer", sources, basedOn: null, proposedBy: null,
+    releasedBy: "P-001", releasedAt: at, reason: "Initial pack", created: at, prov: { source: "CONFIG", source_uri: "synth://config/CTX-v1", source_version: "v1", extracted_at: at, confidence: 1 } });
+}
+
+// For an author only (scripts/context-pack.mjs --draft): the pack as the graph holds it now, headed as a draft. Never served.
+export const DRAFT_HEAD = "# DRAFT — not released";
+export function draftPack(ont, viewer) {
+  const files = buildPack(ont, viewer), head = `${DRAFT_HEAD}\n\nThe pack as the knowledge graph holds it now, for its author to read. Assistants are not served it until a manager releases it.\n\n`;
+  for (const p of ["CLAUDE.md", "AGENTS.md", "GEMINI.md"]) files[p] = head + files[p];
+  return files;
+}
+
 // Which version is served, and whether the KG has moved on since (a zone hazard, a procedure release): behind.
 export function packStatus(ont) {
   const r = released(ont);
-  if (!r) return { id: null, version: 0, state: "unreleased", behind: null };
+  if (!r) return { id: null, version: 0, state: "none", behind: null };
   return { id: r.id, version: r.version, state: r.state, behind: packHash(buildPack(ont, REF_VIEWER)) !== r.hash };
 }
 
-// What a viewer is served: the released pack rendered through their view; before any release, the pack as generated
-// now, marked unreleased. persona narrows to layer 0, _config, stages, skills and that persona; path picks one file.
+// What a viewer is served: only ever the released pack, rendered through their view (these files instruct an AI, so the
+// release gate holds on every surface). persona narrows to layer 0, _config, stages, skills and that persona; path picks one file.
 export function servedPack(ont, viewer, { persona = null, path = null } = {}) {
   if (persona && !PERSONAS.includes(persona)) throw Object.assign(new Error(`persona is one of ${PERSONAS.join(", ")}`), { status: 400 });
   const r = released(ont), st = packStatus(ont);
-  let files = r ? renderPack(r.sources, seer(ont, viewer)) : buildPack(ont, viewer);
+  if (!r) throw Object.assign(new Error("no context pack is released"), { status: 404, code: -32002 });
+  let files = renderPack(r.sources, seer(ont, viewer));
   if (persona) files = Object.fromEntries(Object.entries(files).filter(([p]) => !p.startsWith("personas/") || p.startsWith(`personas/${persona}/`)));
   if (path != null) {
     if (!Object.hasOwn(files, path)) throw Object.assign(new Error(`${String(path).slice(0, 80)} not found`), { status: 404, code: -32002 });
@@ -250,9 +267,18 @@ export function servedPack(ont, viewer, { persona = null, path = null } = {}) {
   return { version: st.version, state: st.state, behind: st.behind, files };
 }
 
+// The Agents panel's controls: the draft waiting for release (engineer and above see it), whether this person may propose
+// (engineer with a current c-author) and release (manager, by hand, with a draft waiting).
+export function packControls(ont, viewer, now) {
+  const d = ont.view(viewer).list("ContextPack", (p) => p.state === "draft").sort((a, b) => b.version - a.version)[0];
+  const may = (a) => rank(viewer?.clearance) >= rank(ACTIONS[a].minClearance);
+  const author = !!viewer?.id && ont.list("Competency", (c) => c.personId === viewer.id && c.competency === "c-author" && c.validTo >= String(now).slice(0, 10)).length > 0;
+  return { draft: d ? { id: d.id, version: d.version, reason: d.reason } : null, mayPropose: may("propose_context_pack") && author, mayRelease: may("release_context_pack") && !!d };
+}
+
 // MCP resources provider for src/mcp-server.mjs: { list(viewer), read(uri, viewer) }.
 export const contextResources = (ont) => ({
-  list: (viewer) => Object.keys(servedPack(ont, viewer).files).map((p) => ({ uri: `${URI}${p}`, name: p, mimeType: "text/markdown" })),
+  list: (viewer) => (!released(ont) ? [] : Object.keys(servedPack(ont, viewer).files)).map((p) => ({ uri: `${URI}${p}`, name: p, mimeType: "text/markdown" })),
   read: (uri, viewer) => {
     const p = typeof uri === "string" && uri.startsWith(URI) ? uri.slice(URI.length) : null;
     if (p == null) throw Object.assign(new Error("resource not found"), { code: -32002 });

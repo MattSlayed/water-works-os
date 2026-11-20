@@ -351,7 +351,7 @@ test("D6 (G16): the service worker keeps the app's files and never answers /api/
   up = false;
   assert.equal(await (await ev("http://h/app.js").responded).text(), "ok"); // from its cache
   assert.ok(![...store.keys()].some((k) => k.includes("/api/")));
-  assert.match(code, /const SHELL = "wwos-shell-v1"/);
+  assert.match(code, /const SHELL = "wwos-shell-v2"/);
 });
 
 test("D6 (G16): the app uses the offline api, registers the worker, shows the badge, and the board takes a pack", () => {
