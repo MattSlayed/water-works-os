@@ -9,6 +9,7 @@ import { generateOdoo } from "../emulators/odoo/generate.mjs";
 import { connectOdoo } from "../src/connectors/odoo.mjs";
 import { syncFromOdoo } from "../src/odoo-sync.mjs";
 import { createCopilot } from "../src/copilot.mjs";
+import { assetContext } from "../src/agents.mjs";
 import { createSiteAgent } from "../src/site-agent.mjs";
 
 for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WWOS_LLM", "WWOS_LLM_PROVIDER"]) delete process.env[k];
@@ -55,7 +56,7 @@ test("asset_context on the seed: specs, parts held on the part, sourced notes an
   assert.equal(r.findings.find((f) => f.id === "FND-002").sourceTag, "HLP-B");
   assert.equal(r.findings.find((f) => f.id === "FND-001").sourceTag, "HLP-A");
   // the job Nomsa's view cannot see as an Execution still reaches her as a person-free summary
-  assert.deepEqual(r.asFound.find((j) => j.workOrderId === "WO-26005"), { date: "2026-07-18", workOrderId: "WO-26005", readings: [
+  assert.deepEqual(r.asFound.find((j) => j.workOrderId === "WO-26005"), { date: "2026-07-18", workOrderId: "WO-26005", from: "Execution", readings: [
     { step: 7, measure: "DE bore diameter", value: 110.018, unit: "mm", inBand: true },
     { step: 8, measure: "Sleeve OD", value: 64.979, unit: "mm", inBand: true },
     { step: 10, measure: "Diametral clearance", value: 0.484, unit: "mm", inBand: true }] });
@@ -134,4 +135,54 @@ test("the Copilot's Claude context carries the procedure steps, the specs and th
   assert.equal(c.procedure.steps[0].expectedMinutes, 10);
   assert.ok(c.specs.some((s) => s.measure === "Diametral clearance"));
   assert.deepEqual(c.parts.find((p) => p.name === "Wear ring").stock, { source: "Part", onHand: 2, reserved: 0 });
+});
+
+// ---- Phase B review round 1 ----
+const P032 = { id: "P-032", kind: "person", clearance: "technician" };
+const DP2 = (s) => s.ont.list("Asset", (a) => a.positionTag === "DP-2")[0].id;
+
+test("review 1, I1: the open job is chosen by state (in progress, then scheduled or open, then requested), the planned date only breaks ties", async () => {
+  const { sys } = await sync(), c = assetContext(sys.ont, P032, DP2(sys), { now: sys.tel.now() });
+  assert.deepEqual(c.openWork.map((w) => [w.id, w.state]), [["WO-26044", "in_progress"], ["WO-MR-2026-0274", "requested"]]);
+  assert.equal(c.brief.workOrderId, "WO-26044", "the job in progress, not the newer requested one");
+  const h = assetContext(seed.ont, NOMSA, "AST-85704", { now: seed.tel.now() });
+  assert.deepEqual([h.brief.workOrderId, h.openWork.map((w) => w.id)], ["WO-26043", ["WO-26043"]]);
+  // two of the same state: the earlier planned goes first
+  const s = createSystem({ seed: 7 });
+  s.ont.upsert({ id: "WO-T-EARLY", type: "WorkOrder", kind: "PM", assetId: "AST-85704", title: "HLP-B: early", state: "open", planned: "2026-10-01", assigneeId: "P-028" });
+  assert.deepEqual(assetContext(s.ont, NOMSA, "AST-85704").openWork.map((w) => w.id), ["WO-T-EARLY", "WO-26043"]);
+});
+
+test("review 1, I1 ruling: one running job per asset; a second start on the same pump is refused", () => {
+  const s = createSystem({ seed: 7 }), a = DP2(s), actor = P032;
+  s.ont.upsert({ id: "WO-T-REQ", type: "WorkOrder", kind: "PM", assetId: a, title: "DP-2: monthly", state: "requested", planned: "2026-11-01", assigneeId: "P-032" });
+  const start = (wo) => s.actions.invoke({ action: "start_execution", params: { workOrderId: wo, personId: "P-032" }, actor });
+  assert.equal(start("WO-26044").status, "done");
+  const r = start("WO-T-REQ");
+  assert.notEqual(r.status, "done");
+  assert.match(r.reason, /DP-2 already has a running job; one job runs on an asset at a time/);
+  assert.equal(s.ont.list("Execution", (e) => e.assetId === a && e.state === "running").length, 1);
+});
+
+test("review 1, M1: step medians leave out runs on work orders the viewer cannot open", () => {
+  const s = createSystem({ seed: 7 }), med = () => assetContext(s.ont, NOMSA, "AST-85704").procedure.medians;
+  const before = JSON.stringify(med()), proc = s.ont.get("PRC-CENTRIFUGAL_PUMP-v3");
+  s.ont.upsert({ id: "WO-T-ENG", type: "WorkOrder", kind: "CM", assetId: "AST-85704", title: "engineer only", state: "closed", planned: "2026-09-01", closed: "2026-09-02", minClearance: "engineer" });
+  s.ont.upsert({ id: "EXE-T-ENG", type: "Execution", workOrderId: "WO-T-ENG", assetId: "AST-85704", personId: "P-002", procedureId: proc.id, state: "done", finishedAt: "2026-09-02T10:00:00Z",
+    steps: proc.steps.map((st) => ({ step: st.step, state: "done", minutes: 999, value: null })) });
+  assert.equal(JSON.stringify(med()), before);
+});
+
+test("review 1, M2: the raw builder's brief names no person", () => {
+  const c = assetContext(seed.ont, NOMSA, "AST-85704", { now: seed.tel.now() }), text = JSON.stringify(c);
+  for (const p of seed.ont.list("Person")) assert.ok(!text.includes(p.name), p.name);
+  assert.ok(c.brief.lines.some((l) => /^Target: .*\(SOP revision C, confirmed\)\.$/.test(l)), c.brief.lines.join("\n"));
+});
+
+test("review 1, M5: the Copilot still answers when its asset has left the asker's view", async () => {
+  const sys = createSystem({ seed: 7 });
+  const cop = createCopilot({ ont: sys.ont, tel: sys.tel, actions: sys.actions, runtime: sys.runtime, llm: async () => null });
+  const sess = cop.open({ assetId: "AST-85704", user: { id: "P-028", clearance: "technician", role: "millwright" } });
+  sys.ont.upsert({ id: "AST-85704", type: "Asset", minClearance: "engineer" });
+  assert.equal((await sess.ask("what is the SOP?")).answer, "AST-85704 is no longer visible to you.");
 });

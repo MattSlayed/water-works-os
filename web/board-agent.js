@@ -40,6 +40,12 @@ export function chipCard(chip, ctx, wos = []) {
   return null;
 }
 // A procedure's steps with what each needs, and the spec band and latest reading for the step's measure; ex: my running job.
+// the procedure card's job (Phase B review 1, I1): my running job on this asset, whichever work order it is on; else the
+// asset's open work orders to start, in asset_context's order (one is a button, several a choice)
+export const jobChoice = (openWork = [], mine = [], assetId) => {
+  const ex = mine.find((e) => e.assetId === assetId && e.state === "running") ?? null;
+  return ex ? { ex, wo: ex.workOrderId, start: [] } : { ex: null, wo: null, start: openWork.map((w) => w.id) };
+};
 export const procedureRows = (proc, specs = [], ex = null) => proc.steps.map((st) => ({ step: st.step, text: st.text, hazard: st.hazard || null,
   permit: !!st.requires?.permit, isolation: !!st.requires?.isolation, reading: st.requires?.reading || null, minutes: st.expectedMinutes ?? null,
   specs: specs.filter((s) => s.step === st.step), done: ex?.steps.find((x) => x.step === st.step)?.state === "done" }));

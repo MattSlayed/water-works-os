@@ -525,7 +525,8 @@ export const ACTIONS = {
     const wo = ont.get(p.workOrderId), asset = ont.get(wo.assetId);
     if (["closed", "cancelled"].includes(wo.state)) throw new Error(`${wo.id} is ${wo.state}`);
     if (wo.assigneeId && wo.assigneeId !== p.personId && !atLeast(ctx, "supervisor")) throw new Error(`${wo.id} is assigned to ${wo.assigneeId}`);
-    if (ont.list("Execution", (e) => e.workOrderId === wo.id && e.state === "running").length) throw new Error(`${wo.id} already has a running job`);
+    // one job runs on an asset at a time, whichever work order it is on: a pump is not overhauled twice at once (Phase B review 1)
+    if (ont.list("Execution", (e) => e.assetId === wo.assetId && e.state === "running").length) throw new Error(`${(asset && asset.positionTag) || wo.assetId} already has a running job; one job runs on an asset at a time`);
     const proc = currentProcedure(ont.list("Procedure"), asset && asset.template);
     if (!proc) throw new Error(`no released procedure for ${wo.id}`);
     const { ex, revert } = openExecution(ont, wo, p.personId, proc, ctx.now());

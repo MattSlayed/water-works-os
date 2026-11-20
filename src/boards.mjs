@@ -43,6 +43,8 @@ export function checkCard(ont, board, card) {
     const [p, a] = refIds(card).map((id) => ont.get(id));
     if (refIds(card).length !== 2 || p.type !== "Procedure" || a.type !== "Asset") return "a procedure card is one procedure and its asset";
     if (p.template !== a.template) return `${p.id} is not ${labelOf(a)}'s procedure`;
+    // a superseded one still renders the current release; a draft or a withdrawn one was never the job's (review 1, M4)
+    if (!["released", "superseded"].includes(p.state)) return `${p.id} is ${p.state || "not released"}; a procedure card shows a released procedure`;
   }
   if (card.kind === "sheet" && !sheets(ont).includes(card.ref.sheet)) return `no sheet ${card.ref.sheet}`;
   if (card.kind === "cad" && !dxfs(ont).includes(card.ref.sheet)) return `no drawing ${card.ref.sheet}`;

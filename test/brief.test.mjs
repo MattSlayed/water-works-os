@@ -113,7 +113,14 @@ test("B2: a newer closed job wins over an older one with readings; a synced as-f
   s.ont.upsert({ id: "WO-T-NEW", type: "WorkOrder", kind: "CM", assetId: "AST-85704", title: "HLP-B: sleeve check: DE side", state: "closed", planned: "2026-09-01", closed: "2026-09-02" });
   assert.equal(lastLine(hlpB(s)), 'Last time: WO-T-NEW "HLP-B: sleeve check: DE side" in September, no readings.');
   s.ont.upsert({ id: "AF-WO-T-NEW", type: "AsFound", workOrderId: "WO-T-NEW", assetId: "AST-85704", at: "2026-09-02T08:00:00Z", readings: [{ key: "sleeve-od", value: 64.95, specId: "SPC-HLP-B-sleeve-od" }] });
-  assert.equal(lastLine(hlpB(s)), 'Last time: WO-T-NEW "HLP-B: sleeve check: DE side" in September, 1 reading, not first time right.');
+  // review 1, M3: as-found readings are what was found, not the job's result: counted and banded, never "first time right"
+  assert.equal(lastLine(hlpB(s)), 'Last time: WO-T-NEW "HLP-B: sleeve check: DE side" in September, 1 as-found reading, 1 outside band.');
+});
+
+test("review 1, M6: the last job's month carries its year when it is not this year's", () => {
+  const s = createSystem(), b = (now) => lastLine(jobBrief(s.ont.view(NOMSA), "WO-26043", { now, jobs: pastJobs(s.ont, s.ont.view(NOMSA), "AST-85704") }));
+  assert.match(b("2026-10-14T06:00:00.000Z"), / in July, 3 readings, first time right\.$/);
+  assert.match(b("2027-01-10T06:00:00.000Z"), / in July 2026, 3 readings, first time right\.$/);
 });
 
 test("B2: watch-outs from a sister asset name it; this asset's own keep 'Step n'", () => {

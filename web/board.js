@@ -2,7 +2,7 @@
 // the client saw; the server merges it (src/boards.mjs). Helpers come in through mountBoard's options, never app.js.
 import { DELETE_ASK, mountComments } from "./board-comments.js";
 import { createUndo, inverseOp, redoOf } from "./undo.js";
-import { madeText, mountAsk, chipSubject, chipCard, procedureRows, procedureHtml, lastClosed } from "./board-agent.js";
+import { madeText, mountAsk, chipSubject, chipCard, procedureRows, procedureHtml, lastClosed, jobChoice } from "./board-agent.js";
 export const BADGE = { sheet: "sheet", model3d: "3D", trend: "trend", record: "record", note: "note", spec: "spec", cad: "CAD", assessment: "assessment", figure: "figure", answer: "answer", chat: "chat", procedure: "procedure" };
 const LEVELS = ["technician", "operator", "supervisor", "engineer", "manager"]; // CLEARANCES in src/ontology.mjs
 // The levels a board may be raised to: above its own, up to the viewer's (the server refuses anything else too).
@@ -642,14 +642,15 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   async function renderProcedure(x) {
     const [pid, aid] = x.card.ref.ids;
     try {
-      const ctx = await api(`/api/assets/${enc(aid)}/context?level=${enc(b.minClearance)}`), pr = ctx.procedure, wo = ctx.brief?.workOrderId ?? null;
+      const ctx = await api(`/api/assets/${enc(aid)}/context?level=${enc(b.minClearance)}`), pr = ctx.procedure;
       if (!pr) throw new Error("no released procedure");
-      // my running job on the asset's open work order, read at my own view
-      const ex = wo ? (await api(`/api/executions?personId=${enc(me.id)}`)).find((e) => e.workOrderId === wo && e.state === "running") ?? null : null;
+      // my running job on this asset, read at my own view, whichever work order it is on; else the open ones to start
+      const { ex, wo, start } = jobChoice(ctx.openWork, await api(`/api/executions?personId=${enc(me.id)}`), ctx.asset.id);
       Object.assign(x, { wo, ex });
       const done = ex ? ex.steps.filter((s) => s.state === "done").length : 0;
       x.body.innerHTML = `<p class="meta">${esc(ctx.asset.tag || aid)} · ${esc(pr.title)} v${esc(pr.version)}${pr.id !== pid ? ` · released since this card was added, over ${esc(pid)}` : ""}</p>
-        ${!wo ? `<p class="meta">No open work order on this asset.</p>` : ex ? `<p class="meta" role="status">Your job on ${esc(wo)}: ${done} of ${ex.steps.length} steps done</p>` : `<div class="btns"><button class="btn primary" type="button" data-start>Start job · ${esc(wo)}</button></div>`}
+        ${ex ? `<p class="meta" role="status">Your job on ${esc(wo)}: ${done} of ${ex.steps.length} steps done</p>` : !start.length ? `<p class="meta">No open work order on this asset.</p>`
+          : `${start.length > 1 ? `<p class="meta">${start.length} open jobs here. Pick the one you are starting:</p>` : ""}<div class="btns">${start.map((id) => `<button class="btn${start.length === 1 ? " primary" : ""}" type="button" data-start="${esc(id)}">Start job · ${esc(id)}</button>`).join("")}</div><p class="meta">One job runs on an asset at a time.</p>`}
         ${procedureHtml(procedureRows(pr, ctx.specs, ex), esc, { next: ex?.steps.find((s) => s.state === "todo")?.step ?? null })}<p class="bprov">Released procedure · spec bands seeded, synthetic · readings: WaterOS field records · synthetic</p>`;
       if (x.wired) return;
       x.wired = true;
@@ -658,7 +659,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
         if (!btn) return;
         btn.disabled = true;
         try {
-          if (btn.hasAttribute("data-start")) await api("/api/actions/start_execution", { method: "POST", body: { params: { workOrderId: x.wo, personId: me.id } } });
+          if (btn.hasAttribute("data-start")) await api("/api/actions/start_execution", { method: "POST", body: { params: { workOrderId: btn.dataset.start, personId: me.id } } });
           else await api("/api/actions/complete_step", { method: "POST", body: { params: { executionId: x.ex.id, step: Number(btn.dataset.tick), value: x.body.querySelector("[data-val]")?.value.trim() || null } } });
         } catch (err) { toast(err.message); } // a lock or a refusal: the action's own sentence
         if (!disposed && cards.get(x.card.id) === x) renderProcedure(x);

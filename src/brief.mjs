@@ -26,7 +26,8 @@ const item = (text, refs) => ({ text, refs: refs.filter(Boolean) });
 // the viewer cannot see the job. lines is the chat version (at most 8 lines); full holds every section with its refs.
 // Source text never enters it: only titles, dates and names. jobs are the asset's pastJobs summaries; a caller holding the
 // whole ontology passes pastJobs(ont, view, assetId), so a job the view cannot see as an Execution still counts its readings.
-export function jobBrief(view, workOrderId, { execution = null, now = null, jobs = null } = {}) {
+// names: false leaves the confirmer's name out, for asset_context, which goes to the agents (review 1, M2).
+export function jobBrief(view, workOrderId, { execution = null, now = null, jobs = null, names = true } = {}) {
   const wo = view.get(workOrderId);
   if (!wo || wo.type !== "WorkOrder") return null;
   const asset = view.get(wo.assetId);
@@ -43,7 +44,7 @@ export function jobBrief(view, workOrderId, { execution = null, now = null, jobs
     // during a job, the band it is held to (design §6: a change confirmed mid-job does not move the job)
     const pin = execution && (execution.specPins || []).find((x) => x.specId === sp.id);
     if (pin && pin.version !== sp.version) { target.push(item(`Target: ${lowerFirst(sp.measure)} ${pin.lo}–${pin.hi} ${sp.unit} (this job is held to v${pin.version}; v${sp.version} was confirmed after it started).`, [sp.id])); continue; }
-    let text = `Target: ${lowerFirst(sp.measure)} ${sp.lo}–${sp.hi} ${sp.unit} (${src.title || "no source"}, confirmed by ${nameOf(sp.confirmedBy)}).`;
+    let text = `Target: ${lowerFirst(sp.measure)} ${sp.lo}–${sp.hi} ${sp.unit} (${src.title || "no source"}, confirmed${names ? ` by ${nameOf(sp.confirmedBy)}` : ""}).`;
     if (sp.condition) text += ` Until ${sp.condition}.`;
     if (p) text += ` A newer value, ${p.params.target ?? `${p.params.lo}–${p.params.hi}`} ${sp.unit}, waits for the site manager.`;
     target.push(item(text, [sp.id, p && p.id]));
@@ -64,8 +65,11 @@ export function jobBrief(view, workOrderId, { execution = null, now = null, jobs
   let lastText = null, lastAt = null, lastRef = null;
   if (last) {
     const lw = view.get(last.workOrderId) || { title: "" }, sum = past.find((j) => j.workOrderId === last.workOrderId), n = sum ? sum.readings.length : 0;
-    const right = sum && !sum.readings.some((x) => x.inBand === false);
-    lastText = `Last time: ${last.workOrderId} "${lw.title}" in ${MONTHS[Number(String(last.at).slice(5, 7)) - 1]}, ${n ? `${n} reading${n === 1 ? "" : "s"}, ${right ? "first time right" : "not first time right"}` : "no readings"}.`;
+    const out = n ? sum.readings.filter((x) => x.inBand === false).length : 0, s = n === 1 ? "" : "s";
+    // as-found readings are what was found before the work, not its result (review 1, M3); the year when it is not this one (M6)
+    const year = now && String(last.at).slice(0, 4) !== String(now).slice(0, 4) ? ` ${String(last.at).slice(0, 4)}` : "";
+    const told = !n ? "no readings" : sum.from === "AsFound" ? `${n} as-found reading${s}, ${out} outside band` : `${n} reading${s}, ${out ? "not first time right" : "first time right"}`;
+    lastText = `Last time: ${last.workOrderId} "${lw.title}" in ${MONTHS[Number(String(last.at).slice(5, 7)) - 1]}${year}, ${told}.`;
     lastAt = last.at; lastRef = last.workOrderId;
   }
   const finding = last && view.list("Finding", (f) => f.verified && f.workOrderId === last.workOrderId).sort(newestFirst("at"))[0];
@@ -116,8 +120,8 @@ export function specsWithLatest(view, assetId) {
   return view.list("Spec", (x) => x.assetId === assetId).map((sp) => ({ ...sp, latest: latestOf(sp.measure) }));
 }
 
-// Past jobs on an asset as person-free summaries, newest first: { date, workOrderId, readings: [{ step, measure, value,
-// unit, inBand }] }. A done Execution is people data (src/ontology.mjs PEOPLE), so it never leaves as itself: it is read
+// Past jobs on an asset as person-free summaries, newest first: { date, workOrderId, from, readings: [{ step, measure,
+// value, unit, inBand }] }, from "Execution" (as-left readings) or "AsFound" (as-found readings, synced). A done Execution is people data (src/ontology.mjs PEOPLE), so it never leaves as itself: it is read
 // from the whole ontology and summarised like a synced AsFound, with no person, execution id or free text (plan Phase B,
 // ruling 3). Only for an asset and work orders the view sees; one summary per work order, the Execution's first.
 export function pastJobs(ont, view, assetId) {
@@ -125,18 +129,18 @@ export function pastJobs(ont, view, assetId) {
   const band = (v, lo, hi) => (lo == null || hi == null ? null : v >= lo && v <= hi);
   const runs = ont.list("Execution", (e) => e.assetId === assetId && e.state === "done" && view.get(e.workOrderId)).map((e) => {
     const proc = view.get(e.procedureId);
-    return { at: e.finishedAt, workOrderId: e.workOrderId, readings: e.steps.filter((s) => s.value != null).map((s) => {
+    return { at: e.finishedAt, workOrderId: e.workOrderId, from: "Execution", readings: e.steps.filter((s) => s.value != null).map((s) => {
       const st = proc && (proc.steps || []).find((x) => x.step === s.step), need = st && readingNeed(view, e, st);
       return { step: s.step, measure: need ? need.measure : null, value: s.value, unit: need ? need.unit : null, inBand: s.inBand ?? (need ? band(s.value, need.lo, need.hi) : null) };
     }) };
   });
-  const found = view.list("AsFound", (a) => a.assetId === assetId && view.get(a.workOrderId)).map((a) => ({ at: a.at, workOrderId: a.workOrderId, readings: (a.readings || []).map((r) => {
+  const found = view.list("AsFound", (a) => a.assetId === assetId && view.get(a.workOrderId)).map((a) => ({ at: a.at, workOrderId: a.workOrderId, from: "AsFound", readings: (a.readings || []).map((r) => {
     const sp = r.specId && view.get(r.specId);
     return { step: sp ? sp.step : null, measure: sp ? sp.measure : r.key, value: r.value, unit: sp ? sp.unit : null, inBand: sp ? band(r.value, sp.lo, sp.hi) : null };
   }) }));
   const seen = new Set();
   return [...runs, ...found].filter((j) => !seen.has(j.workOrderId) && seen.add(j.workOrderId))
-    .sort(newestFirst("at")).map(({ at, workOrderId, readings }) => ({ date: String(at).slice(0, 10), workOrderId, readings }));
+    .sort(newestFirst("at")).map(({ at, workOrderId, from, readings }) => ({ date: String(at).slice(0, 10), workOrderId, from, readings }));
 }
 
 // What a step asks the person to measure, and the band it is held to: the spec pinned when the job started, else the

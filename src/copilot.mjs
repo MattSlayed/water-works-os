@@ -105,6 +105,8 @@ export function createCopilot({ ont, tel, actions, runtime, llm = askClaude }) {
     const ql = q.toLowerCase();
     let res;
     const finish = (r) => { const out = { checks: undefined, withheld: null, ...r }; s.transcript.push({ q, a: out.answer, at: new Date().toISOString() }); return out; };
+    // the asset can leave the asker's view mid-session (a level raised): say so rather than read through a null (review 1, M5)
+    if (!ctxFor(s.user).get(s.assetId)) return finish({ answer: `${s.assetId} is no longer visible to you.`, citations: [], lookHere: [] });
     const pending = s.pendingReading;
     s.pendingReading = null;
     if (pending && /^\s*(yes|y|ok|okay|confirm|record( it)?)( please)?[.!]?\s*$/i.test(q)) return finish(recordReading(s, pending));
@@ -151,9 +153,9 @@ export function createCopilot({ ont, tel, actions, runtime, llm = askClaude }) {
     if (focus) res.focus = focus.id;
     res = { checks: undefined, withheld: null, ...res };
     // the procedure, the specs and the stock come from the same builder as the board agent's asset_context (G11)
-    const ac = assetContext(ont, s.user, s.assetId, { now: tel.now() }), held = new Map(ac.parts.map((p) => [p.id, p.stock]));
+    const ac = assetContext(ont, s.user, s.assetId, { now: tel.now() }), held = new Map((ac ? ac.parts : []).map((p) => [p.id, p.stock])); // ac is null once the asset leaves the asker's view
     const context = { parts: parts.map(({ id, name, din, group, material, erpNo, band }) => ({ id, name, din, group, material, erpNo, stock: held.get(id), band })), recorded: s.recorded };
-    const model = await llm({ system: SYSTEM, context: { ...context, procedure: ac.procedure, specs: ac.specs, asset: s.insight.asset, part: s.insight.part, alerts: s.insight.alerts, sensors: s.insight.sensors, findings: s.insight.findings, permit: s.insight.permit, isolated: s.insight.isolated, draftAnswer: res.answer, checks: res.checks }, question: q });
+    const model = await llm({ system: SYSTEM, context: { ...context, procedure: ac ? ac.procedure : null, specs: ac ? ac.specs : [], asset: s.insight.asset, part: s.insight.part, alerts: s.insight.alerts, sensors: s.insight.sensors, findings: s.insight.findings, permit: s.insight.permit, isolated: s.insight.isolated, draftAnswer: res.answer, checks: res.checks }, question: q });
     if (model) res = { ...res, answer: model, model: true };
     return finish(res);
   }

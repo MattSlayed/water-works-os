@@ -554,6 +554,20 @@ instead of printed chat text. Everything works on the seed alone and gets richer
     first. A new asset board keeps its open work orders and adds one History record card with the last three closed
     work orders. A record card shows the assignee's name to a viewer whose view holds that person; the board agent
     still gets labels only (canvas ruling 31).
+12. **The asset's open job** (review round 1) is chosen by state, then date: in progress, then scheduled or open, then
+    requested; the earlier planned date breaks a tie. `asset_context` returns them in that order as `openWork`
+    (id, title, state, planned) and briefs the first.
+13. **One running job per asset** (review round 1). `start_execution` refuses a second running Execution on the same
+    asset, whichever work order it is on ("DP-2 already has a running job; one job runs on an asset at a time"): a pump
+    is not overhauled twice at once. The procedure card shows my running job on the asset first ("Your job on WO: n of
+    m steps done"), whatever the brief leads with; with none, one open work order is a Start job button and several
+    are a choice of buttons, under the line "One job runs on an asset at a time."
+14. **Review round 1 refinements.** `asset_context`'s brief names no person (the target line reads "…, confirmed)";
+    the Brief tab and the job's stored Brief still name the confirmer to the person). Step medians count only runs on
+    work orders the viewer can open. A past-job summary says where it came from (`from: "Execution" | "AsFound"`): an
+    as-found one reads "n as-found readings, k outside band"; "first time right" is kept for an Execution's as-left
+    readings. "Last time … in July 2025" carries the year when it is not the current one. A procedure card's procedure
+    is released or superseded (the card renders the current release); a draft or withdrawn one is refused.
 
 ### Tasks
 - **B1** `asset_context` and tag resolution (rulings 1–5). Tests: `test/asset-context.test.mjs` (seed alone and synced
@@ -565,6 +579,10 @@ instead of printed chat text. Everything works on the seed alone and gets richer
 - **B3** Procedure card, chips and Start job (rulings 8–10). Tests: `boards.test.mjs` (kind, size, level check);
   pure web helpers (chip actions, procedure rows).
 - **B4** History (ruling 11). Tests: pre-fill History card; Past jobs filter order; assignee shown only when seen.
+- [x] **Review round 1** (rulings 12–14). I1: open job by state, `openWork`, card prefers my running job and lists
+  several, one running job per asset (`asset-context.test.mjs`, `procedure-card.test.mjs` `jobChoice`). M1 medians at
+  the viewer's work orders; M2 no confirmer in `asset_context`; M3 as-found wording (B2 test changed deliberately);
+  M4 released or superseded procedure on a card; M5 the Copilot says the asset left the view; M6 the year.
 
 ## Phase D — UX and offline (G13–G16)
 

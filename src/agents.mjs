@@ -74,8 +74,9 @@ export function assetInsight(ctx, assetId, partId) {
 
 // One asset's whole job at a viewer's view (plan Phase B, rulings 1-3), for the asset_context tool and the Copilot's
 // Claude context: specs, stock, issues, sourced notes and findings, past as-found readings, safety, the open job's brief
-// and the procedure. Fields are picked, never spread, so no person id rides along; Executions only as pastJobs summaries
-// and step medians. null when the viewer cannot see the asset.
+// and the procedure. Fields are picked, never spread, so no person id rides along, and the brief is built without the
+// confirmer's name (review 1, M2); Executions only as pastJobs summaries and step medians. null when the viewer cannot
+// see the asset.
 export function assetContext(ont, viewer, assetId, { now = null } = {}) {
   const view = ont.view(viewer), asset = view.get(assetId);
   if (!asset || asset.type !== "Asset") return null;
@@ -87,11 +88,13 @@ export function assetContext(ont, viewer, assetId, { now = null } = {}) {
     const s = p.stockItemId && view.get(p.stockItemId);
     return s ? { source: "StockItem", stockItemId: s.id, onHand: s.onHand, reserved: s.reserved, bin: s.bin, leadDays: s.leadDays } : { source: "Part", onHand: p.stock ?? 0, reserved: p.reserved ?? 0 };
   };
-  const open = view.list("WorkOrder", (w) => w.assetId === asset.id && !["closed", "cancelled"].includes(w.state)).sort((a, b) => String(b.planned).localeCompare(String(a.planned)))[0];
-  const jobs = pastJobs(ont, view, asset.id), brief = open && jobBrief(view, open.id, { now, jobs });
+  // the job to brief (review 1, I1): the one under way, then scheduled or open, then requested; the earlier planned breaks a tie
+  const rank = (w) => ({ in_progress: 0, scheduled: 1, open: 1, requested: 2 })[w.state] ?? 3;
+  const openWork = view.list("WorkOrder", (w) => w.assetId === asset.id && !["closed", "cancelled"].includes(w.state)).sort((a, b) => rank(a) - rank(b) || String(a.planned).localeCompare(String(b.planned)));
+  const open = openWork[0], jobs = pastJobs(ont, view, asset.id), brief = open && jobBrief(view, open.id, { now, jobs, names: false });
   const proc = F.currentProcedure(view.list("Procedure"), asset.template);
-  // medians over the done runs on assets the viewer sees; performanceFor names no person for a procedure scope
-  const perf = proc && F.performanceFor({ procedureId: proc.id }, ont.list("Execution", (e) => !!view.get(e.assetId)), [proc], [], []);
+  // medians over the done runs on assets and work orders the viewer sees (as pastJobs); performanceFor names no person for a procedure scope
+  const perf = proc && F.performanceFor({ procedureId: proc.id }, ont.list("Execution", (e) => !!view.get(e.assetId) && !!view.get(e.workOrderId)), [proc], [], []);
   const { permit, zone } = ins;
   return {
     asset: { id: asset.id, tag: asset.positionTag, name: asset.name, template: asset.template || null, make: asset.make || null, model: asset.model || null, positionId: asset.positionId || null, zoneId: asset.zoneId || null, state: asset.state || null, criticality: asset.criticality || null },
@@ -108,6 +111,7 @@ export function assetContext(ont, viewer, assetId, { now = null } = {}) {
       isolationPoints: view.list("IsolationPoint", (x) => x.assetId === asset.id).sort((a, b) => a.order - b.order).map((x) => ({ id: x.id, order: x.order, point: x.point, kind: x.kind }))
     },
     brief: open ? { workOrderId: open.id, lines: brief ? brief.lines : [] } : null,
+    openWork: openWork.map((w) => ({ id: w.id, title: w.title || null, state: w.state, planned: w.planned || null })),
     procedure: proc ? {
       id: proc.id, title: proc.title, version: proc.version, documentId: proc.documentId || null,
       steps: proc.steps.map((st) => ({ id: st.id, step: st.step, text: st.text, hazard: st.hazard || null, intrusive: !!st.intrusive, requires: st.requires || null, expectedMinutes: st.expectedMinutes ?? null, partNames: st.partNames || [] })),

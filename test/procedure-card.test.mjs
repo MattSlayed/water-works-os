@@ -6,7 +6,7 @@ import { createSystem } from "../src/system.mjs";
 import { createServer } from "../src/server.mjs";
 import { applyOp, KINDS, SIZE } from "../src/boards.mjs";
 import { boardPreface } from "../src/board-agent.mjs";
-import { CHIPS, chipSubject, chipCard, procedureRows, procedureHtml, sparesHtml } from "../web/board-agent.js";
+import { CHIPS, chipSubject, chipCard, procedureRows, procedureHtml, sparesHtml, jobChoice } from "../web/board-agent.js";
 import { BADGE, canPick, menuItems, SIZE as WEB_SIZE } from "../web/board.js";
 
 for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WWOS_LLM", "WWOS_LLM_PROVIDER"]) delete process.env[k];
@@ -54,7 +54,7 @@ test("GET /api/assets/:id/context is the asset_context tool at the caller's view
   assert.deepEqual(r.json.procedure.steps[0].requires, { permit: true, isolation: true, reading: null });
   const text = JSON.stringify(r.json);
   for (const p of s.ont.list("Person")) { assert.ok(!text.includes(p.name), p.name); assert.ok(!new RegExp(`\\b${p.id}\\b`).test(text), p.id); }
-  assert.match(text, /confirmed by \[withheld\]/);
+  assert.match(text, /SOP revision C, confirmed\)/); // review 1, M2: the builder names no confirmer, so nothing is left to withhold
   // above the caller, or above the level asked for, is not found
   assert.equal((await call("/api/assets/AST-50676/context")).status, 404);
   assert.equal((await call("/api/assets/AST-50676/context", { as: "P-008" })).status, 200);
@@ -169,4 +169,28 @@ test("a record card lists several records; a part or stock item shows its stores
   const many = recordHtml([{ id: "PRT-1", object: { id: "PRT-1", type: "Part", name: "Motor", stock: 3, erpNo: "STK-4101" } }, { id: "PRT-2", object: null }], esc);
   assert.match(many, /<li><a href="#\/object\/PRT-1">Motor<\/a> <span class="meta">Part · 3 in stores · STK-4101<\/span><\/li>/);
   assert.match(many, /PRT-2 is gone, or not visible to you\./);
+});
+
+// ---- Phase B review round 1 ----
+test("review 1, M4: a procedure card takes a released or superseded procedure, never a draft or a withdrawn one", () => {
+  const steps = ont.get("PRC-CENTRIFUGAL_PUMP-v3").steps;
+  for (const [id, state] of [["PRC-T-DRAFT", "draft"], ["PRC-T-WD", "withdrawn"], ["PRC-T-OLD", "superseded"]]) ont.upsert({ id, type: "Procedure", template: "centrifugal_pump", title: "t", version: 1, state, steps });
+  assert.throws(() => add({ kind: "procedure", ref: { ids: ["PRC-T-DRAFT", "AST-85704"] } }), /PRC-T-DRAFT is draft; a procedure card shows a released procedure/);
+  assert.throws(() => add({ kind: "procedure", ref: { ids: ["PRC-T-WD", "AST-85704"] } }), /PRC-T-WD is withdrawn/);
+  assert.equal(add({ kind: "procedure", ref: { ids: ["PRC-T-OLD", "AST-85704"] } }).cards.length, 1, "the card renders the current one");
+  for (const id of ["PRC-T-DRAFT", "PRC-T-WD", "PRC-T-OLD"]) ont.remove(id);
+});
+
+test("review 1, I1: the card shows my running job on the asset first; several startable jobs are a choice, one is a button", () => {
+  const work = [{ id: "WO-26044", state: "in_progress" }, { id: "WO-MR-2026-0274", state: "requested" }];
+  const mine = { id: "EXE-1", workOrderId: "WO-MR-2026-0274", assetId: "AST-88656", state: "running", steps: [] };
+  assert.deepEqual(jobChoice(work, [mine], "AST-88656"), { ex: mine, wo: "WO-MR-2026-0274", start: [] }, "my running job, whichever work order the brief leads with");
+  assert.deepEqual(jobChoice(work, [{ ...mine, assetId: "AST-X" }], "AST-88656"), { ex: null, wo: null, start: ["WO-26044", "WO-MR-2026-0274"] });
+  assert.deepEqual(jobChoice(work, [{ ...mine, state: "done" }], "AST-88656").start.length, 2);
+  assert.deepEqual(jobChoice(work.slice(0, 1), [], "AST-88656"), { ex: null, wo: null, start: ["WO-26044"] });
+  assert.deepEqual(jobChoice([], [], "AST-88656"), { ex: null, wo: null, start: [] });
+  const src = readFileSync(new URL("../web/board.js", import.meta.url), "utf8"), fn = src.slice(src.indexOf("async function renderProcedure"), src.indexOf("// a chip on a chat card"));
+  assert.match(fn, /jobChoice\(ctx\.openWork/);
+  assert.match(fn, /Your job on/);
+  assert.match(fn, /One job runs on an asset at a time/);
 });
