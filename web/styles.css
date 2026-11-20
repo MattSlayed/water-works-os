@@ -519,6 +519,8 @@ button.srcn:hover { border-color: var(--teal); }
 /* phase 3: the comments panel and its @mention listbox; the picked option is filled, not hue alone */
 .board-cmt textarea { width: 100%; resize: vertical; background: #ffffff; color: #1f2937; border: 1px solid #6b7280; padding: 6px; font: inherit; }
 .board-cmt textarea:disabled { background: #f3f4f6; }
+.board-main .brefused { color: #b45309; }
+.board-main .bfig-pick:empty { display: none; }
 .board-cmt .bcm-reply { margin-left: 18px; padding-left: 10px; border-left: 2px solid #cbd2db; }
 .board-cmt .bcm-hit { background: #fef3c7; outline: 2px solid #b45309; outline-offset: -2px; }
 .board-cmt .bcm-text { margin: 2px 0; white-space: pre-wrap; overflow-wrap: anywhere; color: #1f2937; }

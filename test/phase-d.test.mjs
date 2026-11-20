@@ -157,3 +157,48 @@ test("D3 (G14): a figure card's parts are its asset's, visible at the board's le
   assert.equal(d.status, "done", d.reason);
   assert.deepEqual(o.get(b.id).cards.at(-1).opts, { parts: ["PRT-HLP-B-13"] });
 });
+
+// ---- D4 (G14): frame, the valve, the figure's parts, the refused footer, the picker ----
+test("D4 (G14): the board frames its 3D (never flyTo); a valve sits outside its filter's footprint, its building opened", async () => {
+  const board = src("web/board.js"), plant = src("web/plant.js");
+  assert.doesNotMatch(board, /flyTo\(/);
+  assert.match(board, /view\.select\(x\.card\.ref\.ids\[0\]\); view\.frame\(x\.card\.ref\.ids, FRAME\)/);
+  assert.match(board, /live\.view\.frame\(\[id\], FRAME\)/);
+  assert.match(plant, /valveSpot\(pts, f, role\)/);
+  assert.match(plant, /else if \(e\.kind === "valve"\) setOpen\(/);
+  const { valveSpot } = await import("../web/terraces.js");
+  const bed = { centre: [828.75, 457.5], w: 7, l: 11.4 };
+  // AST-VLV-15AA01-inlet's line RB-L-101 ends at the bed's centre: the valve goes 1.5 m outside the bed, on the line
+  const inlet = valveSpot([[839.93, 454.69], [828.75, 454.69], [828.75, 457.5]], bed, "inlet");
+  assert.ok(Math.abs(inlet[0] - 833.75) < 0.3 && Math.abs(inlet[1] - 454.69) < 1e-6, String(inlet));
+  const outlet = valveSpot([[828.75, 457.5], [839.93, 457.5], [839.93, 454.69]], bed, "outlet");
+  assert.ok(Math.abs(outlet[0] - 833.75) < 0.3 && Math.abs(outlet[1] - 457.5) < 1e-6, String(outlet));
+  const out = (p) => Math.abs(p[0] - bed.centre[0]) > bed.w / 2 || Math.abs(p[1] - bed.centre[1]) > bed.l / 2;
+  assert.ok(out(inlet) && out(outlet));
+  // a line that never leaves the footprint keeps the old 3 m rule
+  assert.deepEqual(valveSpot([[829, 457], [828.75, 457.5]], bed, "inlet").map((n) => Math.round(n * 100) / 100), [829, 457]);
+});
+
+test("D4 (G14): a figure card lights its part and names a picked one with a link that opens the Workbench isolated", async () => {
+  const { figurePick, figureDefault, chatHtml } = await import("../web/board.js");
+  const m = { asset: { id: "AST-85704" }, parts: [{ id: "PRT-HLP-B-13", name: "Wear ring" }], figure: { parts: { "wear-ring-de": "PRT-HLP-B-13" } } };
+  assert.deepEqual(figurePick(m, "wear-ring-de"), { id: "PRT-HLP-B-13", name: "Wear ring", href: "#/asset/AST-85704/PRT-HLP-B-13" });
+  assert.equal(figurePick(m, "nope"), null);
+  const board = src("web/board.js"), app = src("web/app.js");
+  assert.match(board, /anatomy:select", part: m\.figure\.lights\[x\.card\.opts\.parts\[0\]\]/);
+  assert.match(board, /e\.data\?\.type !== "anatomy:pick"/);
+  assert.match(board, /Open isolated in the Workbench/);
+  // the Workbench: #/asset/<asset>/<part> selects, shows the 3D model and isolates; Isolate on the figure does too
+  assert.match(app, /async asset\(arg\) \{\s*state\.copilot = null;[^\n]*\n\s*const \[id, part\] = arg\.split\("\/"\)/);
+  assert.match(app, /\$\("#iso"\)\.addEventListener\("click", async \(\) => \{ await show3d\(\); state\.twin\?\.isolate\(selected\); \}\)/);
+  assert.match(app, /if \(part && partById\[part\]\) \{ select\(part\); await show3d\(\); state\.twin\?\.isolate\(part\); \}/);
+  // the picker starts on the board's asset
+  const opts = [["AST-30819", "RWP-A · AST-30819"], ["AST-85704", "HLP-B · AST-85704"]];
+  assert.equal(figureDefault(opts, "AST-85704"), "AST-85704");
+  assert.equal(figureDefault(opts, "AST-00000"), "AST-30819");
+  assert.equal(figureDefault(opts, null), "AST-30819");
+  assert.match(board, /figureDefault\(opts, chipSubject\(b\)\)/);
+  // a refused card is said under its turn
+  const html = chatHtml({ opts: { turns: [{ by: "P-1", question: "q", text: "t", citations: [], at: "2026-10-14T06:00:00Z", made: [], refused: [{ kind: "model3d", why: "a 3D view shows plant items, and these parts have no figure" }] }] } }, { esc: escT, nameOf: (x) => x, cards: [], archived: [] });
+  assert.match(html, /Not put on the board: 3D \(a 3D view shows plant items, and these parts have no figure\)/);
+});

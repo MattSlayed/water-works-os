@@ -112,6 +112,15 @@ export const answerHtml = (card, { esc, nameOf, cards }) => {
   const o = card.opts || {};
   return `<div class="banswer"><p class="bq">Asked by ${esc(nameOf(o.by))}${o.question != null ? `: ${esc(o.question)}` : ""}</p>${replyHtml(o, { esc, cards })}<p class="bprov">${esc(cardSource("answer", o))}</p></div>`;
 };
+// How the board's 3D shows its items (Phase D ruling 6): fitted with their surroundings, from above at the current bearing.
+export const FRAME = { min: 20, tilt: 0.6 };
+// A part picked on a figure (the page's own key): the part, and the Workbench link that opens it isolated (Phase D ruling 7).
+export function figurePick(m, key) {
+  const id = m.figure?.parts?.[key], p = id && m.parts.find((x) => x.id === id);
+  return p ? { id, name: p.name, href: `#/asset/${encodeURIComponent(m.asset.id)}/${encodeURIComponent(id)}` } : null;
+}
+// The figure picker's first choice (Phase D ruling 9): the board's asset when it has a figure, else the first.
+export const figureDefault = (opts, subject) => (opts.find(([id]) => id === subject) || opts[0] || [])[0];
 // One chat card's thread, oldest first; archived: the board's archived card ids (what a turn made may since have gone).
 export function chatHtml(card, { esc, nameOf, cards, archived }) {
   const turns = card.opts?.turns || [];
@@ -121,7 +130,7 @@ export function chatHtml(card, { esc, nameOf, cards, archived }) {
       : `<li>${esc(id)} (${archived.includes(id) ? "archived" : "removed"})</li>`;
   };
   return `<div class="bchat" role="log" aria-label="Agent chat">${turns.map((t) => `<div class="bturn"><p class="bq"><b>${esc(nameOf(t.by))} asked:</b> ${esc(t.question)}</p>${replyHtml(t, { esc, cards })}
-    <p class="bprov">${esc(String(t.at).slice(11, 16))} · ${esc(cardSource("answer", t))}</p>${t.made?.length ? `<p class="bh">Put on the board:</p><ul class="bli bmade">${t.made.map(made).join("")}</ul>` : ""}</div>`).join("")
+    <p class="bprov">${esc(String(t.at).slice(11, 16))} · ${esc(cardSource("answer", t))}</p>${t.made?.length ? `<p class="bh">Put on the board:</p><ul class="bli bmade">${t.made.map(made).join("")}</ul>` : ""}${(t.refused || []).map((r) => `<p class="bprov brefused">Not put on the board: ${esc(BADGE[r.kind] || r.kind)} (${esc(r.why)})</p>`).join("")}</div>`).join("")
     || `<p class="meta">Ask the Site Agent about this board below.</p>`}</div>`;
 }
 // A record card's body: one record in full, or several as a list (a History or Spares card); one not visible says so.
@@ -419,7 +428,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   function selectTag(a, tag) {
     const id = cards.get(a.dataset.id)?.tags?.[tag];
     for (const x of cards.values()) if (DRAWN.includes(x.card.kind) && x.body.querySelector(`[data-tag="${CSS.escape(tag)}"]`)) mark(x, [tag]);
-    if (live && id) { live.view.highlight([id]); live.view.flyTo(id); }
+    if (live && id) { live.view.highlight([id]); live.view.select(id); live.view.frame([id], FRAME); }
     lastSel = id ? [id] : []; sendView(); // a presenter's followers see the selection too
   }
   // model3d: one live at a time; the others show a labelled placeholder, and under it a still of what the card showed when
@@ -479,7 +488,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     const view = mountPlant(x.body, { ...d, zones: m.zones }, { mode: viewOf(x.card) });
     live = { x, view };
     x.dispose = () => { view.dispose(); if (live?.x === x) live = null; x.dispose = null; };
-    view.flyTo(x.card.ref.ids[0]); view.highlight(x.card.ref.ids);
+    view.highlight(x.card.ref.ids); view.select(x.card.ref.ids[0]); view.frame(x.card.ref.ids, FRAME);
   }
   // trend: a spark per sensor with its latest value and source, over the card's window (ref.window, shared by everyone
   // on an open board; local to the viewer on a closed one); refreshed on clock events (throttled in onEvent)
@@ -670,7 +679,8 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     }
   }
   // figure: the asset's anatomy page read at the board's level, sandboxed as in the Asset Workbench (allow-scripts without
-  // allow-same-origin: an opaque origin, so the page can't reach the app's DOM, cookies or API). Part picks aren't wired.
+  // allow-same-origin: an opaque origin, so the page can't reach the app's DOM, cookies or API). It lights the card's first
+  // part; a part picked on it is named under it with the Workbench link (Phase D ruling 7).
   async function renderFigure(x) {
     const id = x.card.ref.ids[0];
     x.body.classList.add("bfigb");
@@ -681,7 +691,18 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
       const f = Object.assign(document.createElement("iframe"), { className: "bfig", title: `${m.asset.positionTag || id} figure` });
       f.setAttribute("sandbox", "allow-scripts"); f.setAttribute("loading", "lazy");
       f.src = m.figure.page;
-      x.body.replaceChildren(f);
+      const pick = Object.assign(document.createElement("p"), { className: "bprov bfig-pick" });
+      pick.setAttribute("role", "status");
+      x.body.replaceChildren(f, pick);
+      if (x.card.opts?.parts?.length) f.addEventListener("load", () => f.contentWindow?.postMessage({ type: "anatomy:select", part: m.figure.lights[x.card.opts.parts[0]] }, "*"));
+      x.dispose?.();
+      const onMsg = (e) => {
+        if (e.source !== f.contentWindow || e.data?.type !== "anatomy:pick") return;
+        const p = figurePick(m, e.data.part);
+        pick.innerHTML = p ? `${esc(p.name)} · <a href="${esc(p.href)}">Open isolated in the Workbench</a>` : "";
+      };
+      addEventListener("message", onMsg);
+      x.dispose = () => { removeEventListener("message", onMsg); x.dispose = null; };
     } catch { x.body.innerHTML = `<p class="meta">${esc(id)} is gone, has no figure, or is not visible to you.</p>`; }
   }
   // procedure (2026-11-20 plan, Phase B rulings 9–10): the asset's released steps at the board's level. Start job and the
@@ -1018,7 +1039,8 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
       // (web/figures/index.json, technician-level assets only; the server checks the board's level on add)
       const opts = kind === "figure" ? Object.entries(await api("/figures/index.json")).map(([id, g]) => [id, `${g.positionTag} · ${id}`]).sort((p, q) => p[1].localeCompare(q[1]))
         : (await api(kind === "cad" ? "/api/plant/cad" : "/api/plant/sheets")).map((s) => [s.number, `${s.number} rev ${s.rev}`]);
-      body.innerHTML = `<label class="field">${{ cad: "Drawing", sheet: "Sheet", figure: "Figure" }[kind]}<select>${opts.map(([val, l]) => `<option value="${esc(val)}">${esc(l)}</option>`).join("")}</select></label><div class="btns"><button class="btn primary" value="cancel" data-addsheet>Add</button></div>`;
+      const first = kind === "figure" ? figureDefault(opts, chipSubject(b)) : null;
+      body.innerHTML = `<label class="field">${{ cad: "Drawing", sheet: "Sheet", figure: "Figure" }[kind]}<select>${opts.map(([val, l]) => `<option value="${esc(val)}"${val === first ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></label><div class="btns"><button class="btn primary" value="cancel" data-addsheet>Add</button></div>`;
       body.querySelector("[data-addsheet]").addEventListener("click", () => { const val = body.querySelector("select").value; addCard(kind === "figure" ? { kind, ref: { ids: [val] } } : { kind, ref: { ids: [], sheet: val } }, pt); });
     }
     dlg.showModal();

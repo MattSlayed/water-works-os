@@ -149,7 +149,7 @@ test("browser walk (plan 3b): the document's review buttons fit beside it, and c
 
 test("moving from one asset to another never keeps the last asset's Copilot session", async () => {
   const js = await (await fetch(base + "/app.js")).text();
-  assert.match(js, /async asset\(id\) \{\s*state\.copilot = null;/);
+  assert.match(js, /async asset\(arg\) \{\s*state\.copilot = null;/); // Phase D: the arg may carry a part
 });
 
 test("a Copilot answer reaches the figure, and an offered reading gets a button", async () => {

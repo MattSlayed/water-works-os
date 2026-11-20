@@ -848,8 +848,9 @@ const views = {
     });
   },
 
-  async asset(id) {
+  async asset(arg) {
     state.copilot = null; // a session belongs to one asset: going straight to another must not answer about the last
+    const [id, part] = arg.split("/"); // #/asset/<asset>/<part>: that part selected and isolated (Phase D ruling 7)
     const m = await api(`/api/assets/${encodeURIComponent(id)}/model`);
     const specsD = await api(`/api/assets/${encodeURIComponent(id)}/specs`).catch(() => null);
     const briefD = specsD && specsD.workOrderId ? await api(`/api/workorders/${encodeURIComponent(specsD.workOrderId)}/brief`).catch(() => null) : null;
@@ -941,16 +942,22 @@ const views = {
       if (e.source === $(".figure")?.contentWindow && e.data?.type === "anatomy:pick" && partById[m.figure.parts[e.data.part]]) select(m.figure.parts[e.data.part]);
     };
     window.addEventListener("message", state.figureMsg);
+    // from the figure to the 3D model; the model mounts on first use: a canvas sizes itself when it mounts, and a hidden
+    // one would size to nothing
+    const show3d = async () => {
+      if (!$(".stage3d").classList.contains("fig")) return;
+      $(".stage3d").classList.remove("fig"); $("#modesw").textContent = "Figure";
+      if (!state.twin) await mountModel();
+    };
     if (m.figure) {
-      // the 3D model mounts on first use: a canvas sizes itself when it mounts, and a hidden one would size to nothing
       $("#modesw").addEventListener("click", async (e) => {
-        const fig = $(".stage3d").classList.toggle("fig");
-        e.currentTarget.textContent = fig ? "3D model" : "Figure";
-        if (!fig && !state.twin) await mountModel();
+        if (!$(".stage3d").classList.contains("fig")) { $(".stage3d").classList.add("fig"); e.currentTarget.textContent = "3D model"; return; }
+        await show3d();
       });
     } else await mountModel();
+    if (part && partById[part]) { select(part); await show3d(); state.twin?.isolate(part); }
     $("#ex").addEventListener("input", (e) => state.twin?.setExplode(e.target.value / 100));
-    $("#iso").addEventListener("click", () => state.twin?.isolate(selected));
+    $("#iso").addEventListener("click", async () => { await show3d(); state.twin?.isolate(selected); }); // on the figure too (Phase D ruling 7)
     $("#loc").addEventListener("click", () => selected && state.twin?.locate(selected));
     $("#reset").addEventListener("click", () => { state.twin?.isolate(null); state.twin?.highlight([]); $("#ex").value = 0; state.twin?.setExplode(0); });
 

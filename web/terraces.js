@@ -40,3 +40,18 @@ export function terraces(zones, structures) {
   }
   return { grade, pieces };
 }
+
+// Where a filter valve sits on its line (Phase D ruling 6): walking the line from the filter's end, the first point
+// 1.5 m outside the filter's footprint, so the valve stands clear of the bed's water. pts: the line's [x, y, ...]
+// points in flow order; f: the filter's { centre, w, l }; role: "inlet" (the line ends at the filter) or "outlet".
+// A line that never leaves the footprint keeps the old rule: 3 m from the filter's end.
+export function valveSpot(pts, f, role) {
+  const p = (role === "inlet" ? [...pts].reverse() : pts).map(([x, y]) => [x, y]);
+  const out = ([x, y]) => Math.abs(x - f.centre[0]) > f.w / 2 + 1.5 || Math.abs(y - f.centre[1]) > f.l / 2 + 1.5;
+  for (let i = 1; i < p.length; i++) {
+    const [a, b] = [p[i - 1], p[i]], len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    for (let s = 0; s <= len; s += 0.1) { const q = [a[0] + ((b[0] - a[0]) * s) / len, a[1] + ((b[1] - a[1]) * s) / len]; if (out(q)) return q; }
+  }
+  const [q, r] = p, t = Math.min(1, 3 / Math.hypot(q[0] - r[0], q[1] - r[1]));
+  return [q[0] + (r[0] - q[0]) * t, q[1] + (r[1] - q[1]) * t];
+}

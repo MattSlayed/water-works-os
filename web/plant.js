@@ -10,7 +10,7 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
-import { BUILDING, terraces } from "./terraces.js";
+import { BUILDING, terraces, valveSpot } from "./terraces.js";
 
 const DATUM = 1450; // level (m) drawn at y = 0
 const GROUND = 1448;
@@ -360,14 +360,16 @@ export function mountPlant(container, data, { mode = "physical", quality = "medi
       const f = struct.get(v.filter), role = v.tag.split("-").pop(), line = v.lineId && lineById.get(v.lineId);
       const pts = line && line.parts.flat();
       let p;
-      if (pts && pts.length >= 2 && role === "inlet") { const q = pts[pts.length - 1], r = pts[pts.length - 2], t = Math.min(1, 3 / Math.hypot(q[0] - r[0], q[1] - r[1])); p = P(q[0] + (r[0] - q[0]) * t, q[1] + (r[1] - q[1]) * t, f ? f.baseLevel + 1 : q[2]); }
+      // clear of the filter's footprint, on its line, so framing the valve shows it (Phase D ruling 6)
+      if (pts && pts.length >= 2 && f && (role === "inlet" || role === "outlet")) { const [x, y] = valveSpot(pts, f, role); p = P(x, y, f.baseLevel + 1); }
+      else if (pts && pts.length >= 2 && role === "inlet") { const q = pts[pts.length - 1], r = pts[pts.length - 2], t = Math.min(1, 3 / Math.hypot(q[0] - r[0], q[1] - r[1])); p = P(q[0] + (r[0] - q[0]) * t, q[1] + (r[1] - q[1]) * t, f ? f.baseLevel + 1 : q[2]); }
       else if (pts && pts.length >= 2 && role === "outlet") { const q = pts[0], r = pts[1], t = Math.min(1, 3 / Math.hypot(q[0] - r[0], q[1] - r[1])); p = P(q[0] + (r[0] - q[0]) * t, q[1] + (r[1] - q[1]) * t, f ? f.baseLevel + 1 : q[2]); }
       else if (f) p = P(f.centre[0] - f.w / 2 + 1 + (k % 6), f.centre[1] + (f.centre[1] < 35 ? 1 : -1) * (f.l / 2 + 1.2), f.baseLevel + 1);
-      return p && { v, p };
+      return p && { v, p, f };
     }).filter(Boolean);
     const im = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.35, 0.35, 0.5, 12).rotateX(Math.PI / 2), M.painted, Math.max(1, vs.length));
     const o = new THREE.Object3D();
-    vs.forEach(({ v, p }, i) => { o.position.copy(p); o.updateMatrix(); im.setMatrixAt(i, o.matrix); proxy(v, "valve", { size: [0.9, 0.9, 0.9], centre: p }); });
+    vs.forEach(({ v, p, f }, i) => { o.position.copy(p); o.updateMatrix(); im.setMatrixAt(i, o.matrix); proxy(v, "valve", { size: [0.9, 0.9, 0.9], centre: p }, { filter: f }); });
     im.count = vs.length;
     phys.add(im);
   }
@@ -413,6 +415,7 @@ export function mountPlant(container, data, { mode = "physical", quality = "medi
     else if (e.kind === "structure" && e.item.kind === "filter_bed") setOpen(hostOf(e.item)?.id ?? null);
     else if (e.kind === "machine" && e.structureId !== open) setOpen(buildings.has(e.structureId) && OPENABLE.has(byId.get(e.structureId)?.item.kind) ? e.structureId : null);
     else if (e.kind === "structure") setOpen(null);
+    else if (e.kind === "valve") setOpen(e.filter ? hostOf(e.filter)?.id ?? null : null); // its filter's building, opened to show it
     selBox = boxFor(e, 0x60a5fa);
     place(selLabel, e);
     invalidate();
