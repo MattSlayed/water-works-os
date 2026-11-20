@@ -110,10 +110,11 @@ export function isolationOf(permit, points = []) {
   return { permit: permit || null, isolated: !!permit && on.length > 0 && !missing.length && !unverified.length, missing, unverified, listed: points.length };
 }
 
-// The competence a job asks of its assignee: the asset's trade, level 3 for a P1 (the Scheduler's rule, Phase G2).
+// The competence a job asks of its assignee: the asset's trade, level 3 for a P1 (the Scheduler's rule, Phase G2); null
+// for the lab's raw-water sampling round, which is no trade's. Project jobs are seeded, not started from a work order.
 // shortcut: one trade per template; a job of another trade on the same asset needs a field on the work order.
 export const TRADE_FOR = { centrifugal_pump: "millwright", blower: "millwright", clarifier_drive: "millwright", dosing_pump: "fitter" };
-export const jobCompetence = (asset, wo) => ({ type: `trade:${TRADE_FOR[asset?.template] || "fitter"}`, level: wo.priority === "P1" ? 3 : 2 });
+export const jobCompetence = (asset, wo) => (asset?.template === "raw_sampling" ? null : { type: `trade:${TRADE_FOR[asset?.template] || "fitter"}`, level: wo.priority === "P1" ? 3 : 2 });
 
 // An analyser whose calibration certificate the Blue Drop pack checks (REQ-BD-CAL); the job brief uses the same test.
 export const isAnalyser = (s) => !!s.processUnitId && /turb|cl|ph/.test(s.key) && !s.id.startsWith("SEN-RAW");

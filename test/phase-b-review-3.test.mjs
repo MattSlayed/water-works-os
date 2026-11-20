@@ -2,8 +2,12 @@
 // closed work order is over (M-1); an abandon's reason is text (M-2).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createSystem } from "../src/system.mjs";
+import { createSystem as baseSystem } from "../src/system.mjs";
 import { runningJobOf } from "../src/actions.mjs";
+
+// the works manager runs these jobs on a pump: he holds its trade, so the tests stay about the jobs (start_execution
+// checks the competence, Phase G2 review)
+const createSystem = (o) => { const s = baseSystem(o); s.ont.upsert({ id: "CMP-T-P-001", type: "Competency", personId: "P-001", competency: "trade:millwright", level: 3, validFrom: "2023-01-01", validTo: "2028-12-31" }); return s; };
 
 for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WWOS_LLM", "WWOS_LLM_PROVIDER"]) delete process.env[k];
 

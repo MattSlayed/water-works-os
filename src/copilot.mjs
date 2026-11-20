@@ -110,7 +110,7 @@ export function createCopilot({ ont, tel, actions, runtime, llm = askClaude }) {
     const general = !own.length && !!s.partId;
     const shown = general ? inOrder(ins.allSteps.slice()).filter(visible) : own;
     const checks = shown.map((st) => ({ step: st.step, text: st.text, intrusive: st.intrusive, hazard: st.hazard, stepId: st.id, parts: partsByName(ins, st.partNames) }));
-    const withheld = hidden ? `${hidden} intrusive step(s) withheld: open a permit to work and record the isolation on ${ins.asset.positionTag} first.` : null;
+    const withheld = hidden ? `${hidden} intrusive step(s) withheld: ${ins.permit && !ins.isolated && /waiting/.test(ins.isolation || "") ? `the isolation on ${ins.asset.positionTag} waits for a second person's verification.` : `open a permit to work and record the isolation on ${ins.asset.positionTag} first.`}` : null;
     return { ins, checks, withheld, general };
   }
 
@@ -152,7 +152,7 @@ export function createCopilot({ ont, tel, actions, runtime, llm = askClaude }) {
       res = { answer: asked.map(partLine).join("\n"), citations: asked.map((p) => ({ id: p.id, label: p.name })), lookHere: [] };
     } else if (/safe|hazard|permit|isolat/.test(ql)) {
       const ins = s.insight;
-      res = { answer: `Zone ${ins.zone ? ins.zone.name : "?"}, hazard: ${ins.hazards || "none recorded"}. Permit: ${ins.permit ? `${ins.permit.id} (${ins.permit.state})` : "none open"}. Isolation: ${ins.isolated ? "applied" : "not recorded"}.`, citations: ins.permit ? [{ id: ins.permit.id, label: "Permit" }] : [], lookHere: [] };
+      res = { answer: `Zone ${ins.zone ? ins.zone.name : "?"}, hazard: ${ins.hazards || "none recorded"}. Permit: ${ins.permit ? `${ins.permit.id} (${ins.permit.state})` : "none open"}. Isolation: ${ins.isolation || (ins.isolated ? "applied" : "not recorded")}.`, citations: ins.permit ? [{ id: ins.permit.id, label: "Permit" }] : [], lookHere: [] };
     } else if (MANUAL_Q.test(ql) && oem.length) {
       // torques, fits, clearances, masses and lifting from the OEM chapters, cited by chunk (Phase C ruling 11)
       res = { answer: `From the OEM manual:\n${oem.map((h) => `${h.text} [${h.cite}]`).join("\n")}`, citations: [...new Map(oem.map((h) => [h.cite, { id: h.cite, label: h.label }])).values()], lookHere: [] };

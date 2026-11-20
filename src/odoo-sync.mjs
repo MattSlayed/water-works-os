@@ -160,7 +160,8 @@ function mapAll(ont, d, { suppliers }) {
     const assetId = assetOf(p.equipment_id);
     add("x_permit", p, { id: p.name, type: "Permit", kind: val(p.kind), state: p.state === "issued" ? "open" : val(p.state), assetId, zoneId: (assetId && ont.get(assetId)?.zoneId) || equip.get(m2o(p.equipment_id))?.rec.x_zone || null,
       holderId: person(empPerson.get(m2o(p.receiver_id))), workOrderId: woOf(p.request_id), opened: iso(val(p.issued_at)) || iso(val(p.x_requested_at)), closed: iso(val(p.closed_at)), waitH: val(p.x_wait_h), note: clean(val(p.x_note)),
-      isolations: (p.isolations || []).map((i) => ({ point: clean(i.point), kind: i.type ?? null, lockNo: i.lock_no ?? null, state: "applied", verified: !!i.verified })) }, [["COVERS", assetId]]);
+      // each keeps a stable id and its applier (a person WaterOS holds, else null), so a second person verifies it (Phase G2 review)
+      isolations: (p.isolations || []).map((i, k) => ({ isoId: `${p.name}/${k + 1}`, point: clean(i.point), kind: i.type ?? null, lockNo: i.lock_no ?? null, state: "applied", appliedBy: person(empPerson.get(m2o(i.applied_by_id))), verified: !!i.verified })) }, [["COVERS", assetId]]);
   }
   // the lifting register (Phase G2): bound to its equipment's asset when it has one, else to its zone
   for (const l of d["x_lifting.equipment"]) {

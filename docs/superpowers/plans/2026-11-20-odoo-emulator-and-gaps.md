@@ -1460,5 +1460,34 @@ changed.
 - The register is matched by zone or equipment, not by which beam a step uses; every unbound item in the zone is in the
   pack and any expired one blocks it. SWL is shown, not compared with the lift's mass.
 - The UI's Verify button shows for any supervisor; the server refuses the applier, and the toast says so.
-- Z07's hazard is a sentence where other zones have one-word keys; the map's zone CSS class gets several unmatched
-  words (no styling change).
+
+#### G2 review round 1
+
+A fresh reviewer passed bf06958 and found two Important gaps on paths G2 did not cover, plus minors. Tests: the "G2
+review" tests in `test/phase-g-safety.test.mjs`, each seen failing first.
+- [x] **I-1: `start_execution` bypassed the competence check.** A supervisor could start an unqualified person on a
+  job, a technician could self-start an unassigned P1, and Chat Intake (which calls `start_execution`) could too. Now a
+  shared `competent()` guard in `src/actions.mjs` runs in `schedule_work` and `start_execution`: "the person needs
+  trade:millwright: …", no person named. `jobCompetence` returns null for the lab's raw-water sampling round (no trade),
+  and the Scheduler then thinks and stops. Project jobs are seeded Executions, never started from a work order, so the
+  projects seed is untouched; a project template on a work order would fall back to fitter like any unmapped
+  template. `test/phase-b-review-2` and `-3` (the works manager and the planner running pump jobs to test job
+  concurrency) now give those two the millwright trade in their fixture.
+- [x] **I-2: the Odoo sync dropped each isolation's applier.** It now maps `applied_by_id` to the WaterOS person (as
+  `holderId` is, else null) and gives each synced isolation a stable `isoId` `<permit>/<n>`. Test: an emulator permit
+  with `verified: false`, applied by P-009: P-009's verify is refused, P-008's succeeds. `test/odoo-sync.test.mjs` now
+  asserts the applier is a WaterOS person or null (it asserted no `appliedBy` at all).
+- [x] **Minors.** (a) Verifying by point text picks an unverified isolation someone else applied, not the verifier's
+  own. (b) An isolation without an `isoId` (a seeded or project permit's) is picked by identity and given one as it is
+  verified, so one verify and its undo touch only it. (c) `verify_isolation` refuses an isolation point of another
+  asset. (d) `assetInsight` gives `isolation` in words ("applied and verified", "applied, waiting for a second person's
+  verification", "not recorded"); the Copilot's safety answer, its withheld-steps line and the asset page say it waits
+  for verification. `record_isolation` tells the other shift supervisors who can see the permit (`supervisorsFor`, the
+  applier left out, once per permit while a notice is outstanding); its undo removes those notices. (e) The dead `by`
+  param is gone from the UI's `record_isolation` call. (f) The map's zone carries `data-hazard` instead of using the
+  hazard as a class list; `styles.css` selects on it.
+- [x] **Pre-existing, fixed as one-liners.** `open_permit` refuses a second open permit on an asset ("HLP-B already has
+  an open permit, PTW-…"), since the step lock and the pack read the asset's first open permit; `record_isolation`
+  refuses a permit that is not open.
+- Limits: the verify notice is per permit, not per isolation, and stays after the last point is verified (it is not
+  withdrawn on verify).

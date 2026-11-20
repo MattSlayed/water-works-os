@@ -123,7 +123,8 @@ test("permits, HSE events and competencies; clearance holds for a technician", a
   const { sys, emu } = await synced(), o = sys.ont;
   const p = o.get("PTW-1001");
   assert.deepEqual([p.type, p.state], ["Permit", "closed"]);
-  assert.ok(p.isolations.length && p.isolations.every((i) => !("appliedBy" in i)));
+  // the applier is kept as a WaterOS person id (or null), never an Odoo employee id, so a second person verifies (Phase G2 review)
+  assert.ok(p.isolations.length && p.isolations.every((i) => i.appliedBy === null || o.get(i.appliedBy)?.type === "Person"));
   assert.ok(!("issuerId" in p));
   assert.deepEqual([o.get("PTW-0412").state, o.get("PTW-0412").holderId], ["open", "P-031"]);
   assert.equal(o.list("HseEvent").length, 13);

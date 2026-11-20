@@ -98,8 +98,8 @@ pre { white-space: pre-wrap; font: 12px/1.5 var(--mono); background: var(--bg2);
 
 .map svg { width: 100%; height: auto; display: block; }
 .map .zone rect { stroke: var(--line); stroke-width: 1; fill: rgba(20,184,166,.05); }
-.map .zone.chlorine rect, .map .zone.chemical rect { fill: rgba(245,158,11,.08); }
-.map .zone.electrical rect, .map .zone.confined-space rect { fill: rgba(167,139,250,.08); }
+.map .zone[data-hazard="chlorine"] rect, .map .zone[data-hazard="chemical"] rect { fill: rgba(245,158,11,.08); }
+.map .zone[data-hazard="electrical"] rect, .map .zone[data-hazard="confined-space"] rect { fill: rgba(167,139,250,.08); }
 .map .zone text { fill: var(--muted); font: 600 7px var(--cond); text-transform: uppercase; letter-spacing: .05em; }
 .map .asset { cursor: pointer; }
 .map .asset circle { fill: var(--green); }

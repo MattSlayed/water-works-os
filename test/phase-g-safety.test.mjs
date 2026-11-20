@@ -142,3 +142,86 @@ test("G2.4: zone Z07 names its hazard, and the pack carries it", () => {
   const s = createSystem({ seed: 7 });
   assert.match(safetyPack(tech(s), s.ont.get(HLPB)).zoneHazard, /heavy lifts.*rotating plant/i);
 });
+
+// ---- review round 1 ----
+const noName = (s, why) => { for (const p of s.ont.list("Person")) { assert.ok(!why.includes(p.name), `${p.name} in "${why}"`); assert.ok(!why.includes(p.id), `${p.id} in "${why}"`); } };
+
+test("G2 review I-1: start_execution refuses a person without the job's competence, by a supervisor or by themselves", () => {
+  const s = createSystem({ seed: 7 });
+  const wo = act(s, "P-009", "create_work_order", { assetId: HLPB, title: "rings", priority: "P1" }).objects[0];
+  const why = refused(s, "P-009", "start_execution", { workOrderId: wo, personId: "P-032" });
+  assert.match(why, /the person needs trade:millwright: no trade:millwright competence on record/);
+  noName(s, why);
+  const bwp = act(s, "P-009", "create_work_order", { assetId: BWPA, title: "x", priority: "P1" }).objects[0];
+  assert.match(refused(s, "P-032", "start_execution", { workOrderId: bwp, personId: "P-032" }), /needs trade:millwright/);
+  assert.match(refused(s, "P-030", "start_execution", { workOrderId: bwp, personId: "P-030" }), /level 2 below required 3/);
+  act(s, "P-028", "start_execution", { workOrderId: wo, personId: "P-028" });
+  // the lab's sampling round asks for no trade
+  const smp = act(s, "P-009", "create_work_order", { assetId: "AST-SMP-RAW", title: "raw sample" }).objects[0];
+  const r = s.actions.invoke({ action: "start_execution", params: { workOrderId: smp, personId: "P-005" }, actor: as(s, "P-005") });
+  assert.ok(!/needs trade/.test(r.reason || ""), r.reason);
+});
+
+test("G2 review I-2: an Odoo isolation keeps its applier, who can't verify it; a second supervisor can", async () => {
+  const data = generateOdoo(), m = data.models, emp = (pid) => m["hr.employee"].records.find((e) => e.x_wwos_person === pid).id;
+  const eqId = m["maintenance.equipment"].records.find((e) => e.x_tag === "HLP-B").id, id = Math.max(...m.x_permit.records.map((r) => r.id)) + 1;
+  m.x_permit.records.push({ id, name: "PTW-9001", kind: "general", equipment_id: eqId, request_id: false, x_requested_at: "2026-10-14 06:00:00", issued_at: "2026-10-14 06:30:00", closed_at: false, state: "issued",
+    issuer_id: emp("P-009"), receiver_id: emp("P-028"), x_wait_h: 0.5, isolations: [{ point: "MCC-2 feeder 27", type: "electrical", lock_no: "L-901", applied_by_id: emp("P-009"), verified: false }],
+    x_note: false, create_date: "2026-10-14 06:00:00", write_date: "2026-10-14 06:30:00" });
+  const srv2 = createOdooServer(data);
+  await new Promise((ok) => srv2.listen(0, "127.0.0.1", ok));
+  try {
+    const s = createSystem({ seed: 7 }), o = s.ont;
+    await syncFromOdoo(s, connectOdoo({ url: `http://127.0.0.1:${srv2.address().port}`, db: "riverbend", login: "admin", key: apiKey("admin") }));
+    const iso = o.get("PTW-9001").isolations[0];
+    assert.deepEqual([iso.appliedBy, iso.verified, !!iso.isoId], ["P-009", false, true]);
+    // a closed Odoo permit's isolations name their applier too, or no one
+    assert.ok(o.get("PTW-1001").isolations.every((i) => i.appliedBy === null || o.get(i.appliedBy)?.type === "Person"));
+    assert.match(refused(s, "P-009", "verify_isolation", { permitId: "PTW-9001", isoId: iso.isoId }), /the person who applied it can't verify it/);
+    act(s, "P-008", "verify_isolation", { permitId: "PTW-9001", isoId: iso.isoId });
+    assert.equal(o.get("PTW-9001").isolations[0].verifiedBy, "P-008");
+  } finally { srv2.close(); }
+});
+
+test("G2 review minors: verify picks another's isolation, keys one without an isoId, and checks the point's asset", () => {
+  const s = createSystem({ seed: 7 }), o = s.ont;
+  const pt = act(s, "P-009", "open_permit", { assetId: HLPB, kind: "general", holderId: "P-028" }).objects[0];
+  act(s, "P-008", "record_isolation", { permitId: pt, point: "MCC" });
+  act(s, "P-009", "record_isolation", { permitId: pt, point: "MCC" });
+  // (a) by its text, P-008 verifies the one P-009 applied, not their own
+  act(s, "P-008", "verify_isolation", { permitId: pt, point: "MCC" });
+  assert.deepEqual(o.get(pt).isolations.map((i) => i.verifiedBy ?? null), [null, "P-008"]);
+  // (b) two isolations with the same text and no isoId: one verify marks one, and its undo takes back that one
+  o.upsert({ id: pt, type: "Permit", isolations: [{ point: "X", state: "applied", appliedBy: "P-010" }, { point: "X", state: "applied", appliedBy: "P-010" }] });
+  const d = act(s, "P-008", "verify_isolation", { permitId: pt, point: "X" });
+  assert.deepEqual(o.get(pt).isolations.map((i) => !!i.verified), [true, false]);
+  act(s, "P-009", "verify_isolation", { permitId: pt, point: "X" });
+  assert.equal(s.actions.reverse(d.id, as(s, "P-008")).status, "done");
+  assert.deepEqual(o.get(pt).isolations.map((i) => i.verifiedBy ?? null), [null, "P-009"]);
+  // (c) a point of another asset is refused
+  o.upsert({ id: "ISP-T-01", type: "IsolationPoint", assetId: "AST-80576", order: 1, point: "X" });
+  assert.match(refused(s, "P-008", "verify_isolation", { permitId: pt, isolationPointId: "ISP-T-01" }), /ISP-T-01 is not on HLP-B's isolation list/);
+});
+
+test("G2 review minors: an applied isolation tells the other shift supervisors it waits; the Copilot says so; undo takes the notice", async () => {
+  const s = createSystem({ seed: 7 }), o = s.ont;
+  const pt = act(s, "P-009", "open_permit", { assetId: HLPB, kind: "general", holderId: "P-028" }).objects[0];
+  const d = act(s, "P-009", "record_isolation", { permitId: pt, point: "MCC-2 feeder 4" });
+  const told = () => o.list("Notification", (n) => n.aboutId === pt && /verif/.test(n.message));
+  assert.ok(told().length > 0);
+  assert.ok(told().every((n) => n.to.every((id) => id !== "P-009" && o.get(id).role === "shift_supervisor")));
+  noName(s, told().map((n) => n.message).join(" "));
+  const tech28 = { id: "P-028", clearance: "technician", kind: "person" };
+  const a = await s.copilot.open({ assetId: HLPB, user: tech28 }).ask("is it safe to work, is the isolation in?");
+  assert.match(a.answer, /Isolation: applied, waiting for a second person's verification/);
+  assert.equal(s.actions.reverse(d.id, as(s, "P-009")).status, "done");
+  assert.equal(told().length, 0);
+});
+
+test("G2 review: a second open permit on an asset, and an isolation on a closed permit, are refused", () => {
+  const s = createSystem({ seed: 7 });
+  const pt = act(s, "P-009", "open_permit", { assetId: HLPB, kind: "general", holderId: "P-028" }).objects[0];
+  assert.match(refused(s, "P-008", "open_permit", { assetId: HLPB, kind: "general", holderId: "P-028" }), new RegExp(`HLP-B already has an open permit, ${pt}`));
+  act(s, "P-009", "close_permit", { permitId: pt });
+  assert.match(refused(s, "P-009", "record_isolation", { permitId: pt, point: "MCC" }), new RegExp(`${pt} is closed`));
+});

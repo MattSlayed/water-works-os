@@ -70,14 +70,16 @@ export function assetInsight(ctx, assetId, partId) {
   const history = ctx.list("WorkOrder", (w) => w.assetId === assetId).sort((a, b) => String(b.planned).localeCompare(String(a.planned))).slice(0, 5);
   const deviations = ctx.list("Deviation", (d) => d.assetId === assetId && d.state !== "withdrawn");
   const permit = ctx.list("Permit", (p) => p.assetId === assetId && p.state === "open")[0] || null;
-  const isolated = F.isolationOf(permit, ctx.list("IsolationPoint", (x) => x.assetId === assetId)).isolated;
+  const iso = F.isolationOf(permit, ctx.list("IsolationPoint", (x) => x.assetId === assetId)), isolated = iso.isolated;
+  // in words, for the Copilot and the asset page: applied but unverified waits for a second person (Phase G2 review)
+  const isolation = isolated ? "applied and verified" : permit && !iso.missing.length && iso.unverified.length ? "applied, waiting for a second person's verification" : "not recorded";
   const zone = ctx.get(asset.zoneId);
   const proc = F.currentProcedure(ctx.list("Procedure"), asset.template);
   const steps = proc ? proc.steps : [];
   const procedure = part ? steps.filter((s) => s.partNames.includes(part.name)) : steps;
   const manual = ctx.list("Document", (d) => d.kind === "manual" && d.template === asset.template)[0] || null;
   const notes = notesReaching(ctx, asset); // its own, a sister's and a verified note's reach (Phase E ruling 6)
-  return { asset, part, sensors, alerts, findings, notes, history, deviations, permit, isolated, hazards: zone ? zone.hazard : null, zone, procedure, allSteps: steps, manual };
+  return { asset, part, sensors, alerts, findings, notes, history, deviations, permit, isolated, isolation, hazards: zone ? zone.hazard : null, zone, procedure, allSteps: steps, manual };
 }
 
 // One asset's whole job at a viewer's view (plan Phase B, rulings 1-3), for the asset_context tool and the Copilot's
@@ -517,7 +519,9 @@ const LOGIC = {
     const wo = ctx.get(ctx.scope.workOrderId);
     if (!wo) return ctx.think("Work order not found.");
     const asset = ctx.get(wo.assetId);
-    const need = F.jobCompetence(asset, wo), trade = need.type.slice("trade:".length);
+    const need = F.jobCompetence(asset, wo);
+    if (!need) return ctx.think("This job asks for no trade; the lab rosters it.");
+    const trade = need.type.slice("trade:".length);
     const comps = ctx.list("Competency");
     const load = (pid) => ctx.list("WorkOrder", (w) => w.assigneeId === pid && !["closed", "cancelled"].includes(w.state)).length;
     const candidates = ctx.list("Person", (p) => p.trade === trade && p.role !== "contractor")

@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { createSystem } from "../src/system.mjs";
+import { createSystem as baseSystem } from "../src/system.mjs";
 import { snapshotOf } from "../src/state.mjs";
 import { runningJobOf } from "../src/actions.mjs";
 import { jobChoice } from "../web/board-agent.js";
@@ -11,7 +11,10 @@ import { jobChoice } from "../web/board-agent.js";
 for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WWOS_LLM", "WWOS_LLM_PROVIDER"]) delete process.env[k];
 
 const HLPB = "AST-85704";
-const as = (s, id) => ({ kind: "person", id, clearance: s.ont.get(id).clearance });
+// the works manager and the planner run these jobs on a pump: they hold its trade, so the tests stay about the jobs
+// (start_execution checks the competence, Phase G2 review)
+const createSystem = (o) => { const s = baseSystem(o); for (const id of ["P-001", "P-004"]) s.ont.upsert({ id: `CMP-T-${id}`, type: "Competency", personId: id, competency: "trade:millwright", level: 3, validFrom: "2023-01-01", validTo: "2028-12-31" }); return s; };
+const as =(s, id) => ({ kind: "person", id, clearance: s.ont.get(id).clearance });
 const act = (s, action, params, who) => s.actions.invoke({ action, params, actor: as(s, who) });
 const running = (s) => s.ont.list("Execution", (e) => e.assetId === HLPB && e.state === "running");
 // the probe q1 scenario: a supervisor starts WO-26043 on HLP-B, then the server restarts from its saved state

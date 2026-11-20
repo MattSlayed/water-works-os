@@ -55,7 +55,7 @@ function mapSvg(m, { compact } = {}) {
         <circle cx="${Number(a.xy[0])}" cy="${Number(a.xy[1])}" r="3.6"/>${L.alerts && a.alert ? `<circle class="ring" cx="${Number(a.xy[0])}" cy="${Number(a.xy[1])}" r="7.5"/>` : ""}
         ${compact ? "" : `<text x="${Number(a.xy[0]) + 5}" y="${Number(a.xy[1]) + 2}">${esc(a.tag)}</text>`}</g>`).join("") : "";
     const ppl = L.people && z.people ? `<text class="ppl" x="${Number(x) + Number(w) - 6}" y="${Number(y) + Number(h) - 4}" text-anchor="end">${Number(z.people)}</text>` : "";
-    return `<g class="zone ${esc(z.hazard)}"><rect x="${Number(x)}" y="${Number(y)}" width="${Number(w)}" height="${Number(h)}"/><title>${esc(z.id)} ${esc(z.name)}</title><text x="${x + 4}" y="${y + 9}">${esc(z.id)}${!compact && w >= 100 ? " " + esc(z.name.split(" ")[0]) : ""}</text>${assets}${ppl}</g>`;
+    return `<g class="zone" data-hazard="${esc(z.hazard)}"><rect x="${Number(x)}" y="${Number(y)}" width="${Number(w)}" height="${Number(h)}"/><title>${esc(z.id)} ${esc(z.name)}</title><text x="${x + 4}" y="${y + 9}">${esc(z.id)}${!compact && w >= 100 ? " " + esc(z.name.split(" ")[0]) : ""}</text>${assets}${ppl}</g>`;
   }).join("");
   const permits = L.permits ? m.permits.map((p) => { const z = m.zones.find((zz) => zz.assets.some((a) => a.id === p.assetId)); if (!z) return ""; const [x, y, w, h] = z.rect; return `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="none" stroke="var(--amber)" stroke-width="1.2" stroke-dasharray="4 2"/>`; }).join("") : "";
   const [bx, by, bX, bY] = m.bounds || [0, 0, 750, 190];
@@ -974,7 +974,7 @@ const views = {
       const s = await api("/api/copilot/open", { method: "POST", body: { assetId: a.id, partId: selected } });
       state.copilot = s.id;
       const ins = s.insight;
-      chat.innerHTML = `<div class="msg"><b>Situation.</b> ${ins.alerts.map((x) => esc(x.title)).join("; ") || "No active alert"}. Permit: ${ins.permit ? esc(ins.permit.id) : "none open"}; isolation ${ins.isolated ? "applied" : "not recorded"}. Hazard: ${esc(ins.hazards || "none")}. ${ins.findings.length} verified finding(s) on this asset family.</div>`;
+      chat.innerHTML = `<div class="msg"><b>Situation.</b> ${ins.alerts.map((x) => esc(x.title)).join("; ") || "No active alert"}. Permit: ${ins.permit ? esc(ins.permit.id) : "none open"}; isolation ${esc(ins.isolation || (ins.isolated ? "applied" : "not recorded"))}. Hazard: ${esc(ins.hazards || "none")}. ${ins.findings.length} verified finding(s) on this asset family.</div>`;
     };
     const ask = async (q) => {
       await ensureCopilot();
@@ -1005,7 +1005,7 @@ const views = {
         const p = await api("/api/actions/open_permit", { method: "POST", body: { params: { assetId: a.id, kind: "general", holderId: state.user } } });
         // every point on the asset's isolation list when it has one (Phase C ruling 5), else the local isolator
         const points = (await api(`/api/assets/${encodeURIComponent(a.id)}/context`)).safety.isolationPoints;
-        for (const x of points.length ? points : [null]) await api("/api/actions/record_isolation", { method: "POST", body: { params: { permitId: p.decision.objects[0], point: x ? x.point : `Local isolator at ${a.positionTag}`, ...(x ? { isolationPointId: x.id } : {}), by: state.user } } });
+        for (const x of points.length ? points : [null]) await api("/api/actions/record_isolation", { method: "POST", body: { params: { permitId: p.decision.objects[0], point: x ? x.point : `Local isolator at ${a.positionTag}`, ...(x ? { isolationPointId: x.id } : {}) } } });
         toast(`${p.decision.objects[0]} open on ${a.positionTag}, ${points.length ? `all ${points.length} isolations` : "isolation"} recorded; a second supervisor verifies before intrusive steps.`);
       } catch (e) { toast(e.message); }
     });

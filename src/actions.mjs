@@ -152,6 +152,12 @@ const tellReach = (ont, n, ctx) => {
 };
 // every point on the asset's isolation list, hidden or not, counts (Phase C ruling 5)
 const isolatedPermit = (ont, assetId) => isolationOf(ont.list("Permit", (x) => x.assetId === assetId && x.state === "open")[0], ont.list("IsolationPoint", (x) => x.assetId === assetId));
+// The person holds the job's competence (Phase G2): schedule_work and start_execution, as the Scheduler asks. The refusal
+// names the competence, never the person.
+const competent = (ont, wo, personId, ctx, who) => {
+  const need = jobCompetence(ont.get(wo.assetId), wo), chk = need && competenceCheck(ont.get(personId), ont.list("Competency"), need, ctx.now().slice(0, 10));
+  if (chk && !chk.ok) throw new Error(`${who} needs ${need.type}: ${chk.reasons.join("; ")}`);
+};
 // the shift supervisor(s) to tell about an object: the actor's own, if a shift supervisor who can see it, else every one who can
 // (Phase C ruling 7)
 const supervisorsFor = (ont, ctx, ...ids) => {
@@ -527,8 +533,7 @@ export const ACTIONS = {
   }),
   schedule_work: def("act", "propose", ["workOrderId", "assigneeId"], (ont, p, ctx) => {
     // the assignee holds the job's competence, as the Scheduler asks (Phase G2); the refusal names the competence, not the person
-    const job = ont.get(p.workOrderId), need = jobCompetence(ont.get(job.assetId), job), chk = competenceCheck(ont.get(p.assigneeId), ont.list("Competency"), need, ctx.now().slice(0, 10));
-    if (!chk.ok) throw new Error(`the assignee needs ${need.type}: ${chk.reasons.join("; ")}`);
+    competent(ont, ont.get(p.workOrderId), p.assigneeId, ctx, "the assignee");
     const undo = setProps(ont, p.workOrderId, { assigneeId: p.assigneeId, planned: p.window || null, state: "scheduled" });
     ont.link(p.workOrderId, "ASSIGNED_TO", p.assigneeId);
     // the assignee is told, only if their own view holds the work order; the tag only if it holds the asset (Phase F re-run)
@@ -557,6 +562,9 @@ export const ACTIONS = {
   open_permit: def("act", "human", ["assetId", "kind", "holderId"], (ont, p, ctx) => {
     const a = ont.get(p.assetId);
     if (p.workOrderId != null && ont.get(p.workOrderId).assetId !== p.assetId) throw new Error(`${p.workOrderId} is not on ${a.positionTag || a.id}`);
+    // one open permit per asset: the step lock and the pack read the asset's open permit (Phase G2 review)
+    const already = ont.list("Permit", (x) => x.assetId === p.assetId && x.state === "open")[0];
+    if (already) throw new Error(`${a.positionTag || a.id} already has an open permit, ${already.id}`);
     const pt = create(ont, { id: nextId("PTW"), type: "Permit", kind: p.kind, state: "open", assetId: p.assetId, zoneId: a && a.zoneId, holderId: p.holderId, workOrderId: p.workOrderId || null, opened: ctx.now(), isolations: [] }, [["COVERS", p.assetId]]);
     // the asset's open permit requests are issued with it, and come back with its undo (Phase C ruling 7)
     const issued = ont.list("PermitRequest", (r) => r.assetId === p.assetId && r.state === "requested").map((r) => setProps(ont, r.id, { state: "issued", permitId: pt.id, issuedAt: ctx.now() }));
@@ -569,27 +577,33 @@ export const ACTIONS = {
     // a point on the asset's isolation list is recorded by its id and its own text (Phase C ruling 5)
     const isp = p.isolationPointId == null ? null : ont.get(p.isolationPointId);
     if (p.isolationPointId != null && (isp?.type !== "IsolationPoint" || isp.assetId !== pt.assetId)) throw new Error(`${p.isolationPointId} is not on ${ont.get(pt.assetId)?.positionTag || pt.assetId}'s isolation list`);
-    const isoId = nextId("ISO");
-    ont.upsert({ id: pt.id, type: "Permit", isolations: [...(pt.isolations || []), { isoId, point: isp ? isp.point : p.point, ...(isp ? { pointId: isp.id } : {}), state: "applied", appliedBy: actorId(ctx), verifiedBy: null }] });
-    // relative: the revert removes this isolation only, whatever was recorded after it
-    return { objects: [p.permitId], revert: () => ont.upsert({ id: pt.id, type: "Permit", isolations: (ont.get(pt.id).isolations || []).filter((i) => i.isoId !== isoId) }) };
+    if (pt.state !== "open") throw new Error(`${pt.id} is ${pt.state}`);
+    const isoId = nextId("ISO"), by = actorId(ctx);
+    ont.upsert({ id: pt.id, type: "Permit", isolations: [...(pt.isolations || []), { isoId, point: isp ? isp.point : p.point, ...(isp ? { pointId: isp.id } : {}), state: "applied", appliedBy: by, verifiedBy: null }] });
+    // the other shift supervisors who can see the permit are told it waits for their verification, once per permit (Phase G2 review)
+    const tag = ont.get(pt.assetId)?.positionTag || pt.assetId || pt.zoneId, waiting = new Set(ont.list("Notification", (n) => n.verifyFor === pt.id).flatMap((n) => n.to));
+    const notes = supervisorsFor(ont, ctx, pt.id).filter((x) => x.id !== by && !waiting.has(x.id)).map((x) => create(ont, { id: nextId("NTF"), type: "Notification", to: [x.id], audience: [x.id], minClearance: neededLevel(ont, pt.id),
+      message: `Isolation applied on ${pt.id} (${tag}): it waits for a second supervisor's verification before intrusive steps`, aboutId: pt.id, verifyFor: pt.id, at: ctx.now() }).id);
+    // relative: the revert removes this isolation only, whatever was recorded after it, and the notices it sent
+    return { objects: [p.permitId], revert: () => { ont.upsert({ id: pt.id, type: "Permit", isolations: (ont.get(pt.id).isolations || []).filter((i) => i.isoId !== isoId) }); for (const id of notes) if (ont.get(id)) ont.remove(id); } };
   }, "supervisor"),
   // The second pair of eyes on an isolation (Phase G2): a supervisor or above who did not apply it, by its isoId, its
   // isolation point or its text. Only a verified isolation unlocks a step (isolationOf). The undo takes back only this verify.
   verify_isolation: def("act", "human", ["permitId"], (ont, p, ctx) => {
     const pt = ont.get(p.permitId), by = actorId(ctx);
     if (pt.state !== "open") throw new Error(`${pt.id} is ${pt.state}`);
-    // a point is matched by its id or its text, as isolationOf matches it
+    // a point is matched by its id or its text, as isolationOf matches it; a point of another asset is refused, as record_isolation does
     const isp = p.isolationPointId != null ? ont.get(p.isolationPointId) : null;
+    if (isp && isp.assetId !== pt.assetId) throw new Error(`${isp.id} is not on ${ont.get(pt.assetId)?.positionTag || pt.assetId}'s isolation list`);
     const hits = (pt.isolations || []).filter((x) => x.state === "applied" && (p.isoId != null ? x.isoId === p.isoId : isp ? x.pointId === isp.id || x.point === isp.point : x.point === p.point));
     if (!hits.length) throw new Error(`no such isolation on ${pt.id}`);
-    const i = hits.find((x) => !verifiedIso(x));
-    if (!i) throw new Error(`${hits[0].point} is already verified`);
-    if (i.appliedBy === by) throw new Error("the person who applied it can't verify it; a second supervisor does");
-    const mine = (x) => x.isoId === i.isoId && x.point === i.point && x.state === "applied";
-    const patch = (f) => ont.upsert({ id: pt.id, type: "Permit", isolations: (ont.get(pt.id).isolations || []).map((x) => (mine(x) ? f(x) : x)) });
-    patch((x) => ({ ...x, verified: true, verifiedBy: by, verifiedAt: ctx.now() }));
-    return { objects: [pt.id], revert: () => patch((x) => (x.verifiedBy === by ? { ...x, verified: false, verifiedBy: null, verifiedAt: null } : x)) };
+    const open = hits.filter((x) => !verifiedIso(x)), i = open.find((x) => x.appliedBy !== by); // by text: someone else's, not the verifier's own
+    if (!open.length) throw new Error(`${hits[0].point} is already verified`);
+    if (!i) throw new Error("the person who applied it can't verify it; a second supervisor does");
+    // one without an isoId (a seeded or older permit's) gets one now, picked by identity, so the verify and its undo touch only it
+    const key = i.isoId ?? nextId("ISO");
+    ont.upsert({ id: pt.id, type: "Permit", isolations: pt.isolations.map((x) => (x === i ? { ...x, isoId: key, verified: true, verifiedBy: by, verifiedAt: ctx.now() } : x)) });
+    return { objects: [pt.id], revert: () => ont.upsert({ id: pt.id, type: "Permit", isolations: (ont.get(pt.id).isolations || []).map((x) => (x.isoId === key && x.verifiedBy === by ? { ...x, verified: false, verifiedBy: null, verifiedAt: null } : x)) }) };
   }, "supervisor"),
   raise_alert: def("act", "act", ["targetId", "title"], (ont, p, ctx) => {
     const t = ont.get(p.targetId);
@@ -689,6 +703,7 @@ export const ACTIONS = {
     const wo = ont.get(p.workOrderId), asset = ont.get(wo.assetId);
     if (["closed", "cancelled"].includes(wo.state)) throw new Error(`${wo.id} is ${wo.state}`);
     if (wo.assigneeId && wo.assigneeId !== p.personId && !atLeast(ctx, "supervisor")) throw new Error(`${wo.id} is assigned to ${wo.assigneeId}`);
+    competent(ont, wo, p.personId, ctx, "the person"); // whoever starts it, the one doing it holds the job's competence (Phase G2 review)
     // one job runs on an asset at a time, whichever work order it is on: a pump is not overhauled twice at once (Phase B review 1)
     oneJob(ont, asset || { id: wo.assetId });
     const proc = currentProcedure(ont.list("Procedure"), asset && asset.template);
