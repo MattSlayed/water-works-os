@@ -1230,3 +1230,7 @@ Steward suggestion that becomes the engineer's own `propose_procedure_version`. 
 - [x] **Review round 11** (Phase E). Important: the fallback brief stored an earlier board's conclusion cut at 300
   characters after the withholder only, so a split staff name reached the next Claude ask. It now runs both scrubs
   before the cut. Minor: the Studio's text box has `maxlength="2000"`, the length the server reads.
+- [x] **Review round 12** (Phase E). Important: with Claude off, the draft conclusion cut a note at 300 characters
+  after the withholder only. Once the draft was confirmed, it was stored cut and Claude read the fragment ("Zanel")
+  through the KG `read` tool. Fixed at the root: the board agent's `cut` never ends inside a word, so no cut leaves a
+  fragment, whichever scrubs ran first.

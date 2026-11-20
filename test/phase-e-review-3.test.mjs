@@ -158,3 +158,13 @@ test("review 11: an earlier board's conclusion in the fallback brief is scrubbed
   // and the Studio's text box holds what the server reads
   assert.match(readFileSync(new URL("../web/app.js", import.meta.url), "utf8"), /id="st-text" rows="3" maxlength="2000"/);
 });
+
+test("review 12: the board agent's cut never ends inside a word, so no fragment of a name or term is left whatever scrubs ran", async () => {
+  const { draftFrom } = await import("../src/board-agent.mjs");
+  const person = "Zanele", filler = "We checked the suction strainer and the flush line on the night shift today. ";
+  const text = `${filler.repeat(5).slice(0, 294)} ${person} said so.`;
+  const board = { cards: [{ kind: "note", opts: { text } }], archived: [] };
+  const d = draftFrom(board, (s) => s);
+  assert.doesNotMatch(d, /\bZan(?!ele)/, "no cut fragment");
+  assert.ok(!/\s$/.test(d.split("\n").find((l) => l.startsWith("- ")) || ""), "no trailing space");
+});
