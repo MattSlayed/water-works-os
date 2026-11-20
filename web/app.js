@@ -860,7 +860,7 @@ const views = {
     const tree = Object.entries(groups).map(([g, ps]) => `<div class="grp">${esc(g)}</div>${ps.map((p) => `<button data-part="${esc(p.id)}">${esc(p.name)} <span class="meta">${esc(p.din)}</span></button>`).join("")}`).join("");
     const alarmed = m.sensors.some(isAlarm);
     view.innerHTML = `<div class="row"><div><h2>${esc(a.zoneId)} · ${esc(a.serial || "")} · ${esc(a.make)} ${esc(a.model)}</h2><h1>${esc(a.name)} (${esc(a.positionTag)})</h1></div>
-        <div class="btns">${pill(a.state)}${alarmed ? pill("sensor above alarm", "high") : ""}<a class="btn" href="#/object/${encodeURIComponent(a.id)}">Object view</a>${["supervisor", "engineer", "manager"].includes(state.me.clearance) ? `<button class="btn" id="permit">Open permit and isolate</button>` : ""}</div></div>
+        <div class="btns">${pill(a.state)}${alarmed ? pill("sensor above alarm", "high") : ""}<a class="btn" href="#/object/${encodeURIComponent(a.id)}">Object view</a><button class="btn" data-canvas="${esc(a.id)}">Open on canvas</button>${["supervisor", "engineer", "manager"].includes(state.me.clearance) ? `<button class="btn" id="permit">Open permit and isolate</button>` : ""}</div></div>
       <div class="work">
         <nav class="panel tree" aria-label="Components"><label class="field">Filter components<input id="pf" type="search"></label><div id="tree">${tree || `<p class="empty">No part breakdown for this asset yet.</p>`}</div></nav>
         <section class="panel stage3d${m.figure ? " fig" : ""}" aria-label="Asset model">${m.figure ? `<iframe class="figure" title="${esc(a.positionTag)} figure. Click a part to open it here." sandbox="allow-scripts" src="${esc(m.figure.page)}"></iframe><button class="btn modesw" id="modesw">3D model</button>` : ""}<div class="disclose">TEMPLATE 3D · built from the released asset model · not the OEM's geometry</div>
@@ -1570,6 +1570,32 @@ $("#cmd").addEventListener("submit", async (e) => {
   if (q.includes("?")) { location.hash = `#/ask/${encodeURIComponent(q)}`; return; }
   location.hash = `#/search/${encodeURIComponent(q)}`;
 });
+// type-ahead (Phase D ruling 12): an ARIA combobox over the objects I may see, through the board's debounced search
+const cmdIn = $("#cmd-input"), cmdOpts = $("#cmd-opts");
+let sugg = [], suggAt = -1;
+const closeSugg = () => { sugg = []; suggAt = -1; cmdOpts.hidden = true; cmdOpts.innerHTML = ""; cmdIn.setAttribute("aria-expanded", "false"); cmdIn.removeAttribute("aria-activedescendant"); };
+const markSugg = (i) => {
+  suggAt = i;
+  cmdOpts.querySelectorAll("[role=option]").forEach((o, k) => o.setAttribute("aria-selected", String(k === i)));
+  if (i >= 0) cmdIn.setAttribute("aria-activedescendant", `cmd-opt-${i}`); else cmdIn.removeAttribute("aria-activedescendant");
+};
+const goSugg = (o) => { closeSugg(); location.hash = o.type === "Asset" ? `#/asset/${encodeURIComponent(o.id)}` : `#/object/${encodeURIComponent(o.id)}`; };
+import("/board.js").then(({ typeAhead, searchRowHtml }) => typeAhead(cmdIn, (q) => (q.length >= 2 && !q.includes("?") && !/^runs/i.test(q) ? api(`/api/objects?q=${encodeURIComponent(q)}`).then((l) => l.slice(0, 8), () => []) : []), (list) => {
+  if (document.activeElement !== cmdIn) return;
+  sugg = list; suggAt = -1;
+  if (!list.length) return closeSugg();
+  cmdOpts.innerHTML = list.map((o, i) => `<li role="option" id="cmd-opt-${i}" aria-selected="false" class="srow">${searchRowHtml(o, esc)}</li>`).join("");
+  cmdOpts.hidden = false; cmdIn.setAttribute("aria-expanded", "true");
+}));
+cmdIn.addEventListener("keydown", (e) => {
+  if (cmdOpts.hidden) return;
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); markSugg((suggAt + (e.key === "ArrowDown" ? 1 : sugg.length - 1 + (suggAt < 0 ? 1 : 0))) % sugg.length); }
+  else if (e.key === "Enter" && suggAt >= 0) { e.preventDefault(); goSugg(sugg[suggAt]); }
+  else if (e.key === "Escape") { e.preventDefault(); closeSugg(); }
+});
+cmdIn.addEventListener("blur", () => setTimeout(() => { if (document.activeElement !== cmdIn) closeSugg(); }, 150));
+cmdOpts.addEventListener("pointerdown", (e) => { const o = e.target.closest("[role=option]"); if (o) { e.preventDefault(); goSugg(sugg[Number(o.id.slice(8))]); } });
+$("#cmd").addEventListener("submit", closeSugg);
 document.addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); $("#cmd-input").focus(); } });
 
 async function boot() {

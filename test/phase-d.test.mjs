@@ -202,3 +202,35 @@ test("D4 (G14): a figure card lights its part and names a picked one with a link
   const html = chatHtml({ opts: { turns: [{ by: "P-1", question: "q", text: "t", citations: [], at: "2026-10-14T06:00:00Z", made: [], refused: [{ kind: "model3d", why: "a 3D view shows plant items, and these parts have no figure" }] }] } }, { esc: escT, nameOf: (x) => x, cards: [], archived: [] });
   assert.match(html, /Not put on the board: 3D \(a 3D view shows plant items, and these parts have no figure\)/);
 });
+
+// ---- D5 (G15): Open on canvas from the Workbench, readable rows, type-ahead ----
+test("D5 (G15): the Workbench opens on the canvas", () => {
+  assert.match(src("web/app.js"), /href="#\/object\/\$\{encodeURIComponent\(a\.id\)\}">Object view<\/a><button class="btn" data-canvas="\$\{esc\(a\.id\)\}">Open on canvas<\/button>/);
+});
+
+test("D5 (G15): a search row is the name, then the id and type, escaped", async () => {
+  const { searchRowHtml } = await import("../web/board.js");
+  const h = searchRowHtml({ id: "AST-85704", type: "Asset", name: "High-lift pump <B>" }, escT);
+  assert.equal(h, '<span class="srow-name">High-lift pump &lt;B&gt;</span> <span class="srow-id">AST-85704 · Asset</span>');
+  assert.match(searchRowHtml({ id: "WO-1", type: "WorkOrder", title: "Rings" }, escT), /srow-name">Rings</);
+  assert.match(searchRowHtml({ id: "X-1", type: "Chunk" }, escT), /srow-name">X-1</);
+  assert.match(src("web/board.js"), /class="srow" value="cancel" data-add="\$\{esc\(o\.id\)\}">\$\{searchRowHtml\(o, esc\)\}/);
+});
+
+test("D5 (G15): typeAhead waits for typing to pause and drops an answer to an older query", async () => {
+  const { typeAhead } = await import("../web/board.js");
+  const inp = new EventTarget(); inp.value = "";
+  const drawn = [], slow = {};
+  typeAhead(inp, (q) => new Promise((r) => (q === "hl" ? (slow.r = () => r(["old"])) : r([q]))), (list, q) => drawn.push([q, list]), 5);
+  inp.value = "h"; inp.dispatchEvent(new Event("input"));
+  inp.value = "hl"; inp.dispatchEvent(new Event("input"));
+  await new Promise((r) => setTimeout(r, 20));                 // "h" never ran: typing went on
+  inp.value = "hlp"; inp.dispatchEvent(new Event("input"));
+  await new Promise((r) => setTimeout(r, 20));
+  slow.r(); await new Promise((r) => setTimeout(r, 5));         // "hl" answers last, and is dropped
+  assert.deepEqual(drawn, [["hlp", ["hlp"]]]);
+  // the board's picker and the top bar both use it; the top bar is a combobox
+  assert.match(src("web/board.js"), /typeAhead\(inp, /);
+  assert.match(src("web/app.js"), /typeAhead\(cmdIn, /);
+  assert.match(src("web/index.html"), /id="cmd-input"[^>]*role="combobox"[^>]*aria-controls="cmd-opts"/);
+});

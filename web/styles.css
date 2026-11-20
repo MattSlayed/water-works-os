@@ -29,6 +29,15 @@ button, select, input, textarea { font: inherit; color: inherit; }
 .brand small { font: 400 11px var(--mono); color: var(--muted); }
 .mark { color: var(--teal); }
 .cmd { flex: 1; max-width: 640px; }
+.cmd { position: relative; }
+/* search rows (Phase D ruling 11): the name first, the id and type muted; one full-width target with a fill on hover and focus */
+.srow { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; width: 100%; padding: 7px 8px; background: none; border: 0; text-align: left; cursor: pointer; color: var(--text); }
+.srow:hover, .srow:focus-visible, .srow[aria-selected="true"] { background: var(--raise); }
+.srow-name { color: var(--ink); font-weight: 600; }
+.srow-id { font: 12px var(--mono); color: var(--muted); white-space: nowrap; }
+.list.badd-res li { padding: 0; }
+.cmd-opts { position: absolute; top: calc(100% + 4px); left: 0; min-width: max(100%, min(520px, 90vw)); z-index: 40; list-style: none; margin: 0; padding: 4px 0; background: var(--panel); border: 1px solid var(--teal); box-shadow: 0 12px 32px rgba(0,0,0,.45); }
+.cmd-opts .srow[aria-selected="true"] { outline: 2px solid var(--amber); outline-offset: -2px; }
 .cmd input { width: 100%; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 7px 12px; }
 .status { display: flex; align-items: center; gap: 10px; margin-left: auto; }
 .clock { font: 600 13px var(--mono); color: var(--teal); }

@@ -112,6 +112,17 @@ export const answerHtml = (card, { esc, nameOf, cards }) => {
   const o = card.opts || {};
   return `<div class="banswer"><p class="bq">Asked by ${esc(nameOf(o.by))}${o.question != null ? `: ${esc(o.question)}` : ""}</p>${replyHtml(o, { esc, cards })}<p class="bprov">${esc(cardSource("answer", o))}</p></div>`;
 };
+// A search row (Phase D ruling 11): the name to read first, then the id and type, muted.
+export const searchRowHtml = (o, esc) => `<span class="srow-name">${esc(o.name || o.title || o.tag || o.id)}</span> <span class="srow-id">${esc(o.id)} · ${esc(o.type)}</span>`;
+// The debounced search (the board's record picker and the top bar, Phase D ruling 12): find(q) once typing pauses for ms,
+// and draw(list, q) only for the newest query, so a slow answer to an older one never overwrites it.
+export function typeAhead(inp, find, draw, ms = 250) {
+  let t = 0, seq = 0;
+  inp.addEventListener("input", () => { clearTimeout(t); t = setTimeout(async () => {
+    const q = inp.value.trim(), n = ++seq, list = await find(q);
+    if (n === seq) draw(list, q);
+  }, ms); });
+}
 // How the board's 3D shows its items (Phase D ruling 6): fitted with their surroundings, from above at the current bearing.
 export const FRAME = { min: 20, tilt: 0.6 };
 // A part picked on a figure (the page's own key): the part, and the Workbench link that opens it isolated (Phase D ruling 7).
@@ -1018,12 +1029,9 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     if (!DRAWN.includes(kind) && kind !== "figure") {
       body.innerHTML = `<label class="field">Search<input type="search" autocomplete="off" maxlength="100"></label>${kind === "record" ? `<div class="btns"><button class="btn" type="button" data-past aria-pressed="false">Past jobs</button></div>` : ""}<ul class="list badd-res" aria-live="polite"></ul>`;
       const inp = body.querySelector("input"), res = body.querySelector(".badd-res");
-      let t = 0;
-      inp.addEventListener("input", () => { clearTimeout(t); t = setTimeout(async () => {
-        const q = inp.value.trim();
-        const list = q ? await api(`/api/objects?q=${enc(q)}&level=${enc(b.minClearance)}`).catch(() => []) : [];
-        res.innerHTML = list.filter((o) => canPick(kind, o)).slice(0, 12).map((o) => `<li><button class="linkbtn" value="cancel" data-add="${esc(o.id)}">${esc(o.id)} · ${esc(o.type)} · ${esc(o.name || o.title || o.tag || "")}</button></li>`).join("") || (q ? `<li class="empty">Nothing visible matches.</li>` : "");
-      }, 250); });
+      typeAhead(inp, (q) => (q ? api(`/api/objects?q=${enc(q)}&level=${enc(b.minClearance)}`).catch(() => []) : []), (list, q) => {
+        res.innerHTML = list.filter((o) => canPick(kind, o)).slice(0, 12).map((o) => `<li><button class="srow" value="cancel" data-add="${esc(o.id)}">${searchRowHtml(o, esc)}</button></li>`).join("") || (q ? `<li class="empty">Nothing visible matches.</li>` : "");
+      });
       // Past jobs (Phase B ruling 11): the board asset's closed work orders at the board's level, newest first
       body.querySelector("[data-past]")?.addEventListener("click", async (e) => {
         const btn = e.currentTarget, on = btn.getAttribute("aria-pressed") !== "true", sub = chipSubject(b), lv = enc(b.minClearance);

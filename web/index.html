@@ -22,7 +22,8 @@
       <a class="brand" href="#/console">NOVA<span class="mark">TEK</span> Water Works OS <small>Riverbend WTW · synthetic</small></a>
       <form class="cmd" id="cmd" role="search">
         <label for="cmd-input" class="sr">Search or ask</label>
-        <input id="cmd-input" placeholder="Search a tag, ask a question, or run an agent  (Ctrl+K)" autocomplete="off">
+        <input id="cmd-input" placeholder="Search a tag, ask a question, or run an agent  (Ctrl+K)" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="cmd-opts">
+        <ul id="cmd-opts" class="cmd-opts" role="listbox" aria-label="Suggestions" hidden></ul>
       </form>
       <div class="status">
         <span class="clock" id="clock" title="Plant clock">—</span>
