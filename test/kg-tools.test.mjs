@@ -205,10 +205,12 @@ test("agents never import REST", () => {
   }
 });
 
-const PEOPLE_TYPES = ["Person", "Competency", "Presence", "Participant", "Channel", "Message", "Execution", "Feedback"];
+// a chat, message or job is a KG record for whoever's own view holds it (G1a, test/phase-g.test.mjs); the rest never leave
+const PEOPLE_TYPES = ["Person", "Competency", "Presence", "Participant", "Feedback", "Notification"];
 
 test("people data and hidden ids never leave get, search or neighbors", async () => {
-  for (const id of ["P-001", "CMP-001", "PRS-001", "PAR-001", "CHN-P-001", "MSG-H01", "EXE-H01", "FBK-H01", "GEO-CLB-1"]) assert.deepEqual(await run("get", { id }, tech), { found: false }, id);
+  // EXE-H04 is another technician's job, CHN-P-001 and MSG-H01 chats this one is not in
+  for (const id of ["P-001", "CMP-001", "PRS-001", "PAR-001", "CHN-P-001", "MSG-H01", "EXE-H04", "FBK-H01", "GEO-CLB-1"]) assert.deepEqual(await run("get", { id }, tech), { found: false }, id);
   assert.deepEqual(await run("neighbors", { id: "P-001" }, tech), { found: false, items: [] });
   assert.ok(!(await run("search", { q: "CLB" }, tech)).items.some((i) => i.id === "GEO-CLB-1"));
   const spt = (await run("get", { id: "PM-RB-A:SPT-SP-16CQ01" }, tech)).item;

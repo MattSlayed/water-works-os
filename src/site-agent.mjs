@@ -3,7 +3,7 @@
 // asker's tools; without it (or when the call fails) it briefs from the best-matching active alert.
 // Inference is cross-border and disclosed under POPIA s72 (NVT-PROJ-BBR-ARC-001 §4); the people tool is never offered.
 import { llmEnabled, llmModel, claudeClient, requestExtras } from "./llm.mjs";
-import { toolsFor, PEOPLE, forClaude } from "./kg/tools.mjs";
+import { toolsFor, PRIVATE, forClaude } from "./kg/tools.mjs";
 import { currentPlantModel } from "./plant.mjs";
 import { projectIndicators } from "./project-indicators.mjs";
 import { projectsAsked } from "./agents.mjs";
@@ -50,10 +50,11 @@ export function plantFocus(ont, viewer, ids = []) {
 export const canonCite = (c) => c.replace(/^(brd|bcm)-/i, (m) => m.toUpperCase()).replace(/^(psn|ans)-.*$/i, (m) => m.toUpperCase()).replace(/^(BRD-\d+)[@#](c\d+|conclusion)$/i, (m, b, p) => `${b}#${/^c\d/i.test(p) ? `c${Number(p.slice(1))}` : "conclusion"}`);
 // every cite in the text, canonical: a bracket may hold several, [A, B], [A; B] or [A,B], as the grader reads them (review round 3)
 export const citeIds = (text) => [...String(text).matchAll(/\[([^\]]{1,400})\]/g)].flatMap((x) => x[1].split(/[;,]\s*/)).map((c) => c.trim()).filter((c) => c && !/\s/.test(c)).map(canonCite);
-// [cite] ids in the answer that resolve for the viewer, labelled for the UI; never a person (POPIA)
+// [cite] ids in the answer that resolve for the viewer, labelled for the UI; never a person (POPIA) or a notification,
+// a chat, message or job only as the KG tools give it (G1a)
 export function citationsIn(view, text) {
   const ids = [...new Set(citeIds(text))];
-  return ids.filter((c) => { const o = view.get(c.split(/[@#]/)[0]); return o && !PEOPLE.has(o.type); }).map((c) => { const o = view.get(c.split(/[@#]/)[0]); return { id: c, label: o.title || o.name || o.heading || o.type }; });
+  return ids.filter((c) => { const o = view.get(c.split(/[@#]/)[0]); return o && !PRIVATE.has(o.type); }).map((c) => { const o = view.get(c.split(/[@#]/)[0]); return { id: c, label: o.title || o.name || o.heading || o.type }; });
 }
 
 // The deterministic brief: the active alert the question best matches (else the most severe, said as such), its live

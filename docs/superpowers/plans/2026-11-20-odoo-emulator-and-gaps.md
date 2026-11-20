@@ -1255,3 +1255,60 @@ Report: `docs/superpowers/reports/2026-11-20-rerun.md`. Tests: `test/phase-f-rer
   - The board procedure card keeps showing the version it was added with (c10 stayed on v4 after v5 was released).
   - The board agent cites the asset (`[AST-85704]`), not the note id (KN-00114), so the note can't be traced from
     the answer.
+
+## Phase G
+
+### G1a — private records in the KG
+
+**Ruling (product owner, 2026-11-20).** Other people's private records are fed into the knowledge graph, so Claude,
+reading the KG for someone allowed to see them, can use them. "Allowed" is exactly that person's own `ont.view`, the
+rule the UI routes already use (`/api/channels`, `/api/channels/:id/messages`, `/api/executions`); nothing is widened.
+
+| Record | Technician | Supervisor | Manager (with an id) | Board agent (no id) |
+|---|---|---|---|---|
+| Message, Channel | the chats they are in | the chats they are in | all | none |
+| Execution (job) | their own jobs | jobs naming them (their crew's, as shift supervisor; project jobs they run) | all | none |
+| Person, Competency, Presence, Participant, Feedback, Notification | none | none | none | none |
+
+The audiences already existed: a Channel's is its members, a Message carries its channel's, and an Execution's is
+the person, their supervisor and the engineers (`openExecution`, the seed's past jobs; project jobs name the person and
+their lead). So an engineer reads every job, as the UI already allows.
+
+**What changed.**
+- `src/kg/tools.mjs`: `PRIVATE` (now exported) is `PEOPLE + Notification` minus Channel, Message and Execution, so
+  `sees`, `kept`, `resolve` and the scrub's `hidden` admit those three wherever the viewer's view holds them.
+  - `get` reads them through the view (whichever backend answers) and returns a shaped record: an Execution as its
+    step records `{ step, state, value, inBand, minutes, note }` (inBand judged against the pinned spec or the part's
+    band, as `pastJobs` does), with `by` the person's role; a Message as `{ channelId, direction, at, from, text,
+    inReplyTo }`, `from` the sender's role (a contractor's label, "works" for the works number); a Channel as its
+    kind, group name, project and members' roles. Never an address (phone number), a person id, the audience,
+    media or the parsed fields.
+  - `events` takes two more kinds, `Execution` and `Message` (not in the default), shaped the same way.
+  - `search` and `neighbors` return them from the memory backend, pruned to the view.
+  - Everything still goes through `scrub` (withholder, then unnamer): names, aliases and person ids in a message's
+    text or a step note reach Claude as `[withheld]`; the person is only ever a role label.
+- `src/site-agent.mjs`: `citationsIn` excludes `PRIVATE` (was `PEOPLE`), so a cite of a chat, message or job the asker
+  sees is labelled; a notification is no longer citable.
+- Unchanged: the board agent (reads as `{ id: null }`, in no audience); `writeAnswer` (a Claude answer is already kept
+  at manager or above); the Copilot (its `assetContext` keeps the person-free `pastJobs` summaries: a manager wanting
+  the raw step records asks the Site Agent or MCP, which read them through the tools); the `people` tool and its
+  removal from the Site Agent.
+
+**Atlas.** These records stay WaterOS-only. `ATLAS_TYPES` and the write-through's `MIRRORED_TYPES` are allowlists of
+plant types, and Atlas answers every zone to any token with no notion of an audience, so sending a chat there would
+put an audience-limited record where WaterOS is not the gate. No Atlas change; `get` and `events` read the view
+whichever backend is configured.
+
+**Known limits.**
+- On the Atlas backend, `search` and `neighbors` do not find chats, messages or jobs (Atlas does not hold them); `get`
+  and `events` do. Add view-side hits to those two if the Atlas backend goes live.
+- A role label can still point at one person where only one holds the role (works manager, safety officer), as in
+  Phase E ruling 6.
+- An engineer's Claude reads every job's step records, because the Execution audience names every engineer.
+
+**Tests.** `test/phase-g.test.mjs` ("G1a"): a technician reads only their own chats and jobs (get, events, search); a
+manager reads another person's message text with every seed name and `P-0xx` id withheld; a planner (supervisor)
+does not see the crew's jobs or anyone's chat, and a shift supervisor sees his crew's jobs but not their chats; the
+board agent sees none; people records and notifications stay out; the Site Agent's Claude and MCP follow the same
+rule. `test/kg-tools.test.mjs`: the people-data and clearance-sweep tests now allow a technician's own chats and jobs
+and still refuse every other person's.

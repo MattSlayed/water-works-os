@@ -9,12 +9,16 @@ import { labelOf, sameRel } from "./backend-memory.mjs";
 import { projectIndicators } from "../project-indicators.mjs";
 import { aboutIds } from "../boards.mjs";
 import { assetContext } from "../agents.mjs";
+import { readingNeed } from "../brief.mjs";
 
-const EVENT_KINDS = ["Alert", "WorkOrder", "Sample"];
-// POPIA: people data is reachable only through the people tool; no other tool returns these types or names their ids
+const EVENT_KINDS = ["Alert", "WorkOrder", "Sample"], RECORD_KINDS = ["Execution", "Message"];
+// G1a (product owner, 2026-11-20): a chat, its messages and a job are KG records for a viewer whose own view holds them
+// (their audience, as the UI reads them; a manager with an id holds all, the board agent none), shaped by record() below
+const READABLE = new Set(["Channel", "Message", "Execution"]);
+// POPIA: the other people data is reachable only through the people tool; no other tool returns these types or names their ids
 export { PEOPLE };
 // a notification is one person's mail (a mention carries the comment's words): no Claude path reads it (Phase D review 1)
-const PRIVATE = new Set([...PEOPLE, "Notification"]);
+export const PRIVATE = new Set([...PEOPLE, "Notification"].filter((t) => !READABLE.has(t)));
 const sees = (view, id) => { const o = typeof id === "string" && view.get(id); return !!o && !PRIVATE.has(o.type); };
 const kept = (view, items) => items.filter((i) => sees(view, i.id));
 const ID = /\b[A-Z][A-Z0-9]*(?:-[A-Za-z0-9]+)+\b/g;
@@ -139,7 +143,23 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
   const resolve = (view, id) => {
     const s = String(id ?? "").trim();
     const o = view.get(s) || view.get(renamed.get(s)) || exact(view, s) || exact(view, oldOf.get(s));
-    return o && !PEOPLE.has(o.type) ? o.id : null;
+    return o && !PRIVATE.has(o.type) ? o.id : null;
+  };
+  // the person in a private record as a label: their role, never a name or id (Phase E ruling 6); the works number is "works"
+  const who = (id) => { const p = ont.get(id); return id === "WORKS" ? "works" : ["Person", "Participant"].includes(p?.type) ? String(p.role || p.label || p.type).replace(/_/g, " ") : null; };
+  const inBand = (v, n) => (v == null || n?.lo == null || n?.hi == null ? null : v >= n.lo && v <= n.hi);
+  // a job as its step records, a message as its text, a chat as its kind and members' roles: never an address, a person id
+  // or the audience (G1a); scrub still runs over all of it
+  const record = (view, o) => {
+    const base = { id: o.id, type: o.type };
+    if (o.type === "Execution") {
+      const proc = view.get(o.procedureId);
+      return { ...base, workOrderId: o.workOrderId ?? null, assetId: o.assetId ?? null, procedureId: o.procedureId ?? null, procedureVersion: o.procedureVersion ?? null, state: o.state, startedAt: o.startedAt ?? null, finishedAt: o.finishedAt ?? null, by: who(o.personId),
+        steps: (o.steps || []).map((s) => { const st = (proc?.steps || []).find((x) => x.step === s.step), need = st && readingNeed(view, o, st);
+          return { step: s.step, state: s.state ?? null, value: s.value ?? null, inBand: s.inBand ?? inBand(s.value, need), minutes: s.minutes ?? null, note: s.note ?? null }; }), cite: o.id };
+    }
+    if (o.type === "Message") return { ...base, channelId: o.channelId, direction: o.direction ?? null, at: o.at ?? null, from: who(o.from), text: String(o.text ?? ""), inReplyTo: o.inReplyTo ?? null, cite: o.id };
+    return { ...base, kind: o.kind ?? null, group: o.groupName ?? null, projectId: o.projectId ?? null, with: (o.members || []).map(who).filter(Boolean), cite: o.id };
   };
   // an asset, its position, or a tag naming either: the Asset installed there (plan Phase B, ruling 1)
   const assetFor = (view, id) => {
@@ -211,7 +231,10 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
       description: "One object by id, tag, KKS or canonical name. Retired ids say so, with the crosswalk entry.",
       inputSchema: schema({ id: str }, ["id"]),
       async run({ id }, viewer) {
-        const view = ont.view(viewer), o = await backend.get(resolve(view, id) || id);
+        const view = ont.view(viewer), rid = resolve(view, id), mine = rid && view.get(rid);
+        // a private record is WaterOS-only (never sent to Atlas): read through the view whichever backend answers
+        if (mine && READABLE.has(mine.type)) return { found: true, item: record(view, mine) };
+        const o = await backend.get(rid || id);
         if (o && sees(view, o.id)) return { found: true, item: o.type === "Board" ? scrub(view, boardHead(o)) : quotesBoard(viewer, o) ? (({ brief, answer, ...s }) => ({ ...s, cite: o.id, text: QUOTES_BOARD }))(strip(o)) : { ...strip(o), cite: o.id } };
         const ids = (crosswalk.retired || []).filter((r) => r === id || r === `POS-${id}`);
         if (!ids.length) return { found: false };
@@ -263,17 +286,17 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
     },
     {
       name: "events",
-      description: `Alerts, work orders and samples, optionally for one object or zone and a time window. kinds: ${EVENT_KINDS.join(", ")}.`,
-      inputSchema: schema({ scope: str, from: str, to: str, kinds: { type: "array", items: { enum: EVENT_KINDS } } }),
+      description: `Alerts, work orders and samples, optionally for one object or zone and a time window. kinds: ${EVENT_KINDS.join(", ")} (the default), and ${RECORD_KINDS.join(" and ")}: the jobs (step records) and chat messages you are part of, people as role labels.`,
+      inputSchema: schema({ scope: str, from: str, to: str, kinds: { type: "array", items: { enum: [...EVENT_KINDS, ...RECORD_KINDS] } } }),
       async run({ scope, from, to, kinds = EVENT_KINDS }, viewer) {
         const view = ont.view(viewer), sid = scope ? resolve(view, scope) : null, a = scope ? assetFor(view, scope) : null;
         if (scope && !sid) return { found: false, items: [] };
         const ids = new Set([sid, a?.id, a?.positionId].filter(Boolean));
-        const when = (o) => o.at || o.takenAt || o.planned || o.closed || null;
+        const when = (o) => o.at || o.takenAt || o.planned || o.closed || o.startedAt || null;
         const inTime = (o) => { const t = Date.parse(when(o)); return (!from || t >= Date.parse(from)) && (!to || t <= Date.parse(to)); };
         const inScope = (o) => !sid || [o.zoneId, o.assetId, o.targetId, o.processUnitId, o.positionId].some((x) => ids.has(x)) || ids.has(view.zoneOf(o.id));
-        const items = kinds.filter((k) => EVENT_KINDS.includes(k)).flatMap((k) => view.list(k, (o) => inScope(o) && inTime(o)))
-          .map((o) => ({ ...strip(o), at: when(o), cite: o.id })).sort((a, b) => String(a.at).localeCompare(String(b.at)));
+        const items = kinds.filter((k) => EVENT_KINDS.includes(k) || RECORD_KINDS.includes(k)).flatMap((k) => view.list(k, (o) => inScope(o) && inTime(o)))
+          .map((o) => (READABLE.has(o.type) ? { ...record(view, o), at: when(o) } : { ...strip(o), at: when(o), cite: o.id })).sort((a, b) => String(a.at).localeCompare(String(b.at)));
         return { items: kept(view, items) };
       }
     },
