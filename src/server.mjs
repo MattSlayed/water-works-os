@@ -8,7 +8,7 @@ import { createSystem } from "./system.mjs";
 import { loadState, saveState } from "./state.mjs";
 import { dropPackEvidence } from "./agents.mjs";
 import { catalogueAllows } from "./actions.mjs";
-import { jobBrief, correctionsFor, specsWithLatest } from "./brief.mjs";
+import { jobBrief, correctionsFor, specsWithLatest, pastJobs } from "./brief.mjs";
 import { WORKS_MAILBOX } from "./connectors/engineering.mjs";
 import { runEvals } from "./evals.mjs";
 import { rank, CLEARANCES } from "./ontology.mjs";
@@ -689,7 +689,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     // IT's catalogue: IT administrators edit it (through the action route); the works manager reads it
     ["GET", /^\/api\/assets\/([^/]+)\/specs$/, (v, m) => specsPayload(v, decodeURIComponent(m[1]))],
     ["GET", /^\/api\/workorders\/([^/]+)\/brief$/, (v, m) => {
-      const b = jobBrief(ont.view(v), decodeURIComponent(m[1]), { now: tel.now() });
+      const view = ont.view(v), id = decodeURIComponent(m[1]), b = jobBrief(view, id, { now: tel.now(), jobs: pastJobs(ont, view, view.get(id)?.assetId) });
       if (!b) throw new HttpError(404, "not found");
       return { lines: b.lines, full: b.full };
     }],
@@ -776,7 +776,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       if (bm) {
         const view = ont.view(v), a = view.list("Asset", (x) => x.positionTag && x.positionTag.toLowerCase() === bm[1].replace(/[?.!]$/, "").toLowerCase())[0];
         const wo = a && view.list("WorkOrder", (w) => w.assetId === a.id && !["closed", "cancelled"].includes(w.state)).sort((x, y) => String(y.planned).localeCompare(String(x.planned)))[0];
-        const b = wo && jobBrief(view, wo.id, { now: tel.now() });
+        const b = wo && jobBrief(view, wo.id, { now: tel.now(), jobs: pastJobs(ont, view, a.id) });
         return { answer: b && b.lines.length ? b.lines.filter((l) => !/^Reply "brief"/.test(l)).join("\n") : a ? `No open job on ${a.positionTag} to brief you on.` : `I do not know ${bm[1]}.`, citations: wo ? [{ id: wo.id, label: wo.title }] : [], lookHere: [] };
       }
       return copilot.ask(s.id, question);

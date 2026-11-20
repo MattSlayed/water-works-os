@@ -5,7 +5,7 @@ import { currentProcedure, stepLock, bandCheck, partNamesIn, stepRequires, stale
 import { packageHash, currentPlantModel, writePlant } from "./plant.mjs";
 import { specFor, specId, promotionGap, MODES, checkWrite, approvalTerms, expectedEffect, shadowId } from "./harness.mjs";
 import { digestDoc } from "./digest.mjs";
-import { jobBrief, readingNeed } from "./brief.mjs";
+import { jobBrief, readingNeed, pastJobs } from "./brief.mjs";
 import { validateStatement, replay } from "./studio.mjs";
 import { TEMPLATES } from "./templates.mjs";
 import { applyOp, prefill, neededLevel, refIds, aboutIds } from "./boards.mjs";
@@ -538,7 +538,7 @@ export const ACTIONS = {
     ont.upsert({ id: ex.id, type: "Execution", specPins });
     // what the person was told before step 1, so root cause can later ask (design §4.6)
     const person = ont.get(p.personId), sm = ont.list("Person", (x) => x.role === "works_manager")[0];
-    const b = jobBrief(ont.view({ id: person.id, clearance: person.clearance }), wo.id, { now: ctx.now() });
+    const pv = ont.view({ id: person.id, clearance: person.clearance }), b = jobBrief(pv, wo.id, { now: ctx.now(), jobs: pastJobs(ont, pv, wo.assetId) });
     const br = b && create(ont, { id: nextId("BRF"), type: "Brief", executionId: ex.id, workOrderId: wo.id, assetId: wo.assetId, personId: person.id, at: ctx.now(),
       specVersions: b.specVersions, correctionIds: b.correctionIds, lines: b.lines, audience: [...new Set([person.id, person.supervisorId, sm && sm.id].filter(Boolean))] }, [["FOR", ex.id]]);
     return { objects: [ex.id, wo.id, ...(br ? [br.id] : [])], revert: () => { if (br) ont.remove(br.id); revert(); } };

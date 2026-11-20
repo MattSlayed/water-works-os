@@ -88,7 +88,7 @@ export function assetContext(ont, viewer, assetId, { now = null } = {}) {
     return s ? { source: "StockItem", stockItemId: s.id, onHand: s.onHand, reserved: s.reserved, bin: s.bin, leadDays: s.leadDays } : { source: "Part", onHand: p.stock ?? 0, reserved: p.reserved ?? 0 };
   };
   const open = view.list("WorkOrder", (w) => w.assetId === asset.id && !["closed", "cancelled"].includes(w.state)).sort((a, b) => String(b.planned).localeCompare(String(a.planned)))[0];
-  const brief = open && jobBrief(view, open.id, { now });
+  const jobs = pastJobs(ont, view, asset.id), brief = open && jobBrief(view, open.id, { now, jobs });
   const proc = F.currentProcedure(view.list("Procedure"), asset.template);
   // medians over the done runs on assets the viewer sees; performanceFor names no person for a procedure scope
   const perf = proc && F.performanceFor({ procedureId: proc.id }, ont.list("Execution", (e) => !!view.get(e.assetId)), [proc], [], []);
@@ -100,7 +100,7 @@ export function assetContext(ont, viewer, assetId, { now = null } = {}) {
     openIssues: view.list("Issue", (i) => i.assetId === asset.id && !["done", "dropped"].includes(i.state)).map((i) => ({ id: i.id, title: i.title, state: i.state, at: i.at })),
     notes: view.list("KnowledgeNote", (n) => sisters.has(n.assetId) && n.state !== "withdrawn").map((n) => ({ id: n.id, sourceTag: tagOf(n.assetId), step: n.step ?? null, text: n.text, at: n.at })),
     findings: ins.findings.map((f) => ({ id: f.id, sourceTag: tagOf(f.assetId), partName: f.partName, text: f.text, at: f.at, workOrderId: f.workOrderId || null })),
-    asFound: pastJobs(ont, view, asset.id),
+    asFound: jobs,
     safety: {
       zone: zone ? { id: zone.id, name: zone.name } : null, hazard: ins.hazards,
       permit: permit ? { id: permit.id, kind: permit.kind || null, state: permit.state, isolations: (permit.isolations || []).map((i) => ({ point: i.point, kind: i.kind || null, state: i.state })) } : null,
@@ -285,7 +285,7 @@ const LOGIC = {
       }
       case "brief": {
         if (!ex) { say('No job is running. Reply "start" first.'); return outcome("asked"); }
-        const b = jobBrief(ctx, ex.workOrderId, { execution: ex, now: ctx.now });
+        const b = jobBrief(ctx, ex.workOrderId, { execution: ex, now: ctx.now, jobs: ctx.pastJobs(ex.assetId) });
         say(b ? Object.values(b.full).flat().map((x) => x.text).join("\n") : "No brief for this job.");
         return outcome("asked");
       }
@@ -784,6 +784,8 @@ export function createRuntime({ ont, tel, actions, audit, connectors = null, sta
       list: (type, pred) => view.list(type, pred).map(read),
       search: (q, k) => view.search(q, k).map(read),
       links: (id, o) => view.links(id, o),
+      // past jobs on an asset as person-free summaries: the one read of other people's Executions (plan Phase B, ruling 3)
+      pastJobs: (assetId) => pastJobs(ont, view, assetId),
       neighbors: (id, rel) => view.neighbors(id, rel).filter(Boolean).map(read),
       sensorsFor: (id) => tel.sensorsFor(id).filter((s) => view.get(s.id)).map(read),
       latest: (id) => (view.get(id) ? tel.latest(id) : null),

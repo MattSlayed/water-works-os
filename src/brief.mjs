@@ -23,8 +23,9 @@ const item = (text, refs) => ({ text, refs: refs.filter(Boolean) });
 
 // The brief for one work order, from the viewer's own view: { lines, full, specVersions, correctionIds }, or null when
 // the viewer cannot see the job. lines is the chat version (at most 8 lines); full holds every section with its refs.
-// Source text never enters it: only titles, dates and names.
-export function jobBrief(view, workOrderId, { execution = null, now = null } = {}) {
+// Source text never enters it: only titles, dates and names. jobs are the asset's pastJobs summaries; a caller holding the
+// whole ontology passes pastJobs(ont, view, assetId), so a job the view cannot see as an Execution still counts its readings.
+export function jobBrief(view, workOrderId, { execution = null, now = null, jobs = null } = {}) {
   const wo = view.get(workOrderId);
   if (!wo || wo.type !== "WorkOrder") return null;
   const asset = view.get(wo.assetId);
@@ -53,20 +54,20 @@ export function jobBrief(view, workOrderId, { execution = null, now = null } = {
   const corrections = cors.slice(0, 3).map((c) => item(c.line, [c.id]));
   if (cors.length > 3) corrections.push(item(`and ${cors.length - 3} more`, []));
 
-  // 3. last time: the newest finished job, else the newest closed work order; and the newest finding on a sister asset
-  const ex = view.list("Execution", (e) => e.assetId === asset.id && e.state === "done").sort(newestFirst("finishedAt"))[0];
-  const prevWo = view.list("WorkOrder", (w) => w.assetId === asset.id && w.state === "closed" && w.id !== wo.id).sort((a, b) => String(b.closed || b.planned).localeCompare(String(a.closed || a.planned)))[0];
+  // 3. last time (plan Phase B, ruling 6): the newest closed job here by date, a closed work order or a past job's summary;
+  // its readings come from the person-free summary, so the line names no person; a finding is attached only when it is
+  // that job's (an unlinked finding belongs to no job)
+  const past = (jobs || pastJobs(view, view, asset.id)).filter((j) => j.workOrderId !== wo.id);
+  const last = [...view.list("WorkOrder", (w) => w.assetId === asset.id && w.state === "closed" && w.id !== wo.id).map((w) => ({ at: w.closed || w.planned, workOrderId: w.id })),
+    ...past.map((j) => ({ at: j.date, workOrderId: j.workOrderId }))].filter((j) => j.at).sort(newestFirst("at"))[0];
   let lastText = null, lastAt = null, lastRef = null;
-  if (ex) {
-    const n = ex.steps.filter((x) => x.value != null).length, right = !ex.steps.some((x) => x.inBand === false);
-    lastText = `Last time: ${ex.finishedAt.slice(0, 10)} by ${nameOf(ex.personId)}, ${n} reading${n === 1 ? "" : "s"}, ${right ? "first time right" : "not first time right"}.`;
-    lastAt = ex.finishedAt; lastRef = ex.id;
-  } else if (prevWo) {
-    const when = prevWo.closed || prevWo.planned;
-    lastText = `Last time: ${prevWo.id} ${lowerFirst(prevWo.title.split(":")[0])} in ${MONTHS[Number(when.slice(5, 7)) - 1]}, no readings.`;
-    lastAt = when; lastRef = prevWo.id;
+  if (last) {
+    const lw = view.get(last.workOrderId) || { title: "" }, sum = past.find((j) => j.workOrderId === last.workOrderId), n = sum ? sum.readings.length : 0;
+    const right = sum && !sum.readings.some((x) => x.inBand === false);
+    lastText = `Last time: ${last.workOrderId} "${lw.title}" in ${MONTHS[Number(String(last.at).slice(5, 7)) - 1]}, ${n ? `${n} reading${n === 1 ? "" : "s"}, ${right ? "first time right" : "not first time right"}` : "no readings"}.`;
+    lastAt = last.at; lastRef = last.workOrderId;
   }
-  const finding = view.list("Finding", (f) => f.verified && sisters.has(f.assetId)).sort(newestFirst("at"))[0];
+  const finding = last && view.list("Finding", (f) => f.verified && f.workOrderId === last.workOrderId).sort(newestFirst("at"))[0];
   const fromFinding = finding && view.list("Correction", (c) => c.fromId === finding.id)[0];
   // a finding whose correction is already listed is not said twice
   const findingText = finding && !(fromFinding && cors.slice(0, 3).includes(fromFinding)) ? `On ${(view.get(finding.assetId) || {}).positionTag || finding.assetId}, ${lowerFirst(fromFinding ? fromFinding.line : finding.text)}` : null;
@@ -83,12 +84,14 @@ export function jobBrief(view, workOrderId, { execution = null, now = null } = {
   const proc = asset.template && currentProcedure(view.list("Procedure"), asset.template);
   if (proc && now && isStale(proc, now)) open.unshift(item(`Open: ${proc.title} v${proc.version} is past its review date (${proc.stale_after.slice(0, 10)}). Check it against the site before you rely on it, and tell the engineer.`, [proc.id]));
 
-  // 5. watch-outs: notes on this make and model's procedure steps, this asset first; a note the finding already says is dropped
+  // 5. watch-outs: notes on this make and model's procedure steps, this asset first, a sister's named by its tag (ruling 7);
+  // a note on what a finding said above (in last time, or through a listed correction) is dropped
+  const said = [finding, ...cors.slice(0, 3).map((c) => c.fromId && view.get(c.fromId))].filter((f) => f && f.type === "Finding");
   const sameProc = (n) => n.procedureId && (view.get(n.procedureId) || {}).template === asset.template;
   const notes = asset.template ? view.list("KnowledgeNote", (n) => sameProc(n) && sisters.has(n.assetId))
-    .filter((n) => !(finding && n.assetId === finding.assetId && n.partId === finding.partId))
+    .filter((n) => !said.some((f) => n.assetId === f.assetId && n.partId === f.partId))
     .sort((a, b) => (a.assetId === asset.id ? 0 : 1) - (b.assetId === asset.id ? 0 : 1) || String(b.at).localeCompare(String(a.at))) : [];
-  const watchOuts = notes.map((n) => item(`Step ${n.step}: ${lowerFirst(n.text.replace(/\.$/, ""))} (${n.id}${now && isStale(n, now) ? ", past its review date" : ""}).`, [n.id]));
+  const watchOuts = notes.map((n) => item(`${n.assetId === asset.id ? "Step" : `On ${(view.get(n.assetId) || {}).positionTag || n.assetId}, step`} ${n.step}: ${lowerFirst(n.text.replace(/\.$/, ""))} (${n.id}${now && isStale(n, now) ? ", past its review date" : ""}).`, [n.id]));
 
   // 6. changed since the last job here (full brief only)
   const changed = !lastAt ? [] : [

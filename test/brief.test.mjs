@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createSystem } from "../src/system.mjs";
-import { jobBrief } from "../src/brief.mjs";
+import { jobBrief, pastJobs } from "../src/brief.mjs";
 
 const SM = { id: "P-001", kind: "person", clearance: "manager", role: "works_manager" };
 const P032 = { id: "P-032", kind: "person", clearance: "technician", role: "fitter" };
@@ -13,7 +13,8 @@ const EIGHT = [
   "Target: delivery at 60% stroke 114–126 L/h (owner spec rev B, confirmed by Precious Sithole). A newer value, 135 L/h, waits for the site manager.",
   "Same model: check delivery by draw-down, never from the DM 400 table (40 Hz drives).",
   "Synthetic Contractor sheets give mL/min: ×0.06 for L/h.",
-  "Last time: WO-26013 planned inspection in May, no readings. On DP-1, loss of prime was the suction ball. Check it first.",
+  // Phase B ruling 6: DP-1's finding is not DP-2's last job, so it is not attached to it (DP-1's note is a sourced watch-out now)
+  'Last time: WO-26013 "Planned inspection: Coagulant dosing pump 2" in May, no readings.',
   "Open: ISS-H04, DP-2 suction line has no air-release valve.",
   "Step 2: air collects at the high point of the suction line; bleed it there (KN-H08).",
   "Reply \"brief\" for the full brief, \"start step 1\" to begin."
@@ -44,7 +45,8 @@ test("the full brief holds all sections and refs, and caps corrections at three 
   assert.ok(f.target[0].refs.includes("SPC-DP-2-delivery"));
   assert.ok(f.open.some((x) => x.refs.includes("ISS-H04")));
   assert.ok(f.watchOuts.some((x) => x.refs.includes("KN-H08")));
-  assert.ok(!f.watchOuts.some((x) => x.refs.includes("KN-H07")), "KN-H07 repeats FND-003");
+  // FND-003 is no longer said in DP-2's last time, so DP-1's note on it is a watch-out, named by its source
+  assert.ok(f.watchOuts.some((x) => x.refs.includes("KN-H07") && /^On DP-1, step 2: loss of prime/.test(x.text)));
   assert.ok(f.lastTime[0].refs.includes("WO-26013"));
 });
 
@@ -77,8 +79,56 @@ test("a work order the viewer cannot see gives no brief", () => {
   assert.equal(jobBrief(s.ont.view(P032), "WO-NOPE", {}), null);
 });
 
-test("walk: a correction's line is a whole sentence on its own; the brief folds it after the sister tag", () => {
+// Phase B ruling 6: a finding folds into "last time" only when it is that job's; here FND-003 is moved onto DP-2's last job
+test("walk: a correction's line is a whole sentence on its own; a finding on the last job folds it after the asset tag", () => {
   const s = createSystem();
   assert.equal(s.ont.get("COR-H03").line, "Loss of prime was the suction ball. Check it first.");
-  assert.match(brief(s).lines[4], /On DP-1, loss of prime was the suction ball\. Check it first\.$/);
+  s.ont.upsert({ id: "FND-003", type: "Finding", workOrderId: "WO-26013", assetId: s.ont.list("Asset").find((a) => a.positionTag === "DP-2").id });
+  assert.match(brief(s).lines[4], /On DP-2, loss of prime was the suction ball\. Check it first\.$/);
+});
+
+// ---- Phase B, task B2: the last job is told truly (rulings 6, 7) ----
+const NOMSA = { id: "P-028", kind: "person", clearance: "technician", role: "millwright" };
+const hlpB = (s) => jobBrief(s.ont.view(NOMSA), "WO-26043", { now: s.tel.now(), jobs: pastJobs(s.ont, s.ont.view(NOMSA), "AST-85704") });
+const lastLine = (b) => b.full.lastTime[0].text;
+
+test("B2: last time is the newest closed job, its readings counted from the person-free summary, no person named", () => {
+  const s = createSystem(), b = hlpB(s);
+  assert.equal(lastLine(b), 'Last time: WO-26005 "Corrective: High-lift pump B" in July, 3 readings, first time right.');
+  assert.ok(b.full.lastTime[0].refs.includes("WO-26005"));
+  assert.ok(!b.full.lastTime[0].refs.some((r) => /^EXE-/.test(r)));
+});
+
+test("B2: an unlinked finding is attached to no job; a finding on the last job's work order is", () => {
+  const s = createSystem();
+  assert.doesNotMatch(lastLine(hlpB(s)), /seal faces/i, "FND-002 has no work order: not WO-26005's");
+  s.ont.upsert({ id: "FND-002", type: "Finding", workOrderId: "WO-26042" });
+  assert.doesNotMatch(lastLine(hlpB(s)), /seal faces/i, "FND-002 is WO-26042's, not the last job's");
+  s.ont.upsert({ id: "FND-T", type: "Finding", assetId: "AST-85704", partId: "PRT-HLP-B-13", workOrderId: "WO-26005", verified: true, text: "Wear ring clearance near the top of the band.", at: "2026-07-18" });
+  assert.match(lastLine(hlpB(s)), /first time right\. On HLP-B, wear ring clearance near the top of the band\.$/);
+});
+
+test("B2: a newer closed job wins over an older one with readings; a synced as-found counts its readings; the title is whole", () => {
+  const s = createSystem();
+  s.ont.upsert({ id: "WO-T-NEW", type: "WorkOrder", kind: "CM", assetId: "AST-85704", title: "HLP-B: sleeve check: DE side", state: "closed", planned: "2026-09-01", closed: "2026-09-02" });
+  assert.equal(lastLine(hlpB(s)), 'Last time: WO-T-NEW "HLP-B: sleeve check: DE side" in September, no readings.');
+  s.ont.upsert({ id: "AF-WO-T-NEW", type: "AsFound", workOrderId: "WO-T-NEW", assetId: "AST-85704", at: "2026-09-02T08:00:00Z", readings: [{ key: "sleeve-od", value: 64.95, specId: "SPC-HLP-B-sleeve-od" }] });
+  assert.equal(lastLine(hlpB(s)), 'Last time: WO-T-NEW "HLP-B: sleeve check: DE side" in September, 1 reading, not first time right.');
+});
+
+test("B2: watch-outs from a sister asset name it; this asset's own keep 'Step n'", () => {
+  const s = createSystem(), w = hlpB(s).full.watchOuts.map((x) => x.text);
+  assert.ok(w.includes("On HLP-C, step 8: no spare sleeve in stores. Check stock before you strip the pump (KN-H03)."), w.join("\n"));
+  assert.ok(w.some((x) => /^On RWP-A, step 6: rig the lifting beam/.test(x)));
+  assert.ok(brief(s).full.watchOuts.some((x) => x.text === "Step 2: air collects at the high point of the suction line; bleed it there (KN-H08)."));
+});
+
+test("B2: the Brief tab counts the readings of a job the technician cannot see as an Execution", async () => {
+  const { createServer } = await import("../src/server.mjs");
+  const srv = createServer(createSystem());
+  await new Promise((r) => srv.listen(0, r));
+  try {
+    const b = await fetch(`http://127.0.0.1:${srv.address().port}/api/workorders/WO-26043/brief`, { headers: { "x-acting-user": "P-028" } }).then((x) => x.json());
+    assert.equal(b.full.lastTime[0].text, 'Last time: WO-26005 "Corrective: High-lift pump B" in July, 3 readings, first time right.');
+  } finally { srv.close(); }
 });
