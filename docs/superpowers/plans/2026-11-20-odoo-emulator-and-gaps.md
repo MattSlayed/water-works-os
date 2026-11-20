@@ -1453,6 +1453,22 @@ Tests: `test/phase-g-odoo.test.mjs` (the emulator on port 0).
   - Any Odoo edit of a permit (a note, say) clears WaterOS's verifies on it; a supervisor verifies again.
   - A permit saved before round 5 has no `odooIsoAt`, so its WaterOS verifies are dropped at the first read after the
     upgrade (the safe direction).
+
+**Review round 6** (failed 2cf4913: 1 Important regression), test-first in the same file:
+- [x] **I-1, the poll froze an Odoo permit.** When only the permit's `write_date` had moved, the poll's write ran as a
+  WaterOS change. The permit then counted as WaterOS's, and the sync left its fields alone from then on: the holder and
+  the note stopped following Odoo.
+  - The poll's isolation write is now untracked, as the sync's is. A WaterOS verify is still saved, because
+    `verify_isolation` itself is tracked.
+  - Test: Odoo changes the receiver and note → poll (the permit stays untracked) → a restart takes Odoo's holder and
+    note, and a later note too.
+- [x] **M-1.** An isolation's kind and lock number now go through the name cleaner, like its point, in the sync and
+  the poll.
+- [x] **Telling people about cleared verifies.** When an Odoo edit clears WaterOS verifies on an open permit (the
+  `write_date` gate), the permit's shift supervisors who can see it are told once per Odoo edit: "<PTW> changed in Odoo:
+  N isolation verification(s) cleared; verify again before intrusive steps". No person is named.
+  - The notice id includes the permit and its `write_date`, so it isn't repeated. It comes from the poll or the sync,
+    whichever reads the edit first.
 - Known limits (earlier rounds), recorded:
   - M3 remains for an ended work order WaterOS never changed (not saved state; it is followed at the next start's
     sync) and for one closed more than 90 days ago (its reopen waits for the next start's sync).

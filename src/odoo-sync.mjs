@@ -65,7 +65,7 @@ export const LESSON = /(?:^|[.:;]\s+)(?:measure|rig|rod|break|torque|check|order
 // person verifies it (Phase G2 review). Odoo's own applier id, line id and applied time are kept too: they tell one
 // application from another, even between two people WaterOS does not hold (G1b reviews 4, 5). Shared by the sync and
 // the poll.
-const isolationsOf = (p, clean, applier) => (p.isolations || []).map((i, k) => ({ isoId: `${p.name}/${k + 1}`, point: clean(i.point), kind: i.type ?? null, lockNo: i.lock_no ?? null,
+const isolationsOf = (p, clean, applier) => (p.isolations || []).map((i, k) => ({ isoId: `${p.name}/${k + 1}`, point: clean(i.point), kind: clean(i.type), lockNo: clean(i.lock_no),
   state: "applied", appliedBy: applier(i.applied_by_id), odooApplier: m2o(i.applied_by_id) ?? null, verified: !!i.verified, verifiedBy: i.verified ? "ODOO" : null,
   ...(i.id ? { odooLine: i.id } : {}), ...(i.applied_at ? { appliedAt: i.applied_at } : {}) }));
 
@@ -244,6 +244,17 @@ function odooClosesPermit(sys, ptId, closed, log) {
 // is not carried. Anything else fails safe: unverified, steps lock, and a supervisor verifies again. The isolations
 // WaterOS recorded itself (ISO-…) stay.
 const SAME_ISO = ["point", "kind", "lockNo", "appliedBy", "odooApplier", "odooLine", "appliedAt"];
+// How many WaterOS verifies on Odoo's isolations the merged list no longer holds (review 6), and the permit's shift
+// supervisors told so once per Odoo edit (its write_date): no person is named.
+const clearedVerifies = (cur, isolations) => (cur.isolations || []).filter((i) => String(i.isoId).startsWith(`${cur.id}/`) && i.verifiedBy && i.verifiedBy !== "ODOO"
+  && !isolations.some((x) => x.isoId === i.isoId && x.verifiedBy === i.verifiedBy)).length;
+function tellCleared(sys, ptId, at, n) {
+  const { ont } = sys, message = `${ptId} changed in Odoo: ${n} isolation verification(s) cleared; verify again before intrusive steps`;
+  for (const x of ont.list("Person", (y) => y.role === "shift_supervisor" && ont.view({ id: y.id, clearance: y.clearance }).get(ptId))) {
+    const id = `NTF-ISOCLR-${ptId}-${String(at).replace(/\W/g, "")}-${x.id}`;
+    if (!ont.get(id)) ont.upsert({ id, type: "Notification", to: [x.id], audience: [x.id], minClearance: null, message, aboutId: ptId, at: sys.tel.now() });
+  }
+}
 function odooIsolations(cur, obj) {
   const was = new Map((cur.isolations || []).map((i) => [i.isoId, i])), unedited = cur.odooIsoAt != null && cur.odooIsoAt === obj.odooIsoAt;
   const fromOdoo = obj.isolations.map((i) => {
@@ -256,7 +267,7 @@ function odooIsolations(cur, obj) {
 // Applies the mapped objects: new ones are created, Odoo's own are updated field by field, WaterOS's seed objects are only
 // filled in, and anything WaterOS changed after the seed is left alone (ruling 3), but for a work order's state Odoo
 // moves (ends, for odooFollows) and a permit Odoo closes (ends, for odooClosesPermit). Returns what changed, by type.
-function apply(ont, changes, items, ends) {
+function apply(ont, changes, items, ends, cleared = []) {
   const byType = {};
   const bump = (t) => { byType[t] = (byType[t] || 0) + 1; };
   const at = new Date().toISOString();
@@ -272,7 +283,8 @@ function apply(ont, changes, items, ends) {
     if (ending) ends.push(obj);
     // a permit's isolations are Odoo's even on a permit WaterOS changed (a verify): what Odoo lifts or un-verifies goes
     if (cur && changes.has(obj.id) && obj.type === "Permit" && Array.isArray(obj.isolations)) {
-      const isolations = odooIsolations(cur, obj);
+      const isolations = odooIsolations(cur, obj), n = cur.state === "open" ? clearedVerifies(cur, isolations) : 0;
+      if (n) cleared.push({ id: obj.id, at: obj.odooIsoAt, n });
       if (!same(isolations, cur.isolations) || cur.odooIsoAt !== obj.odooIsoAt) { ont.upsert({ id: obj.id, type: "Permit", isolations, odooIsoAt: obj.odooIsoAt }); bump("Permit (isolations from Odoo)"); }
     }
     if (!cur) { ont.upsert({ ...obj, prov }); bump(obj.type); }
@@ -365,7 +377,8 @@ export async function syncFromOdoo(sys, odoo, { log = () => {} } = {}) {
   actionIds.reserve(Math.max(0, ...held));
   markOldEnds(sys, d);
   const items = mapAll(sys.ont, d, { suppliers: sys.connectors.erp.suppliers() });
-  const ends = [], byType = sys.changes.untracked(() => apply(sys.ont, sys.changes, items, ends));
+  const ends = [], cleared = [], byType = sys.changes.untracked(() => apply(sys.ont, sys.changes, items, ends, cleared));
+  for (const c of cleared) tellCleared(sys, c.id, c.at, c.n); // tracked: people's notices
   sys.changes.relink(); // saved links to what the sync just made (tracked: they are people's)
   // tracked: saved like a person's close
   const ended = ends.reduce((n, o) => n + (o.type === "Permit" ? odooClosesPermit(sys, o.id, o.closed, log) : odooFollows(sys, o.id, o.state, o.closed, log)), 0);
@@ -462,7 +475,13 @@ export async function pollOdooStages(sys, odoo, { log = console.error } = {}) {
     if (!live.includes(p) || cur?.state !== "open") continue;
     const odooIsoAt = val(p.write_date) ?? null;
     const isolations = odooIsolations(cur, { id: p.name, odooIsoAt, isolations: isolationsOf(p, staff.clean, (id) => { const x = staff.person.get(m2o(id)); return x && sys.ont.get(x)?.type === "Person" ? x : null; }) });
-    if (!same(isolations, cur.isolations) || cur.odooIsoAt !== odooIsoAt) { sys.ont.upsert({ id: p.name, type: "Permit", isolations, odooIsoAt }); if (!same(isolations, cur.isolations)) n++; }
+    // Odoo's own data, untracked as at the sync, so the permit stays Odoo's (review 6); a WaterOS verify is saved by its own action
+    if (!same(isolations, cur.isolations) || cur.odooIsoAt !== odooIsoAt) {
+      const lost = clearedVerifies(cur, isolations), put = () => sys.ont.upsert({ id: p.name, type: "Permit", isolations, odooIsoAt });
+      if (sys.changes?.untracked) sys.changes.untracked(put); else put();
+      if (lost) tellCleared(sys, p.name, odooIsoAt, lost);
+      if (!same(isolations, cur.isolations)) n++;
+    }
   }
   return n;
 }

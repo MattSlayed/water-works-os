@@ -812,3 +812,61 @@ test("G1b review 5, I-3: the poll reads Odoo's people afresh: a new outsider's n
     assert.equal(s.actions.invoke({ action: "verify_isolation", params: { permitId: "PTW-1180", isoId: iso.isoId }, actor: as(s, "P-010") }).status, "refused");
   }
 });
+
+test("G1b review 6, I-1: a poll's isolation read never makes an Odoo permit WaterOS's; Odoo's later edits still reach it", async () => {
+  const emu = await emulator(), s = createSystem({ seed: 7 });
+  await syncFromOdoo(s, emu.odoo);
+  const wb = odooWriteBack(s, emu.odoo, { log: (l) => assert.fail(l) });
+  const pRec = emu.rec("x_permit", (p) => p.name === "PTW-1180"), receiver = Array.isArray(pRec.receiver_id) ? pRec.receiver_id[0] : pRec.receiver_id;
+  const other = emu.data.models["hr.employee"].records.find((e) => e.x_wwos_person && e.id !== receiver);
+  await emu.odoo.call("x_permit", "write", [[pRec.id], { x_note: "Radio check at 10:00", receiver_id: other.id }]);
+  await wb.poll();
+  assert.equal(s.changes.has("PTW-1180"), false);
+  const s2 = await restart(s, emu);
+  assert.deepEqual([s2.ont.get("PTW-1180").note, s2.ont.get("PTW-1180").holderId], ["Radio check at 10:00", other.x_wwos_person]);
+  await emu.odoo.call("x_permit", "write", [[pRec.id], { x_note: "Second note" }]);
+  const s3 = await restart(s2, emu);
+  assert.equal(s3.ont.get("PTW-1180").note, "Second note");
+});
+
+test("G1b review 6, M-1: a name WaterOS does not hold is withheld from an isolation's kind and lock number too", async () => {
+  const emu = await emulator(), s = createSystem({ seed: 7 });
+  const pRec = emu.rec("x_permit", (p) => p.name === "PTW-1180"), retired = emu.data.models["hr.employee"].records.find((e) => !e.x_wwos_person);
+  await syncFromOdoo(s, emu.odoo);
+  const wb = odooWriteBack(s, emu.odoo, { log: (l) => assert.fail(l) });
+  await emu.odoo.call("x_permit", "write", [[pRec.id], { isolations: [...pRec.isolations, { point: `Valve by ${retired.name}`, type: `padlock of ${retired.name}`, lock_no: `L-900 ${retired.name}`, applied_by_id: pRec.isolations[0].applied_by_id, verified: false }] }]);
+  const named = new RegExp(retired.name.split(" ").join("|"));
+  for (const step of ["poll", "sync"]) {
+    if (step === "poll") await wb.poll(); else await syncFromOdoo(s, emu.odoo);
+    const i = s.ont.get("PTW-1180").isolations.at(-1);
+    for (const k of ["point", "kind", "lockNo"]) assert.ok(!named.test(i[k]), `${step} ${k}: ${i[k]}`);
+  }
+});
+
+test("G1b review 6: when an Odoo edit clears WaterOS verifies, the permit's shift supervisors are told once", async () => {
+  for (const path of ["poll", "sync"]) {
+    const { emu, s, wb, write } = await verified5();
+    const told = () => s.ont.list("Notification", (n) => n.aboutId === "PTW-1180" && /changed in Odoo/.test(n.message));
+    await write({ x_note: "radio check at 10:00" });
+    if (path === "poll") await wb.poll(); else await syncFromOdoo(s, emu.odoo);
+    const ns = told();
+    assert.ok(ns.length >= 1, path);
+    for (const n of ns) {
+      const p = s.ont.get(n.to[0]);
+      assert.equal(p.role, "shift_supervisor");
+      assert.ok(s.ont.view({ id: p.id, clearance: p.clearance }).get(n.id));
+      assert.equal(n.message, "PTW-1180 changed in Odoo: 1 isolation verification(s) cleared; verify again before intrusive steps");
+    }
+    // once per change: another poll and a sync tell no one again
+    await wb.poll();
+    await syncFromOdoo(s, emu.odoo);
+    assert.equal(told().length, ns.length, path);
+  }
+  // an Odoo edit with no WaterOS verify on the permit tells no one
+  const emu = await emulator(), s = createSystem({ seed: 7 });
+  await syncFromOdoo(s, emu.odoo);
+  const wb = odooWriteBack(s, emu.odoo, { log: (l) => assert.fail(l) });
+  await emu.odoo.call("x_permit", "write", [[emu.rec("x_permit", (p) => p.name === "PTW-1180").id], { x_note: "n" }]);
+  await wb.poll();
+  assert.equal(s.ont.list("Notification", (n) => /changed in Odoo/.test(n.message)).length, 0);
+});
