@@ -2,7 +2,7 @@
 // the client saw; the server merges it (src/boards.mjs). Helpers come in through mountBoard's options, never app.js.
 import { DELETE_ASK, mountComments } from "./board-comments.js";
 import { createUndo, inverseOp, redoOf } from "./undo.js";
-const BADGE = { sheet: "sheet", model3d: "3D", trend: "trend", record: "record", note: "note", spec: "spec", cad: "CAD", assessment: "assessment", figure: "figure" };
+export const BADGE = { sheet: "sheet", model3d: "3D", trend: "trend", record: "record", note: "note", spec: "spec", cad: "CAD", assessment: "assessment", figure: "figure", answer: "answer", chat: "chat" };
 const LEVELS = ["technician", "operator", "supervisor", "engineer", "manager"]; // CLEARANCES in src/ontology.mjs
 // The levels a board may be raised to: above its own, up to the viewer's (the server refuses anything else too).
 export const raiseLevels = (board, mine) => LEVELS.slice(LEVELS.indexOf(board) + 1, LEVELS.indexOf(mine) + 1);
@@ -64,7 +64,48 @@ export function cardSource(kind, d = {}) {
   if (kind === "spec") return `Sources: ${d.sources?.length ? d.sources.join(" · ") : "none on record"} · bands seeded, synthetic · readings: WaterOS field records · synthetic`;
   if (kind === "trend") return provenance(d.t, d.win);
   if (kind === "figure") return "Anatomy figure · template drawing, not the OEM's · synthetic";
+  if (kind === "answer") return `${agentBy(d.model)} · answered at ${d.level}`;
   return "";
+}
+
+// ---- the agent on the board (plan phase 4, Task 4.9): chat and answer cards, and the source line on every card it made ----
+const agentBy = (model) => `Site Agent · ${model ? `Claude ${model}` : "deterministic brief (Claude off)"}`;
+export const agentSource = (a) => (a ? `${agentBy(a.model)} · from ${a.from?.length ? a.from.join(", ") : "the board"}` : "");
+// The id a cite would add as a record card: the cite cut at @ or #; none for a board or comment cite, or when a card
+// other than an answer card already holds it.
+export function citeAdd(cite, cards) {
+  const id = String(cite).split(/[@#]/)[0];
+  return /^(BRD|BCM)-/.test(id) || cards.some((c) => c.kind !== "answer" && c.ref?.ids?.includes(id)) ? null : id;
+}
+// A reply's text, escaped, each [cite] of its citations marked (underlined, not colour alone); then the citations: an
+// object links to its page, a board to the board, and anything not yet a card offers Add to board.
+function replyHtml(t, { esc, cards }) {
+  const cited = new Set((t.citations || []).map((c) => c.id));
+  const text = esc(t.text).replace(/\[([^\]\s]{1,120})\]/g, (m, id) => cited.has(id) ? `<span class="bcite">${m}</span>` : m); // "[withheld]" is no cite
+  const cites = (t.citations || []).map((c) => {
+    const base = String(c.id).split(/[@#]/)[0], add = citeAdd(c.id, cards);
+    // an object links to its page, a board to the board; a comment links nowhere (its board isn't in its id)
+    const idH = !/^(BRD|BCM)-/.test(base) ? `<a href="#/object/${esc(enc(base))}">${esc(c.id)}</a>`
+      : /^BRD-/.test(base) ? `${esc(c.id)} <a href="#/board/${esc(enc(base))}">Open board</a>` : esc(c.id);
+    return `<li>${c.label ? `${esc(c.label)} · ` : ""}${idH}${add ? ` <button class="btn" type="button" data-addcite="${esc(add)}">Add to board</button>` : ""}</li>`;
+  }).join("");
+  return `<p class="banswer-t">${text}</p>${cites ? `<p class="bh">Citations</p><ul class="bli bcites">${cites}</ul>` : ""}`;
+}
+export const answerHtml = (card, { esc, nameOf, cards }) => {
+  const o = card.opts || {};
+  return `<div class="banswer"><p class="bq">Asked by ${esc(nameOf(o.by))}${o.question != null ? `: ${esc(o.question)}` : ""}</p>${replyHtml(o, { esc, cards })}<p class="bprov">${esc(cardSource("answer", o))}</p></div>`;
+};
+// One chat card's thread, oldest first; archived: the board's archived card ids (what a turn made may since have gone).
+export function chatHtml(card, { esc, nameOf, cards, archived }) {
+  const turns = card.opts?.turns || [];
+  const made = (id) => {
+    const c = cards.find((x) => x.id === id);
+    return c ? `<li><button class="btn" type="button" data-goto="${esc(id)}">${esc(BADGE[c.kind] || c.kind)} · ${esc(labelOf(c))}</button></li>`
+      : `<li>${esc(id)} (${archived.includes(id) ? "archived" : "removed"})</li>`;
+  };
+  return `<div class="bchat" role="log" aria-label="Agent chat">${turns.map((t) => `<div class="bturn"><p class="bq"><b>${esc(nameOf(t.by))} asked:</b> ${esc(t.question)}</p>${replyHtml(t, { esc, cards })}
+    <p class="bprov">${esc(String(t.at).slice(11, 16))} · ${esc(cardSource("answer", t))}</p>${t.made?.length ? `<p class="bh">Put on the board:</p><ul class="bli bmade">${t.made.map(made).join("")}</ul>` : ""}</div>`).join("")
+    || `<p class="meta">Ask the Site Agent about this board below.</p>`}</div>`;
 }
 // Whether a scroller n can move by (dx, dy): if so the wheel scrolls the card, else it zooms the board.
 export const canScroll = (n, dx, dy) => (dy < 0 && n.scrollTop > 0) || (dy > 0 && n.scrollTop + n.clientHeight < n.scrollHeight - 1)
@@ -109,7 +150,7 @@ export function bandState(s, value) {
   const by = Math.round(Math.abs(v - (v > s.hi ? s.hi : s.lo)) * 1000) / 1000;
   return { state: "out", text: `outside band: ${by} ${s.unit} ${v > s.hi ? "over" : "under"}` };
 }
-const labelOf = (c) => (c.kind === "note" ? "Note" : c.kind === "sheet" || c.kind === "cad" ? c.ref.sheet
+const labelOf = (c) => (c.kind === "note" ? "Note" : c.kind === "answer" ? "Answer" : c.kind === "chat" ? "Agent chat" : c.kind === "sheet" || c.kind === "cad" ? c.ref.sheet
   : c.kind === "assessment" ? `${KIND_LABEL[c.opts?.result?.kind] || "Assessment"} · ${c.ref.ids.join(", ")}` : c.ref.ids.join(", "));
 // The first spot at or right of the wanted one that overlaps no card: a new card never hides another. Mirrored by freeSpot in src/boards.mjs.
 export function freeSpot(cards, { x, y, w, h }) {
@@ -462,7 +503,45 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
       x.body.replaceChildren(f);
     } catch { x.body.innerHTML = `<p class="meta">${esc(id)} is gone, has no figure, or is not visible to you.</p>`; }
   }
-  const RENDER = { record: renderRecord, note: renderNote, sheet: renderSheet, cad: renderSheet, model3d: renderModel, trend: renderTrend, spec: renderSpec, assessment: renderAssessment, figure: renderFigure };
+  // ---- the agent's cards (Task 4.9): redrawn in place when the board changes (a new turn, a card made or removed) ----
+  const who = (id) => id; // shortcut: person ids until the comments panel's names are wired (Task 4.10)
+  const redrawn = (x, h) => {
+    if (h !== x.html) { x.html = h; return true; }
+    return false;
+  };
+  const addable = (x) => x.body.querySelectorAll("[data-addcite]").forEach((n) => { n.disabled = !open(); });
+  function renderAnswer(x) {
+    x.redraw = () => { if (redrawn(x, answerHtml(x.card, { esc, nameOf: who, cards: b.cards }))) x.body.innerHTML = x.html; addable(x); };
+    x.redraw();
+  }
+  function renderChat(x) {
+    x.body.classList.add("bchatb");
+    x.redraw = () => {
+      if (redrawn(x, chatHtml(x.card, { esc, nameOf: who, cards: b.cards, archived: b.archived.map((a) => a.item.id) }))) {
+        // a reader at the newest turn stays there; one scrolled back up keeps their place
+        const log = x.body.querySelector(".bchat"), end = !log || log.scrollTop + log.clientHeight >= log.scrollHeight - 4, top = log?.scrollTop;
+        if (log) log.outerHTML = x.html; else x.body.insertAdjacentHTML("afterbegin", x.html);
+        const n = x.body.querySelector(".bchat");
+        n.scrollTop = end ? n.scrollHeight : top;
+      }
+      addable(x);
+    };
+    x.redraw();
+  }
+  // Add to board: the cited record, beside the answer or chat card it was cited in (an ordinary, undoable add)
+  async function addCite(x, id) {
+    if (!open()) return;
+    const next = await send({ op: "add_card", card: { kind: "record", ref: { ids: [id] }, ...freeSpot(b.cards, { x: x.card.x + x.card.w + 40, y: x.card.y, w: 340, h: 220 }) } });
+    if (next) cards.get(`c${next.cardSeq}`)?.el.focus();
+  }
+  // Put on the board: pan to the card a turn made, and focus it
+  function goTo(id) {
+    const y = cards.get(id);
+    if (!y) return;
+    v = { k: v.k, tx: vp.clientWidth / 2 - (y.card.x + y.card.w / 2) * v.k, ty: vp.clientHeight / 2 - (y.card.y + y.card.h / 2) * v.k }; apply(true);
+    y.el.focus({ preventScroll: true });
+  }
+  const RENDER = { record: renderRecord, note: renderNote, sheet: renderSheet, cad: renderSheet, model3d: renderModel, trend: renderTrend, spec: renderSpec, assessment: renderAssessment, figure: renderFigure, answer: renderAnswer, chat: renderChat };
   const render = (x) => (RENDER[x.card.kind] || ((y) => { y.body.textContent = `${BADGE[y.card.kind]} · ${labelOf(y.card)}`; }))(x);
   const disposeCard = (x) => { x.dispose?.(); x.el.remove(); };
 
@@ -470,7 +549,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     const a = document.createElement("article");
     a.className = "bcard"; a.tabIndex = 0; a.dataset.id = c.id;
     a.setAttribute("role", "group"); a.setAttribute("aria-label", `${BADGE[c.kind]} card: ${labelOf(c)}`);
-    a.innerHTML = `<header class="bcard-h"><span class="bbadge">${esc(BADGE[c.kind])}</span><span class="blabel">${esc(labelOf(c))}</span>${c.kind === "model3d" ? `<span class="bview" role="group" aria-label="View">${Object.entries(VIEW).map(([k, l]) => `<button class="btn" data-view="${k}" aria-pressed="false">${l}</button>`).join("")}</span>` : ""}${ASSESSABLE.includes(c.kind) ? `<button class="btn bask-b" data-ask aria-expanded="false" aria-controls="bask-${esc(c.id)}"${c.kind === "record" ? " hidden" : ""}>Assess</button>` : ""}<button class="btn bcm-b" data-cmts aria-controls="bcmt" hidden></button><button class="bx" aria-label="Remove ${esc(labelOf(c))}">✕</button></header>${ASSESSABLE.includes(c.kind) ? `<div class="bask" id="bask-${esc(c.id)}" role="group" aria-label="Assess" hidden></div>` : ""}<div class="bcard-b"></div>${FOOTED.includes(c.kind) ? `<p class="bprov bcard-src"></p>` : ""}<span class="bcard-rz" aria-hidden="true"></span>`;
+    a.innerHTML = `<header class="bcard-h"><span class="bbadge">${esc(BADGE[c.kind])}</span><span class="blabel">${esc(labelOf(c))}</span>${c.kind === "model3d" ? `<span class="bview" role="group" aria-label="View">${Object.entries(VIEW).map(([k, l]) => `<button class="btn" data-view="${k}" aria-pressed="false">${l}</button>`).join("")}</span>` : ""}${ASSESSABLE.includes(c.kind) ? `<button class="btn bask-b" data-ask aria-expanded="false" aria-controls="bask-${esc(c.id)}"${c.kind === "record" ? " hidden" : ""}>Assess</button>` : ""}<button class="btn bcm-b" data-cmts aria-controls="bcmt" hidden></button><button class="bx" aria-label="Remove ${esc(labelOf(c))}">✕</button></header>${ASSESSABLE.includes(c.kind) ? `<div class="bask" id="bask-${esc(c.id)}" role="group" aria-label="Assess" hidden></div>` : ""}${c.opts?.agent ? `<p class="bprov bagent">${esc(agentSource(c.opts.agent))}</p>` : ""}<div class="bcard-b"></div>${FOOTED.includes(c.kind) ? `<p class="bprov bcard-src"></p>` : ""}<span class="bcard-rz" aria-hidden="true"></span>`;
     const x = { card: c, el: a, body: a.querySelector(".bcard-b"), src: a.querySelector(".bcard-src"), sig: sigOf(c, b.minClearance) };
     svg.before(a); place(x); render(x); // cards before the arrows in tab order; the arrows paint under them (z-index)
     return x;
@@ -506,17 +585,18 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
         if (drag?.x !== x) { x.card = c; place(x); }
         if (c.kind === "model3d") applyView(x); // a view switched by anyone lands on the live view without a remount
         if (c.kind === "trend" && x.rows && (c.ref.window || "24h") !== x.win) setWin(x, c.ref.window || "24h"); // so does a window
-        const ta = x.body.querySelector("textarea");
+        const ta = c.kind === "note" && x.body.querySelector("textarea");
         if (ta && document.activeElement !== ta) ta.value = c.opts?.text || "";
         if (ta) ta.readOnly = !open();
       } else { if (x) disposeCard(x); cards.set(c.id, makeCard(c)); }
     }
-    if (wasOpen !== b.status) for (const x of cards.values()) { const ta = x.body.querySelector("textarea"); if (ta) ta.readOnly = !open(); }
+    if (wasOpen !== b.status) for (const x of cards.values()) { const ta = x.card.kind === "note" && x.body.querySelector("textarea"); if (ta) ta.readOnly = !open(); }
     // assessments run, and evidence is added, on an open board only
     for (const x of cards.values()) {
       const ask = x.el.querySelector("[data-ask]");
       if (ask) { ask.disabled = !open(); if (!open()) { x.el.querySelector(".bask").hidden = true; ask.setAttribute("aria-expanded", "false"); } }
       if (x.miss) drawMissing(x);
+      x.redraw?.(); // a chat's new turn, and what its cites and made cards now are
     }
     cm.update(b); showCounts(); undoSay();
     if (!hist.hidden) drawHistory();
@@ -788,7 +868,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   let drag = null;
   vp.addEventListener("wheel", (e) => {
     if (e.target.closest(".live3d")) return; // the live 3D view zooms itself
-    const sc = e.target.closest(".bcard-b textarea, .bcard-b");
+    const sc = e.target.closest(".bcard-b textarea, .bchat, .bcard-b");
     if (sc && !e.ctrlKey && canScroll(sc, e.deltaX, e.deltaY)) return; // a card with more to show scrolls first; a pinch (ctrl) still zooms
     e.preventDefault();
     const r = vp.getBoundingClientRect();
@@ -834,6 +914,8 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     else if (at && run) runAssess(at, run.dataset.assess, run.dataset.subject);
     else if (at && shw) showOnBoard(at);
     else if (at && ev) addEvidence(at, Number(ev.dataset.addev));
+    else if (at && e.target.closest("[data-addcite]")) addCite(at, e.target.closest("[data-addcite]").dataset.addcite);
+    else if (e.target.closest("[data-goto]")) goTo(e.target.closest("[data-goto]").dataset.goto);
     else if (vw) { const x = cards.get(vw.closest(".bcard").dataset.id); if (x) setView(x, vw.dataset.view); }
     else if (tg) selectTag(tg.closest(".bcard"), tg.dataset.tag);
   });

@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { createSystem } from "../src/system.mjs";
 import { createServer } from "../src/server.mjs";
 
+for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WWOS_LLM", "WWOS_LLM_PROVIDER"]) delete process.env[k];
+
 let srv, base;
 before(async () => { srv = createServer(createSystem({ seed: 7 })); await new Promise((r) => srv.listen(0, r)); base = `http://127.0.0.1:${srv.address().port}`; });
 after(() => srv.close());
@@ -464,4 +466,43 @@ test("undo: every undoable op has its inverse, redo of an add is a restore, and 
   assert.equal(u.canUndo(), false, "a refused redo is gone from both stacks");
   assert.equal(u.redo().undo, 11);
   u.clear(); assert.deepEqual([u.canUndo(), u.canRedo()], [false, false]);
+});
+// phase 4.9: chat and answer cards, the agent's source line, Add to board
+test("an answer card escapes its text, marks its citations, and offers Add to board only for what is not yet a card", async () => {
+  const { answerHtml, citeAdd, cardSource } = await import("../web/board.js");
+  const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  const card = { id: "c7", kind: "answer", ref: { ids: ["SEN-HLP-B-vib_de"] }, opts: { question: "Why <b>?", text: "DE <script>x</script> [SEN-HLP-B-vib_de] [BRD-00001#conclusion] [withheld]",
+    citations: [{ id: "SEN-HLP-B-vib_de", label: "DE vibration" }, { id: "BRD-00001#conclusion", label: "HLP-B" }], model: null, level: "technician", by: "P-028", at: "2026-10-14T06:00:00.000Z" } };
+  const h = answerHtml(card, { esc, nameOf: () => "Nomsa Dlamini", cards: [card] });
+  assert.ok(!h.includes("<script>") && !h.includes("<b>?") && h.includes("Asked by Nomsa Dlamini"));
+  assert.match(h, /data-addcite="SEN-HLP-B-vib_de"/);
+  assert.match(h, /href="#\/board\/BRD-00001"/);
+  assert.ok(!/data-addcite="BRD-/.test(h));
+  assert.ok(h.includes('<span class="bcite">[SEN-HLP-B-vib_de]</span>'));
+  assert.ok(!h.includes('<span class="bcite">[withheld]'), "only cited ids are marked as cites");
+  assert.ok(h.includes('href="#/object/SEN-HLP-B-vib_de"'));
+  assert.deepEqual([citeAdd("SEN-RAW-turb@2026-10-14T05:00Z..2026-10-14T06:00Z", []), citeAdd("BCM-00002", []), citeAdd("SEN-HLP-B-vib_de", [{ kind: "trend", ref: { ids: ["SEN-HLP-B-vib_de"] } }])], ["SEN-RAW-turb", null, null]);
+  assert.equal(cardSource("answer", { model: null, level: "technician" }), "Site Agent · deterministic brief (Claude off) · answered at technician");
+  assert.equal(cardSource("answer", { model: "claude-opus-5-5", level: "supervisor" }), "Site Agent · Claude claude-opus-5-5 · answered at supervisor");
+  // a model-made cite id or label can't break out of its attribute or link anywhere but an object page
+  const odd = answerHtml({ ...card, opts: { ...card.opts, question: null, citations: [{ id: 'X"><img src=x>', label: "<i>l</i>" }, { id: "BCM-00002", label: "c" }] } }, { esc, nameOf: String, cards: [] });
+  assert.ok(!odd.includes("<img") && !odd.includes("<i>l"), odd);
+  assert.ok(odd.includes('href="#/object/X%22%3E%3Cimg%20src%3Dx%3E"'), odd);
+  assert.ok(!/href="[^"]*BCM-/.test(odd), "a comment cite links nowhere");
+});
+test("a chat card shows its turns escaped, what each put on the board, and every agent card says where it came from", async () => {
+  const { chatHtml, agentSource } = await import("../web/board.js");
+  const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  const turn = { question: "Chart <i>it</i>", text: "Turbidity <img> [SEN-RAW-turb]", citations: [{ id: "SEN-RAW-turb", label: "Raw-water turbidity" }], model: null, level: "technician", by: "P-028", at: "2026-10-14T06:00:00.000Z", commentId: null, made: ["c8", "c9", "c10"] };
+  const chat = { id: "c7", kind: "chat", ref: { ids: [] }, opts: { turns: [turn] } };
+  const trend = { id: "c8", kind: "trend", ref: { ids: ["SEN-RAW-turb"], window: "7d" }, opts: { agent: { model: null, from: ["SEN-RAW-turb"], chatId: "c7" } } };
+  const h = chatHtml(chat, { esc, nameOf: () => "Nomsa Dlamini", cards: [chat, trend], archived: ["c9"] });
+  assert.ok(!h.includes("<img>") && !h.includes("<i>it") && h.includes("Nomsa Dlamini asked:"));
+  assert.match(h, /role="log"/);
+  assert.match(h, /data-goto="c8"/);
+  assert.ok(h.includes("c9 (archived)") && h.includes("c10 (removed)") && h.includes("06:00 · Site Agent · deterministic brief (Claude off) · answered at technician"));
+  assert.ok(!/data-addcite="SEN-RAW-turb"/.test(h));   // the trend it made already shows it
+  assert.match(chatHtml({ ...chat, opts: { turns: [] } }, { esc, nameOf: String, cards: [], archived: [] }), /Ask the Site Agent about this board below\./);
+  assert.deepEqual([agentSource(trend.opts.agent), agentSource({ model: "claude-opus-5-5", from: [] }), agentSource(undefined)],
+    ["Site Agent · deterministic brief (Claude off) · from SEN-RAW-turb", "Site Agent · Claude claude-opus-5-5 · from the board", ""]);
 });
