@@ -11,7 +11,9 @@ import { TEMPLATES } from "./templates.mjs";
 import { manifestFromSpec } from "./studio.mjs";
 import { signalsFor } from "./recommend.mjs";
 import { matchAssets, readValue, authorityOf, rank, decide } from "./specs.mjs";
-import { correctionsFor, jobBrief, readingNeed, pastJobs, specsWithLatest, notesReaching, noteScopeText } from "./brief.mjs";
+import { correctionsFor, jobBrief, readingNeed, pastJobs, specsWithLatest, notesReaching, noteScopeText, verifiedLive } from "./brief.mjs";
+import { neededLevel, procedureLevel } from "./boards.mjs";
+import { rank as clearanceRank } from "./ontology.mjs";
 import { WORKS_MAILBOX, DOSE_SHEET } from "./connectors/engineering.mjs";
 import { safetyPack } from "./safety.mjs";
 
@@ -399,7 +401,7 @@ const LOGIC = {
     lines.push(`Open work orders: ${open.length}.`);
     // the notes verified since the last handover, else the last 24 hours (Phase E ruling 11)
     const since = ctx.list("Draft", (d) => d.kind === "handover").map((d) => String(d.created)).sort().at(-1) || new Date(Date.parse(ctx.now) - 864e5).toISOString();
-    for (const n of ctx.list("KnowledgeNote", (x) => x.verified && String(x.verifiedAt) > since)) lines.push(`Verified note ${n.id} for ${noteScopeText(ctx.get, n)}${n.assetId ? `, from ${(ctx.get(n.assetId) || {}).positionTag || n.assetId}` : ""}: ${n.text}`);
+    for (const n of ctx.list("KnowledgeNote", (x) => verifiedLive(x) && String(x.verifiedAt) > since)) lines.push(`Verified note ${n.id} for ${noteScopeText(ctx.get, n)}${n.assetId ? `, from ${(ctx.get(n.assetId) || {}).positionTag || n.assetId}` : ""}: ${n.text}`);
     ctx.think(`Collected ${lines.length} handover lines.`);
     ctx.act("draft_document", { kind: "handover", title: `Shift handover ${next.id}`, body: lines.join("\n"), aboutId: next.id });
   },
@@ -535,11 +537,13 @@ const LOGIC = {
     const wo = ctx.get(ctx.scope.workOrderId);
     if (!wo) return ctx.think("Work order not found.");
     const asset = ctx.get(wo.assetId);
-    const manual = ctx.list("Document", (d) => d.kind === "manual" && d.template === asset.template)[0];
+    // at the work order's level, for the job's people, so the person who did it answers whoever closed it (review 1, I2)
+    const level = ctx.levelOf(wo.id), audience = [...new Set([wo.assigneeId, ctx.who].filter(Boolean))];
+    const manual = ctx.list("Document", (d) => d.kind === "manual" && d.template === asset.template && clearanceRank(ctx.levelOf(d.id)) <= clearanceRank(level))[0];
     const qs = ["What did you find, and on which part?", "What was the root cause, in your judgement?"];
     if (manual && manual.faultTree) qs.push(`Which of these did you rule out: ${Object.values(manual.faultTree)[0].join("; ")}?`);
     qs.push("Should the procedure change? If so, which step?");
-    ctx.act("draft_document", { kind: "debrief", title: `Debrief ${wo.id}`, body: qs.join("\n"), aboutId: wo.id, assetId: asset.id });
+    ctx.act("draft_document", { kind: "debrief", title: `Debrief ${wo.id}`, body: qs.join("\n"), aboutId: wo.id, assetId: asset.id, minClearance: level, audience });
   },
 
   "Shift Cover"(ctx) {
@@ -695,7 +699,7 @@ const LOGIC = {
       const perf = ctx.fn("performanceFor", { procedureId: pr.id }, all.executions, all.procedures, all.issues, all.notes);
       const long = (s) => s.ratio != null && s.ratio >= 1.5, talked = (s) => s.notes + s.issues >= 3;
       const flagged = perf.steps.filter((s) => long(s) || talked(s));
-      const overdue = F.isStale(pr, ctx.now), due = all.notes.filter((n) => n.procedureId === pr.id && n.verified && F.isStale(n, ctx.now)); // Phase E ruling 10
+      const overdue = F.isStale(pr, ctx.now), due = all.notes.filter((n) => n.procedureId === pr.id && verifiedLive(n) && F.isStale(n, ctx.now)); // Phase E ruling 10
       if ((!flagged.length && !overdue && !due.length) || ctx.list("Notification", (n) => n.aboutId === pr.id && weekOf(n.at) === weekOf(ctx.now)).length) continue;
       const lines = [...(overdue ? [`past its review date (${pr.stale_after.slice(0, 10)})`] : []), ...flagged.map((s) => `step ${s.step} (${s.text}): ${[long(s) ? `median ${s.median} min against ${s.expected} expected (${s.ratio}x)` : null, talked(s) ? `${s.notes} field note(s) and ${s.issues} issue(s)` : null].filter(Boolean).join("; ")}`),
         ...(due.length ? [`${due.length} verified note(s) past their review date (${due.map((n) => n.id).join(", ")}): verify them again in the Knowledge Hub`] : [])];
@@ -705,11 +709,14 @@ const LOGIC = {
     // own propose_procedure_version is the decision, never the agent's (Phase E ruling 9)
     const authors = [...new Set(ctx.list("Competency", (c) => c.competency === "c-author" && c.validTo >= ctx.today).map((c) => c.personId))];
     for (const pr of all.procedures.filter((p) => p.state === "released")) {
-      for (const n of all.notes.filter((x) => x.procedureId === pr.id && x.verified && x.step != null && ["family", "site"].includes(x.scope) && pr.steps.some((s) => s.step === x.step))) {
+      for (const n of all.notes.filter((x) => x.procedureId === pr.id && verifiedLive(x) && x.step != null && ["family", "site"].includes(x.scope) && pr.steps.some((s) => s.step === x.step))) {
         if (all.procedures.some((p) => String(p.reason || "").includes(n.id))) continue; // already proposed
+        // a note above the level the procedure is read at never goes into it, nor to an author below it (review 1, C1)
+        const level = clearanceRank(ctx.levelOf(n.id));
+        if (level > clearanceRank(ctx.levelOf(pr.id))) continue;
         const next = Math.max(...all.procedures.filter((x) => x.template === pr.template).map((x) => x.version)) + 1, said = n.text.trim().replace(/\.$/, "");
         const steps = pr.steps.map((s) => ({ text: s.step === n.step ? `${s.text}. ${said[0].toUpperCase()}${said.slice(1)}.` : s.text, intrusive: s.intrusive, hazard: s.hazard, expectedMinutes: s.expectedMinutes, requires: s.requires }));
-        for (const personId of authors.filter((pid) => !ctx.list("Suggestion", (x) => x.signal === "verified-note" && x.key === n.id && x.personId === pid).length)) {
+        for (const personId of authors.filter((pid) => clearanceRank(ctx.get(pid)?.clearance) >= level && !ctx.list("Suggestion", (x) => x.signal === "verified-note" && x.key === n.id && x.personId === pid).length)) {
           ctx.act("record_suggestion", { personId, signal: "verified-note", key: n.id, title: `Verified note ${n.id} changes step ${n.step} of ${pr.title}: review it and propose v${next}`, evidence: [n.id, pr.id], basis: n.text,
             proposal: { procedureId: pr.id, steps, reason: `Verified field note ${n.id}: ${n.text}` } });
         }
@@ -828,6 +835,8 @@ export function createRuntime({ ont, tel, actions, audit, connectors = null, sta
       links: (id, o) => view.links(id, o),
       // past jobs on an asset as person-free summaries: the one read of other people's Executions (plan Phase B, ruling 3)
       pastJobs: (assetId) => pastJobs(ont, view, assetId),
+      // the least clearance that reads an object the run sees; a procedure's is the level it is read at (review 1, C1)
+      levelOf: (id) => { const o = view.get(id); return !o ? null : o.type === "Procedure" ? procedureLevel(ont, o) : neededLevel(ont, id); },
       neighbors: (id, rel) => view.neighbors(id, rel).filter(Boolean).map(read),
       sensorsFor: (id) => tel.sensorsFor(id).filter((s) => view.get(s.id)).map(read),
       latest: (id) => (view.get(id) ? tel.latest(id) : null),
@@ -938,7 +947,7 @@ export function createRuntime({ ont, tel, actions, audit, connectors = null, sta
     // Debrief runs once when a work order closes, as the person whose action closed it (Phase E ruling 8); ids are the
     // objects a decision touched
     debriefClosed(ids, actingUser) {
-      for (const id of ids) if (ont.get(id)?.type === "WorkOrder" && ont.get(id).state === "closed" && !ont.list("Draft", (d) => d.kind === "debrief" && d.aboutId === id).length) {
+      for (const id of ids) if (ont.get(id)?.type === "WorkOrder" && ont.get(id).state === "closed" && !ont.list("Draft", (d) => d.kind === "debrief" && d.aboutId === id && d.state !== "withdrawn").length) {
         run("Debrief", { actingUser, scope: { workOrderId: id }, chain: false, trigger: { kind: "event", on: "Work order closing" } });
       }
     },

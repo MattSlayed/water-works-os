@@ -33,6 +33,22 @@ export function withholder(ont, view, { members = null } = {}) {
   return (s) => { const t = s.replace(ID, (id) => { const o = ont.get(id); return o && !ok(o) ? "[withheld]" : id; }); return named ? t.replace(named, "[withheld]") : t; };
 }
 export const withholdIds = (ont, view, text) => withholder(ont, view)(String(text));
+// What Claude reads also drops each person's bare first name and surname, whole tokens in any case ("ask Werner"); the
+// withholder already takes full names and ids. The screen and the stored question keep them.
+// shortcut: a name that is also a plant word goes too (none collide in the seed); check when the people are real
+export const unnamer = (ont) => {
+  const t = [...new Set(ont.list("Person").flatMap((p) => { const [f, ...s] = String(p.name ?? "").split(" "); return [f, s.join(" ")]; }))]
+    .filter((x) => x.length >= 3).sort((a, b) => b.length - a.length).map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const re = t.length ? new RegExp(`(?<![\\w-])(?:${t.join("|")})(?![\\w-])`, "gi") : null;
+  return (s) => (re ? s.replace(re, "[withheld]") : s);
+};
+// Any value as Claude may read it at this view: every string in it, at any depth, through the withholder and the unnamer
+// (the Copilot's context, Phase E review 1, C2)
+export const forClaude = (ont, view) => {
+  const w = withholder(ont, view), un = unnamer(ont);
+  const go = (v) => (typeof v === "string" ? un(w(v)) : Array.isArray(v) ? v.map(go) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, go(x)])) : v);
+  return go;
+};
 // A board's passages the view may read (spec §6.7 "Memory"): a closed board's conclusion, its notes live or archived, and
 // its comments live or archived. Answer cards are not passages, so the agent never cites itself.
 function passagesOf(view, b) {

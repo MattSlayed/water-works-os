@@ -3,6 +3,7 @@
 // same insight, and the structured checks, citations and look-here stay deterministic.
 import { assetInsight, assetContext } from "./agents.mjs";
 import { askClaude } from "./llm.mjs";
+import { forClaude } from "./kg/tools.mjs";
 import { bandCheck, isStale } from "./functions.mjs";
 
 const SYSTEM = `You are the Technician Copilot at a water treatment works. You talk to an artisan standing at the asset.
@@ -174,7 +175,9 @@ export function createCopilot({ ont, tel, actions, runtime, llm = askClaude }) {
     // the procedure, the specs and the stock come from the same builder as the board agent's asset_context (G11)
     const ac = assetContext(ont, s.user, s.assetId, { now: tel.now() }), held = new Map((ac ? ac.parts : []).map((p) => [p.id, p.stock])); // ac is null once the asset leaves the asker's view
     const context = { parts: parts.map(({ id, name, din, group, material, erpNo, band }) => ({ id, name, din, group, material, erpNo, stock: held.get(id), band })), recorded: s.recorded };
-    const model = await llm({ system: SYSTEM, context: { ...context, procedure: ac ? ac.procedure : null, specs: ac ? ac.specs : [], asset: s.insight.asset, part: s.insight.part, alerts: s.insight.alerts, sensors: s.insight.sensors, findings: (s.insight.findings || []).map(({ authorId, verifiedBy, ...f }) => f), permit: s.insight.permit, isolated: s.insight.isolated, draftAnswer: res.answer, checks: res.checks, manual: [...new Map(oem.map((h) => [h.cite, { cite: h.cite, heading: h.chunk.heading, text: h.chunk.text }])).values()] }, question: q });
+    // Claude reads it all through the withholder and the unnamer: a note's or finding's words may name a person (review 1, C2)
+    const claude = forClaude(ont, ont.view(s.user));
+    const model = await llm({ system: SYSTEM, context: claude({ ...context, procedure: ac ? ac.procedure : null, specs: ac ? ac.specs : [], asset: s.insight.asset, part: s.insight.part, alerts: s.insight.alerts, sensors: s.insight.sensors, findings: (s.insight.findings || []).map(({ authorId, verifiedBy, ...f }) => f), permit: s.insight.permit, isolated: s.insight.isolated, draftAnswer: res.answer, checks: res.checks, manual: [...new Map(oem.map((h) => [h.cite, { cite: h.cite, heading: h.chunk.heading, text: h.chunk.text }])).values()] }), question: claude(q) });
     if (model) res = { ...res, answer: model, model: true };
     return finish(res);
   }

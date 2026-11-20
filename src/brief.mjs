@@ -22,6 +22,9 @@ export function noteScopeText(get, n, scope = n.scope) {
   return scope === "asset" ? `${a.positionTag || n.assetId} only` : scope === "family" ? (a.make && a.model ? `the ${a.make} ${a.model} family` : `every ${String(a.template).replace(/_/g, " ")}`) : "the whole site";
 }
 
+// a verified note not since withdrawn: what the Shift Handover and the Procedure Steward pass on (Phase E review 1, I1)
+export const verifiedLive = (n) => !!n.verified && n.state !== "withdrawn";
+
 // The notes that reach an asset at this view (Phase E ruling 6): never a withdrawn one or an unverified candidate; its
 // own asset's, a verified note's reach, or an unverified note on an asset of the same template (Phase B ruling 7).
 export function notesReaching(view, asset) {

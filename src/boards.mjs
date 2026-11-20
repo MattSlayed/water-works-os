@@ -19,6 +19,8 @@ const VIEWS = ["physical", "blueprint"];
 export const refIds = (card) => (card.kind === "note" ? [] : card.ref?.ids || []);
 // a record limited to named people is in no one's view without an id; it counts at the manager's level, as before (Phase D review 1)
 export const neededLevel = (ont, id) => CLEARANCES.find((clearance) => ont.view({ id: null, clearance }).get(id)) ?? (Array.isArray(ont.get(id)?.audience) ? "manager" : null); // an empty audience too (review 2, M-2)
+// a procedure is read at the lowest level of itself and its template's assets (Phase E review 1, C1)
+export const procedureLevel = (ont, pr) => [pr.id, ...ont.list("Asset", (a) => a.template === pr.template).map((a) => a.id)].map((id) => neededLevel(ont, id)).reduce((a, c) => (rank(c) < rank(a) ? c : a));
 const labelOf = (o) => o.positionTag || o.tag || o.title || o.id;
 const sheets = (ont) => (currentPlantModel(ont)?.sources || []).filter((s) => s.kind === "pid").map((s) => s.number);
 const dxfs = (ont) => (currentPlantModel(ont)?.sources || []).filter((s) => /\.dxf$/i.test(s.file)).map((s) => s.number);

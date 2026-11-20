@@ -218,7 +218,8 @@ test("E4: a chat job's last step closes the work order and runs Debrief once, as
   await say("Measure the sleeve at three points next time");
   assert.equal(debriefs(t.sys, "WO-26043").length, 1, "once per work order");
 
-  assert.match(t.act("answer_debrief", { documentId: d.id, answers: ["x"] }, "P-029").reason, /did the job, or a supervisor/);
+  // the Debrief is for the job's people only (Phase E review 1, I2): another technician doesn't see it
+  assert.match(t.act("answer_debrief", { documentId: d.id, answers: ["x"] }, "P-029").reason, /not found/);
   const objs = t.ok(t.act("answer_debrief", { documentId: d.id, answers: ["The sleeve was oval, not undersize", "Measured at one point only", "n/a", "Yes, step 8: measure the OD at three points"] }, "P-028"));
   const notes = objs.slice(1).map((id) => t.o.get(id));
   assert.deepEqual(notes.map((n) => [n.text, n.step, n.status, n.authorId]), [

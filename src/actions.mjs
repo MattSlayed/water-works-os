@@ -8,7 +8,7 @@ import { digestDoc } from "./digest.mjs";
 import { jobBrief, readingNeed, pastJobs, noteScopeText } from "./brief.mjs";
 import { validateStatement, replay } from "./studio.mjs";
 import { TEMPLATES } from "./templates.mjs";
-import { applyOp, prefill, neededLevel, refIds, aboutIds } from "./boards.mjs";
+import { applyOp, prefill, neededLevel, procedureLevel, refIds, aboutIds } from "./boards.mjs";
 
 export const LEVELS = ["read", "draft", "notify", "propose", "act"];
 const lv = (l) => LEVELS.indexOf(l);
@@ -420,7 +420,8 @@ export const ACTIONS = {
   record_suggestion: def("draft", "act", ["personId", "signal", "key", "title"], (ont, p, ctx) => {
     // the one exception: the Procedure Steward puts a verified note's SOP change to a c-author holder (Phase E ruling 9)
     const steward = ctx.actor.kind === "agent" && ctx.actor.id === "Procedure Steward" && p.signal === "verified-note"
-      && ont.list("Competency", (c) => c.personId === p.personId && c.competency === "c-author" && c.validTo >= ctx.now().slice(0, 10)).length > 0;
+      && ont.list("Competency", (c) => c.personId === p.personId && c.competency === "c-author" && c.validTo >= ctx.now().slice(0, 10)).length > 0
+      && rank(ont.get(p.personId)?.clearance) >= rank(ont.get(p.key) ? neededLevel(ont, p.key) : "technician"); // never a note above the holder (review 1, C1)
     if (actorId(ctx) !== p.personId && !steward) throw new Error("a suggestion is only made for the person whose work it reads");
     // once per note and person, whoever the Steward runs for (it may not see another person's suggestions)
     if (steward && ont.list("Suggestion", (x) => x.signal === p.signal && x.key === p.key && x.personId === p.personId).length) throw new Error("already suggested");
@@ -463,11 +464,17 @@ export const ACTIONS = {
       if (p.patch.state && ["cancelled", "closed"].includes(was) && ont.list("Execution", (e) => e.workOrderId === p.workOrderId && e.state === "running").length) throw new Error(`a job is running on ${p.workOrderId}; end it first`);
       // the jobs the close or cancel ended come back only with the work order's old state (setProps keeps a state changed since)
       if (ended && ont.get(p.workOrderId)?.state !== p.patch.state) throw new Error(`${p.workOrderId} has changed since; its job stays ended`);
-      undoJobs(); return undo(); // undo() reports the fields kept
+      undoJobs();
+      // the close's unanswered Debrief goes with it; the next close drafts a new one (Phase E review 1)
+      if (p.patch.state === "closed" && was !== "closed") for (const d of ont.list("Draft", (x) => x.kind === "debrief" && x.aboutId === p.workOrderId && x.state === "draft")) setProps(ont, d.id, { state: "withdrawn" });
+      return undo(); // undo() reports the fields kept
     } };
   }),
   draft_document: def("draft", "act", ["kind", "title", "body"], (ont, p, ctx) => {
-    const d = create(ont, { id: nextId("DRF"), type: "Draft", minClearance: ctx.actor.kind === "agent" ? ctx.actor.clearance : null, audience: Array.isArray(p.audience) ? p.audience.map(String) : null, kind: p.kind, title: p.title, body: p.body, data: p.data || null, aboutId: p.aboutId || null, assetId: p.assetId || null, created: ctx.now(), state: "draft" }, [["ABOUT", p.aboutId]]);
+    // an agent's draft sits at its own level, or at one it names: never above its own, nor below what it is about (review 1, I2)
+    const own = ctx.actor.kind === "agent" ? ctx.actor.clearance : null, level = own && p.minClearance != null ? p.minClearance : own;
+    if (level !== own && (rank(level) < 0 || rank(level) > rank(own) || [p.aboutId, p.assetId].some((id) => id && ont.get(id) && rank(level) < rank(neededLevel(ont, id))))) throw new Error("a draft's level lies between what it is about and the agent's own");
+    const d = create(ont, { id: nextId("DRF"), type: "Draft", minClearance: level, audience: Array.isArray(p.audience) ? p.audience.map(String) : null, kind: p.kind, title: p.title, body: p.body, data: p.data || null, aboutId: p.aboutId || null, assetId: p.assetId || null, created: ctx.now(), state: "draft" }, [["ABOUT", p.aboutId]]);
     return { objects: [d.id], revert: () => setProps(ont, d.id, { state: "withdrawn" }) };
   }),
   reserve_parts: def("act", "act", ["partIds"], (ont, p, ctx) => {
@@ -571,6 +578,13 @@ export const ACTIONS = {
     if (!ont.list("Competency", (c) => c.personId === ctx.actor.id && c.competency === "c-author" && c.validTo >= today).length) throw new Error("needs the c-author competence");
     const cur = ont.get(p.procedureId);
     if (!Array.isArray(p.steps) || !p.steps.length || p.steps.some((s) => !s || typeof s.text !== "string" || !s.text.trim())) throw new Error("steps must be a non-empty list with text");
+    // no note above the level the procedure is read at goes into its words, whoever drafted them (Phase E review 1, C1)
+    // shortcut: a note's words as written; a paraphrase passes, so the Steward checks the level before it suggests
+    const plain = (s) => String(s ?? "").toLowerCase().replace(/\s+/g, " ").trim().replace(/\.$/, ""), readers = rank(procedureLevel(ont, cur));
+    const above = (t) => ont.list("KnowledgeNote", (n) => plain(n.text) && plain(t).includes(plain(n.text))).some((n) => rank(neededLevel(ont, n.id)) > readers);
+    const carried = p.steps.findIndex((s) => above(s.text));
+    if (carried >= 0) throw new Error(`step ${carried + 1} carries a note above the level this procedure is read at`);
+    if (above(p.reason)) throw new Error("the reason carries a note above the level this procedure is read at");
     const version = Math.max(...ont.list("Procedure", (x) => x.template === cur.template).map((x) => x.version)) + 1;
     const id = `PRC-${cur.template.toUpperCase()}-v${version}`;
     const assets = new Set(ont.list("Asset", (a) => a.template === cur.template).map((a) => a.id));
@@ -729,6 +743,7 @@ export const ACTIONS = {
   verify_knowledge_note: def("act", "human", ["noteId"], (ont, p, ctx) => {
     const n = ont.get(p.noteId), scope = p.scope ?? "family", again = !!n.verified;
     if (!NOTE_SCOPES.includes(scope)) throw new Error(`scope is one of ${NOTE_SCOPES.join(", ")}`);
+    if (n.state === "withdrawn") throw new Error(`${n.id} is withdrawn`); // review 1, I1
     if (again && !isStale(n, ctx.now())) throw new Error(`${n.id} is already verified`);
     const reach = noteReach(ont, n, scope), author = ont.get(n.authorId);
     const f = again ? null : create(ont, { id: nextId("FND"), type: "Finding", partId: n.partId, assetId: n.assetId, text: n.text, authorId: n.authorId, authorRole: author ? author.role : null, verified: true, verifiedBy: ctx.actor.id, fromNoteId: n.id, at: ctx.now().slice(0, 10) }, [["ABOUT", n.partId || n.assetId]]);

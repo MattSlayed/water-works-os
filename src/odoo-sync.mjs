@@ -115,20 +115,27 @@ function mapAll(ont, d, { suppliers }) {
   // the technician notes' advice, mined as candidate notes: one per wording and family, on its newest job's asset, by
   // that job's assignee (a person WaterOS does not hold is no author: a label), every job a source (Phase E ruling 7)
   const lessons = new Map();
+  // a person WaterOS holds is named by role in a mined note, never by name: notes reach Claude (review 1, C2)
+  // shortcut: full names only; a bare first name or surname is left to the Claude paths' unnamer
+  const roles = new Map(ont.list("Person", (p) => p.name).map((p) => [p.name.toLowerCase(), String(p.role ?? "colleague").replace(/_/g, " ")]));
+  const heldRe = roles.size ? new RegExp(`(?<![\\w-])(?:${[...roles.keys()].sort((a, b) => b.length - a.length).map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?![\\w-])`, "gi") : null;
+  const byRole = (s) => (heldRe ? s.replace(heldRe, (m) => { const r = roles.get(m.toLowerCase()); return `${/^[aeiou]/.test(r) ? "an" : "a"} ${r}`; }) : s);
   for (const r of reqs.values()) {
     const asset = ont.get(assetOf(r.equipment_id) ?? ""), at = val(r.close_date) || val(r.schedule_date)?.slice(0, 10);
     if (!asset || !at) continue;
     (clean(val(r.x_tech_notes)) || "").split("\n").forEach((line, i) => {
       if (!LESSON.test(line)) return;
       const key = `${asset.template || asset.id}|${line.trim().toLowerCase()}`, l = lessons.get(key), job = woIdOf(r.name);
-      if (!l || at > l.at) lessons.set(key, { r, i, line: line.trim(), asset, at, jobs: [...(l?.jobs || []), job] });
-      else l.jobs.push(job);
+      // the id is the first job's, so a newer job repeating a lesson (verified or not) is no second note (review 1)
+      const first = !l || at < l.firstAt ? { firstAt: at, firstId: `KN-ODOO-${r.id}-${i + 1}` } : { firstAt: l.firstAt, firstId: l.firstId };
+      if (!l || at > l.at) lessons.set(key, { r, line: line.trim(), asset, at, jobs: [...(l?.jobs || []), job], ...first });
+      else Object.assign(l, first).jobs.push(job);
     });
   }
-  for (const { r, i, line, asset, at, jobs } of lessons.values()) {
+  for (const { r, line, asset, at, jobs, firstId } of lessons.values()) {
     const proc = asset.template ? currentProcedure(ont.list("Procedure"), asset.template) : null, authorId = person(userPerson.get(m2o(r.user_id)));
     const { partId, step } = stepNamed(proc, ont.list("Part", (p) => p.assetId === asset.id), line);
-    add("maintenance.request", r, { id: `KN-ODOO-${r.id}-${i + 1}`, type: "KnowledgeNote", text: line, authorId, authorLabel: authorId ? null : "former staff, from Odoo", assetId: asset.id, partId,
+    add("maintenance.request", r, { id: firstId, type: "KnowledgeNote", text: byRole(line), authorId, authorLabel: authorId ? null : "former staff, from Odoo", assetId: asset.id, partId,
       procedureId: proc?.id ?? null, step, executionId: null, messageId: null, workOrderId: woIdOf(r.name), status: "candidate", at: `${at}T00:00:00.000Z`,
       sources: jobs.sort().map((w) => ({ id: "odoo", resource: w, title: "Odoo technician notes" })) }, [["ABOUT", partId || asset.id], ["ON", proc?.id]]);
   }

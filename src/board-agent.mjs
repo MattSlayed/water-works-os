@@ -1,7 +1,7 @@
 // The Site Agent on a board (Industrial Canvas spec §6.7, plan phase 4, Task 4.6). A turn reads as nobody at the
 // board's level (ruling 2), its reply and every artifact are scrubbed at that level (rulings 4 and 26), and it lands as
 // one server-made agent_turn of the asking person, so it is audited, levelled and redacted like any card (ruling 23).
-import { withholder } from "./kg/tools.mjs";
+import { withholder, unnamer } from "./kg/tools.mjs";
 import { citationsIn, citeIds } from "./site-agent.mjs";
 import { aboutIds, checkCard, NOT_CARDS, ARTIFACT_KINDS } from "./boards.mjs";
 import { assess, ASSESS_KINDS } from "./assess.mjs";
@@ -34,15 +34,6 @@ const leaves = (v, w) => (typeof v === "string" ? w(v) : Array.isArray(v) ? v.ma
 // the cited objects that may sit on a board as the doc's refs (ruling 3); board cites stay in its citations only
 const cardIds = (view, citations) => [...new Set(citations.map((c) => c.id.split(/[@#]/)[0]))]
   .filter((id) => { const o = view.get(id); return o && !NOT_CARDS.includes(o.type) && !o.audience?.length; }).slice(0, 20);
-// What Claude reads also drops each person's bare first name and surname, whole tokens in any case ("ask Werner"); the
-// withholder already takes full names and ids. The screen and the stored question keep them.
-// shortcut: a name that is also a plant word goes too (none collide in the seed); check when the people are real
-const unnamer = (ont) => {
-  const t = [...new Set(ont.list("Person").flatMap((p) => { const [f, ...s] = String(p.name ?? "").split(" "); return [f, s.join(" ")]; }))]
-    .filter((x) => x.length >= 3).sort((a, b) => b.length - a.length).map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  const re = t.length ? new RegExp(`(?<![\\w-])(?:${t.join("|")})(?![\\w-])`, "gi") : null;
-  return (s) => (re ? s.replace(re, "[withheld]") : s);
-};
 // A run is slow, so a board, note, conclusion or comment it cites, or a stored snapshot or answer quoting one, may be
 // gone, or raised above this board, by the time it is written: such a turn is refused, not stored (review rounds 2, 3).
 // A cite whose object changed during the run and is not there now is such a change; one that is not there and did not
