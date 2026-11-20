@@ -228,6 +228,18 @@ function odooClosesPermit(sys, ptId, closed, log) {
   } catch (e) { log(`Odoo close of ${ptId} not applied: ${String(e?.message).slice(0, 200)}`); return 0; }
 }
 
+// A permit's isolations as Odoo lists them (G2 round 3, I-1). A WaterOS person's verify of one is carried over only while
+// Odoo still lists that isolation under the same id, point and applier, unverified (Odoo's own verify, withdrawn, is not
+// carried). Anything else fails safe: unverified, so steps lock. The isolations WaterOS recorded itself (ISO-…) stay.
+function odooIsolations(cur, obj) {
+  const was = new Map((cur.isolations || []).map((i) => [i.isoId, i]));
+  const fromOdoo = obj.isolations.map((i) => {
+    const c = was.get(i.isoId), carry = !i.verified && c && c.point === i.point && c.appliedBy === i.appliedBy && c.verifiedBy && c.verifiedBy !== "ODOO";
+    return carry ? { ...i, verified: true, verifiedBy: c.verifiedBy, verifiedAt: c.verifiedAt ?? null } : i;
+  });
+  return [...fromOdoo, ...(cur.isolations || []).filter((i) => !String(i.isoId).startsWith(`${obj.id}/`))];
+}
+
 // Applies the mapped objects: new ones are created, Odoo's own are updated field by field, WaterOS's seed objects are only
 // filled in, and anything WaterOS changed after the seed is left alone (ruling 3), but for a work order's state Odoo
 // moves (ends, for odooFollows) and a permit Odoo closes (ends, for odooClosesPermit). Returns what changed, by type.
@@ -245,6 +257,11 @@ function apply(ont, changes, items, ends) {
     const ending = cur && ((obj.type === "WorkOrder" && cur.state !== obj.state && !ours(cur, rec) && (ENDED.includes(obj.state) || (ENDED.includes(cur.state) && !cur.odooStagePending)))
       || (obj.type === "Permit" && PERMIT_ENDED.includes(obj.state) && cur.state === "open"));
     if (ending) ends.push(obj);
+    // a permit's isolations are Odoo's even on a permit WaterOS changed (a verify): what Odoo lifts or un-verifies goes
+    if (cur && changes.has(obj.id) && obj.type === "Permit" && Array.isArray(obj.isolations)) {
+      const isolations = odooIsolations(cur, obj);
+      if (!same(isolations, cur.isolations)) { ont.upsert({ id: obj.id, type: "Permit", isolations }); bump("Permit (isolations from Odoo)"); }
+    }
     if (!cur) { ont.upsert({ ...obj, prov }); bump(obj.type); }
     else if (!changes.has(obj.id)) { // a WaterOS-changed object keeps its fields, but still gets the sync's links below
       const own = cur.prov?.source === "ODOO";

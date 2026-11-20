@@ -1396,6 +1396,14 @@ Tests: `test/phase-g-odoo.test.mjs` (the emulator on port 0).
     poll, not only at the next start.
   - The poll watches an ended work order WaterOS changed for 90 days after its close; a cancel, which has no date,
     always.
+- [x] **A permit's isolations are Odoo's** (G2 round 3, I-1). A WaterOS verify or recorded isolation puts an Odoo
+  permit in saved changes. The sync now still takes its `isolations` from Odoo, so an isolation Odoo lifts or
+  un-verifies goes.
+  - A WaterOS person's verify carries over only while Odoo lists the same `isoId` with the same point and applier,
+    still unverified there. Odoo's own verify, once withdrawn, is not carried.
+  - Odoo's isolation ids are positional (`PTW-1180/6`). So when Odoo removes an earlier isolation, a WaterOS verify is
+    dropped rather than moved to another isolation. This fails safe: unverified, so intrusive steps lock.
+  - Isolations WaterOS recorded itself (`ISO-…`) are kept.
 - Known limits, recorded:
   - M3 remains for an ended work order WaterOS never changed (not saved state; it is followed at the next start's
     sync) and for one closed more than 90 days ago (its reopen waits for the next start's sync).

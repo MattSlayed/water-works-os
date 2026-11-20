@@ -10,7 +10,7 @@ import { syncFromOdoo, odooWriteBack, pollOdooStages } from "../src/odoo-sync.mj
 import { createSystem } from "../src/system.mjs";
 import { odooFor } from "../src/server.mjs";
 import { overlay } from "../src/state.mjs";
-import { isolationOf } from "../src/functions.mjs";
+import { isolationOf, assetIsolation } from "../src/functions.mjs";
 
 for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WWOS_LLM", "WWOS_LLM_PROVIDER"]) delete process.env[k];
 const servers = [];
@@ -565,5 +565,44 @@ test("G1b permits: Odoo's close wins on a permit WaterOS changed, at the sync an
     await syncFromOdoo(s, emu.odoo);
     assert.equal(s.ont.get("PTW-1180").state, "closed");
     assert.equal(closedBy(s).length, 1);
+  }
+});
+
+test("G1b permits: an Odoo permit's isolations always come from Odoo; a WaterOS verify carries over only on the same isolation", async () => {
+  const run = async (verify) => {
+    const emu = await emulator(), s = createSystem({ seed: 7 });
+    const pRec = emu.rec("x_permit", (p) => p.name === "PTW-1180");
+    pRec.isolations = [...pRec.isolations, { point: "Extra valve", type: "mechanical", lock_no: "L-998", applied_by_id: pRec.isolations[0].applied_by_id, verified: false }];
+    await syncFromOdoo(s, emu.odoo);
+    const asset = s.ont.get("PTW-1180").assetId;
+    if (verify) {
+      act(s, "P-010", "verify_isolation", { permitId: "PTW-1180", isoId: "PTW-1180/6" });
+      assert.equal(assetIsolation(s.ont, asset).isolated, true);
+      assert.equal(s.changes.has("PTW-1180"), true);
+    }
+    return { emu, s, pRec, asset };
+  };
+  // the G2 round-3 repro: Odoo un-verifies isolation 1 and lifts isolation 2 after WaterOS verified #6 -> not isolated
+  for (const verify of [true, false]) {
+    const { emu, s, pRec, asset } = await run(verify);
+    pRec.isolations = pRec.isolations.slice(0, 1).map((i) => ({ ...i, verified: false })).concat(pRec.isolations.slice(2));
+    await syncFromOdoo(s, emu.odoo);
+    const isos = s.ont.get("PTW-1180").isolations;
+    assert.equal(isos.length, 5, String(verify));
+    assert.equal(isos[0].verified, false, String(verify));
+    assert.equal(assetIsolation(s.ont, asset).isolated, false, String(verify));
+    // "Extra valve" moved to /5: a verify is never carried to another isolation (fail safe)
+    assert.ok(!isos.some((i) => i.verifiedBy === "P-010"), String(verify));
+  }
+  // nothing changed in Odoo: WaterOS's verify of #6 stays, and a WaterOS-recorded isolation is kept
+  {
+    const { emu, s, asset } = await run(true);
+    act(s, "P-009", "record_isolation", { permitId: "PTW-1180", point: "Local isolator" });
+    const mine = s.ont.get("PTW-1180").isolations.find((i) => !i.isoId.startsWith("PTW-1180/"));
+    await syncFromOdoo(s, emu.odoo);
+    const isos = s.ont.get("PTW-1180").isolations;
+    assert.equal(isos.find((i) => i.isoId === "PTW-1180/6").verifiedBy, "P-010");
+    assert.ok(isos.some((i) => i.isoId === mine.isoId));
+    assert.equal(assetIsolation(s.ont, asset).isolated, true); // the carried verify still counts
   }
 });
