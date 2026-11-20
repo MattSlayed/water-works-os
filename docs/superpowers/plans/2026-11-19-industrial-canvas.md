@@ -2098,9 +2098,12 @@ Phase 5 (raise issue, draft work order) bounds what is left out here.
    - the conclusion, if closed;
    - each live card on one line: `<cid> <kind>[ <sheet>][: <ids>]`. A note's text is included (≤ 500 characters). An
      answer card shows only its question, and a chat card only its last question;
-   - the last 20 live comments, as `<author name>: <text>`;
+   - the last 20 live comments, as `<member>: <text>`;
    - History: each archived card or arrow, and each archived comment, marked `archived`;
    - the chat being asked in, as its last 6 turns (ruling 31).
+   - People are never named: each author, asker or concluder is `Member <n>`, numbered by first appearance in that
+     preface, the same person always the same label within it (product owner, 2026-11-20). No person's name or id goes
+     to Claude; the screen still shows names.
 
    *Why:* §6.7 lists these. Notes are what members wrote, so they are context too.
 10. **Claude off (deterministic):**
@@ -2284,7 +2287,7 @@ Phase 5 (raise issue, draft work order) bounds what is left out here.
     *Why:* one thread per board is the usual case, and a person who wants a fresh thread archives the old one. No
     extra control is needed.
 31. **The thread in the context.** `boardPreface(ont, board, chatId)` ends with `This chat so far (oldest first):`,
-    then the last 6 turns of that chat. Each turn is two lines: `<name> asked: <question>` and `You answered: <text ≤
+    then the last 6 turns of that chat. Each turn is two lines: `<member> asked: <question>` (ruling 9's `Member <n>`) and `You answered: <text ≤
     600>`. *Why:* a follow-up ("and over the week?") needs the earlier turns, and the 12 000 cut still holds.
 32. **Claude proposes artifacts through a `put_on_board` tool**, offered only by `ask({ …, propose: true })`.
     - Its input is `{ cards: [{ kind, ids?, window?, sheet?, text?, assess? }] }`.

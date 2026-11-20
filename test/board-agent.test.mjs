@@ -41,9 +41,22 @@ test("the preface holds the board at its level: cards, the last 20 live comments
   assert.match(p, /\nc1 sheet RB-PID-\d\d: POS-HLP-B\n/);
   assert.match(p, /\nc7 note: ZEBRA-N1\n/);
   assert.match(p, /\narchived: c6 record: WO-26043 \(done\)/);
-  assert.match(p, /\narchived comment, Nomsa Dlamini: k21/);
-  assert.ok(p.includes("Nomsa Dlamini: k20\n") && p.includes("Nomsa Dlamini: k1\n") && !p.includes("Nomsa Dlamini: k0\n"));
+  assert.match(p, /\narchived comment, Member 1: k21/);
+  assert.ok(p.includes("Member 1: k20\n") && p.includes("Member 1: k1\n") && !p.includes("Member 1: k0\n"));
   assert.ok(p.length <= 12000);
+});
+test("the context sent to Claude names no person: each is \"Member <n>\" by first appearance, the same person the same label", async () => {
+  const b = board("P-028", "AST-85704"), calls = [];
+  act("comment_on_board", { boardId: b.id, text: "seal looks wet" }, "P-028");
+  act("comment_on_board", { boardId: b.id, text: "agreed" }, "P-008");
+  const first = await agent().ask(as("P-028"), b.id, "first?");
+  await agent().ask(as("P-029"), b.id, "second?", { chatId: first.chatId });
+  await agent().ask(as("P-028"), b.id, "third?", { chatId: first.chatId });
+  await agent(scripted([put([]), said("ok [SEN-HLP-B-vib_de]")], calls)).ask(as("P-028"), b.id, "fourth?", { chatId: first.chatId });
+  const sent = calls[0].messages[0].content;
+  for (const p of ont.list("Person")) assert.ok(!sent.includes(p.name) && !new RegExp(`\\b${p.id}\\b`).test(sent), `${p.id} ${p.name}`);
+  assert.match(sent, /\nMember 1: seal looks wet\nMember 2: agreed\n/);
+  assert.match(sent, /\nMember 1 asked: first\?\nYou answered: [^]*\nMember 3 asked: second\?\nYou answered: [^]*\nMember 1 asked: third\?\n/);
 });
 test("a supervisor's turn on a technician board runs at its level, as nobody: nothing above it or private to them gets out, in the reply or any card", async () => {
   const iss = act("raise_issue", { title: "ZEBRA-PRIV", assetId: "AST-85704", audience: ["P-008"] }, "P-008").decision.objects[0];
@@ -85,7 +98,7 @@ test("Claude off: the brief plus earlier conclusions; a chart or report request 
   assert.deepEqual([doc.kind, doc.ref.ids, doc.opts.question], ["answer", ["ALT-00005", "SEN-RAW-turb"], "Write a report on that"]);
   for (const x of cards()) for (const y of cards()) assert.ok(x === y || !overlap(x, y), `${x.id} overlaps ${y.id}`);
   assert.deepEqual((await g.ask(as("P-028"), b.id, "Chart the turbidity over the last week")).made, []);   // already on the board
-  assert.match(boardPreface(ont, ont.get(b.id), "c7"), /This chat so far \(oldest first\):\nNomsa Dlamini asked: What was decided before\?\nYou answered: /);
+  assert.match(boardPreface(ont, ont.get(b.id), "c7"), /This chat so far \(oldest first\):\nMember 1 asked: What was decided before\?\nYou answered: /);
   assert.deepEqual([proposalsFor("Plot the turbidity for the last 4 hours", "x [SEN-RAW-turb] [ALT-00005]", ont.view(as("P-028"))), proposalsFor("What next?", "x [SEN-RAW-turb]", ont.view(as("P-028")))],
     [[{ kind: "trend", ids: ["SEN-RAW-turb"], window: "4h" }], []]);
 });

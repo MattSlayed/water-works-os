@@ -36,9 +36,11 @@ const leaves = (v, w) => (typeof v === "string" ? w(v) : Array.isArray(v) ? v.ma
 const cardIds = (view, citations) => [...new Set(citations.map((c) => c.id.split(/[@#]/)[0]))]
   .filter((id) => { const o = view.get(id); return o && !NOT_CARDS.includes(o.type) && !o.audience?.length; }).slice(0, 20);
 
-// The board as the agent reads it (rulings 9 and 31): plain text at the board's level, names for people, at most 12 000.
+// The board as the agent reads it (rulings 9 and 31): plain text at the board's level, "Member <n>" for people, at most 12 000.
 export function boardPreface(ont, board, chatId = null) {
-  const view = ont.view(atLevel(board)), w = withholder(ont, view), name = (id) => ont.get(id)?.name ?? "someone";
+  // no person's name or id goes to Claude: "Member <n>" by first appearance in this preface (product owner, 2026-11-20)
+  const view = ont.view(atLevel(board)), w = withholder(ont, view), members = new Map();
+  const name = (id) => { if (!members.has(id)) members.set(id, `Member ${members.size + 1}`); return members.get(id); };
   const comments = view.list("BoardComment", (c) => c.boardId === board.id).sort((a, b) => String(a.at).localeCompare(String(b.at)) || num(a.id) - num(b.id));
   const chat = chatId == null ? null : board.cards.find((c) => c.id === chatId && c.kind === "chat");
   const section = (head, lines) => (lines.length ? [head, ...lines] : []);
