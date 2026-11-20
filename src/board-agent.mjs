@@ -24,7 +24,7 @@ const isArrow = (a) => a.item.from !== undefined;
 const fail = (status, message) => Object.assign(new Error(message), { status });
 // a cut never ends inside a word: the partial last word goes, so no fragment of a name or hidden term is left for a scrub
 // to miss, whichever scrubs ran before it (Phase E review 12); a single word longer than n is cut as it is
-const cut = (s, n) => { const t = String(s ?? ""); if (t.length <= n) return t; const c = t.slice(0, n); if (/\s/.test(t[n])) return c.trimEnd(); const i = c.search(/\S+$/); return i > 0 ? c.slice(0, i).trimEnd() : c; };
+const cut = (s, n) => { const t = String(s ?? ""); if (t.length <= n) return t; const c = t.slice(0, n); if (/\s/.test(t[n])) return c.trimEnd(); const i = c.search(/\S+$/); return i > 0 ? c.slice(0, i).trimEnd() : i < 0 ? c.trimEnd() : c; };
 // a card as one line, without its id: what it shows, never its stored result or reply
 // w scrubs the text before it is cut, so no piece of a hidden term is left at the cut (Phase E review 9)
 const cardLine = (c, w = (s) => s) => c.kind === "note" ? `note: ${cut(w(String(c.opts?.text ?? "")), 500)}`
