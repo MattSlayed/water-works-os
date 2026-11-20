@@ -797,6 +797,7 @@ export const ACTIONS = {
     if (!mine && b.status !== "open") throw new Error(`${b.id} is closed; reopen it to edit`);
     ont.upsert({ id: c.id, type: "BoardComment", text: "", mentions: [] });
     dropNotes(ont, new Set([c.id]));
+    for (const o of boardQuotes(ont, new Set([c.id]))) ont.remove(o.id); // a stored answer quoting it would outlive it
     ont.remove(c.id);
     return { objects: [c.id], minClearance: b.minClearance };
   }), redact: commentRedact }

@@ -49,6 +49,16 @@ test("an answer citing one of the board's comments follows the board too; one ci
   assert.equal(ont.get(other.id).answer, "unrelated");
   assert.ok(!JSON.stringify(snapshotOf(sys)).includes("ZEBRA-CMT"));
 });
+test("deleting a comment removes the stored answers and snapshots quoting it; one citing nothing of it stays", () => {
+  const b = board("P-028", "AST-85704");
+  const c = act("comment_on_board", { boardId: b.id, text: "ZEBRA-DELC bearing noise" }, "P-028").decision.objects[0];
+  const a = writeAnswer(ont, tech, { answer: "ZEBRA-DELC", citations: [{ id: c }], model: null }, at);
+  const s = ont.upsert({ id: "PSN-T-DELC", type: "ProjectSnapshot", projectId: "PRJ-CL4", minClearance: "technician", brief: "ZEBRA-DELC", citations: [{ id: c }], at });
+  const other = writeAnswer(ont, tech, { answer: "unrelated", citations: [{ id: b.id }], model: null }, at);
+  assert.equal(act("delete_comment", { boardId: b.id, commentId: c }, "P-028").status, "done");
+  assert.deepEqual([ont.get(a.id), ont.get(s.id), ont.get(other.id).answer], [null, null, "unrelated"]);
+  assert.ok(!JSON.stringify(snapshotOf(sys)).includes("ZEBRA-DELC"));
+});
 test("a removed snapshot never lets the next one reuse a live snapshot's id", () => {
   const ind = { id: "PRJ-PS2", areas: {} };
   const w = () => writeSnapshot(ont, tech, ind, { brief: "b", citations: [], model: null, at }).snapshot.id;

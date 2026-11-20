@@ -28,6 +28,7 @@ import { liveStats } from "./geolive.mjs";
 import { handleMcp } from "./mcp-server.mjs";
 import { createKgTools } from "./kg/tools.mjs";
 import { createSiteAgent } from "./site-agent.mjs";
+import { createBoardAgent, ASK_LIMIT } from "./board-agent.mjs";
 import { projectIndicators } from "./project-indicators.mjs";
 import { figureFor } from "./figures.mjs";
 import { nOf, changedAreas } from "./project-snapshot.mjs";
@@ -54,6 +55,8 @@ const boardStatus = (reason) => / not found$/.test(reason) ? 404 : /no longer on
 // GET ?level=<clearance> draws as the viewer capped at that level (a card on a lower board); it never raises.
 const capLevel = (v, url) => { const l = url.searchParams.get("level"); return CLEARANCES.includes(l) && rank(l) < rank(v.clearance) ? { ...v, clearance: l } : v; };
 
+// @agent in a comment, at the start or after whitespace (plan phase 4, ruling 6)
+const AT_AGENT = /(^|\s)@agent\b/i, AT_AGENT_ALL = /(^|\s)@agent\b/gi;
 export const disclosureFor = (rev) => `Generated from plant model rev ${rev} (drawing set RB-DS rev ${rev}). Template geometry, not survey or CAD. Synthetic works.`;
 // Liang–Barsky: the parameter range [t0, t1] of segment a→b inside rect [x, y, w, h], or null.
 function segInside(a, b, [rx, ry, w, h]) {
@@ -122,9 +125,12 @@ export async function kgToolsFor(sys, env = process.env, { fallback = true, writ
 
 // iap ({ audience, keys, operators }, hosted behind Google IAP): the acting persona must be one the signed-in email may act as.
 // now: the wall clock board presence expires on (a test passes its own).
-export function createServer(sys, { kgTools = createKgTools({ backend: createMemoryBackend(sys), ont: sys.ont, tel: sys.tel, crosswalk: loadCrosswalk() }), iap, now = Date.now } = {}) {
+// siteAgentClient: a Claude-shaped client for the Site Agent, for tests only (plan phase 4, ruling 20).
+export function createServer(sys, { kgTools = createKgTools({ backend: createMemoryBackend(sys), ont: sys.ont, tel: sys.tel, crosswalk: loadCrosswalk() }), iap, now = Date.now, siteAgentClient = null } = {}) {
   const { ont, tel, actions, runtime, copilot, audit, channels } = sys;
-  const siteAgent = createSiteAgent({ ont, tel, tools: kgTools });
+  const siteAgent = createSiteAgent({ ont, tel, tools: kgTools, client: siteAgentClient });
+  // an assessment artifact reads the board's own trend source, as the assess route does
+  const boardAgent = createBoardAgent({ ont, tel, actions, siteAgent, read: (id, w) => readHistory({ tel, ont, historian: sys.historian }, id, w) });
   const workforce = () => [ont.list("Execution"), ont.list("Procedure"), ont.list("Issue"), ont.list("KnowledgeNote")];
   const clients = new Map(); // response -> viewer
   const muster = { on: false, since: null, checkins: new Set() };
@@ -426,9 +432,27 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
         .map((c) => ({ ...c, authorName: ont.get(c.authorId)?.name ?? c.authorId }));
     }],
     ["POST", /^\/api\/boards\/([^/]+)\/comments$/, async (v, m, url, req) => {
-      const b = await body(req);
-      return ont.view(v).get(boardAct(v, "comment_on_board", { boardId: decodeURIComponent(m[1]), text: b.text, cardId: b.cardId, mentions: b.mentions }));
+      const b = await body(req), boardId = decodeURIComponent(m[1]);
+      const c = ont.view(v).get(boardAct(v, "comment_on_board", { boardId, text: b.text, cardId: b.cardId, mentions: b.mentions }));
+      if (!AT_AGENT.test(c.text)) return c;
+      // @agent (ruling 6): the comment stands; then one turn in the board's newest chat, and a refusal only says why
+      try {
+        const r = await boardAgent.ask(v, boardId, c.text.replace(AT_AGENT_ALL, "$1").trim().slice(0, 500), { commentId: c.id });
+        return { ...c, answer: { chatId: r.chatId, made: r.made } };
+      } catch (e) { return { ...c, askError: e.message }; }
     }],
+    // the agent on a board (plan phase 4, rulings 5-8, 21, 30): src/board-agent.mjs does every check, the cap and the write
+    ["GET", /^\/api\/boards\/([^/]+)\/ask$/, (v, m) => {
+      const b = ont.view(v).get(decodeURIComponent(m[1]));
+      if (b?.type !== "Board" || b.status === "deleted") throw new HttpError(404, "This board was deleted, or you can no longer see it.");
+      return { left: boardAgent.left(v), limit: ASK_LIMIT, llm: llmEnabled() || !!siteAgentClient };
+    }],
+    ["POST", /^\/api\/boards\/([^/]+)\/ask$/, async (v, m, url, req) => {
+      const b = await body(req), chatId = typeof b.chatId === "string" && /^c\d{1,6}$/.test(b.chatId) ? b.chatId : null;
+      const r = await boardAgent.ask(v, decodeURIComponent(m[1]), b.question, { chatId });
+      return { ...r.board, chatId: r.chatId, made: r.made, asksLeft: boardAgent.left(v) };
+    }],
+    ["POST", /^\/api\/boards\/([^/]+)\/conclusion-draft$/, async (v, m) => ({ ...(await boardAgent.draftConclusion(v, decodeURIComponent(m[1]))), asksLeft: boardAgent.left(v) })],
     ["POST", /^\/api\/boards\/([^/]+)\/comments\/([^/]+)\/(archive|delete)$/, (v, m) => {
       const commentId = decodeURIComponent(m[2]);
       boardAct(v, `${m[3]}_comment`, { boardId: decodeURIComponent(m[1]), commentId });
@@ -482,7 +506,9 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       if (board.status !== "open") throw new HttpError(409, `${board.id} is closed; reopen it to edit`);
       if (!ASSESS_KINDS.includes(b.kind)) throw new HttpError(400, `kind is one of ${ASSESS_KINDS.join(", ")}`);
       if (b.window != null && !Object.hasOwn(WINDOWS, b.window)) throw new HttpError(400, "window is 4h, 24h or 7d");
-      const actor = rank(v.clearance) > rank(board.minClearance) ? { ...v, clearance: board.minClearance } : v, view = ont.view(actor);
+      // reads as nobody at the board's level, so a record private to the asker is never used (ruling 2); the action and
+      // an RCA run (its Draft is theirs) keep the person
+      const actor = rank(v.clearance) > rank(board.minClearance) ? { ...v, clearance: board.minClearance } : v, view = ont.view({ id: null, clearance: board.minClearance });
       if (typeof b.subjectId !== "string" || !view.get(b.subjectId)) throw new HttpError(404, `no object ${b.subjectId}`);
       // the add tried on a copy before the run (fit and card cap), so an RCA that can't land leaves no Draft
       try { applyOp(ont, board, { op: "add_card", card: { kind: "assessment", ref: { ids: [b.subjectId] }, opts: { result: {} } } }, { actor, at: tel.now(), version: board.version, serverMade: true }); } catch (e) { throw new HttpError(boardStatus(e.message), e.message); }
@@ -678,6 +704,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       const action = decodeURIComponent(m[1]);
       const r = actions.invoke({ action, params: b.params || {}, actor: v });
       if (r.status === "refused") throw new HttpError(/ needs \w+ clearance$/.test(r.reason) ? 403 : 400, r.reason);
+      if (action === "update_board" && r.status === "done" && b.params?.op?.op === "set_level") tellRoom(b.params.boardId); // as /ops does
       if (action === "update_issue" && b.params.patch && b.params.patch.state === "done") runtime.run("Scribe", { actingUser: v, scope: { issueId: b.params.issueId }, trigger: { kind: "event", on: "issue done" } });
       return r;
     }],
