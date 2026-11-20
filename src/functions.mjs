@@ -88,12 +88,21 @@ export const releasedOkf = (at, sources) => ({ status: "stable", verified: [revi
 // The released procedure for an asset template.
 export const currentProcedure = (procedures, template) => procedures.find((p) => p.template === template && p.state === "released") || null;
 
-// A step that needs a permit or an isolation stays locked until both are on record.
-export function stepLock(step, { permit, isolated }) {
+// A step that needs a permit or an isolation stays locked until both are on record; with an isolation list, every
+// point on it (Phase C ruling 5).
+export function stepLock(step, { permit, isolated, missing = [], listed = 0 }) {
   const r = step.requires || {};
   if (r.permit && !permit) return { locked: true, reason: `Step ${step.step} needs an open permit to work and an applied isolation first.` };
-  if (r.isolation && !isolated) return { locked: true, reason: `Step ${step.step} needs the isolation recorded on the permit first.` };
+  if (r.isolation && !isolated) return { locked: true, reason: listed && missing.length ? `Step ${step.step} needs every isolation on the list applied first: ${missing.length} of ${listed} not applied.` : `Step ${step.step} needs the isolation recorded on the permit first.` };
   return { locked: false, reason: null };
+}
+
+// Whether a permit's isolation is in place (Phase C ruling 5): with the asset's isolation list (its IsolationPoints),
+// every point applied, by its id or its text; without one, any applied isolation. missing: the points not applied.
+export function isolationOf(permit, points = []) {
+  const on = (permit?.isolations || []).filter((i) => i.state === "applied");
+  const missing = points.filter((pt) => !on.some((i) => i.pointId === pt.id || i.point === pt.point)).map((pt) => pt.id);
+  return { permit: permit || null, isolated: !!permit && on.length > 0 && !missing.length, missing, listed: points.length };
 }
 
 // An analyser whose calibration certificate the Blue Drop pack checks (REQ-BD-CAL); the job brief uses the same test.

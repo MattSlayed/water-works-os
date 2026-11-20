@@ -1,7 +1,7 @@
 // Typed ontology actions, shared by people and agents (PRD §6.3, AD-02), and the action service that applies the
 // autonomy dial (BR-04, BR-05, FR-AGT-004) and writes Decisions, Proposals and Feedback (FR-GOV-002).
 import { rank, PEOPLE } from "./ontology.mjs";
-import { currentProcedure, stepLock, bandCheck, partNamesIn, stepRequires, staleAfter, reviewEvent } from "./functions.mjs";
+import { currentProcedure, stepLock, isolationOf, bandCheck, partNamesIn, stepRequires, staleAfter, reviewEvent } from "./functions.mjs";
 import { packageHash, currentPlantModel, writePlant } from "./plant.mjs";
 import { specFor, specId, promotionGap, MODES, checkWrite, approvalTerms, expectedEffect, shadowId } from "./harness.mjs";
 import { digestDoc } from "./digest.mjs";
@@ -53,7 +53,7 @@ const syncAbout = (ont, boardId, want = aboutIds(ont.get(boardId))) => {
 };
 
 // Parameters that name an object: the type it must be. Every named object must also be visible to the actor.
-const TARGET_TYPES = { sceneId: ["Scene"], aoiId: ["Region"], detectionId: ["GeoDetection"], chemicalId: ["Chemical"], modelId: ["PlantModel"], channelId: ["Channel"], messageId: ["Message"], documentId: ["Draft"], onBehalfOf: ["Person", "Project"], procedureId: ["Procedure"], executionId: ["Execution"], issueId: ["Issue"], noteId: ["KnowledgeNote"], personId: ["Person"], projectId: ["Project"], workOrderId: ["WorkOrder"], assetId: ["Asset"], partIds: ["Part"], partId: ["Part"], alertId: ["Alert"], permitId: ["Permit"], assigneeId: ["Person"], holderId: ["Person"], intakeId: ["DocumentIntake"], suggestionId: ["Suggestion"], itemId: ["Part", "Chemical"], targetId: null, boardId: ["Board"], originId: null, commentId: ["BoardComment"] };
+const TARGET_TYPES = { sceneId: ["Scene"], aoiId: ["Region"], detectionId: ["GeoDetection"], chemicalId: ["Chemical"], modelId: ["PlantModel"], channelId: ["Channel"], messageId: ["Message"], documentId: ["Draft"], onBehalfOf: ["Person", "Project"], procedureId: ["Procedure"], executionId: ["Execution"], issueId: ["Issue"], noteId: ["KnowledgeNote"], personId: ["Person"], projectId: ["Project"], workOrderId: ["WorkOrder"], assetId: ["Asset"], partIds: ["Part"], partId: ["Part"], alertId: ["Alert"], permitId: ["Permit"], isolationPointId: ["IsolationPoint"], assigneeId: ["Person"], holderId: ["Person"], intakeId: ["DocumentIntake"], suggestionId: ["Suggestion"], itemId: ["Part", "Chemical"], targetId: null, boardId: ["Board"], originId: null, commentId: ["BoardComment"] };
 const PATCHABLE = ["title", "priority", "state", "planned", "hours", "closed"];
 const ISSUE_STATES = ["open", "triaged", "in_work", "done", "dropped"];
 // The person an action is done by or for: an agent acts for the person who launched it.
@@ -114,10 +114,8 @@ const commentOn = (ont, p) => { const c = ont.get(p.commentId); if (c.boardId !=
 // a removed comment takes its notifications with it: its mentions, and any notify about it
 const dropNotes = (ont, ids) => { for (const n of ont.list("Notification", (x) => ids.has(x.commentId) || ids.has(x.aboutId))) ont.remove(n.id); };
 const atLeast = (ctx, c) => rank(ctx.actor.clearance) >= rank(c);
-const isolatedPermit = (ont, assetId) => {
-  const permit = ont.list("Permit", (x) => x.assetId === assetId && x.state === "open")[0] || null;
-  return { permit, isolated: !!(permit && (permit.isolations || []).some((i) => i.state === "applied")) };
-};
+// every point on the asset's isolation list, hidden or not, counts (Phase C ruling 5)
+const isolatedPermit = (ont, assetId) => isolationOf(ont.list("Permit", (x) => x.assetId === assetId && x.state === "open")[0], ont.list("IsolationPoint", (x) => x.assetId === assetId));
 
 const agentSpec = (ont, name) => { const s = specFor(ont, name); if (!s) throw new Error(`unknown agent ${name}`); return s; };
 // Withdraw an agent's open proposals (all of them, or one tool's); returns the undos.
@@ -466,8 +464,11 @@ export const ACTIONS = {
   record_isolation: def("act", "human", ["permitId", "point"], (ont, p, ctx) => {
     const pt = ont.get(p.permitId);
     if (!pt) throw new Error(`permit not found: ${p.permitId}`);
+    // a point on the asset's isolation list is recorded by its id and its own text (Phase C ruling 5)
+    const isp = p.isolationPointId == null ? null : ont.get(p.isolationPointId);
+    if (p.isolationPointId != null && (isp?.type !== "IsolationPoint" || isp.assetId !== pt.assetId)) throw new Error(`${p.isolationPointId} is not on ${ont.get(pt.assetId)?.positionTag || pt.assetId}'s isolation list`);
     const isoId = nextId("ISO");
-    ont.upsert({ id: pt.id, type: "Permit", isolations: [...(pt.isolations || []), { isoId, point: p.point, state: "applied", appliedBy: p.by || null, verifiedBy: p.verifiedBy || null }] });
+    ont.upsert({ id: pt.id, type: "Permit", isolations: [...(pt.isolations || []), { isoId, point: isp ? isp.point : p.point, ...(isp ? { pointId: isp.id } : {}), state: "applied", appliedBy: p.by || null, verifiedBy: p.verifiedBy || null }] });
     // relative: the revert removes this isolation only, whatever was recorded after it
     return { objects: [p.permitId], revert: () => ont.upsert({ id: pt.id, type: "Permit", isolations: (ont.get(pt.id).isolations || []).filter((i) => i.isoId !== isoId) }) };
   }, "supervisor"),

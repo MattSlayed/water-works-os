@@ -13,6 +13,7 @@ import { signalsFor } from "./recommend.mjs";
 import { matchAssets, readValue, authorityOf, rank, decide } from "./specs.mjs";
 import { correctionsFor, jobBrief, readingNeed, pastJobs, specsWithLatest } from "./brief.mjs";
 import { WORKS_MAILBOX, DOSE_SHEET } from "./connectors/engineering.mjs";
+import { safetyPack } from "./safety.mjs";
 
 const v = (s) => ({ version: "1.0.0", owner: "P-002", ...s }); // P-002, a reliability engineer, owns the default agents (agents design §4.1)
 export const AGENT_SPECS = [
@@ -62,7 +63,7 @@ export function assetInsight(ctx, assetId, partId) {
   const history = ctx.list("WorkOrder", (w) => w.assetId === assetId).sort((a, b) => String(b.planned).localeCompare(String(a.planned))).slice(0, 5);
   const deviations = ctx.list("Deviation", (d) => d.assetId === assetId && d.state !== "withdrawn");
   const permit = ctx.list("Permit", (p) => p.assetId === assetId && p.state === "open")[0] || null;
-  const isolated = !!(permit && (permit.isolations || []).some((i) => i.state === "applied"));
+  const isolated = F.isolationOf(permit, ctx.list("IsolationPoint", (x) => x.assetId === assetId)).isolated;
   const zone = ctx.get(asset.zoneId);
   const proc = F.currentProcedure(ctx.list("Procedure"), asset.template);
   const steps = proc ? proc.steps : [];
@@ -108,7 +109,8 @@ export function assetContext(ont, viewer, assetId, { now = null } = {}) {
       zone: zone ? { id: zone.id, name: zone.name } : null, hazard: ins.hazards,
       permit: permit ? { id: permit.id, kind: permit.kind || null, state: permit.state, isolations: (permit.isolations || []).map((i) => ({ point: i.point, kind: i.kind || null, state: i.state })) } : null,
       isolated: ins.isolated,
-      isolationPoints: view.list("IsolationPoint", (x) => x.assetId === asset.id).sort((a, b) => a.order - b.order).map((x) => ({ id: x.id, order: x.order, point: x.point, kind: x.kind }))
+      isolationPoints: view.list("IsolationPoint", (x) => x.assetId === asset.id).sort((a, b) => a.order - b.order).map((x) => ({ id: x.id, order: x.order, point: x.point, kind: x.kind })),
+      pack: safetyPack(view, asset, { workOrderId: open?.id ?? null }) // Phase C ruling 1
     },
     brief: open ? { workOrderId: open.id, lines: brief ? brief.lines : [] } : null,
     openWork: openWork.map((w) => ({ id: w.id, title: w.title || null, state: w.state, planned: w.planned || null })),
@@ -260,10 +262,7 @@ const LOGIC = {
 
     const me = m.from;
     const ex = runningJobOf(ctx, me);
-    const permitOn = (assetId) => {
-      const permit = ctx.list("Permit", (p) => p.assetId === assetId && p.state === "open")[0] || null;
-      return { permit, isolated: !!(permit && (permit.isolations || []).some((i) => i.state === "applied")) };
-    };
+    const permitOn = (assetId) => F.isolationOf(ctx.list("Permit", (p) => p.assetId === assetId && p.state === "open")[0], ctx.list("IsolationPoint", (x) => x.assetId === assetId));
     const stepLine = (e) => {
       const pr = ctx.get(e.procedureId);
       const st = pr.steps.find((s) => s.step === e.steps.find((x) => x.state === "todo").step);
@@ -470,6 +469,7 @@ const LOGIC = {
       if (r.status !== "done") return;
       wo = ctx.get(r.objects[0]);
     }
+    const pack = safetyPack(ctx, asset, { workOrderId: wo.id }), applied = pack.isolation.filter((x) => x.applied).length;
     const faults = ins.manual && ins.manual.faultTree ? Object.entries(ins.manual.faultTree).map(([k, causes]) => `${k}: ${causes.join("; ")}`) : [];
     const body = [
       `Work order ${wo.id} for ${asset.name} (${asset.positionTag}, serial ${asset.serial}).`,
@@ -477,9 +477,10 @@ const LOGIC = {
       `Likely causes (OEM manual ${ins.manual ? ins.manual.id : "n/a"}): ${faults.join(" | ")}`,
       ...ins.findings.map((f) => `Similar finding ${f.id} on ${ctx.get(f.assetId) ? ctx.get(f.assetId).positionTag : f.assetId}: ${f.text}`),
       "Steps:",
-      ...ins.allSteps.map((s) => `${s.step}. ${s.text}${s.intrusive ? " [needs permit and isolation]" : ""}`)
+      ...ins.allSteps.map((s) => `${s.step}. ${s.text}${s.intrusive ? " [needs permit and isolation]" : ""}`),
+      `Safety: ${pack.isolation.length ? `${pack.isolation.length} isolation points (${applied} applied)` : "no isolation list"}; JSA: ${pack.jsa ? pack.jsa.title : "none"}; gaps: ${pack.gaps.join("; ") || "none"}.`
     ].join("\n");
-    ctx.act("draft_document", { kind: "work-pack", title: `Work pack ${wo.id}`, body, aboutId: wo.id, assetId: asset.id });
+    ctx.act("draft_document", { kind: "work-pack", title: `Work pack ${wo.id}`, body, aboutId: wo.id, assetId: asset.id, data: { safetyPack: pack } });
     return [{ agent: "Parts Readiness", scope: { workOrderId: wo.id } }, { agent: "Scheduler", scope: { workOrderId: wo.id } }];
   },
 
@@ -568,6 +569,19 @@ const LOGIC = {
       ctx.act("raise_alert", { targetId: pr.id, title: `${pr.personId} in ${zone.name} without ${needed}`, severity: "high", evidence: [pr.id] });
       const hosts = ctx.list("Person", (p) => p.role === "shift_supervisor" || p.role === "safety_officer").map((p) => p.id);
       ctx.act("notify", { to: hosts, message: `Escort or remove ${pr.personId} from ${zone.name}.`, aboutId: pr.id });
+    }
+    // a running job whose next step takes the isolation needs a complete safety pack (Phase C ruling 6); no person is named
+    const sups = ctx.list("Person", (p) => p.role === "shift_supervisor").map((p) => p.id);
+    for (const ex of ctx.list("Execution", (e) => e.state === "running")) {
+      const wo = ctx.get(ex.workOrderId), asset = ctx.get(ex.assetId), pr = ctx.get(ex.procedureId);
+      const todo = (ex.steps || []).find((s) => s.state === "todo"), st = todo && pr && pr.steps.find((s) => s.step === todo.step);
+      if (!wo || !asset || ["closed", "cancelled"].includes(wo.state) || !st?.requires?.isolation) continue;
+      const pack = safetyPack(ctx, asset, { workOrderId: wo.id });
+      if (!pack.gaps.length || ctx.list("Alert", (a) => a.targetId === wo.id && a.state === "active" && /safety pack/.test(a.title)).length) continue;
+      const title = `${pack.tag} ${wo.id}: safety pack incomplete before step ${st.step}: ${pack.gaps.join("; ")}`;
+      ctx.think(title);
+      ctx.act("raise_alert", { targetId: wo.id, title, severity: "high", evidence: [wo.id] });
+      if (sups.length) ctx.act("notify", { to: sups, message: title, aboutId: wo.id });
     }
   },
 

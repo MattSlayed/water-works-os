@@ -50,3 +50,100 @@ test("C1 (G9 carry-over): closing a work order sets its closed date, and the und
   act(s, "P-009", "update_work_order", { workOrderId: wo.id, patch: { state: "closed", closed: "2026-10-01" } });
   assert.equal(o.get(wo.id).closed, "2026-10-01");
 });
+
+// ---- C2 (G1): the isolation gate and the safety pack ----
+const HLPB = "AST-85704";
+const noPerson = (s, x) => { const t = JSON.stringify(x); for (const p of s.ont.list("Person")) { assert.ok(!t.includes(p.name), p.name); assert.ok(!new RegExp(`\\b${p.id}\\b`).test(t), p.id); } };
+
+test("C2 (G1): after a sync an isolation step needs every point on the asset's list applied", async () => {
+  const s = await synced(), o = s.ont;
+  const wo = act(s, "P-009", "create_work_order", { assetId: HLPB, title: "rings" }).objects[0];
+  const pt = act(s, "P-009", "open_permit", { assetId: HLPB, kind: "general", holderId: "P-028" }).objects[0];
+  act(s, "P-009", "record_isolation", { permitId: pt, point: "MCC" });
+  const ex = act(s, "P-028", "start_execution", { workOrderId: wo, personId: "P-028" }).objects[0];
+  const step = (n) => s.actions.invoke({ action: "complete_step", params: { executionId: ex, step: n }, actor: as(s, "P-028") });
+  assert.match(step(1).reason, /Step 1 needs every isolation on the list applied first: 8 of 8 not applied/);
+  // a point of another asset is refused; the list's own points by id unlock it
+  assert.match(s.actions.invoke({ action: "record_isolation", params: { permitId: pt, point: "x", isolationPointId: "ISP-HLP-A-01" }, actor: as(s, "P-009") }).reason, /ISP-HLP-A-01 is not on HLP-B's isolation list/);
+  const points = o.list("IsolationPoint", (x) => x.assetId === HLPB);
+  for (const x of points.slice(0, 7)) act(s, "P-009", "record_isolation", { permitId: pt, point: "ignored", isolationPointId: x.id });
+  assert.match(step(1).reason, /1 of 8 not applied/);
+  assert.equal(o.get(pt).isolations.at(-1).point, points[6].point);
+  // a synced permit's text matches the list as well
+  act(s, "P-009", "record_isolation", { permitId: pt, point: points[7].point });
+  assert.equal(step(1).status, "done");
+});
+
+test("C2 (G1): HLP-B's pack holds the list, step hazards, JSA and PPE, lifting and MSDS, cited, with its gaps and no person", async () => {
+  const s = await synced(), o = s.ont;
+  const { safetyPack } = await import("../src/safety.mjs");
+  const view = o.view({ id: "P-028", clearance: "technician" }), pack = safetyPack(view, o.get(HLPB), { workOrderId: "WO-26043" });
+  assert.equal(pack.workOrderId, "WO-26043");
+  assert.deepEqual(pack.isolation.map((x) => [x.order, x.applied]), [1, 2, 3, 4, 5, 6, 7, 8].map((n) => [n, false]));
+  assert.ok(pack.hazards.some((h) => h.hazard === "Heavy lift") && pack.hazards.some((h) => h.hazard === "LOTO"));
+  assert.equal(pack.jsa.title, "JSA template: Split-case pump HSC 350-500");
+  assert.equal(pack.jsa.hazards.length, 5);
+  assert.match(pack.ppe.text, /Safety boots/);
+  assert.ok(pack.lifting.lifts.some((l) => l.step === 6));
+  assert.ok(pack.lifting.masses.some((m) => /upper casing 410 kg/.test(m.text) && o.get(m.cite)?.type === "Chunk"));
+  assert.ok(pack.lifting.swl.some((m) => /SWL 2 t/.test(m.text)));
+  assert.equal(pack.lifting.certificate, null);
+  assert.equal(pack.msds.length, 4);
+  assert.ok(pack.msds.every((m) => o.get(m.cite)?.type === "Chunk"));
+  assert.deepEqual(pack.pid, []);
+  assert.deepEqual(pack.gaps, ["no open permit"]);
+  assert.equal(pack.complete, false);
+  noPerson(s, pack);
+  // asset_context carries it, for both agents
+  const { assetContext } = await import("../src/agents.mjs");
+  assert.deepEqual(assetContext(o, { id: "P-028", clearance: "technician" }, HLPB).safety.pack.isolation.length, 8);
+  // a point above the reader stays out of the pack, but still locks the step
+  o.upsert({ id: "ISP-HLP-B-08", type: "IsolationPoint", minClearance: "supervisor" });
+  assert.equal(safetyPack(o.view({ id: "P-028", clearance: "technician" }), o.get(HLPB)).isolation.length, 7);
+  assert.equal(safetyPack(o.view({ id: "P-009", clearance: "supervisor" }), o.get(HLPB)).isolation.length, 8);
+  // with a permit and every point applied, the pack is complete
+  const pt = act(s, "P-009", "open_permit", { assetId: HLPB, kind: "general", holderId: "P-028" }).objects[0];
+  for (const x of o.list("IsolationPoint", (y) => y.assetId === HLPB)) act(s, "P-009", "record_isolation", { permitId: pt, point: "-", isolationPointId: x.id });
+  const full = safetyPack(o.view({ id: "P-009", clearance: "supervisor" }), o.get(HLPB));
+  assert.deepEqual([full.gaps, full.complete, full.permit.id], [[], true, pt]);
+  noPerson(s, full);
+});
+
+test("C2 (G1): a valve's pack has its filter's valves from the P&ID, its JSA and the actuator lift; the seed's says what is missing", async () => {
+  const s = await synced(), o = s.ont, { safetyPack } = await import("../src/safety.mjs");
+  const pack = safetyPack(o.view({ id: "P-028", clearance: "technician" }), o.get(VALVE));
+  assert.ok(pack.pid.length >= 3 && pack.pid.every((v) => v.tag.startsWith("15AA01-") && v.tag !== "15AA01-inlet"));
+  assert.equal(pack.isolation.length, 4);
+  assert.match(pack.jsa.title, /Butterfly valve/);
+  assert.ok(pack.lifting.masses.some((m) => /28 kg/.test(m.text)));
+  const seed = createSystem({ seed: 7 }), sp = safetyPack(seed.ont.view({ id: "P-028", clearance: "technician" }), seed.ont.get(HLPB));
+  assert.deepEqual(sp.gaps, ["no isolation list for HLP-B", "no JSA for centrifugal pump", "no open permit"]);
+  assert.ok(sp.hazards.length > 0);
+});
+
+test("C2 (G1): Permit Guard alerts once on a running job whose pack is incomplete before an isolation step", async () => {
+  const s = await synced(), o = s.ont, mgr = { id: "P-001", clearance: "manager" };
+  const wo = act(s, "P-009", "create_work_order", { assetId: HLPB, title: "rings" }).objects[0];
+  const pt = act(s, "P-009", "open_permit", { assetId: HLPB, kind: "general", holderId: "P-028" }).objects[0];
+  act(s, "P-009", "record_isolation", { permitId: pt, point: "MCC" });
+  act(s, "P-028", "start_execution", { workOrderId: wo, personId: "P-028" });
+  s.runtime.run("Permit Guard", { actingUser: mgr, chain: false });
+  s.runtime.run("Permit Guard", { actingUser: mgr, chain: false });
+  const alerts = o.list("Alert", (a) => a.targetId === wo);
+  assert.equal(alerts.length, 1);
+  assert.match(alerts[0].title, /^HLP-B WO-N-\d+: safety pack incomplete before step 1: 8 of 8 isolations not applied$/);
+  const told = o.list("Notification", (n) => n.aboutId === wo);
+  assert.equal(told.length, 1);
+  assert.ok(told[0].to.every((id) => o.get(id).role === "shift_supervisor"));
+  noPerson(s, alerts[0].title);
+});
+
+test("C2 (G1): the Work Pack draft carries the safety pack as data and a Safety section", async () => {
+  const s = await synced(), o = s.ont, mgr = { id: "P-001", clearance: "manager" };
+  const al = act(s, "P-001", "raise_alert", { targetId: HLPB, title: "HLP-B test alert", score: 0.9 }).objects[0];
+  s.runtime.run("Work Pack", { actingUser: mgr, scope: { alertId: al }, chain: false });
+  const d = o.list("Draft", (x) => x.kind === "work-pack")[0];
+  assert.equal(d.data.safetyPack.isolation.length, 8);
+  assert.equal(d.data.safetyPack.workOrderId, d.aboutId);
+  assert.match(d.body, /\nSafety: 8 isolation points \(0 applied\); JSA: JSA template: Split-case pump HSC 350-500; gaps: no open permit/);
+});

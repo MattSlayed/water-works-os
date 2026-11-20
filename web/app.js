@@ -982,8 +982,10 @@ const views = {
     $("#permit")?.addEventListener("click", async () => {
       try {
         const p = await api("/api/actions/open_permit", { method: "POST", body: { params: { assetId: a.id, kind: "general", holderId: state.user } } });
-        await api("/api/actions/record_isolation", { method: "POST", body: { params: { permitId: p.decision.objects[0], point: `Local isolator at ${a.positionTag}`, by: state.user } } });
-        toast(`${p.decision.objects[0]} open on ${a.positionTag}, isolation recorded.`);
+        // every point on the asset's isolation list when it has one (Phase C ruling 5), else the local isolator
+        const points = (await api(`/api/assets/${encodeURIComponent(a.id)}/context`)).safety.isolationPoints;
+        for (const x of points.length ? points : [null]) await api("/api/actions/record_isolation", { method: "POST", body: { params: { permitId: p.decision.objects[0], point: x ? x.point : `Local isolator at ${a.positionTag}`, ...(x ? { isolationPointId: x.id } : {}), by: state.user } } });
+        toast(`${p.decision.objects[0]} open on ${a.positionTag}, ${points.length ? `all ${points.length} isolations` : "isolation"} recorded.`);
       } catch (e) { toast(e.message); }
     });
   },
