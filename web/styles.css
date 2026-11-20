@@ -144,6 +144,8 @@ pre { white-space: pre-wrap; font: 12px/1.5 var(--mono); background: var(--bg2);
 .toast.link.show { pointer-events: auto; } .toast a { color: var(--ink); text-decoration: underline; }
 /* the bell (Phase D): in the top bar's status group, its panel under it */
 .status { position: relative; }
+.offbadge { background: none; cursor: pointer; color: var(--amber); border-color: var(--amber); }
+.offbadge[hidden] { display: none; }
 .bell { position: relative; background: none; border: 1px solid var(--line); border-radius: var(--r); color: var(--muted); padding: 5px 7px; cursor: pointer; display: inline-flex; }
 .bell:hover, .bell[aria-expanded="true"] { color: var(--ink); border-color: var(--teal); }
 .bell b { position: absolute; top: -6px; right: -7px; min-width: 16px; padding: 0 4px; border-radius: 99px; background: var(--amber); color: #0a172a; font: 700 10px/16px var(--mono); }

@@ -2,6 +2,7 @@
 // the client saw; the server merges it (src/boards.mjs). Helpers come in through mountBoard's options, never app.js.
 import { DELETE_ASK, mountComments } from "./board-comments.js";
 import { createUndo, inverseOp, redoOf } from "./undo.js";
+import { withQueued } from "./offline.js";
 import { madeText, mountAsk, chipSubject, chipCard, procedureRows, procedureHtml, lastClosed, jobChoice, safetyHtml } from "./board-agent.js";
 export const BADGE = { sheet: "sheet", model3d: "3D", trend: "trend", record: "record", note: "note", spec: "spec", cad: "CAD", assessment: "assessment", figure: "figure", answer: "answer", chat: "chat", procedure: "procedure", safety: "safety" };
 const LEVELS = ["technician", "operator", "supervisor", "engineer", "manager"]; // CLEARANCES in src/ontology.mjs
@@ -281,7 +282,8 @@ export const backTo = (from, card, vp) => (from?.isConnected ? from : card || vp
 // update re-reads that card in place.
 const sigOf = (c, level) => c.kind + JSON.stringify({ ...c.ref, window: undefined }) + (c.kind === "note" ? "" : level);
 
-export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
+// offline (Phase D ruling 14): { take(board, subject), queued() }, the app's offline pack and my queue
+export function mountBoard(el, board, { me, api, esc, toast, spark, onGone, offline = null }) {
   let b = board, v = { k: 1, tx: 0, ty: 0 }, tool = "select", space = false, gone = false, disposed = false, refetchT = 0, lastClock = 0, specT = 0;
   let arrowFrom = null, arrowRaf = 0; // the card an arrow being drawn starts from; the pending redraw
   let cmT = 0, cmCounts = new Map(); // the debounced comments refetch; live comments per card
@@ -292,7 +294,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   const cards = new Map(); // card id -> { card, el, body, sig }
   el.innerHTML = `<div class="bboard">
     <div class="board-top"><button class="btn" data-b="back">Back</button><h1 class="board-title"></h1><span class="pill board-level"></span><span class="bppl" role="group" aria-label="On this board"></span>
-      <span class="btns"><button class="btn" data-b="share">Share</button><button class="btn" data-b="boardroom" aria-pressed="false">Boardroom</button><button class="btn" data-b="present" aria-pressed="false">Present</button><button class="btn" data-b="undo" aria-disabled="true" aria-keyshortcuts="Control+Z">Undo</button><button class="btn" data-b="redo" aria-disabled="true" aria-keyshortcuts="Control+Shift+Z Control+Y">Redo</button><button class="btn" data-b="note">+ Note</button><button class="btn" data-b="chat">+ Chat</button><button class="btn" data-b="record">+ Record</button><button class="btn" data-b="sheet">+ Sheet</button><button class="btn" data-b="cad">+ CAD</button><button class="btn" data-b="spec">+ Spec</button><button class="btn" data-b="model3d">+ 3D</button><button class="btn" data-b="figure">+ Figure</button><button class="btn" data-b="procedure">+ Procedure</button>
+      <span class="btns"><button class="btn" data-b="share">Share</button><button class="btn" data-b="offline">Take offline</button><button class="btn" data-b="boardroom" aria-pressed="false">Boardroom</button><button class="btn" data-b="present" aria-pressed="false">Present</button><button class="btn" data-b="undo" aria-disabled="true" aria-keyshortcuts="Control+Z">Undo</button><button class="btn" data-b="redo" aria-disabled="true" aria-keyshortcuts="Control+Shift+Z Control+Y">Redo</button><button class="btn" data-b="note">+ Note</button><button class="btn" data-b="chat">+ Chat</button><button class="btn" data-b="record">+ Record</button><button class="btn" data-b="sheet">+ Sheet</button><button class="btn" data-b="cad">+ CAD</button><button class="btn" data-b="spec">+ Spec</button><button class="btn" data-b="model3d">+ 3D</button><button class="btn" data-b="figure">+ Figure</button><button class="btn" data-b="procedure">+ Procedure</button>
       <button class="btn" data-b="comments" aria-expanded="false" aria-controls="bcmt">Comments</button><button class="btn" data-b="history" aria-expanded="false" aria-controls="bhist">History</button><button class="btn" data-b="fit">Fit</button>
       <button class="btn" data-b="in" aria-label="Zoom in">+</button><button class="btn" data-b="out" aria-label="Zoom out">−</button></span>
       <details class="bmenu"><summary class="btn">Board menu</summary><div class="bmenu-pop">
@@ -725,16 +727,31 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
       if (!pr) throw new Error("no released procedure");
       // my running job on this asset, read at my own view, whichever work order it is on; else the open ones to start
       // someone else's job under way is a line, never a Start; a supervisor may abandon it if their view holds it (review 2, M-2)
-      const exs = await api("/api/executions"), { ex, wo, start, busy } = jobChoice(ctx.openWork, exs.filter((e) => e.personId === me.id), ctx.asset.id, ctx.underWay);
+      const exs = await api("/api/executions"), { ex: ex0, wo, start, busy } = jobChoice(ctx.openWork, exs.filter((e) => e.personId === me.id), ctx.asset.id, ctx.underWay);
+      const ex = ex0 && withQueued(ex0, offline?.queued() || []); // my ticks waiting to sync show as queued (Phase D ruling 16)
+      const next = ex?.steps.find((s) => s.state === "todo")?.step ?? null;
       const stale = busy && LEVELS.indexOf(me.clearance) >= LEVELS.indexOf("supervisor") ? exs.find((e) => e.workOrderId === busy && e.state === "running") : null;
-      Object.assign(x, { wo, ex, stale });
+      Object.assign(x, { wo, ex, stale, note: ex && { assetId: ctx.asset.id, procedureId: pr.id, step: next, executionId: ex.id } });
       const done = ex ? ex.steps.filter((s) => s.state === "done").length : 0;
       x.body.innerHTML = `<p class="meta">${esc(ctx.asset.tag || aid)} · ${esc(pr.title)} v${esc(pr.version)}${pr.id !== pid ? ` · released since this card was added, over ${esc(pid)}` : ""}</p>
         ${ex ? `<p class="meta" role="status">Your job on ${esc(wo)}: ${done} of ${ex.steps.length} steps done</p>` : busy ? `<p class="meta" role="status">A job is under way on ${esc(busy)}. One job runs on an asset at a time.</p>${stale ? `<div class="btns"><button class="btn" type="button" data-abandon>Abandon job</button></div>` : ""}` : !start.length ? `<p class="meta">No open work order on this asset.</p>`
           : `${start.length > 1 ? `<p class="meta">${start.length} open jobs here. Pick the one you are starting:</p>` : ""}<div class="btns">${start.map((id) => `<button class="btn${start.length === 1 ? " primary" : ""}" type="button" data-start="${esc(id)}">Start job · ${esc(id)}</button>`).join("")}</div><p class="meta">One job runs on an asset at a time.</p>`}
-        ${procedureHtml(procedureRows(pr, ctx.specs, ex), esc, { next: ex?.steps.find((s) => s.state === "todo")?.step ?? null })}<p class="bprov">Released procedure · spec bands seeded, synthetic · readings: WaterOS field records · synthetic</p>`;
+        ${procedureHtml(procedureRows(pr, ctx.specs, ex), esc, { next })}
+        ${ex ? `<form class="bnote-f" data-note><label class="field">Field note${next != null ? ` at step ${esc(next)}` : ""}<textarea rows="2" maxlength="2000" required></textarea></label><div class="btns"><button class="btn" type="submit">Add field note</button></div></form>` : ""}<p class="bprov">Released procedure · spec bands seeded, synthetic · readings: WaterOS field records · synthetic</p>`;
       if (x.wired) return;
       x.wired = true;
+      // a field note at the step (Phase D ruling 16): add_knowledge_note as me; queued when offline
+      x.body.addEventListener("submit", async (e) => {
+        if (!e.target.matches("[data-note]")) return;
+        e.preventDefault();
+        const ta = e.target.querySelector("textarea"), text = ta.value.trim();
+        if (!text || !x.note) return;
+        try {
+          const r = await api("/api/actions/add_knowledge_note", { method: "POST", body: { params: { text, ...x.note } } });
+          ta.value = "";
+          toast(r.status === "queued" ? "Field note queued: it syncs when you're back online." : `Field note saved: ${r.decision?.objects?.[0] ?? ""}`);
+        } catch (err) { toast(err.message); }
+      });
       x.body.addEventListener("click", async (e) => {
         const btn = e.target.closest("[data-start], [data-tick], [data-abandon]");
         if (!btn) return;
@@ -744,7 +761,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
         try {
           if (why) await api("/api/actions/abandon_execution", { method: "POST", body: { params: { executionId: x.stale.id, reason: why.trim() } } });
           else if (btn.hasAttribute("data-start")) await api("/api/actions/start_execution", { method: "POST", body: { params: { workOrderId: btn.dataset.start, personId: me.id } } });
-          else await api("/api/actions/complete_step", { method: "POST", body: { params: { executionId: x.ex.id, step: Number(btn.dataset.tick), value: x.body.querySelector("[data-val]")?.value.trim() || null } } });
+          else if ((await api("/api/actions/complete_step", { method: "POST", body: { params: { executionId: x.ex.id, step: Number(btn.dataset.tick), value: x.body.querySelector("[data-val]")?.value.trim() || null } } })).status === "queued") toast(`Step ${btn.dataset.tick} queued: it syncs when you're back online.`);
         } catch (err) { toast(err.message); } // a lock or a refusal: the action's own sentence
         if (!disposed && cards.get(x.card.id) === x) renderProcedure(x);
       });
@@ -1185,6 +1202,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     else if (k === "history") showSide(hist.hidden ? "history" : null);
     else if (k === "comments") { if (cmtEl.hidden) openComments(null); else showSide(null); }
     else if (k === "fit") fit();
+    else if (k === "offline") offline?.take(b, chipSubject(b));
     else if (k === "share") navigator.clipboard.writeText(location.href).then(() => toast(`Link copied. Only people at ${b.minClearance} or above can open this board.`), () => toast(`Couldn't copy the link: ${location.href}. Only people at ${b.minClearance} or above can open this board.`));
     else if (k === "boardroom") boardroom(!bb.classList.contains("boardroom"));
     else if (k === "present") present();

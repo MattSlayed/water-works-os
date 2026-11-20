@@ -50,12 +50,12 @@ export const jobChoice = (openWork = [], mine = [], assetId, underWay = null) =>
 };
 export const procedureRows = (proc, specs = [], ex = null) => proc.steps.map((st) => ({ step: st.step, text: st.text, hazard: st.hazard || null,
   permit: !!st.requires?.permit, isolation: !!st.requires?.isolation, reading: st.requires?.reading || null, minutes: st.expectedMinutes ?? null,
-  specs: specs.filter((s) => s.step === st.step), done: ex?.steps.find((x) => x.step === st.step)?.state === "done" }));
+  specs: specs.filter((s) => s.step === st.step), done: ex?.steps.find((x) => x.step === st.step)?.state === "done", queued: ex?.steps.find((x) => x.step === st.step)?.state === "queued" }));
 const inBand = (s, v) => v >= s.lo && v <= s.hi;
 const specLine = (s, esc) => `${esc(s.measure)} ${esc(s.lo)}–${esc(s.hi)} ${esc(s.unit)}${s.target != null ? ` (target ${esc(s.target)})` : ""} · ${s.latest
   ? `latest ${esc(s.latest.value)} ${esc(s.latest.unit || s.unit)} · ${esc(String(s.latest.at).slice(0, 10))} · ${inBand(s, Number(s.latest.value)) ? "within band" : "outside band"}` : "no reading yet"}`;
 // next: the step my running job is on, which gets its Done button (and the reading it takes); flags are words, not colour alone
-export const procedureHtml = (rows, esc, { next = null } = {}) => `<ol class="bproc">${rows.map((r) => `<li${r.done ? ' class="done"' : ""}><p><b>Step ${esc(r.step)}.</b> ${esc(r.text)}${r.done ? " · done" : ""}</p>
+export const procedureHtml = (rows, esc, { next = null } = {}) => `<ol class="bproc">${rows.map((r) => `<li${r.done ? ' class="done"' : ""}><p><b>Step ${esc(r.step)}.</b> ${esc(r.text)}${r.done ? " · done" : r.queued ? " · queued, syncs when back online" : ""}</p>
   <p class="meta">${[r.permit && `<span class="bflag">PERMIT</span>`, r.isolation && `<span class="bflag">ISOLATION</span>`, r.hazard && `Hazard: ${esc(r.hazard)}`, r.minutes != null && `${esc(r.minutes)} min`].filter(Boolean).join(" · ")}</p>
   ${r.specs.map((s) => `<p class="meta">Spec: ${specLine(s, esc)}</p>`).join("")}${r.step === next ? `<div class="btns">${r.reading ? `<label class="field">${esc(r.reading.measure)} (${esc(r.reading.unit)})<input data-val inputmode="decimal" autocomplete="off"></label>` : ""}<button class="btn primary" type="button" data-tick="${esc(r.step)}">Done</button></div>` : ""}</li>`).join("")}</ol>`;
 export const sparesHtml = (parts, esc) => `<table class="bspec"><thead><tr><th scope="col">Part</th><th scope="col">On hand</th><th scope="col">Bin</th><th scope="col">Lead time</th></tr></thead><tbody>${parts.map((p) => {

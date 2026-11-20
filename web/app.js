@@ -1,6 +1,7 @@
 // Water Works OS web console. Plain ES modules, no build step. Every request carries the acting person;
 // the server prunes what that person may not see before it leaves.
 import { noteHref, notificationsHtml, unreadCount } from "/board-comments.js";
+import { createOfflineApi } from "/offline.js";
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 // a citation reads by its label, its id kept for tracing (Phase C review 1)
@@ -10,12 +11,12 @@ const store = { get: (k, d) => { try { return localStorage.getItem(k) ?? d; } ca
 const state = { user: store.get("wwos.user", "P-001"), me: null, twin: null, copilot: null, layers: { assets: true, alerts: true, people: true, permits: true } };
 const proposed = {}; // suggestion id -> the procedure version it proposed, so a retry after a failed accept only accepts
 
-async function api(path, { method = "GET", body, keepalive = false } = {}) {
-  const res = await fetch(path, { method, keepalive, headers: { "x-acting-user": state.user, "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
-  const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw Object.assign(new Error(json.error || res.statusText), { status: res.status });
-  return json;
-}
+// Every request goes through the offline api (Phase D rulings 14-16): offline, reads come from the acting person's own
+// pack, and step ticks and field notes queue; it is the only code that reads or writes a pack.
+const lsStore = { getItem: (k) => localStorage.getItem(k), setItem: (k, v) => localStorage.setItem(k, v), removeItem: (k) => localStorage.removeItem(k) };
+const off = createOfflineApi({ fetch: (...a) => fetch(...a), caches: globalThis.caches, store: lsStore,
+  who: () => ({ id: state.user, signedIn: (state.me ? state.me.signedIn : store.get("wwos.signedIn", "")) || null }), onState: () => drawNet(), onSync: synced });
+const api = off.api;
 // a KG tool call through /mcp, the door the agents use; the server runs it as the acting person and prunes the result
 async function kg(name, args) {
   const res = await fetch("/mcp", { method: "POST", headers: { "x-acting-user": state.user, "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) });
@@ -775,7 +776,13 @@ const views = {
     let b;
     try { b = await api(`/api/boards/${encodeURIComponent(id)}`); } catch (e) { if (e.status === 404) return gone(); throw e; }
     const { mountBoard } = await import("/board.js");
-    state.board = mountBoard(view, b, { me: state.me, api, esc, toast, spark, onGone: gone });
+    // Take offline (ruling 14): pack it as me, then draw it again so every read the board makes is kept too
+    const offline = { queued: () => off.queued(), take: async (bd, subject) => {
+      const n = await off.take(bd, subject);
+      toast(`Offline pack ready: ${n} reads kept for you. Reads you make while it is on are kept too.`);
+      route();
+    } };
+    state.board = mountBoard(view, b, { me: state.me, api, esc, toast, spark, onGone: gone, offline });
     if (commentId) state.board.focusComment(commentId);
   },
   async refreshPlant() {
@@ -1539,7 +1546,7 @@ async function route() {
   if (name !== "region") { state.region?.dispose(); state.region = null; state.regionRefresh = null; }
   const fn = views[name];
   if (!fn) { view.innerHTML = `<h1>Not found</h1>`; return; }
-  try { await fn(arg ? decodeURIComponent(arg) : undefined); } catch (e) { view.innerHTML = `<h1>${e.status === 404 ? "Not found, or not visible to you" : "Something went wrong"}</h1><p class="sub">${esc(e.message)}</p>`; }
+  try { await fn(arg ? decodeURIComponent(arg) : undefined); } catch (e) { view.innerHTML = `<h1>${e.offline ? "Offline" : e.status === 404 ? "Not found, or not visible to you" : "Something went wrong"}</h1><p class="sub">${esc(e.message)}</p>`; }
   view.focus({ preventScroll: true });
 }
 document.addEventListener("click", async (e) => {
@@ -1599,18 +1606,29 @@ $("#cmd").addEventListener("submit", closeSugg);
 document.addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); $("#cmd-input").focus(); } });
 
 async function boot() {
-  const people = await fetch("/api/people", { headers: { "x-acting-user": "P-001" } }).then((r) => r.json());
+  navigator.serviceWorker?.register("/sw.js").catch(() => {}); // the app's own files, for loading offline (Phase D ruling 13)
+  // offline: the people list from my pack, else just me
+  const people = await fetch("/api/people", { headers: { "x-acting-user": "P-001" } }).then((r) => r.json()).catch(() => api("/api/people")).catch(() => [{ id: state.user, role: "offline", clearance: "?" }]);
   const sel = $("#role");
   sel.innerHTML = people.map((p) => `<option value="${esc(p.id)}" ${p.id === state.user ? "selected" : ""}>${esc(p.id)} · ${esc(p.role.replace(/_/g, " "))} (${esc(p.clearance)})</option>`).join("");
-  sel.addEventListener("change", () => { state.board?.dispose(); state.board = null; state.user = sel.value; store.set("wwos.user", sel.value); closeBell(); connect(); loadMe().then(route); });
+  sel.addEventListener("change", () => { state.board?.dispose(); state.board = null; state.user = sel.value; state.me = null; store.set("wwos.user", sel.value); closeBell(); drawNet(); connect(); loadMe().then(() => { off.sync(); return route(); }); });
+  addEventListener("online", () => off.sync());
+  $("#netbadge").addEventListener("click", () => { if ($("#bellpop").hidden) $("#bell").click(); });
   await loadMe();
   connect();
   window.addEventListener("hashchange", route);
   route();
+  drawNet(); off.sync();
 }
 async function loadMe() {
-  try { state.me = await api("/api/me"); } catch { state.user = "P-001"; state.me = await api("/api/me"); }
-  const c = await api("/api/console");
+  try { state.me = await api("/api/me"); } catch (e) {
+    // offline with no pack: who I was, as far as this browser knows; the server decides everything once back
+    if (e.offline) state.me = { id: state.user, name: state.user, role: "", clearance: "technician" };
+    else { state.user = "P-001"; state.me = await api("/api/me"); }
+  }
+  store.set("wwos.signedIn", state.me.signedIn || "");
+  const c = await api("/api/console").catch(() => null);
+  if (!c) return bell();
   $("#clock").textContent = new Date(c.clock).toISOString().slice(0, 16).replace("T", " ") + " plant";
   const chip = $("#llm-chip");
   chip.textContent = c.llm ? "Claude on" : "deterministic agents";
@@ -1626,8 +1644,34 @@ async function bell() {
   const n = unreadCount(list, store.get(`wwos.seen.${state.user}`, ""));
   $("#bell-n").textContent = n || "";
   $("#bell").setAttribute("aria-label", n ? `Notifications, ${n} new` : "Notifications");
-  if (!$("#bellpop").hidden) $("#bellpop").innerHTML = `<h2>Notifications</h2>${notificationsHtml(list.slice(0, 20), esc)}`;
+  if (!$("#bellpop").hidden) $("#bellpop").innerHTML = `<h2>Notifications</h2>${notificationsHtml(list.slice(0, 20), esc)}${offlineHtml()}`;
   return list;
+}
+// The bell panel's offline part (Phase D rulings 15-16): what didn't sync, my pack, and Work offline
+function offlineHtml() {
+  const s = off.state();
+  return `${s.refused.length ? `<h2>Not synced</h2><ul class="list">${s.refused.map((r, i) => `<li>${esc({ complete_step: `Step ${r.params.step} done`, add_knowledge_note: "Field note" }[r.action] || r.action)} · ${esc(time(r.at))}<div class="meta" style="color:var(--amber)">${esc(r.reason)}</div><button class="linkbtn" type="button" data-dismiss="${i}">Dismiss</button></li>`).join("")}</ul>` : ""}
+    <h2>Offline</h2><p class="meta">${s.pack ? `Offline pack: board ${esc(s.pack.boardId)}, taken ${esc(time(s.pack.at))}. Your reads are kept in it while it is on.` : "No offline pack. Open a job's board and press Take offline."}${s.queued ? ` ${s.queued} change(s) waiting to sync.` : ""}</p>
+    <label class="consent"><input type="checkbox" id="workoff" ${s.forced ? "checked" : ""}> Work offline</label>${s.pack ? ` <button class="btn" type="button" data-drop>Drop offline pack</button>` : ""}`;
+}
+$("#bellpop").addEventListener("click", async (e) => {
+  const d = e.target.closest("[data-dismiss]");
+  if (d) { off.dismiss(Number(d.dataset.dismiss)); bell(); }
+  if (e.target.closest("[data-drop]")) { await off.drop(); toast("Offline pack dropped."); bell(); }
+});
+$("#bellpop").addEventListener("change", (e) => { if (e.target.id === "workoff") off.workOffline(e.target.checked); });
+// The badge (ruling 15): offline, changes waiting, or a refusal to read
+function drawNet() {
+  const s = off.state(), b = $("#netbadge");
+  b.hidden = !s.offline && !s.queued && !s.refused.length;
+  b.textContent = [s.offline ? "Offline" : null, s.queued ? `${s.queued} queued` : null, s.refused.length ? `${s.refused.length} not synced` : null].filter(Boolean).join(" · ");
+  if (!$("#bellpop").hidden) bell();
+}
+// a replay finished (ruling 16): said, and a refusal stays in the bell panel until dismissed
+function synced({ synced: n, refused }) {
+  if (refused.length) toast(`${n ? `${n} synced. ` : ""}Not synced: ${refused[0].reason}${refused.length > 1 ? ` (and ${refused.length - 1} more, in the bell)` : ""}`);
+  else toast(`${n} offline change(s) synced.`);
+  if (location.hash.startsWith("#/board/")) route();
 }
 function closeBell() { const pop = $("#bellpop"); pop.hidden = true; pop.innerHTML = ""; $("#bell").setAttribute("aria-expanded", "false"); }
 $("#bell").addEventListener("click", async () => {

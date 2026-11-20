@@ -234,3 +234,139 @@ test("D5 (G15): typeAhead waits for typing to pause and drops an answer to an ol
   assert.match(src("web/app.js"), /typeAhead\(cmdIn, /);
   assert.match(src("web/index.html"), /id="cmd-input"[^>]*role="combobox"[^>]*aria-controls="cmd-opts"/);
 });
+
+// ---- D6 (G16): the offline pack, the queue and the service worker ----
+import vm from "node:vm";
+// Cache Storage and localStorage, in memory, as the browser gives them
+const fakeCaches = () => {
+  const all = new Map();
+  const open = async (name) => {
+    if (!all.has(name)) all.set(name, new Map());
+    const m = all.get(name);
+    return { put: async (u, r) => { m.set(u, await r.text()); }, match: async (u) => (m.has(u) ? new Response(m.get(u), { headers: { "content-type": "application/json" } }) : undefined), delete: async (u) => m.delete(u) };
+  };
+  return { all, open, delete: async (n) => all.delete(n) };
+};
+const fakeStore = () => { const m = new Map(); return { m, getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) }; };
+
+test("D6 (G16): the pack is the person's: a switch of person, or another signed-in email, never reads it; a refused read leaves it", async () => {
+  const { createOfflineApi, packName, OFFLINE_READ } = await import("../web/offline.js");
+  assert.notEqual(packName({ id: "P-028", signedIn: null }), packName({ id: "P-029", signedIn: null }));
+  assert.notEqual(packName({ id: "P-028", signedIn: "a@x" }), packName({ id: "P-028", signedIn: "b@x" }));
+  let who = { id: "P-028", signedIn: null }, up = true, status = 200;
+  const fetchF = async (path, init) => { if (!up) throw new TypeError("Failed to fetch"); return new Response(JSON.stringify({ path, as: init.headers["x-acting-user"] }), { status }); };
+  const caches = fakeCaches(), off = createOfflineApi({ fetch: fetchF, caches, store: fakeStore(), who: () => who });
+  assert.deepEqual(await off.api("/api/boards/BRD-1"), { path: "/api/boards/BRD-1", as: "P-028" });
+  assert.equal(caches.all.size, 0, "nothing is kept before Take offline");
+  await off.take({ id: "BRD-1", minClearance: "technician", cards: [] }, null);
+  assert.ok(caches.all.get(packName(who)).has("/api/boards/BRD-1"));
+  up = false;
+  assert.deepEqual(await off.api("/api/boards/BRD-1"), { path: "/api/boards/BRD-1", as: "P-028" });
+  assert.equal(off.state().offline, true);
+  who = { id: "P-029", signedIn: null };                                  // switched person in the app
+  await assert.rejects(off.api("/api/boards/BRD-1"), { message: OFFLINE_READ });
+  who = { id: "P-028", signedIn: "other@x" };                            // another signed-in email, same persona
+  await assert.rejects(off.api("/api/boards/BRD-1"), { message: OFFLINE_READ });
+  // back online as P-028: a raise answers 404, and the read leaves the pack
+  who = { id: "P-028", signedIn: null }; up = true; status = 404;
+  await assert.rejects(off.api("/api/boards/BRD-1"));
+  assert.ok(!caches.all.get(packName(who)).has("/api/boards/BRD-1"));
+  await off.drop();
+  assert.ok(!caches.all.has(packName(who)));
+  assert.equal(off.state().pack, null);
+});
+
+test("D6 (G16): a job pack lists the board, its comments, the asset's SOP, safety, specs and spares, and its records at the board's level", async () => {
+  const { packUrls } = await import("../web/offline.js");
+  const b = { id: "BRD-7", minClearance: "technician", cards: [{ kind: "record", ref: { ids: ["WO-1", "WO 2"] } }, { kind: "sheet", ref: { ids: [], sheet: "RB-PID-05" } }, { kind: "procedure", ref: { ids: ["PRC-1", "AST-9"] } }, { kind: "safety", ref: { ids: ["AST-9"] } }] };
+  const u = packUrls(b, "AST-85704");
+  for (const x of ["/api/boards/BRD-7", "/api/boards/BRD-7/comments", "/api/me", "/api/executions", "/api/me/notifications",
+    "/api/assets/AST-85704/context?level=technician", "/api/assets/AST-85704/specs?level=technician", "/api/assets/AST-85704/model?level=technician",
+    "/api/objects/WO-1?level=technician", "/api/objects/WO%202?level=technician", "/api/plant/sheets/RB-PID-05?level=technician", "/api/assets/AST-9/context?level=technician"]) assert.ok(u.includes(x), x);
+  assert.equal(new Set(u).size, u.length);
+});
+
+test("D6 (G16): offline, a step tick and a field note queue as their maker; any other write is refused; only my queue shows", async () => {
+  const { createOfflineApi, OFFLINE_WRITE, withQueued } = await import("../web/offline.js");
+  let who = { id: "P-028", signedIn: null };
+  const off = createOfflineApi({ fetch: async () => { throw new TypeError("offline"); }, caches: fakeCaches(), store: fakeStore(), who: () => who });
+  assert.deepEqual(await off.api("/api/actions/complete_step", { method: "POST", body: { params: { executionId: "EXE-1", step: 2, value: "0.5" } } }), { status: "queued" });
+  assert.deepEqual(await off.api("/api/actions/add_knowledge_note", { method: "POST", body: { params: { text: "sleeve oval" } } }), { status: "queued" });
+  await assert.rejects(off.api("/api/actions/raise_issue", { method: "POST", body: { params: { title: "x" } } }), { message: OFFLINE_WRITE });
+  await assert.rejects(off.api("/api/boards/BRD-1/comments", { method: "POST", body: { text: "x" } }), { message: OFFLINE_WRITE });
+  assert.equal(off.state().queued, 2);
+  const ex = { id: "EXE-1", steps: [{ step: 1, state: "done" }, { step: 2, state: "todo" }, { step: 3, state: "todo" }] };
+  assert.deepEqual(withQueued(ex, off.queued()).steps.map((s) => s.state), ["done", "queued", "todo"]);
+  off.workOffline(true);                                                    // working offline, nothing replays
+  assert.deepEqual([await off.sync(), off.state().queued, off.state().offline], [{ synced: 0, refused: [] }, 2, true]);
+  who = { id: "P-029", signedIn: null };
+  assert.equal(off.state().queued, 0);
+  assert.deepEqual(off.queued(), []);
+  assert.equal(withQueued(ex, off.queued()), ex);
+});
+
+test("D6 (G16): on reconnect the queue replays in order through the actions, as its maker; a refusal is kept and shown, not dropped", async () => {
+  const { createOfflineApi } = await import("../web/offline.js");
+  const o = sys.ont, wo = act(sys, "P-009", "create_work_order", { assetId: "AST-85704", title: "D6 rings" }).decision.objects[0];
+  const started = act(sys, "P-028", "start_execution", { workOrderId: wo, personId: "P-028" });
+  assert.equal(started.status, "done", started.reason);
+  const ex = o.list("Execution", (e) => e.workOrderId === wo)[0];
+  let up = false, who = { id: "P-028", signedIn: null };
+  const fetchF = (path, init) => (up ? fetch(base + path, init) : Promise.reject(new TypeError("offline")));
+  const off = createOfflineApi({ fetch: fetchF, caches: fakeCaches(), store: fakeStore(), who: () => who });
+  assert.deepEqual(await off.sync(), { synced: 0, refused: [] });          // an empty sync leaves the next one free
+  await off.api("/api/actions/add_knowledge_note", { method: "POST", body: { params: { text: "ZEBRA-D6 sleeve oval, measure at three points", assetId: "AST-85704", executionId: ex.id } } });
+  await off.api("/api/actions/complete_step", { method: "POST", body: { params: { executionId: ex.id, step: ex.steps[0].step + 5 } } }); // not the next step: refused
+  // P-029 queues too, on this browser: P-028's sync never sends it
+  who = { id: "P-029", signedIn: null };
+  await off.api("/api/actions/add_knowledge_note", { method: "POST", body: { params: { text: "ZEBRA-D6-OTHER" } } });
+  who = { id: "P-028", signedIn: null }; up = true;
+  const r = await off.sync();
+  assert.deepEqual([r.synced, r.refused.length], [1, 1]);
+  const note = o.list("KnowledgeNote", (n) => n.text.startsWith("ZEBRA-D6 "))[0];
+  assert.equal(note.authorId, "P-028");                                    // made as its maker
+  assert.ok(!o.list("KnowledgeNote", (n) => n.text === "ZEBRA-D6-OTHER").length);
+  assert.match(r.refused[0].reason, /the next step is/);
+  assert.equal(off.state().queued, 0);
+  assert.deepEqual(off.state().refused.map((x) => [x.action, x.reason]), [["complete_step", r.refused[0].reason]]);
+  off.dismiss(0);
+  assert.equal(off.state().refused.length, 0);
+  who = { id: "P-029", signedIn: null };
+  assert.equal(off.state().queued, 1);                                     // still waiting for its maker
+});
+
+test("D6 (G16): the service worker keeps the app's files and never answers /api/, /mcp or the event stream", async () => {
+  const code = src("web/sw.js"), handlers = {}, store = new Map();
+  const self = { location: { origin: "http://h" }, addEventListener: (k, f) => (handlers[k] = f), skipWaiting: () => {}, clients: { claim: async () => {} } };
+  let up = true;
+  const sandbox = { self, URL, Response, caches: { open: async () => ({ put: async (r, res) => store.set(r.url, res), addAll: async () => {} }), match: async (r) => store.get(typeof r === "string" ? `http://h${r}` : r.url) },
+    fetch: async () => { if (!up) throw new TypeError("offline"); return new Response("ok", { status: 200 }); } };
+  vm.runInNewContext(code, sandbox);
+  const ev = (url, method = "GET", mode = "cors") => { const e = { request: { url, method, mode }, responded: null, respondWith: (p) => (e.responded = p) }; handlers.fetch(e); return e; };
+  for (const u of ["http://h/api/boards/BRD-1", "http://h/api/events?as=P-028", "http://h/mcp"]) assert.equal(ev(u).responded, null, u);
+  assert.equal(ev("http://h/app.js", "POST").responded, null);
+  assert.equal(ev("http://other/app.js").responded, null);
+  assert.equal(await (await ev("http://h/app.js").responded).text(), "ok");
+  await new Promise((r) => setTimeout(r, 5));
+  up = false;
+  assert.equal(await (await ev("http://h/app.js").responded).text(), "ok"); // from its cache
+  assert.ok(![...store.keys()].some((k) => k.includes("/api/")));
+  assert.match(code, /const SHELL = "wwos-shell-v1"/);
+});
+
+test("D6 (G16): the app uses the offline api, registers the worker, shows the badge, and the board takes a pack", () => {
+  const app = src("web/app.js"), board = src("web/board.js"), html = src("web/index.html");
+  assert.match(app, /const off = createOfflineApi\(\{/);
+  assert.match(app, /const api = off\.api;/);
+  assert.match(app, /navigator\.serviceWorker\?\.register\("\/sw\.js"\)/);
+  assert.match(app, /addEventListener\("online", /);
+  assert.match(html, /<button[^>]*id="netbadge"[^>]*hidden/);
+  assert.match(board, /data-b="offline">Take offline<\/button>/);
+  assert.match(board, /offline\?\.take\(b, chipSubject\(b\)\)/);
+  assert.match(board, /withQueued\(ex0, offline\?\.queued\(\) \|\| \[\]\)/);
+  assert.match(board, /\/api\/actions\/add_knowledge_note/);
+  // the bell panel holds Work offline, Drop offline pack and what didn't sync
+  assert.match(app, /id="workoff"/);
+  assert.match(app, /data-drop/);
+  assert.match(app, /Not synced/);
+});
