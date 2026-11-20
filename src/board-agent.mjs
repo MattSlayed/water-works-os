@@ -1,7 +1,7 @@
 // The Site Agent on a board (Industrial Canvas spec §6.7, plan phase 4, Task 4.6). A turn reads as nobody at the
 // board's level (ruling 2), its reply and every artifact are scrubbed at that level (rulings 4 and 26), and it lands as
 // one server-made agent_turn of the asking person, so it is audited, levelled and redacted like any card (ruling 23).
-import { withholder, unnamer } from "./kg/tools.mjs";
+import { withholder, unnamer, forClaude } from "./kg/tools.mjs";
 import { citationsIn, citeIds } from "./site-agent.mjs";
 import { aboutIds, checkCard, NOT_CARDS, ARTIFACT_KINDS } from "./boards.mjs";
 import { assess, ASSESS_KINDS } from "./assess.mjs";
@@ -53,8 +53,9 @@ const seenAt = (ont, board) => { const v = ont.view(atLevel(board)); return new 
 // so a 409 when it is raised or deleted tells nothing, and without it the words read would land uncited. Only ids
 // visible at that moment are added, so a guessed id in the question never arms a 409 for something made hidden later.
 const reading = (ont, board, seen) => {
-  const view = ont.view(atLevel(board)), un = unnamer(ont);
-  return (s) => { for (const id of String(s).match(/\b(?:BRD|BCM|PSN|ANS)-[A-Za-z0-9-]*[A-Za-z0-9]/g) || []) if (view.get(id)) seen.add(id); return un(s); };
+  // the whole Claude scrub at the board's level, withholder and unnamer, never the unnamer alone (Phase E review 8, C1)
+  const view = ont.view(atLevel(board)), clean = forClaude(ont, view);
+  return (s) => { for (const id of String(s).match(/\b(?:BRD|BCM|PSN|ANS)-[A-Za-z0-9-]*[A-Za-z0-9]/g) || []) if (view.get(id)) seen.add(id); return clean(String(s)); };
 };
 const changed = (ont, board, texts, touched, seen) => { const view = ont.view(atLevel(board)); return texts.some((t) => citeIds(t ?? "").some((c) => { const id = c.split(/[@#]/)[0]; return TRACKED.test(c) && seen.has(id) && touched.has(id) && !there(view, c) && !unmade(view, c); })); };
 // a citation's label is the cited object's title, which a later raise could hide: scrubbed like the text
@@ -76,7 +77,7 @@ export function boardPreface(ont, board, chatId = null) {
     ...section("History (archived: tried or dropped, not current):", [
       ...board.archived.map((a) => w(isArrow(a) ? `archived arrow ${a.item.from} → ${a.item.to}${a.item.label ? `: ${a.item.label}` : ""}` : `archived: ${idLine(a.item)}${a.reason ? ` (${a.reason})` : ""}`)),
       ...comments.filter((c) => c.archived).map((c) => `archived comment, ${name(c.authorId)}: ${w(c.text)}`)]),
-    ...section("This chat so far (oldest first):", (chat?.opts.turns || []).slice(-6).flatMap((t) => [`${name(t.by)} asked: ${w(t.question)}`, `You answered: ${w(cut(t.text, 600))}`]))
+    ...section("This chat so far (oldest first):", (chat?.opts.turns || []).slice(-6).flatMap((t) => [`${name(t.by)} asked: ${w(t.question)}`, `You answered: ${cut(w(t.text), 600)}`]))
   ];
   // shortcut: cut at the end; drop the oldest history first if long boards lose what matters
   return unnamer(ont)(out.join("\n")).slice(0, 12000);
@@ -137,7 +138,7 @@ export function createBoardAgent({ ont, tel, actions, siteAgent, read = (id, w) 
     const mine = new Set(aboutIds(board));
     return view.list("Board", (o) => o.id !== board.id && o.status === "archived" && o.conclusion?.text && aboutIds(o).some((id) => mine.has(id)))
       .sort((a, b) => String(b.conclusion.at).localeCompare(String(a.conclusion.at))).slice(0, 2)
-      .map((o) => `Earlier board "${o.title}" concluded: ${cut(o.conclusion.text, 300)} [${o.id}#conclusion]`);
+      .map((o) => `Earlier board "${o.title}" concluded: ${cut(withholder(ont, view)(o.conclusion.text), 300)} [${o.id}#conclusion]`);
   };
 
   async function askIn(touched, viewer, boardId, question, { chatId = null, commentId = null } = {}) {

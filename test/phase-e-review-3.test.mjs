@@ -99,3 +99,21 @@ test("review 7: an invisible character inside a hidden tag, name or id never reb
     for (const out of [toClaude, onScreen]) assert.doesNotMatch(out, new RegExp(`CHL-B|${name}|${chl.id}`, "i"), `${text} -> ${out}`);
   }
 });
+
+test("review 8: a hidden tag never reaches Claude as an object key, and a snippet is cut after it is scrubbed", async () => {
+  const { createKgTools } = await import("../src/kg/tools.mjs");
+  const { createMemoryBackend } = await import("../src/kg/backend-memory.mjs");
+  const s = createSystem({ seed: 7 }), o = s.ont, tech = { id: "P-028", clearance: "technician" };
+  const tools = createKgTools({ backend: createMemoryBackend(s), ont: o, tel: s.tel, crosswalk: {} }), t = (n) => tools.find((x) => x.name === n);
+  const pm = o.list("PlantModel")[0];
+  const got = JSON.stringify(await t("get").run({ id: pm.id }, tech));
+  for (const tag of ["CHL-A", "CHL-B", "GEN-1"]) assert.ok(!got.includes(`"${tag}"`), `${tag} as a key in ${got.slice(0, 120)}`);
+  assert.doesNotMatch(JSON.stringify(forClaude(o, o.view(tech))({ "CHL-B": { grade: "x" } })), /CHL-B/);
+  // a board comment naming a hidden asset just before the snippet's end
+  const gen = o.list("Asset", (a) => a.positionTag === "GEN-1")[0];
+  const board = s.actions.invoke({ action: "create_board", params: { originId: "AST-85704" }, actor: { kind: "person", ...tech } }).decision.objects[0];
+  const text = `${"x".repeat(236)} ${gen.name} ${gen.id} GEN-1 tail`;
+  assert.equal(s.actions.invoke({ action: "comment_on_board", params: { boardId: board, text }, actor: { kind: "person", ...tech } }).status, "done");
+  const docs = JSON.stringify(await t("documents").run({ about: board }, tech));
+  for (const bit of [gen.name.slice(0, 6), gen.id.slice(0, 6), "GEN-"]) assert.ok(!docs.includes(bit), `${bit} in a snippet`);
+});

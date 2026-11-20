@@ -1205,3 +1205,13 @@ Steward suggestion that becomes the engineer's own `propose_procedure_version`. 
   - Claude-bound text loses every combining mark, so decomposed accents and non-Latin scripts degrade. Units are unaffected.
   - The Steward checks an author's clearance against the note's level, not the procedure's. Every procedure is read
     at technician level today.
+- [x] **Review round 8** (Phase E).
+  - C1: hidden tags reached Claude and MCP as object keys, for example a plant model's `bindings` keyed by "CHL-B".
+    The board ask path also ran only the unnamer.
+    - The tool scrub and `forClaude` now clean keys too.
+    - The board path runs the full Claude scrub (withholder, then unnamer) at the board's level.
+  - I1: snippets were cut before they were scrubbed, so a hidden term at the cut leaked in part.
+    - The documents tool now scrubs, then cuts.
+    - The board preface's chat turns and closed-board memory now scrub before cutting.
+- Known limit: the withholder needs a word edge, so a hidden id or tag glued to letters ("xxAST-94429") passes. This is
+  the same class as the obfuscation limits.

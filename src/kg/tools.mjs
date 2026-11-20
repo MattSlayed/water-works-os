@@ -75,7 +75,7 @@ const claudeText = (ont, view) => { const w = withholder(ont, view), un = unname
 // (the Copilot's context, Phase E review 1, C2; the Site Agent's own text, review 2, K1)
 export const forClaude = (ont, view) => {
   const t = claudeText(ont, view);
-  const go = (v) => (typeof v === "string" ? t(v) : Array.isArray(v) ? v.map(go) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, go(x)])) : v);
+  const go = (v) => (typeof v === "string" ? t(v) : Array.isArray(v) ? v.map(go) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [t(k), go(x)])) : v); // keys too (review 8)
   return go;
 };
 // A board's passages the view may read (spec §6.7 "Memory"): a closed board's conclusion, its notes live or archived, and
@@ -153,7 +153,8 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
   // and inside free text (an alert title naming a person, say), each such id or name is withheld, not the whole string
   // dropped, and so is a person's bare first name or surname: every tool result reaches Claude (Phase E review 2, K1)
   const scrub = (view, v, w = claudeText(ont, view)) => Array.isArray(v) ? v.filter((x) => !hidden(view, x)).map((x) => scrub(view, x, w))
-    : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).filter(([, x]) => !hidden(view, x)).map(([k, x]) => [k, scrub(view, x, w)]))
+    // keys too: a plant model's bindings are keyed by tag (Phase E review 8, C1)
+    : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).filter(([k, x]) => !hidden(view, x) && !hidden(view, k)).map(([k, x]) => [w(k), scrub(view, x, w)]))
     : typeof v === "string" ? w(v) : v;
 
   // nodes, aliases and machine-in-structure edges from the viewer's released model, process edges from the backend:
@@ -295,10 +296,12 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
         const isAbout = (c) => !about || c.documentId === about || governs.has(c.documentId) || near.has(c.assetId) || view.links(c.id, { rel: "ABOUT", dir: "out" }).some((l) => near.has(l.to));
         const all = view.list("Chunk"), chunked = new Set(all.map((c) => c.documentId)), heads = (c) => has(c.heading);
         const at = (c) => ont.get(c.documentId)?.at || "";
+        // a snippet is cut after it is scrubbed, so no part of a hidden term is left at the cut (Phase E review 8, I1)
+        const clean = claudeText(ont, view), snip = (s) => clean(String(s ?? "")).slice(0, 240);
         const chunks = all.filter((c) => isAbout(c) && (!s || has(`${c.heading}\n${c.text}`)))
           // dated documents (progress reports) about one object read newest first
           .sort((a, b) => (s ? heads(b) - heads(a) : 0) || (about ? at(b).localeCompare(at(a)) : 0) || a.order - b.order)
-          .map((c) => ({ id: c.id, type: "Chunk", documentId: c.documentId, heading: c.heading, snippet: c.text.slice(0, 240), cite: c.id }));
+          .map((c) => ({ id: c.id, type: "Chunk", documentId: c.documentId, heading: c.heading, snippet: snip(c.text), cite: c.id }));
         const steps = view.list("Procedure", (p) => !chunked.has(p.documentId) && (!about || about === p.id || about === p.documentId || governs.has(p.documentId))).flatMap((p) =>
           (p.steps || []).filter((st) => !s || has(`${p.title}\n${st.text}`))
             .map((st) => ({ id: p.id, type: "ProcedureStep", documentId: p.documentId, step: st.step, snippet: st.text, ...stepFields(st), cite: `${p.id}#${st.id}` })));
@@ -306,7 +309,7 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
         const boards = view.list("Board", (b) => !about || about === b.id || aboutIds(b).some((x) => near.has(x))).flatMap((b) => passagesOf(view, b))
           .filter((p) => has(`${p.heading}\n${p.text}`))
           .sort((a, b) => (b.type === "BoardConclusion") - (a.type === "BoardConclusion") || String(b.at ?? "").localeCompare(String(a.at ?? "")))
-          .map(({ text, at, ...p }) => ({ ...p, snippet: text.slice(0, 240), ...(p.type === "BoardNote" ? {} : { at }) }));
+          .map(({ text, at, ...p }) => ({ ...p, snippet: snip(text), ...(p.type === "BoardNote" ? {} : { at }) }));
         return { items: kept(view, [...chunks, ...steps, ...boards]) };
       }
     },
