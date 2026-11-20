@@ -75,3 +75,15 @@ test("review 5: a capitalised prefix, an inner-capital surname, a known-as name,
   }
   for (const keep of ["assetId", "workOrderId", "Rotary piston pump", "priority P3", "PRT-HLP-B-09", "P&ID", "pH 7.2", "10PAC10AP001"]) assert.equal(un(keep), keep);
 });
+
+test("review 6: a particle surname joined without a space, a decomposed accent, a curly apostrophe or a wide character hides no name", () => {
+  const s = createSystem({ seed: 7 }), o = s.ont;
+  o.upsert({ id: "P-903", type: "Person", name: "Sean O'Neill", clearance: "technician" });
+  const un = unnamer(o), vw = o.list("Person", (x) => / van /i.test(x.name))[0], first = o.get("P-028").name.split(" ")[0];
+  const sur = vw.name.split(" ").slice(1).join(" "), joined = sur.replace(/\s+/g, "");
+  for (const c of [`${joined} said`, `per ${joined.toLowerCase()}`, `${vw.name.split(" ")[0].toLowerCase()}.${joined.toLowerCase()}@riverbend.co.za`, first.replace(/e/, "e\u0301"), "ask O\u2019Neill", `\u{2F800}\u{2F800}\u{2F800} ask ${first} now`]) {
+    const out = un(c);
+    assert.doesNotMatch(out, new RegExp(`${joined}|${first}|Neill`, "i"), `${c} -> ${out}`);
+  }
+  assert.equal(un(`\u{2F800}\u{2F800} ask ${first} now`).endsWith("ask [withheld] now"), true);
+});

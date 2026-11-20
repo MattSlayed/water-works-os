@@ -44,12 +44,16 @@ export const withholdIds = (ont, view, text) => withholder(ont, view)(String(tex
 // "P30", "P#030", "P‑030"), never a priority (P1–P4) or a plant id (Phase E reviews 3–5).
 // shortcut: initials, all-caps joins ("ZANELEZULU") and unlisted nicknames pass; real staff data needs aliases filled in
 const PARTICLES = new Set(["van", "von", "de", "du", "da", "der", "den", "le", "la", "di"]);
-const INVISIBLE = /[\u0000­​-‍⁠﻿]/g;
-const fold = (s) => [...s].map((ch) => ch.normalize("NFD").match(/^./su)?.[0] ?? ch).join(""); // same length, accents off
+// dropped before matching: NUL, soft hyphen, zero-width and direction marks, CGJ, Mongolian vowel separator, variation
+// selectors, and any combining mark (a decomposed accent, "Zanéle") (Phase E review 6)
+const INVISIBLE = /[\u0000­͏᠎​-‏⁠︀-️﻿]|\p{M}/gu;
+// same length, accents off, curly apostrophes straight; a character whose fold changes length is kept as it is
+const fold = (s) => [...s].map((ch) => { if (ch === "’" || ch === "‘") return "'"; const f = ch.normalize("NFD").match(/^./su)?.[0] ?? ch; return f.length === ch.length ? f : ch; }).join("");
 const LEFT = "(?:(?<!\\p{L})|(?<=\\p{Ll})(?=\\p{Lu})|(?<=\\p{Lu})(?=\\p{Lu}\\p{Ll}))", RIGHT = "(?:(?!\\p{L})|(?<=\\p{Ll})(?=\\p{Lu}))";
 export const unnamer = (ont) => {
   const people = ont.list("Person"), esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const blind = (w) => [...w].map((ch) => (ch === " " ? "\\s+" : /\p{L}/u.test(ch) && ch.toLowerCase().length === 1 && ch.toUpperCase().length === 1 ? `[${esc(ch.toLowerCase())}${esc(ch.toUpperCase())}]` : esc(ch))).join("");
+  // a space in a name may be any spacing or none ("van Wyk", "Vanwyk", "hendrik.vanwyk@") (Phase E review 6)
+  const blind = (w) => [...w].map((ch) => (ch === " " ? "\\s*" : /\p{L}/u.test(ch) && ch.toLowerCase().length === 1 && ch.toUpperCase().length === 1 ? `[${esc(ch.toLowerCase())}${esc(ch.toUpperCase())}]` : esc(ch))).join("");
   const words = (n) => { const w = fold(String(n ?? "")).split(/\s+/).filter(Boolean); return [w.join(" "), w.slice(1).join(" "), ...w]; };
   const t = [...new Set(people.flatMap((p) => [...words(p.name), ...(Array.isArray(p.aliases) ? p.aliases.flatMap(words) : [])]))]
     .filter((x) => x.length >= 3 && !PARTICLES.has(x.toLowerCase())).sort((a, b) => b.length - a.length).map(blind);

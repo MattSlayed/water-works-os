@@ -1191,3 +1191,10 @@ Steward suggestion that becomes the engineer's own `propose_procedure_version`. 
   - Inflected forms ("Zaneles").
   - Deliberate Unicode homoglyphs.
   - Real staff data needs its known-as names entered.
+- [x] **Review round 6** (Phase E). Important: a particle surname joined without a space ("Vanwyk", "hendrik.vanwyk@…")
+  passed; a space in a name now matches any spacing or none, which also catches lowercase full-name joins. Minors fixed:
+  - a character whose fold changes length is kept as is, so redaction positions never slide;
+  - combining marks and direction or variation marks are dropped before matching;
+  - curly apostrophes are matched as straight ones.
+- Known limits: all-lowercase isiZulu prefixes ("nozanele"), as the lowercase twin of the all-caps joins; a name that
+  is half of a hyphenated first name ("Louise" of "Mari-Louise"). No seed person has either.
