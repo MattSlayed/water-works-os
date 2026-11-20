@@ -1309,11 +1309,42 @@ Tests: `test/phase-g-odoo.test.mjs` (the emulator on port 0).
 - [x] **M6.** A cancel from a live state under an open, isolated permit raises the same alert as a close, titled
   "<WO> cancelled with <PTW> still open". This applies to anyone's cancel, not only Odoo's.
 - [x] **M7.** `asSystem` runs only `update_work_order`, and only as a known system (`ODOO`).
+
+**Review round 2** (failed 0bb5f95: no Critical, 3 Important), test-first in the same file:
+- [x] **WaterOS's own stage is saved state.** Each work order keeps `odooStage`, saved with its changes: the stage id
+  WaterOS last wrote to the request (at a create or a stage write), and Odoo's `write_date` read straight after. A
+  request is "WaterOS's own" while it still holds that stage with that `write_date`. The in-memory map from round 1 is
+  gone. This one rule serves C1's guard, the poll and the sync, and it holds across a restart. It resolves M-a (after a
+  restart WaterOS's own close counted as Odoo's, and a re-close was blamed on ODOO). It resolves M-f (an Odoo user
+  re-setting the same stage was invisible): their write moves `write_date`, so it is Odoo's.
+- [x] **I-A, the poll overrode WaterOS's undo of its own close.** The poll skips a request that is WaterOS's own, and the
+  sync does the same. The server's tick now runs `writeBack.poll()`, which waits behind the writes already queued, so
+  it reads Odoo as WaterOS left it. Calls made while a poll waits share that one poll (M-g: three concurrent calls make
+  one read).
+- [x] **I-B, `catchUp` re-sent every old end on every restart.** A state change now sets `odooStagePending` on the work
+  order (saved). It is cleared only once that state is in Odoo, or Odoo's own end has been taken instead. A later change
+  keeps the mark for its own write. `catchUp` resends only the marked ones, so a request an Odoo user reopened after
+  WaterOS's close stays reopened.
+- [x] **I-C, the open-permit alert named another crew's permit.** `permitLeftOpen` now looks only at a permit that is the
+  work order's own or names no work order. It raises nothing while another live work order has a running job on the
+  asset. This covers the close path and the cancel path.
+- [x] **M-b.** A state change to a work order ended by a system decision (`endedBy: "ODOO"`, set by `asSystem`) is
+  refused: "… was closed in Odoo, its system of record; change its state there". Other fields can still be edited.
+- [x] **M-c.** Every end Odoo gives a work order WaterOS holds goes through `odooEnds`, untouched ones too, so it is
+  decided, flagged and saved. The sync's field patch never carries `state` or `closed` for an end.
+- [x] **M-d.** A permit left open is flagged once per end: only a close or cancel from a live state raises it, so
+  cancelled then closed raises one alert.
+- [x] **M-e.** A stage's name decides first; Odoo's `done` flag counts only for a stage whose name WaterOS doesn't know.
+  So a Cancelled stage flagged done is still a cancel, and a close is written to the stage named Done before any other
+  done stage.
 - Known limits, recorded:
   - M3: a work order WaterOS already ended is not polled. Odoo later changing Done to Cancelled on it waits for the
     next start's sync.
   - M4: Odoo's Done with no close date takes today's date in WaterOS, and that date is not written back to Odoo.
-  - A lost stage change to a live state (not an end) is still not sent again.
+  - An Odoo-made work order WaterOS never changed is not saved state. So if Odoo ends it while WaterOS is down, the next
+    start makes it already ended: no decision and no open-permit alert. The poll catches it while WaterOS runs.
+  - Odoo's `write_date` is to the second, so an Odoo user's write in the same second as WaterOS's reads as WaterOS's.
+  - An end decided by Odoo is never reopened in WaterOS, even if Odoo reopens the request later.
 - [x] **Resolves** Phase B review round 4, M-1 (Odoo could not close a work order WaterOS had a job on).
 
 ### G1a — private records in the KG

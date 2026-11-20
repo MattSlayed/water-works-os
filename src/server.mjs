@@ -44,7 +44,7 @@ import { applyTimeouts, matchShadow, specFor, statementSentences, shadowRecord, 
 import { verifyIapJwt, googleIapKeys, parseOperators, mayActAs } from "./iap.mjs";
 import { createPresence } from "./presence.mjs";
 import { connectOdoo } from "./connectors/odoo.mjs";
-import { syncFromOdoo, odooWriteBack, pollOdooStages } from "./odoo-sync.mjs";
+import { syncFromOdoo, odooWriteBack } from "./odoo-sync.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const WEB = path.resolve(here, "..", "web");
@@ -147,17 +147,11 @@ export async function odooFor(sys, env = process.env, { log: log0 = console.log,
     const writeBack = odooWriteBack(sys, odoo, { log });
     writeBack.catchUp(); // what a failed write-back left behind (ruling 19)
     // Odoo's Done or Cancelled arrives without a restart (Phase G1b): every WWOS_ODOO_POLL_S seconds, 60 by default, 0 off,
-    // at least 5; one poll at a time
+    // at least 5; through the write-back's queue, one poll at a time (a failure is its one log line)
     const raw = env.WWOS_ODOO_POLL_S ?? "60", n = Number(raw), bad = String(raw).trim() === "" || !Number.isFinite(n) || n < 0;
     if (bad) log(`WWOS_ODOO_POLL_S is not a number of seconds; polling every 60`);
     const every = bad ? 60 : n === 0 ? 0 : Math.max(5, n);
-    let busy = false;
-    const tick = async () => {
-      if (busy) return;
-      busy = true;
-      try { await pollOdooStages(sys, odoo, { log }); } catch (e) { log(`Odoo stage poll failed: ${String(e?.message).slice(0, 200)}`); } finally { busy = false; }
-    };
-    const poll = every ? setInterval(tick, every * 1000).unref() : null;
+    const poll = every ? setInterval(() => writeBack.poll(), every * 1000).unref() : null;
     return { odoo, result: r, writeBack, poll, pollEvery: every };
   } catch (e) {
     log(`Odoo sync failed, running without it: ${String(e?.message).slice(0, 200)}`);

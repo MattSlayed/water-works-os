@@ -26,8 +26,9 @@ const FIELDS = {
   "documents.document": ["name", "x_kind", "x_equipment_category", "equipment_id", "x_revision", "x_status", "x_effective_date", "x_body", "x_steps", "x_points", "x_min_access"]
 };
 const STATE = { "New Request": "requested", Approved: "open", Planned: "scheduled", Permit: "scheduled", "In Progress": "in_progress", Done: "closed", Cancelled: "cancelled" };
-// a stage Odoo flags done is a close whatever it is called (Phase G1b review M5); otherwise its name says
-const stateOf = (s) => (s?.done ? "closed" : STATE[s?.name] ?? null);
+// a stage's name says (a Cancelled stage flagged done is still a cancel); a renamed stage Odoo flags done is a close
+// (Phase G1b review M5, review 2 M-e)
+const stateOf = (s) => STATE[s?.name] ?? (s?.done ? "closed" : null);
 const PRIORITY = { 3: "P1", 2: "P2", 1: "P3", 0: "P4" };
 const sha = (s) => createHash("sha256").update(s).digest("hex");
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -217,12 +218,14 @@ function apply(ont, changes, items, ends) {
     const prov = { source: "ODOO", source_uri: `odoo://${model}/${rec.id}`, source_version: rec.write_date || sha(JSON.stringify(rec)).slice(0, 12), extracted_at: at, confidence: 1 };
     const cur = ont.get(obj.id);
     if (!cur && changes.has(obj.id)) continue; // WaterOS removed it: it stays removed (ruling 3)
-    // a WaterOS-changed work order or a seed copy (only filled in) takes Odoo's end through odooEnds; Odoo's own below
-    if (cur && obj.type === "WorkOrder" && (changes.has(obj.id) || cur.prov?.source !== "ODOO") && ENDED.includes(obj.state) && cur.state !== obj.state) ends.push(obj);
+    // every end Odoo gives a work order WaterOS holds goes through odooEnds, so it is decided, flagged and saved; its
+    // state and close date are not patched here (Phase G1b review 2, M-c). A stage WaterOS itself set is not Odoo's end.
+    const ending = cur && obj.type === "WorkOrder" && ENDED.includes(obj.state) && cur.state !== obj.state && !ours(cur, rec);
+    if (ending) ends.push(obj);
     if (!cur) { ont.upsert({ ...obj, prov }); bump(obj.type); }
     else if (!changes.has(obj.id)) { // a WaterOS-changed object keeps its fields, but still gets the sync's links below
       const own = cur.prov?.source === "ODOO";
-      const patch = Object.fromEntries(Object.entries(obj).filter(([k, v]) => k !== "id" && k !== "type" && (own || override.includes(k) ? !same(cur[k], v) : cur[k] === undefined && v != null)));
+      const patch = Object.fromEntries(Object.entries(obj).filter(([k, v]) => k !== "id" && k !== "type" && !(ending && ["state", "closed"].includes(k)) && (own || override.includes(k) ? !same(cur[k], v) : cur[k] === undefined && v != null)));
       if (Object.keys(patch).length) { ont.upsert({ id: obj.id, type: cur.type, ...patch, ...(own ? { prov } : {}) }); bump(obj.type); }
     }
     for (const [rel, to, from = obj.id] of links) {
@@ -302,35 +305,44 @@ export async function syncFromOdoo(sys, odoo, { log = () => {} } = {}) {
 const STAGE = { requested: "New Request", open: "Approved", scheduled: "Planned", in_progress: "In Progress", closed: "Done", cancelled: "Cancelled" };
 const mine = (o) => o?.prov?.source === "APP";
 const odooReqId = (o) => Number(/^odoo:\/\/maintenance\.request\/(\d+)$/.exec(o?.prov?.source_uri ?? "")?.[1]) || null;
+// The request's stage is WaterOS's own while it still holds the stage WaterOS last set and nobody has written it since.
+// The work order keeps that stage and Odoo's write_date after the write (odooStage), as saved state, so it holds across a
+// restart (Phase G1b review 2, I-A, M-a, M-f). shortcut: Odoo's write_date is to the second, so an Odoo user's write in
+// the same second as WaterOS's reads as WaterOS's; compare a write counter if Odoo ever offers one.
+const ours = (w, r) => !!w?.odooStage && w.odooStage.id === m2o(r.stage_id) && w.odooStage.at === val(r.write_date);
 
 // The stage poll (Phase G1b): one read of the requests of WaterOS's open work orders (and of the stages, for their done
-// flag); Odoo's Done or Cancelled is applied as at the sync. Returns how many it ended.
+// flag); Odoo's Done or Cancelled is applied as at the sync, unless it is the stage WaterOS itself set. Returns how many
+// it ended. odooWriteBack's poll runs it after the pending writes, one at a time.
 // shortcut: an ended work order is not polled, so Odoo's later Cancelled on a WaterOS close waits for the next start's sync.
 export async function pollOdooStages(sys, odoo, { log = console.error } = {}) {
   const open = sys.ont.list("WorkOrder", (w) => !ENDED.includes(w.state));
   if (!open.length) return 0;
   const byKey = new Map(open.map((w) => [odooReqId(w) ? `id:${odooReqId(w)}` : `name:${w.id}`, w.id]));
   const [rows, stages] = await Promise.all([
-    odoo.searchRead("maintenance.request", ["|", ["id", "in", open.map(odooReqId).filter(Boolean)], ["name", "in", open.filter((w) => !odooReqId(w)).map((w) => w.id)]], ["name", "stage_id", "close_date"]),
+    odoo.searchRead("maintenance.request", ["|", ["id", "in", open.map(odooReqId).filter(Boolean)], ["name", "in", open.filter((w) => !odooReqId(w)).map((w) => w.id)]], ["name", "stage_id", "close_date", "write_date"]),
     odoo.searchRead("maintenance.stage", [], ["name", "done"])]);
   const stageOf = new Map(stages.map((s) => [s.id, s]));
   let n = 0;
   for (const r of rows) {
     const woId = byKey.get(`id:${r.id}`) || byKey.get(`name:${r.name}`);
-    if (woId) n += odooEnds(sys, woId, stateOf(stageOf.get(m2o(r.stage_id))), val(r.close_date), log);
+    if (woId && !ours(sys.ont.get(woId), r)) n += odooEnds(sys, woId, stateOf(stageOf.get(m2o(r.stage_id))), val(r.close_date), log);
   }
   return n;
 }
 
 export function odooWriteBack(sys, odoo, { log = console.error } = {}) {
   const { ont } = sys, seen = new Set(), last = new Map(ont.list("WorkOrder").map((w) => [w.id, w.state]));
-  const wrote = new Map(); // work order -> the stage this write-back last set, so WaterOS's own Done is WaterOS's to undo
-  let queue = Promise.resolve();
+  let queue = Promise.resolve(), polling = null;
   const later = (what, fn) => { queue = queue.then(fn).catch((e) => log(`Odoo write-back (${what}) failed: ${String(e?.message).slice(0, 200)}`)); };
   const one = async (model, domain, fields = ["id"]) => (await odoo.call(model, "search_read", [domain], { fields, limit: 1 }))[0] || null;
-  // a close goes to the stage Odoo flags done, whatever it is called
-  const stage = async (name) => (name === STAGE.closed && (await one("maintenance.stage", [["done", "=", true]]))?.id) || (await one("maintenance.stage", [["name", "=", name]]))?.id;
-  const request = (woId) => one("maintenance.request", [["name", "=", woId]], ["id", "stage_id", "close_date"]);
+  // a close goes to the stage named Done, else to one Odoo flags done (review 2, M-e)
+  const stage = async (name) => (await one("maintenance.stage", [["name", "=", name]]))?.id || (name === STAGE.closed && (await one("maintenance.stage", [["done", "=", true]]))?.id) || null;
+  const REQ = ["id", "stage_id", "close_date", "write_date"];
+  const request = (woId) => one("maintenance.request", [["name", "=", woId]], REQ);
+  // saved on the work order: the stage WaterOS last set (with Odoo's write_date after it), and a stage write not yet sent
+  const mark = (woId, patch) => { if (ont.get(woId)) ont.upsert({ id: woId, type: "WorkOrder", ...patch }); };
+  const setOurs = async (woId, reqId, stageId) => mark(woId, { odooStage: { id: stageId, at: val((await one("maintenance.request", [["id", "=", reqId]], REQ))?.write_date) } });
 
   const done = (w) => ({ close_date: String(w.closed || sys.tel.now()).slice(0, 10), x_done_at: dt(sys.tel.now()) });
   // skipped if a request with that name exists; made at the work order's stage now (a catch-up can be late, and a closed
@@ -341,22 +353,27 @@ export function odooWriteBack(sys, odoo, { log = console.error } = {}) {
     const eq = a && await one("maintenance.equipment", a.id.startsWith("AST-VLV-") ? [["x_tag", "=", a.positionTag]] : [["x_wwos_asset", "=", a.id]], ["id", "category_id", "maintenance_team_id"]);
     if (!eq) throw new Error(`${woId}: no Odoo equipment for ${w.assetId}`);
     const priority = { P1: "3", P2: "2", P3: "1", P4: "0" }[w.priority] ?? "1", stageId = await stage(STAGE[w.state] || "New Request");
-    await odoo.call("maintenance.request", "create", [{ name: w.id, x_subject: w.title, description: w.title, maintenance_type: w.kind === "PM" ? "preventive" : "corrective", equipment_id: eq.id,
+    const id = await odoo.call("maintenance.request", "create", [{ name: w.id, x_subject: w.title, description: w.title, maintenance_type: w.kind === "PM" ? "preventive" : "corrective", equipment_id: eq.id,
       category_id: m2o(eq.category_id) || false, maintenance_team_id: m2o(eq.maintenance_team_id) || false, stage_id: stageId, priority, request_date: w.requested.slice(0, 10), x_requested_at: dt(w.requested), ...(w.state === "closed" ? done(w) : {}) }]);
-    wrote.set(woId, stageId);
+    await setOurs(woId, Array.isArray(id) ? id[0] : id, stageId);
   };
   // the request's stage follows the work order's state: a close, a cancel (an undone create) or a reopen (an undone close)
-  // Odoo's own Done or Cancelled is never written over (Phase G1b review C1): WaterOS takes it instead, at once.
+  // Odoo's own Done or Cancelled is never written over (Phase G1b review C1): WaterOS takes it instead, at once. The
+  // pending mark goes only once this state is sent (a later change keeps it for its own write).
   const setStage = async (woId) => {
-    const w = ont.get(woId), r = odooReqId(w) ? await one("maintenance.request", [["id", "=", odooReqId(w)]], ["id", "stage_id", "close_date"]) : await request(woId);
-    if (!w || !r) return;
+    const w = ont.get(woId), r = w && (odooReqId(w) ? await one("maintenance.request", [["id", "=", odooReqId(w)]], REQ) : await request(woId));
+    if (!w) return;
+    const st = w.state, sent = () => { if (ont.get(woId)?.state === st && ont.get(woId).odooStagePending) mark(woId, { odooStagePending: null }); };
+    if (!r) return sent();
     const theirs = stateOf(await one("maintenance.stage", [["id", "=", m2o(r.stage_id)]], ["name", "done"]));
-    if (ENDED.includes(theirs) && w.state !== theirs && wrote.get(woId) !== m2o(r.stage_id)) { odooEnds(sys, woId, theirs, val(r.close_date), log); return; }
+    if (ENDED.includes(theirs) && w.state !== theirs && !ours(w, r)) { sent(); odooEnds(sys, woId, theirs, val(r.close_date), log); return; }
     const want = STAGE[w.state] && await stage(STAGE[w.state]);
-    if (!want || m2o(r.stage_id) === want) return;
-    const dates = w.state === "closed" ? done(w) : { close_date: false, x_done_at: false };
-    await odoo.call("maintenance.request", "write", [[r.id], { stage_id: want, ...dates }]);
-    wrote.set(woId, want);
+    if (want && m2o(r.stage_id) !== want) {
+      const dates = w.state === "closed" ? done(w) : { close_date: false, x_done_at: false };
+      await odoo.call("maintenance.request", "write", [[r.id], { stage_id: want, ...dates }]);
+      await setOurs(woId, r.id, want);
+    }
+    sent();
   };
   const reserve = async (rsvId) => {
     const rsv = ont.get(rsvId), ref = `WWOS/${rsvId}`;
@@ -389,18 +406,24 @@ export function odooWriteBack(sys, odoo, { log = console.error } = {}) {
     const o = ["WorkOrder", "Reservation"].includes(e.type) && ont.get(e.id);
     if (!o || (o.type === "Reservation" && !mine(o))) return;
     // a new one is made at its stage by the create; a later change of state moves the stage
-    if (o.type === "WorkOrder" && last.get(o.id) !== o.state) { const known = last.has(o.id); last.set(o.id, o.state); if (known) later(`stage ${o.id}`, () => setStage(o.id)); }
+    if (o.type === "WorkOrder" && last.get(o.id) !== o.state) {
+      const known = last.has(o.id);
+      last.set(o.id, o.state);
+      if (known) { mark(o.id, { odooStagePending: true }); later(`stage ${o.id}`, () => setStage(o.id)); }
+    }
     if (o.type === "Reservation" && o.state === "released") later(`release ${o.id}`, () => release(o.id));
   });
   return {
     pending: async () => { let q; do { q = queue; await q; } while (q !== queue); },
     // at start: a create or reservation a failed write-back left behind is sent again (each skipped when Odoo has it), and
-    // the stage of each work order WaterOS ended (Phase G1b review I2): setStage leaves Odoo's own end alone. A lost
-    // stage change to a live state is not, since Odoo may have moved the request on since; its failure was logged.
+    // each stage write still marked pending (Phase G1b review I2, review 2 I-B): only those, so a later Odoo decision on
+    // a request WaterOS once wrote is never written over; setStage leaves Odoo's own end alone.
     catchUp: () => {
       for (const w of ont.list("WorkOrder", (x) => mine(x) && x.state !== "cancelled")) later(`create ${w.id}`, () => createRequest(w.id));
       for (const r of ont.list("Reservation", mine)) later(`reserve ${r.id}`, () => (r.state === "released" ? release(r.id) : reserve(r.id)));
-      for (const w of ont.list("WorkOrder", (x) => ENDED.includes(x.state) && sys.changes?.has(x.id))) later(`stage ${w.id}`, () => setStage(w.id));
-    }
+      for (const w of ont.list("WorkOrder", (x) => x.odooStagePending)) later(`stage ${w.id}`, () => setStage(w.id));
+    },
+    // the stage poll after the writes already queued, so it reads Odoo as WaterOS left it; calls while one waits share it
+    poll: () => (polling ??= new Promise((ok) => later("stage poll", () => pollOdooStages(sys, odoo, { log }).then(ok, (e) => { ok(0); throw e; }).finally(() => { polling = null; }))))
   };
 }
