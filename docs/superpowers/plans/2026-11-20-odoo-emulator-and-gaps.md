@@ -1198,3 +1198,10 @@ Steward suggestion that becomes the engineer's own `propose_procedure_version`. 
   - curly apostrophes are matched as straight ones.
 - Known limits: all-lowercase isiZulu prefixes ("nozanele"), as the lowercase twin of the all-caps joins; a name that
   is half of a hyphenated first name ("Louise" of "Mari-Louise"). No seed person has either.
+- [x] **Review round 7** (Phase E). Important: the unnamer stripped invisible characters after the withholder had run,
+  so a soft hyphen or zero-width space inside a hidden tag, name or id ("CHL­-B", pasted from a PDF) rebuilt it in
+  plain text for Claude. The withholder now drops them first, which also covers the board-side copy shown on screen.
+- Known limits:
+  - Claude-bound text loses every combining mark, so decomposed accents and non-Latin scripts degrade. Units are unaffected.
+  - The Steward checks an author's clearance against the note's level, not the procedure's. Every procedure is read
+    at technician level today.

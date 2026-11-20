@@ -30,7 +30,8 @@ export function withholder(ont, view, { members = null } = {}) {
   const all = ont.list(null), shown = new Set(all.filter(ok).flatMap(names));
   const terms = [...new Set(all.filter((o) => !ok(o)).flatMap(names))].filter((t) => !shown.has(t)).sort((a, b) => b.length - a.length);
   const named = terms.length ? new RegExp(`(?<![\\w-])(?:${terms.map(escape).join("|")})(?![\\w-])`, "gi") : null;
-  return (s) => { const t = s.replace(ID, (id) => { const o = ont.get(id); return o && !ok(o) ? "[withheld]" : id; }); return named ? t.replace(named, "[withheld]") : t; };
+  // invisible characters go first, so one inside a hidden tag, name or id can't hide it from the match (Phase E review 7)
+  return (s0) => { const s = String(s0).replace(INVISIBLE, ""), t = s.replace(ID, (id) => { const o = ont.get(id); return o && !ok(o) ? "[withheld]" : id; }); return named ? t.replace(named, "[withheld]") : t; };
 }
 export const withholdIds = (ont, view, text) => withholder(ont, view)(String(text));
 // What Claude reads also drops each person's bare first name and surname, whole tokens in any case ("ask Werner"); the

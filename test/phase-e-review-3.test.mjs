@@ -87,3 +87,15 @@ test("review 6: a particle surname joined without a space, a decomposed accent, 
   }
   assert.equal(un(`\u{2F800}\u{2F800} ask ${first} now`).endsWith("ask [withheld] now"), true);
 });
+
+test("review 7: an invisible character inside a hidden tag, name or id never rebuilds it for Claude or on screen", async () => {
+  const { withholder } = await import("../src/kg/tools.mjs");
+  const s = createSystem({ seed: 7 }), o = s.ont, tech = o.view({ id: "P-028", clearance: "technician" });
+  const chl = o.list("Asset", (a) => a.positionTag === "CHL-B")[0];
+  assert.ok(chl && !tech.get(chl.id), "CHL-B is above a technician");
+  const name = chl.name, cut = (x) => `${x.slice(0, 2)}\u00ad${x.slice(2)}`;
+  for (const text of [`Isolate ${cut("CHL-B")} first`, `Isolate ${cut(name)} first`, `see ${chl.id.slice(0, 4)}\u200b${chl.id.slice(4)}`, `Isolate CH\u0301L-B`]) {
+    const toClaude = JSON.stringify(forClaude(o, tech)({ t: text })), onScreen = withholder(o, tech)(text);
+    for (const out of [toClaude, onScreen]) assert.doesNotMatch(out, new RegExp(`CHL-B|${name}|${chl.id}`, "i"), `${text} -> ${out}`);
+  }
+});
