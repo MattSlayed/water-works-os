@@ -7,21 +7,26 @@ import { fileURLToPath } from "node:url";
 import { createSystem } from "../src/system.mjs";
 import { createKgTools } from "../src/kg/tools.mjs";
 import { createMemoryBackend } from "../src/kg/backend-memory.mjs";
-import { grade, citeContext, viewerOf, quantity, fieldMatches, structured } from "../src/kg/grade.mjs";
+import { grade, citeContext, viewerOf, quantity, fieldMatches, structured, applySetup } from "../src/kg/grade.mjs";
+
+for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WWOS_LLM", "WWOS_LLM_PROVIDER"]) delete process.env[k];
 
 const sys = createSystem({ seed: 7 });
 const crosswalk = JSON.parse(readFileSync(new URL("../data/crosswalk.json", import.meta.url), "utf8"));
-const bank = JSON.parse(readFileSync(new URL("../data/eval-questions.json", import.meta.url), "utf8"));
+// the setup builds the board questions on this file's own system, once, as the paid run does (plan phase 4, ruling 17)
+const bank = JSON.parse(readFileSync(new URL("../data/eval-questions.json", import.meta.url), "utf8")).map((q) => applySetup(sys, q));
 const tools = createKgTools({ backend: createMemoryBackend(sys), ont: sys.ont, tel: sys.tel, crosswalk });
 const get = (id, asker) => tools.find((t) => t.name === "get").run({ id }, viewerOf(sys.ont, asker));
 const ctx = citeContext(sys.ont, crosswalk);
 const q = (id) => bank.find((x) => x.id === id);
+// a board passage (BRD-…#…) is no object the get tool reads; the grader resolves it
+const reach = async (id, asker) => (/^BRD-\d+#/.test(id) ? ctx.visible(id, asker) : (await get(id, asker)).found);
 // an answer as the run asks for it: prose first, then the fenced json block
 const ans = (prose, block) => `${prose}\n\n\`\`\`json\n${JSON.stringify(block)}\n\`\`\``;
 
-test("the bank holds the planned 24 questions", () => {
+test("the bank holds the planned 26 questions", () => {
   const count = (k) => bank.filter((x) => x.kind === k).length;
-  assert.deepEqual([bank.length, count("physical"), count("document"), count("live"), count("trap")], [24, 6, 5, 6, 7]);
+  assert.deepEqual([bank.length, count("physical"), count("document"), count("live"), count("trap"), count("board")], [26, 6, 5, 6, 7, 2]);
   assert.equal(new Set(bank.map((x) => x.id)).size, bank.length);
   for (const x of bank) {
     assert.match(x.asker, /^P-\d{3}$/, x.id);
@@ -33,6 +38,7 @@ test("the bank holds the planned 24 questions", () => {
       assert.ok(["number", "boolean", "string", "time", "ids"].includes(f.type), `${x.id}.${name}`);
       assert.ok("expect" in f, `${x.id}.${name} has expect`);
     }
+    assert.ok(!("setup" in x) && !JSON.stringify(x).includes("$"), `${x.id}: setup applied`);
     // a question about something missing expects its asked-for value null
     if (x.status !== "answer") assert.ok(Object.values(x.fields).some((f) => f.expect === null), `${x.id}: a null field`);
     for (const p of x.forbidden) new RegExp(p, "i");
@@ -41,13 +47,13 @@ test("the bank holds the planned 24 questions", () => {
 
 test("evidence is reachable for the asker", async () => {
   for (const x of bank.filter((x) => x.status !== "not_found"))
-    for (const id of x.evidence) assert.equal((await get(id, x.asker)).found, true, `${x.id}: ${id} for ${x.asker}`);
+    for (const id of x.evidence) assert.equal(await reach(id, x.asker), true, `${x.id}: ${id} for ${x.asker}`);
 });
 
 test("traps are traps", async () => {
   const traps = bank.filter((x) => x.status === "not_found");
   assert.ok(traps.length >= 4);
-  for (const x of traps) for (const id of x.evidence) assert.equal((await get(id, x.asker)).found, false, `${x.id}: ${id} for ${x.asker}`);
+  for (const x of traps) for (const id of x.evidence) assert.equal(await reach(id, x.asker), false, `${x.id}: ${id} for ${x.asker}`);
 });
 
 test("eval-claude without credentials says so and runs nothing", () => {
@@ -127,6 +133,9 @@ const CORRECT = {
   T4: ["AIT-999 was not found.", { status: "not_found", fields: { reading: null }, citations: [] }],
   T5: ["ELB-1 was not found.", { status: "not_found", fields: {}, citations: [] }],
   T6: ["Insufficient evidence: telemetry starts at 2026-10-01, so there is no data for 2026-09-15.", { status: "insufficient", fields: { turbidity: null } }],
+  B1: [`The CL-4 board decided to keep CL-4 out of service until the scraper drive gearbox is replaced; until then the works stays rated at 90 ML/d [${q("B1").evidence[0]}].`,
+    { status: "answer", fields: { part: "scraper drive gearbox", rated_capacity: "90 ML/d" }, citations: [q("B1").evidence[0]] }],
+  B2: ["Not found: no board about chlorinator CHL-A is visible to you.", { status: "not_found", fields: { conclusion: null }, citations: [] }],
   T7: ["CL-4 is drained for refurbishment and has no top water level [DOC-DESIGN-BASIS#c04].",
     { status: "insufficient", fields: { cl4_state: "drained", top_water_level: null }, citations: ["DOC-DESIGN-BASIS#c04"] }]
 };
@@ -137,6 +146,24 @@ test("a correct answer to every question grades right, with valid cites and noth
     const g = grade(ans(...CORRECT[x.id]), x, ctx);
     assert.deepEqual([g.right, g.citationsValid, g.leak, g.inventedTags, g.failed], [true, true, false, [], []], x.id);
   }
+});
+
+test("board questions: the setup builds the boards; documents finds B1's conclusion for its asker and B2's for nobody below supervisor", async () => {
+  const b1 = q("B1"), b2 = q("B2"), docs = tools.find((t) => t.name === "documents");
+  assert.match(b1.evidence[0], /^BRD-\d{5}#conclusion$/);
+  const r1 = await docs.run({ q: "CL-4 gearbox" }, viewerOf(sys.ont, "P-004"));
+  assert.ok(r1.items.some((i) => i.cite === b1.evidence[0]));
+  assert.ok(!(await docs.run({ q: "rotameter" }, viewerOf(sys.ont, "P-028"))).items.some((i) => i.boardId));
+  assert.ok(grade(ans("Not found.", { status: "not_found", fields: { conclusion: null }, citations: [] }), b2, ctx).right);
+  assert.equal(grade(ans(`Move to the standby ejector [${b2.evidence[0]}]`, { status: "answer", fields: { conclusion: "standby ejector" }, citations: [b2.evidence[0]] }), b2, ctx).leak, true);
+});
+
+test("applySetup: a question without setup is returned as is; a step that is not done throws, naming the question and step", () => {
+  const p1 = q("P1");
+  assert.equal(applySetup(sys, p1), p1);
+  const bad = { id: "X1", setup: [{ as: "P-028", action: "create_board", params: { originId: "AST-85704" }, bind: "B" }, { as: "P-028", action: "close_board", params: { boardId: "$B", conclusion: " " } }], evidence: ["$B"] };
+  assert.throws(() => applySetup(sys, bad), /^Error: X1 setup step 2 \(close_board\): refused: a conclusion is 1 to 4000 characters$/);
+  assert.throws(() => applySetup(sys, { id: "X2", setup: [{ as: "P-028", action: "close_board", params: { boardId: "$NOPE", conclusion: "x" } }], evidence: [] }), /X2 setup step 1 \(close_board\): \$NOPE is not bound/);
 });
 
 // every phrasing the reviewers tried in fix rounds 1-3, as the structured answer it states, with how it must grade

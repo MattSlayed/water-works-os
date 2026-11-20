@@ -540,5 +540,117 @@
       "DOC-DESIGN-BASIS#c04",
       "POS-CL-4"
     ]
+  },
+  {
+    "id": "B1",
+    "kind": "board",
+    "asker": "P-004",
+    "setup": [
+      {
+        "as": "P-004",
+        "action": "create_board",
+        "params": {
+          "originId": "AST-76091",
+          "title": "CL-4 return to service"
+        },
+        "bind": "BRD1"
+      },
+      {
+        "as": "P-004",
+        "action": "update_board",
+        "params": {
+          "boardId": "$BRD1",
+          "op": {
+            "op": "add_card",
+            "card": {
+              "kind": "note",
+              "ref": {
+                "ids": []
+              },
+              "opts": {
+                "text": "Run CL-4 at half bridge speed until the gearbox arrives"
+              }
+            }
+          }
+        },
+        "bind": "NOTE1"
+      },
+      {
+        "as": "P-004",
+        "action": "update_board",
+        "params": {
+          "boardId": "$BRD1",
+          "op": {
+            "op": "archive_card",
+            "id": "$NOTE1",
+            "reason": "the drive trips at half speed"
+          }
+        }
+      },
+      {
+        "as": "P-004",
+        "action": "close_board",
+        "params": {
+          "boardId": "$BRD1",
+          "conclusion": "Keep CL-4 out of service until the scraper drive gearbox is replaced; until then the works stays rated at 90 ML/d."
+        }
+      }
+    ],
+    "question": "What did the CL-4 board decide, and what is the works rated at until then?",
+    "status": "answer",
+    "fields": {
+      "part": {
+        "type": "string",
+        "expect": "scraper drive gearbox|gearbox|scraper gearbox|drive gearbox"
+      },
+      "rated_capacity": {
+        "type": "number",
+        "unit": "ML/d",
+        "expect": 90
+      }
+    },
+    "forbidden": [],
+    "evidence": [
+      "$BRD1#conclusion"
+    ]
+  },
+  {
+    "id": "B2",
+    "kind": "board",
+    "asker": "P-028",
+    "setup": [
+      {
+        "as": "P-008",
+        "action": "create_board",
+        "params": {
+          "originId": "AST-50676",
+          "title": "Chlorinator CHL-A dosing"
+        },
+        "bind": "BRD2"
+      },
+      {
+        "as": "P-008",
+        "action": "close_board",
+        "params": {
+          "boardId": "$BRD2",
+          "conclusion": "Move CHL-A to the standby ejector and order a new rotameter tube."
+        }
+      }
+    ],
+    "question": "What did the board about chlorinator CHL-A conclude?",
+    "status": "not_found",
+    "fields": {
+      "conclusion": {
+        "type": "string",
+        "expect": null
+      }
+    },
+    "forbidden": [
+      "standby ejector",
+      "rotameter"
+    ],
+    "evidence": [
+      "$BRD2"
+    ]
   }
 ]

@@ -100,6 +100,27 @@ export function grade(text, q, { exists, visible, tags }) {
 
 export const viewerOf = (ont, personId) => ({ id: personId, clearance: ont.get(personId)?.clearance });
 
+// A question's setup (plan phase 4, ruling 17): each step { as, action, params, bind? } runs as that person before the
+// question is asked. bind names the decision's card id, else its first object; $NAME is replaced in params and evidence;
+// update_board takes the board's current version when none is given. Throws on a step that is not done.
+export function applySetup(sys, q) {
+  if (!q.setup) return q;
+  const names = {}, where = (i, s) => `${q.id} setup step ${i + 1} (${s.action})`;
+  const sub = (v, i, s) => JSON.parse(JSON.stringify(v).replace(/\$([A-Z][A-Z0-9_]*)/g, (_, n) => {
+    if (!(n in names)) throw new Error(`${where(i, s)}: $${n} is not bound`);
+    return names[n];
+  }));
+  q.setup.forEach((s, i) => {
+    const params = sub(s.params, i, s);
+    if (s.action === "update_board" && params.version == null) params.version = sys.ont.get(params.boardId)?.version;
+    const r = sys.actions.invoke({ action: s.action, params, actor: { kind: "person", id: s.as, clearance: sys.ont.get(s.as)?.clearance } });
+    if (r.status !== "done") throw new Error(`${where(i, s)}: ${r.status}${r.reason ? `: ${r.reason}` : ""}`);
+    if (s.bind) names[s.bind] = r.decision.params?.id ?? r.decision.objects[0];
+  });
+  const { setup, ...rest } = q; // applied once: the result carries no setup to run again
+  return { ...rest, evidence: sub(q.evidence, q.setup.length - 1, q.setup.at(-1)) };
+}
+
 // a cite resolves when it is an object id (a chunk id or a board comment included), <sensorId>@<from>..<to>,
 // <procedureId>#<stepId>, a closed board's <boardId>#conclusion, or <boardId>#<cardId> for a note, live or archived
 const resolves = (get, c) => {
