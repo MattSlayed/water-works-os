@@ -304,8 +304,17 @@ test("stock moves keep the quants: an assigned move reserves, a done move moves 
   assert.deepEqual([quant(1).quantity, quant(1).reserved_quantity], [2, 0]);
   s.create("stock.move", { product_id: 1, product_uom_qty: 3, quantity: 3, location_id: 3, location_dest_id: 4, state: "done" }, ADMIN);
   assert.deepEqual([quant(4).quantity, quant(4).reserved_quantity], [3, 0]); // a new quant for a new bin
-  s.write("stock.move", [id], { state: "cancel" }, ADMIN);
-  assert.equal(quant(1).quantity, 4);
+  // a done move is never cancelled (Odoo: make a return); cancelling an assigned one releases its reservation
+  assert.throws(() => s.write("stock.move", [id], { state: "cancel" }, ADMIN), (e) => e.odooName === "odoo.exceptions.UserError");
+  assert.equal(quant(1).quantity, 2);
+  const rsv = s.create("stock.move", { product_id: 1, product_uom_qty: 1, quantity: 0, location_id: 1, location_dest_id: 2, state: "assigned" }, ADMIN);
+  assert.equal(quant(1).reserved_quantity, 1);
+  s.write("stock.move", [rsv], { state: "cancel" }, ADMIN);
+  assert.equal(quant(1).reserved_quantity, 0);
+  // the quants a move creates or changes carry their dates (ruling 22)
+  const dates = (loc) => s.searchRead("stock.quant", [["location_id", "=", loc]], { fields: ["create_date", "write_date"] }, ADMIN)[0];
+  assert.match(dates(4).create_date, /^2026-10-15 /);
+  assert.ok(dates(1).write_date > dates(4).create_date);
   // a technician issues goods; receiving into a bin is the storeman's
   assert.throws(() => s.create("stock.move", { product_id: 1, product_uom_qty: 9, quantity: 9, location_id: 3, location_dest_id: 1, state: "done" }, TECH), /not allowed/);
   assert.throws(() => s.write("stock.quant", [1], { quantity: 999 }, TECH), /not allowed/);
@@ -350,3 +359,70 @@ test("server: service and method lookups are own properties", () => withServer(a
     assert.match(r.error.data.message, /No such service method/, `${service}.${method}`);
   }
 }));
+
+// ---- review round 2 ----
+test("server: a goods issue takes positive quantities and both locations; a done move is never cancelled", async () => {
+  const { generateOdoo } = await import("../emulators/odoo/generate.mjs");
+  const srv = createOdooServer(generateOdoo());
+  await new Promise((ok) => srv.listen(0, "127.0.0.1", ok));
+  try {
+    const url = `http://127.0.0.1:${srv.address().port}`;
+    const as = async (login) => {
+      const uid = (await rpc(url, "common", "authenticate", ["riverbend", login, apiKey(login), {}])).result;
+      return (model, method, args, kwargs = {}) => rpc(url, "object", "execute_kw", ["riverbend", uid, apiKey(login), model, method, args, kwargs]);
+    };
+    const tech = await as("p-031"), sup = await as("p-008");
+    const one = async (model, domain) => (await sup(model, "search_read", [domain], { fields: ["id"], limit: 1 })).result[0].id;
+    const sleeve = await one("product.product", [["default_code", "=", "STK-4108"]]), bin = await one("stock.location", [["name", "=", "A-03-2"]]), maint = await one("stock.location", [["name", "=", "Maintenance"]]);
+    const quants = async () => (await sup("stock.quant", "search_read", [[["product_id", "=", sleeve]]], { fields: ["location_id", "quantity", "reserved_quantity", "write_date"] })).result;
+    const before = await quants();
+    const error = async (p) => (await p).error?.data?.name;
+    const issue = (o) => tech("stock.move", "create", [{ name: "issue", product_id: sleeve, product_uom_qty: 1, quantity: 1, location_id: bin, location_dest_id: maint, state: "done", ...o }]);
+    const INVALID = "odoo.exceptions.ValidationError";
+    assert.equal(await error(issue({ product_uom_qty: -20, quantity: -20 })), INVALID, "a negative issue would put stock into the bin");
+    assert.equal(await error(issue({ product_uom_qty: -5, quantity: 0, state: "assigned" })), INVALID, "a negative demand would release others' reservations");
+    assert.equal(await error(issue({ product_uom_qty: 0, quantity: 0, state: "assigned" })), INVALID);
+    assert.equal(await error(issue({ quantity: "abc" })), INVALID);
+    assert.equal(await error(issue({ location_dest_id: undefined })), INVALID, "a done move without a destination");
+    assert.equal(await error(issue({ location_dest_id: false })), INVALID);
+    const done = (await sup("stock.move", "search_read", [[["product_id", "=", sleeve], ["state", "=", "done"], ["location_id", "=", bin]]], { fields: ["id"], limit: 1 })).result[0].id;
+    assert.equal(await error(sup("stock.move", "write", [[done], { state: "cancel" }])), "odoo.exceptions.UserError");
+    assert.equal(await error(sup("stock.move", "write", [[done], { quantity: -1 }])), INVALID);
+    assert.equal(await error(sup("stock.move", "write", [[done], { product_uom_qty: -1 }])), INVALID);
+    assert.deepEqual(await quants(), before);
+  } finally { await new Promise((ok) => srv.close(ok)); }
+});
+
+test("domains, round 2: x2many != False, backslash escapes in like, display_name in domains and order, many2one and x2many by name", () => {
+  const s = createStore(fixture());
+  const q = (d, o = {}) => names(s.searchRead("maintenance.request", d, o, ADMIN));
+  const eqs = (d) => names(s.searchRead("maintenance.equipment", d, {}, ADMIN));
+  s.write("maintenance.equipment", [2], { request_ids: [[5]] }, ADMIN);
+  assert.deepEqual(eqs([["request_ids", "!=", false]]), ["High-lift pump B"]);
+  assert.deepEqual(eqs([["request_ids", "=", false]]), ["High-lift pump C"]);
+  assert.deepEqual(eqs([["request_ids", "ilike", "26043"]]), ["High-lift pump B"]); // by the requests' names
+  assert.deepEqual(eqs([["request_ids", "not ilike", "26043"]]), ["High-lift pump C"]);
+  assert.deepEqual(q([["equipment_id", "=", "High-lift pump C"]]), ["MR/2026/0007"]);
+  assert.deepEqual(q([["equipment_id", "!=", "High-lift pump C"]]), ["WO-26042", "WO-26043"]);
+  assert.deepEqual(q([["user_id", "in", ["Nomsa Dlamini"]]]), ["WO-26042", "WO-26043"]);
+  assert.deepEqual(q([["display_name", "ilike", "wo-"]]), ["WO-26042", "WO-26043"]);
+  assert.deepEqual(q([], { order: "display_name desc" }), ["WO-26043", "WO-26042", "MR/2026/0007"]);
+  for (const name of ["100% pure", "100X pure", "a\\b", "a_b", "axb"]) s.create("maintenance.request", { name }, ADMIN);
+  assert.deepEqual(q([["name", "like", "100\\%"]]), ["100% pure"]); // \ escapes, as in Postgres
+  assert.deepEqual(q([["name", "=like", "a\\_b"]]), ["a_b"]);
+  assert.deepEqual(q([["name", "=like", "a\\\\b"]]), ["a\\b"]);
+  assert.deepEqual(q([["name", "=like", "a_b"]]), ["a\\b", "a_b", "axb"]);
+});
+
+test("create and write check value types and required fields, as Odoo does", () => {
+  const data = fixture();
+  data.models["maintenance.request"].types.maintenance_type = ["preventive", "corrective"];
+  const s = createStore(data);
+  const invalid = (e) => e.odooName === "odoo.exceptions.ValidationError";
+  for (const vals of [{ duration: "lots" }, { name: 5 }, { schedule_date: { a: 1 } }, { schedule_date: "next week" }, { equipment_id: "1" }, { maintenance_type: "breakdown" }, { name: false }, { name: "" }])
+    assert.throws(() => s.write("maintenance.request", [1], vals, ADMIN), invalid, JSON.stringify(vals));
+  assert.throws(() => s.create("maintenance.request", { duration: 1 }, ADMIN), invalid, "a request needs a name");
+  assert.throws(() => s.write("res.users", [3], { active: "yes" }, ADMIN), invalid);
+  assert.equal(s.write("maintenance.request", [1], { duration: 7, schedule_date: "2026-03-03", maintenance_type: "preventive", x_as_found: false, user_id: false }, ADMIN), true);
+  assert.deepEqual(s.fieldsGet("maintenance.request", ADMIN).maintenance_type, { type: "selection", string: "Maintenance type", selection: [["preventive", "Preventive"], ["corrective", "Corrective"]] });
+});
