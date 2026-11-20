@@ -169,13 +169,14 @@ export function createBoardAgent({ ont, tel, actions, siteAgent, read = (id, w) 
     const w = withholder(ont, view);
     // the board keeps the question scrubbed at its level, a member's name kept (product owner, 2026-11-20; ruling 22)
     const shown = withholder(ont, view, { members: board.minClearance })(q);
-    const text = w(raw).slice(0, 4000);
-    const citations = cites(view, w, text), model = r.model ? llmModel() : null;
+    // citations come from the uncut text, so a cut never drops a board cite whose words it keeps (review round 8): unquote follows every one
+    const full = w(raw), text = full.slice(0, 4000);
+    const citations = cites(view, w, full), model = r.model ? llmModel() : null;
     // each proposal as a card; agent_turn then checks each as a client's add_card at the board's level (ruling 25)
     const artifact = (p) => {
       const ids = p.ids || [];
       if (p.kind === "doc") {
-        const t = w(p.text ?? text).slice(0, 8000), cs = cites(view, w, t);
+        const all = p.text == null ? full : w(p.text), t = all.slice(0, 8000), cs = cites(view, w, all);
         return { kind: "answer", ref: { ids: cardIds(view, cs) }, opts: { question: shown, text: t, citations: cs, model, level: board.minClearance, by: viewer.id, at, commentId } };
       }
       if (!ARTIFACT_KINDS.includes(p.kind) || p.kind === "answer" || (!ids.length && p.kind !== "sheet" && p.kind !== "cad")) return null;
@@ -189,6 +190,8 @@ export function createBoardAgent({ ont, tel, actions, siteAgent, read = (id, w) 
     // what it cites gone; a turn that can't land then isn't the person's doing, so it gives the ask back
     try {
       const still = openBoard(viewer, boardId);
+      // an @agent comment deleted during the run takes its turn with it (ruling 29); it is on this board, so the 409 tells nothing
+      if (commentId != null && !ont.get(commentId)?.text) throw fail(409, CHANGED);
       if (still.minClearance !== board.minClearance || changed(ont, board, [r.answer, text, ...props.map((p) => p.text)], touched, seen)) throw fail(409, CHANGED);
       const res = actions.invoke({ action: "update_board", actor: { ...viewer, clearance: still.minClearance }, serverMade: true,
         params: { boardId, version: still.version, op: { op: "agent_turn", chatId: chatId ?? newestChat(still)?.id ?? null, turn: { question: shown, text, citations, model, commentId }, cards } } });

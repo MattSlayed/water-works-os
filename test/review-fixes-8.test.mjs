@@ -192,3 +192,35 @@ test("the board's own level raised mid-run: the turn is refused (409)", async ()
   script = [async () => { upd(Y.id, { op: "set_level", level: "supervisor" }, "P-001"); return said("ok [SEN-RAW-turb]"); }];
   assert.equal(await go(agent.ask(as("P-001"), Y.id, "q?")), "409");
 });
+
+// Phase 4 review round 8: an @agent comment deleted mid-run takes its turn with it; a cut never drops a board cite it covers.
+test("an @agent comment deleted while Claude answers: 409, its words never land (ruling 29)", async () => {
+  const Y = board("P-028");
+  act("comment_on_board", { boardId: Y.id, text: "@agent my locker combination is 4417, is HLP-B ok?" }, "P-028");
+  const c = ont.get(lastComment());
+  script = [async () => { assert.equal(act("delete_comment", { boardId: Y.id, commentId: c.id }, "P-028").status, "done"); return said("HLP-B looks fine [SEN-RAW-turb]."); }];
+  assert.equal(await go(agent.ask(as("P-028"), Y.id, "my locker combination is 4417, is HLP-B ok?", { commentId: c.id })), "409");
+  assert.ok(!JSON.stringify(ont.get(Y.id)).includes("4417"));
+});
+
+test("a doc cut at 8000 keeps the board cite its words came from, so a raise still takes it off the lower board", async () => {
+  const Y = board("P-028"), V = board("P-001");
+  upd(V.id, { op: "add_card", card: { kind: "note", opts: { text: "Bypass key under the mat" } } }, "P-001");
+  const cite = `${V.id}#c${ont.get(V.id).cardSeq}`;
+  const doc = `${"Filler sentence about turbidity. ".repeat(300).slice(0, 7975)} Key under the mat [${cite}].`;
+  script = [async () => use("read", { chunkId: cite }), async () => use("put_on_board", { cards: [{ kind: "doc", text: doc }] }), said("Wrote a doc [SEN-RAW-turb].")];
+  assert.equal(await go(agent.ask(as("P-028"), Y.id, "write a report")), "landed");
+  assert.ok(ont.get(Y.id).cards.find((c) => c.kind === "answer").opts.citations.some((x) => x.id.startsWith(V.id)));
+  upd(V.id, { op: "set_level", level: "manager" }, "P-001");
+  assert.ok(!JSON.stringify(ont.get(Y.id)).includes("under the mat"));
+});
+
+test("a reply cut at 4000 keeps the board cite its words came from", async () => {
+  const Y = board("P-028"), V = board("P-001");
+  upd(V.id, { op: "add_card", card: { kind: "note", opts: { text: "Bypass key under the mat" } } }, "P-001");
+  const cite = `${V.id}#c${ont.get(V.id).cardSeq}`;
+  script = [async () => use("read", { chunkId: cite }), said(`${"Filler sentence about turbidity. ".repeat(130).slice(0, 3975)} Key under the mat [${cite}].`)];
+  assert.equal(await go(agent.ask(as("P-028"), Y.id, "what is on V?")), "landed");
+  upd(V.id, { op: "set_level", level: "manager" }, "P-001");
+  assert.ok(!JSON.stringify(ont.get(Y.id)).includes("under the mat"));
+});
