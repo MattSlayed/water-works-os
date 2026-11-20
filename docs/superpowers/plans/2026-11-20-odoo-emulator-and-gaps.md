@@ -631,6 +631,95 @@ instead of printed chat text. Everything works on the seed alone and gets richer
   valve assets pre-fill a 3D card that `checkCard` refuses ("is not a plant item"); closing a work order with
   `update_work_order` sets no `closed` date, so History sorts it by its planned date.
 
+## Phase C — safety, permits, linking, valves (G1, G6, G7, G8, G9)
+
+**Goal.** A job carries its safety pack (isolation list, step hazards, JSA and PPE, lifting plan, MSDS), and the
+intrusive steps stay locked until that pack's isolation is applied in full. A technician can request a permit and link
+what they raise to the part and the work order. SOP v4 is released in the app, the OEM chapters are citable, and valve
+boards pre-fill like pump boards. Everything works on the seed alone and gets richer with the Odoo sync.
+
+### Rulings
+1. **One builder, `safetyPack(src, asset, { workOrderId })`** in `src/safety.mjs`. `src` is a view (anything with `get`
+   and `list`), so the pack holds only what its reader may see. `asset_context` (as `safety.pack`), the Work Pack agent,
+   Permit Guard and the board's safety card all use it; nothing builds a second pack.
+2. **What the pack holds, and where each part comes from:**
+   - `workOrderId`: the given work order, else the asset's open job (the `openWork` order, Phase B ruling 12);
+   - `permit`: the asset's open permit (id, kind, state; no holder, no issuer);
+   - `isolation`: the asset's IsolationPoints (the Odoo isolation list), in order, each marked `applied` against the
+     open permit (ruling 5);
+   - `pid`: for a valve, the other valves on its filter in the released plant model (tag, kind, normal state), as the
+     P&ID draws them. A pump's P&ID draws no isolation valves, so a pump has none;
+   - `hazards`: the released procedure's steps that carry a hazard (step, hazard, permit, isolation), and the zone hazard;
+   - `jsa` and `ppe`: the current JSA document of the asset's make and model (its "Hazard n" lines) and its "PPE:" line,
+     cited by chunk id;
+   - `lifting`: the procedure steps whose hazard is a lift, and the sentences of the make and model's current SOP and
+     OEM documents that give a mass, a lift or a beam SWL, each cited by chunk id. There is no lifting-equipment
+     register, so `certificate` is null and the card says to check the beam's tag;
+   - `msds`: the site's MSDS documents, cited by chunk id (the data does not say which compound a job uses);
+   - `gaps`: what keeps the pack from being complete: no isolation list, no JSA, no open permit, isolations not applied.
+     A pack is complete when it has no gaps.
+3. **No person rides along.** The pack names no person and no Execution: the permit's holder and every isolation's
+   applier and verifier are left out. It reaches Claude only inside `asset_context`, scrubbed as before.
+4. **Two ways to people.** The Work Pack draft carries the pack as `data.safetyPack` and a "Safety:" section in its body.
+   The "Safety pack" chip (enabled now) adds a **safety** card: a new card kind holding one asset, levelled like a spec
+   card, rendered from `asset_context` at the board's level. In the Technician Copilot the chip shows the same pack
+   inline. The toolbar and the board's right-click menu are unchanged: the chip is the way in.
+5. **The isolation gate (extended in place).** `isolatedPermit` (actions) and `assetInsight` share one function,
+   `isolationOf(permit, points)` in `src/functions.mjs`. With an isolation list, the permit is isolated only when every
+   point on it is applied: an applied isolation whose `pointId` is the point's id, or whose text is the point's text
+   (synced permits carry the list's text). Without a list the rule is as before (one applied isolation). `stepLock`
+   refuses an isolation step with "Step n needs every isolation on the list applied first: k of m not applied".
+   `record_isolation` takes an optional `isolationPointId`, which must be one of the permit asset's points; that point's
+   text is then recorded. The Asset Workbench's "Open permit and isolate" applies every point on the list when there is
+   one.
+6. **Permit Guard checks the pack.** Besides people in hazardous zones, for each running job whose next step needs the
+   isolation it builds the pack at its own view; with gaps it raises one alert on the work order ("HLP-B WO-…: safety
+   pack incomplete before step n: …") and notifies the shift supervisors. The alert names no person.
+7. **`request_permit {assetId, workOrderId?, kind?, note?}`**, technician and up, `act` with an agent ceiling of
+   `propose`. It makes a `PermitRequest` (`PRQ-…`, state `requested`) and notifies the shift supervisor: the
+   requester's own supervisor when that person is a shift supervisor who can see the asset, else every shift supervisor
+   who can. If none can, it is refused. A work order must be on the asset, and there is one open request per asset and
+   work order. Undo withdraws the request and takes its notifications. `open_permit` on an asset marks its open requests
+   `issued` with the permit id (undone with it), and takes an optional `workOrderId`.
+8. **Linking from a board.** The board's `/act` route also takes `request_permit`, and passes `partId` (raise issue) and
+   `workOrderId` (raise issue, request permit). Each must be on the subject asset and visible at the board's level. The
+   Raise dialog offers "Request permit" and two optional selects: Part (the card's Part refs, else the asset's parts) and
+   Work order (the asset's open work orders), both from `asset_context` at the board's level.
+9. **Assign from the work-order card.** A record card holding one open work order shows "Assign…". It searches the
+   people who may open the board (the mention search) and calls `schedule_work` as the person; the server's rules
+   decide.
+10. **G7: v4 in the app.** The path is the existing one: the c-author holder accepts the suggestion in the Agent Studio,
+    which proposes v4; the works manager releases it from Work → Procedures; the procedure card renders the current
+    release, so it shows v4. One addition: proposing a version notifies the works managers, so the manager learns of
+    it. A notification about an asset or a procedure opens that page.
+11. **G8: OEM chapters are citable.** `documents` about an asset also finds the chunks of the documents of its make and
+    model (Document `template` = the asset's, held on no other asset), so `documents(aboutId: "HLP-B", q: "torque")`
+    finds chapter 7. A citation's label is the document's title. `asset_context` lists the make and model's OEM chapters
+    as `manual: [{ heading, cite }]`. The Copilot answers a question about torque, fits, clearances, masses or lifting
+    from those chapters' matching lines, cited by chunk id and labelled with the chapter title, and gives Claude the
+    matching chapters.
+12. **G9: valve boards.** `PLANT` gains `Valve` (`src/boards.mjs`, `web/board.js`). A valve is drawn on its filter's
+    sheet. An asset with no sensors of its own takes its filter chamber's (the Asset at the filter's Position), up to
+    three. History and open work orders are as for pumps.
+13. **A close sets its date.** `update_work_order` to `closed` with no `closed` given sets it to the plant day; undo
+    restores what was there.
+
+### Tasks
+- **C1** G9 valve boards and the close date (rulings 12–13). Tests in `test/phase-c.test.mjs`: a synced valve's board
+  pre-fills its sheet, 3D, chamber trends and history, and every card passes `checkCard`; a close sets the date and its
+  undo restores it.
+- **C2** The isolation gate and the pack builder (rulings 1–3, 5–6). Tests: after a sync the whole list is needed, the
+  seed rule is unchanged, `isolationPointId`; the pack's contents and gaps for HLP-B and a valve; no person in it; a
+  hidden point stays hidden; Permit Guard alerts once; the Work Pack's data. `odoo-review-3` applies the whole list
+  (changed deliberately).
+- **C3** The safety card and chip (ruling 4). Tests: kind, size and level check; the chip enabled; the chip's card; the
+  pack's HTML.
+- **C4** Permits and linking (rulings 7–9). Tests: request, notify, refusals, undo, issued on open; `/act` with a part
+  and a work order; the Assign wiring.
+- **C5** OEM chapters (ruling 11). Tests: documents by tag, the label, `manual`, the Copilot's torque answer.
+- **C6** SOP v4 over HTTP (ruling 10). Test: accept, propose, notify, release; the context and the card show v4.
+- **C7** Full suite green (1149 before).
+
 ## Phase D — UX and offline (G13–G16)
 
 ### Board context menu (product owner request, 2026-11-20)
