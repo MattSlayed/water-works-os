@@ -6,8 +6,8 @@ import { sheetOf } from "./drawings/make.mjs";
 import { WINDOWS } from "./history.mjs";
 import { figureFor } from "./figures.mjs";
 
-export const KINDS = ["sheet", "model3d", "trend", "record", "note", "spec", "cad", "assessment", "figure", "answer", "chat", "procedure"];
-export const SIZE = { sheet: [660, 440], model3d: [660, 440], trend: [340, 200], record: [340, 220], note: [260, 180], spec: [340, 320], cad: [660, 440], assessment: [340, 260], figure: [480, 380], answer: [380, 300], chat: [380, 420], procedure: [440, 480] };
+export const KINDS = ["sheet", "model3d", "trend", "record", "note", "spec", "cad", "assessment", "figure", "answer", "chat", "procedure", "safety"];
+export const SIZE = { sheet: [660, 440], model3d: [660, 440], trend: [340, 200], record: [340, 220], note: [260, 180], spec: [340, 320], cad: [660, 440], assessment: [340, 260], figure: [480, 380], answer: [380, 300], chat: [380, 420], procedure: [440, 480], safety: [440, 480] };
 // what an agent turn may put on a board (plan phase 4, ruling 24)
 export const ARTIFACT_KINDS = KINDS.filter((k) => k !== "note" && k !== "chat");
 // their level can rise after they land on a lower board, which would leave their id behind
@@ -33,10 +33,10 @@ export function checkCard(ont, board, card) {
     if (!at.get(id)) return `${labelOf(ont.get(id))} needs ${need}; this board is ${board.minClearance}`;
     if (NOT_CARDS.includes(ont.get(id).type) || PEOPLE.has(ont.get(id).type)) return `a ${ont.get(id).type} can't sit on a board`;
     if (card.kind === "trend" && ont.get(id).type !== "Sensor") return `${id} is not a sensor`;
-    if ((card.kind === "spec" || card.kind === "figure") && ont.get(id).type !== "Asset") return `${id} is not an asset`;
+    if (["spec", "figure", "safety"].includes(card.kind) && ont.get(id).type !== "Asset") return `${id} is not an asset`;
     if (card.kind === "model3d" && !PLANT.includes(ont.get(id).type)) return `${id} is not a plant item`;
   }
-  if ((card.kind === "spec" || card.kind === "figure") && refIds(card).length !== 1) return `a ${card.kind} card is one asset`;
+  if (["spec", "figure", "safety"].includes(card.kind) && refIds(card).length !== 1) return `a ${card.kind} card is one asset`;
   if (card.kind === "figure" && !figureFor(refIds(card)[0])) return `${labelOf(ont.get(refIds(card)[0]))} has no figure`;
   // a procedure card is the procedure and the asset it is run on, which the Start job and the spec bands need (Phase B ruling 9)
   if (card.kind === "procedure") {

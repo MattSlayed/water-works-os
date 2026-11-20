@@ -16,14 +16,14 @@ export function madeText(made, cards, badge = {}) {
 
 // ---- the chips (2026-11-20 plan, Phase B ruling 8): on the chat card and the Technician Copilot; none calls Claude ----
 export const CHIPS = [{ id: "sop", label: "What is the SOP for this?" }, { id: "steps", label: "Create a list of instructions" },
-  { id: "safety", label: "Safety pack", disabled: true, note: "coming" }, { id: "past", label: "Past jobs" }, { id: "spares", label: "Spares" }];
-// off: every chip disabled (a closed board); Safety pack always is, until Phase C
+  { id: "safety", label: "Safety pack" }, { id: "past", label: "Past jobs" }, { id: "spares", label: "Spares" }];
+// off: every chip disabled (a closed board)
 export const chipsHtml = (esc, off = false) => `<div class="btns bchips" role="group" aria-label="Quick looks, from the records (no Claude)">${CHIPS.map((c) => `<button type="button" class="btn" data-chip="${c.id}"${c.disabled || off ? " disabled" : ""}${c.note ? ` title="${esc(c.label)}: ${c.note}"` : ""}>${esc(c.label)}${c.note ? ` (${c.note})` : ""}</button>`).join("")}</div>`;
 // The asset a board's chips are about: its origin when an asset or position, else the asset on a procedure, spec or figure
 // card, else a 3D card's one plant item (a work order's board shows its position). The server resolves a position.
 export function chipSubject(board) {
   if (["Asset", "Position"].includes(board.origin?.type)) return board.origin.id;
-  const c = board.cards.find((x) => ["procedure", "spec", "figure"].includes(x.kind));
+  const c = board.cards.find((x) => ["procedure", "spec", "figure", "safety"].includes(x.kind));
   if (c) return c.kind === "procedure" ? c.ref.ids[1] : c.ref.ids[0];
   return board.cards.find((x) => x.kind === "model3d" && x.ref.ids.length === 1)?.ref.ids[0] ?? null;
 }
@@ -34,6 +34,7 @@ export const lastClosed = (wos, n = Infinity) => wos.filter((w) => w.state === "
 export function chipCard(chip, ctx, wos = []) {
   const rec = (ids) => (ids.length ? { kind: "record", ref: { ids } } : null);
   if (chip === "sop" || chip === "steps") return ctx.procedure ? { kind: "procedure", ref: { ids: [ctx.procedure.id, ctx.asset.id] } } : null;
+  if (chip === "safety") return { kind: "safety", ref: { ids: [ctx.asset.id] } };
   if (chip === "past") return rec(lastClosed(wos, 3).map((w) => w.id));
   // a card holds at most 20 records (src/boards.mjs)
   if (chip === "spares") return rec(ctx.parts.map((p) => (p.stock?.source === "StockItem" ? p.stock.stockItemId : p.id)).slice(0, 20));
@@ -62,9 +63,21 @@ export const sparesHtml = (parts, esc) => `<table class="bspec"><thead><tr><th s
   return `<tr><td>${esc(p.name)}</td><td>${esc(s.onHand ?? 0)}${s.reserved ? ` (${esc(s.reserved)} reserved)` : ""}</td><td>${s.bin ? esc(s.bin) : "—"}</td><td>${s.leadDays != null ? `${esc(s.leadDays)} d` : "—"}</td></tr>`;
 }).join("")}</tbody></table>`;
 // What a chip shows in the Technician Copilot: the same step list, the last three closed jobs, or the spares
-export const chipAnswer = (chip, ctx, wos, esc) => chip === "past" ? pastHtml(lastClosed(wos, 3), esc)
+export const chipAnswer = (chip, ctx, wos, esc) => chip === "safety" ? safetyHtml(ctx.safety.pack, esc) : chip === "past" ? pastHtml(lastClosed(wos, 3), esc)
   : chip === "spares" ? (ctx.parts.length ? sparesHtml(ctx.parts, esc) : `<p class="meta">No parts on record.</p>`)
   : ctx.procedure ? `<p class="meta">${esc(ctx.procedure.title)} v${esc(ctx.procedure.version)}</p>${procedureHtml(procedureRows(ctx.procedure, ctx.specs), esc)}` : `<p class="meta">No released procedure for this asset.</p>`;
+// The safety pack (Phase C ruling 2), as the safety card and the Copilot show it: state in words, each source cited
+const cite = (c, esc) => (c ? ` <span class="meta">[${esc(c)}]</span>` : "");
+const sect = (h, items) => (items.length ? `<p class="bh">${h}</p><ul class="bli">${items.map((x) => `<li>${x}</li>`).join("")}</ul>` : "");
+export const safetyHtml = (p, esc) => `<p class="${p.complete ? "meta" : "bverdict"}" role="status">${p.complete ? "Complete: permit open and every isolation applied." : `Not complete: ${esc(p.gaps.join("; "))}.`}</p>
+  <p class="meta">Permit: ${p.permit ? `${esc(p.permit.id)} (${esc(p.permit.kind || "general")}, ${esc(p.permit.state)})` : "none open"}${p.zoneHazard ? ` · zone hazard: ${esc(p.zoneHazard)}` : ""}</p>
+  ${sect(`Isolation list · ${p.isolation.filter((x) => x.applied).length} of ${p.isolation.length} applied`, p.isolation.map((x) => `${esc(x.order)}. ${esc(x.point)}${x.kind ? ` <span class="meta">${esc(x.kind)}</span>` : ""} · ${x.applied ? "applied" : "not applied"}`))}
+  ${sect("On the P&ID, the filter's other valves", p.pid.map((v) => `${esc(v.tag)} · ${esc(v.kind || "valve")}${v.normalState ? `, normally ${esc(v.normalState)}` : ""}`))}
+  ${sect("Step hazards", p.hazards.map((h) => `Step ${esc(h.step)}: ${esc(h.hazard)}${h.permit ? " · PERMIT" : ""}${h.isolation ? " · ISOLATION" : ""}`))}
+  ${p.jsa ? sect(`JSA: ${esc(p.jsa.title)}`, p.jsa.hazards.map((h) => esc(h))) + `<p class="meta">${cite(p.jsa.cite, esc)}</p>` : ""}
+  ${p.ppe ? `<p class="meta"><b>PPE:</b> ${esc(p.ppe.text)}${cite(p.ppe.cite, esc)}</p>` : ""}
+  ${p.lifting.lifts.length || p.lifting.masses.length ? `${sect("Lifting plan", [...p.lifting.lifts.map((l) => `Step ${esc(l.step)}: ${esc(l.text)}`), ...[...p.lifting.masses, ...p.lifting.swl].map((m) => `${esc(m.text)}${cite(m.cite, esc)}`)])}<p class="meta">Lifting-beam certificate: not on record; check the tag on the beam.</p>` : ""}
+  ${sect("MSDS on file", p.msds.map((m) => `${esc(m.title)}${cite(m.cite, esc)}`))}`;
 export const pastHtml = (wos, esc) => (wos.length ? `<ul class="bli">${wos.map((w) => `<li><a href="#/object/${esc(encodeURIComponent(w.id))}">${esc(w.id)}</a> · ${esc(w.title || "")}${w.closed ? ` · closed ${esc(w.closed)}` : ""}</li>`).join("")}</ul>` : `<p class="meta">No closed jobs on record.</p>`);
 
 // onTurn(reply): the /ask reply (the board, chatId, made); the board redraws, then calls said() with madeText.

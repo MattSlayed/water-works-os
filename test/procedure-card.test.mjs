@@ -62,9 +62,9 @@ test("GET /api/assets/:id/context is the asset_context tool at the caller's view
   assert.equal((await call("/api/assets/NOPE/context")).status, 404);
 }));
 
-test("the five chips: none calls Claude, Safety pack is disabled and says coming", () => {
+test("the five chips: none calls Claude; Safety pack is enabled since Phase C", () => {
   assert.deepEqual(CHIPS.map((c) => c.label), ["What is the SOP for this?", "Create a list of instructions", "Safety pack", "Past jobs", "Spares"]);
-  assert.deepEqual(CHIPS.filter((c) => c.disabled).map((c) => [c.id, c.note]), [["safety", "coming"]]);
+  assert.deepEqual(CHIPS.filter((c) => c.disabled), []);
   // the helpers are pure; the board's chip reads the asset's context and adds a card, never asking the agent
   const helpers = readFileSync(new URL("../web/board-agent.js", import.meta.url), "utf8");
   assert.ok(!/\bapi\(|fetch\(/.test(helpers.slice(helpers.indexOf("export const CHIPS"), helpers.indexOf("// onTurn(reply)"))));
@@ -94,7 +94,7 @@ test("what each chip puts on a board", () => {
   assert.deepEqual(chipCard("spares", ctx), { kind: "record", ref: { ids: ["PRT-1", "STK-4101"] } });
   assert.equal(chipCard("sop", { ...ctx, procedure: null }), null);
   assert.equal(chipCard("past", ctx, []), null);
-  assert.equal(chipCard("safety", ctx), null);
+  assert.deepEqual(chipCard("safety", ctx), { kind: "safety", ref: { ids: ["AST-85704"] } }); // Phase C ruling 4
   assert.equal(chipCard("spares", { ...ctx, parts: Array.from({ length: 25 }, (_, i) => ({ id: `P${i}`, stock: { source: "Part" } })) }).ref.ids.length, 20);
 });
 

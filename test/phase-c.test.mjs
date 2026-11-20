@@ -147,3 +147,44 @@ test("C2 (G1): the Work Pack draft carries the safety pack as data and a Safety 
   assert.equal(d.data.safetyPack.workOrderId, d.aboutId);
   assert.match(d.body, /\nSafety: 8 isolation points \(0 applied\); JSA: JSA template: Split-case pump HSC 350-500; gaps: no open permit/);
 });
+
+// ---- C3 (G1): the safety card and the chip ----
+test("C3 (G1): safety is a card kind of one asset, levelled like a spec card, on the server and in the browser", async () => {
+  const { applyOp, KINDS, SIZE } = await import("../src/boards.mjs");
+  const { BADGE, SIZE: WEB_SIZE, specHit } = await import("../web/board.js");
+  const s = createSystem({ seed: 7 }), o = s.ont, sup = { id: "P-008", clearance: "supervisor" };
+  const B = (x = {}) => ({ id: "BRD-T", type: "Board", title: "t", minClearance: "technician", status: "open", version: 1, cardSeq: 0, cards: [], arrows: [], archived: [], origin: null, ...x });
+  const add = (card, b = B()) => applyOp(o, b, { op: "add_card", card }, { actor: sup, at: "2026-10-14T06:00:00Z", version: b.version });
+  assert.ok(KINDS.includes("safety"));
+  assert.deepEqual(WEB_SIZE.safety, SIZE.safety);
+  assert.equal(BADGE.safety, "safety");
+  assert.equal(add({ kind: "safety", ref: { ids: [HLPB] } }).cards[0].kind, "safety");
+  assert.throws(() => add({ kind: "safety", ref: { ids: [HLPB, "AST-30819"] } }), /a safety card is one asset/);
+  assert.throws(() => add({ kind: "safety", ref: { ids: ["WO-26043"] } }), /WO-26043 is not an asset/);
+  assert.throws(() => add({ kind: "safety", ref: { ids: ["AST-50676"] } }), /CHL-A needs supervisor; this board is technician/);
+  // a permit or an isolation point of its asset refreshes it
+  const card = { kind: "safety", ref: { ids: [HLPB] } };
+  assert.ok(specHit({ type: "Permit", assetId: HLPB }, card) && specHit({ type: "IsolationPoint", assetId: HLPB }, card));
+  assert.ok(!specHit({ type: "Permit", assetId: "AST-30819" }, card) && !specHit({ type: "Reading", assetId: HLPB }, card));
+});
+
+test("C3 (G1): the Safety pack chip is enabled; on a board it adds the safety card, in the Copilot it shows the pack", async () => {
+  const { CHIPS, chipsHtml, chipCard, chipAnswer, chipSubject, safetyHtml } = await import("../web/board-agent.js");
+  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  assert.equal(CHIPS.find((c) => c.id === "safety").disabled, undefined);
+  assert.ok(!/coming/.test(chipsHtml(esc)) && !/data-chip="safety"[^>]*disabled/.test(chipsHtml(esc)));
+  const s = await synced(), { assetContext } = await import("../src/agents.mjs");
+  const ctx = JSON.parse(JSON.stringify(assetContext(s.ont, { id: "P-028", clearance: "technician" }, HLPB)));
+  assert.deepEqual(chipCard("safety", ctx), { kind: "safety", ref: { ids: [HLPB] } });
+  assert.equal(chipSubject({ origin: null, cards: [{ kind: "safety", ref: { ids: [HLPB] } }] }), HLPB);
+  const html = safetyHtml(ctx.safety.pack, esc);
+  assert.match(html, /Not complete: no open permit/);
+  assert.match(html, /MCC-2 feeder 27/);
+  assert.match(html, /JSA template: Split-case pump HSC 350-500/);
+  assert.match(html, /upper casing 410 kg/);
+  assert.match(html, /Lifting-beam certificate: not on record; check the tag on the beam/);
+  assert.match(html, /Anti-seize compound/);
+  assert.equal(chipAnswer("safety", ctx, [], esc), html);
+  // words, not colour alone, for each point's state
+  assert.match(html, /not applied/);
+});

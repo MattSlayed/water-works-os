@@ -2,8 +2,8 @@
 // the client saw; the server merges it (src/boards.mjs). Helpers come in through mountBoard's options, never app.js.
 import { DELETE_ASK, mountComments } from "./board-comments.js";
 import { createUndo, inverseOp, redoOf } from "./undo.js";
-import { madeText, mountAsk, chipSubject, chipCard, procedureRows, procedureHtml, lastClosed, jobChoice } from "./board-agent.js";
-export const BADGE = { sheet: "sheet", model3d: "3D", trend: "trend", record: "record", note: "note", spec: "spec", cad: "CAD", assessment: "assessment", figure: "figure", answer: "answer", chat: "chat", procedure: "procedure" };
+import { madeText, mountAsk, chipSubject, chipCard, procedureRows, procedureHtml, lastClosed, jobChoice, safetyHtml } from "./board-agent.js";
+export const BADGE = { sheet: "sheet", model3d: "3D", trend: "trend", record: "record", note: "note", spec: "spec", cad: "CAD", assessment: "assessment", figure: "figure", answer: "answer", chat: "chat", procedure: "procedure", safety: "safety" };
 const LEVELS = ["technician", "operator", "supervisor", "engineer", "manager"]; // CLEARANCES in src/ontology.mjs
 // The levels a board may be raised to: above its own, up to the viewer's (the server refuses anything else too).
 export const raiseLevels = (board, mine) => LEVELS.slice(LEVELS.indexOf(board) + 1, LEVELS.indexOf(mine) + 1);
@@ -141,8 +141,9 @@ export function recordHtml(items, esc) {
 // Whether a scroller n can move by (dx, dy): if so the wheel scrolls the card, else it zooms the board.
 export const canScroll = (n, dx, dy) => (dy < 0 && n.scrollTop > 0) || (dy > 0 && n.scrollTop + n.clientHeight < n.scrollHeight - 1)
   || (dx < 0 && n.scrollLeft > 0) || (dx > 0 && n.scrollLeft + n.clientWidth < n.scrollWidth - 1);
-// Whether an ontology event changes a spec card: a Spec or Reading of its asset (an event with no asset may be any).
-export const specHit = (e, c) => c.kind === "spec" && ["Spec", "Reading"].includes(e.type) && (!e.assetId || c.ref.ids.includes(e.assetId));
+// Whether an ontology event changes a spec card (a Spec or Reading of its asset) or a safety card (a Permit or IsolationPoint
+// of its asset); an event with no asset may be any.
+export const specHit = (e, c) => ((c.kind === "spec" && ["Spec", "Reading"].includes(e.type)) || (c.kind === "safety" && ["Permit", "IsolationPoint"].includes(e.type))) && (!e.assetId || c.ref.ids.includes(e.assetId));
 
 // ---- assessments (plan 2b.6): what fits a card, the card's body, and the evidence Show on board offers ----
 export const KIND_LABEL = { rca: "Root cause (RCA)", failure_risk: "Failure risk", anomaly: "Anomaly", band_check: "Band check", breakthrough_risk: "Filter breakthrough risk", consequence: "Consequence" };
@@ -217,7 +218,7 @@ export function menuItems(kind, open, ask = true) {
     ...(ACTABLE.includes(kind) ? [{ id: "act", label: "Raise…" }] : []), { id: "remove", label: "Remove…" }]
     .map((i) => ({ ...i, disabled: i.id !== "comment" && !open })); // comments can still be read on a closed board
 }
-export const SIZE = { note: [260, 180], chat: [380, 420], record: [340, 220], sheet: [660, 440], cad: [660, 440], spec: [340, 320], model3d: [660, 440], trend: [340, 200], figure: [480, 380], procedure: [440, 480] }; // SIZE in src/boards.mjs
+export const SIZE = { note: [260, 180], chat: [380, 420], record: [340, 220], sheet: [660, 440], cad: [660, 440], spec: [340, 320], model3d: [660, 440], trend: [340, 200], figure: [480, 380], procedure: [440, 480], safety: [440, 480] }; // SIZE in src/boards.mjs
 // The board point under the viewport point (px, py), and the spot a new card of kind takes with its top-left there.
 export const toBoard = (v, px, py) => ({ x: (px - v.tx) / v.k, y: (py - v.ty) / v.k });
 export const spotFor = (cards, kind, x, y) => freeSpot(cards, { x: Math.round(x), y: Math.round(y), w: SIZE[kind][0], h: SIZE[kind][1] });
@@ -671,6 +672,14 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
       });
     } catch { x.body.innerHTML = `<p class="meta">${esc(aid)} is gone, has no released procedure, or is not visible at this board's level.</p>`; }
   }
+  // safety (Phase C rulings 1-4): the asset's safety pack at the board's level, read from asset_context like the procedure card
+  async function renderSafety(x) {
+    const [aid] = x.card.ref.ids;
+    try {
+      const ctx = await api(`/api/assets/${enc(aid)}/context?level=${enc(b.minClearance)}`);
+      x.body.innerHTML = `<p class="meta">${esc(ctx.asset.tag || aid)}${ctx.safety.pack.workOrderId ? ` · for ${esc(ctx.safety.pack.workOrderId)}` : ""}</p>${safetyHtml(ctx.safety.pack, esc)}<p class="bprov">Isolation list, JSA, manuals and MSDS from the CMMS · released procedure · synthetic</p>`;
+    } catch { x.body.innerHTML = `<p class="meta">${esc(aid)} is gone or is not visible at this board's level.</p>`; }
+  }
   // a chip on a chat card (Phase B ruling 8): its card beside the chat, an ordinary undoable add; nothing goes to Claude
   async function chipAdd(x, chip) {
     if (!open()) return;
@@ -742,7 +751,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     v = centreOn(v, y.card, vp.clientWidth, vp.clientHeight); apply(true);
     y.el.focus({ preventScroll: true });
   }
-  const RENDER = { record: renderRecord, note: renderNote, sheet: renderSheet, cad: renderSheet, model3d: renderModel, trend: renderTrend, spec: renderSpec, assessment: renderAssessment, figure: renderFigure, answer: renderAnswer, chat: renderChat, procedure: renderProcedure };
+  const RENDER = { record: renderRecord, note: renderNote, sheet: renderSheet, cad: renderSheet, model3d: renderModel, trend: renderTrend, spec: renderSpec, assessment: renderAssessment, figure: renderFigure, answer: renderAnswer, chat: renderChat, safety: renderSafety, procedure: renderProcedure };
   const render = (x) => (RENDER[x.card.kind] || ((y) => { y.body.textContent = `${BADGE[y.card.kind]} · ${labelOf(y.card)}`; }))(x);
   const disposeCard = (x) => { x.dispose?.(); x.el.remove(); };
 
