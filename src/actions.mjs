@@ -57,8 +57,29 @@ const ISSUE_STATES = ["open", "triaged", "in_work", "done", "dropped"];
 // The person an action is done by or for: an agent acts for the person who launched it.
 const actorId = (ctx) => ctx.actor.onBehalfOf || ctx.actor.id;
 // A stored Answer or ProjectSnapshot quotes a board when it cites the board or one of its comments (plan phase 4, ruling 15).
-export const citesBoard = (o, ids) => (o.citations || []).some((c) => ids.has(String(c?.id).split(/[@#]/)[0]));
-const boardQuotes = (ont, ids) => [...ont.list("Answer"), ...ont.list("ProjectSnapshot")].filter((o) => citesBoard(o, ids));
+// hit(citedId) says whether a cited id names what is being raised or deleted.
+const named = (ids) => (id) => ids.has(String(id).split(/[@#]/)[0]);
+const cites = (o, hit) => (o?.citations || []).some((c) => hit(String(c?.id)));
+const boardQuotes = (ont, hit) => [...ont.list("Answer"), ...ont.list("ProjectSnapshot")].filter((o) => cites(o, hit));
+// Ruling 15 on boards: chat turns and answer cards that quote it go, whole, from every board below keep (from every board
+// when keep is null), live or archived, with their arrows; the cited id leaves the source line of any card a turn made.
+// A doc of an @agent comment's turn goes with that comment (ruling 29). Each touched board takes a new version.
+const unquote = (ont, at, hit, { keep = null, commentId = null } = {}) => {
+  const quotes = (x) => (commentId != null && x.commentId === commentId) || cites(x, hit);
+  const fix = (k) => {
+    if (k.kind === "answer" && quotes(k.opts)) return null;
+    const n = k.kind === "chat" && k.opts.turns.some(quotes) ? { ...k, opts: { turns: k.opts.turns.filter((t) => !quotes(t)) } } : k, from = n.opts?.agent?.from;
+    return from?.some(hit) ? { ...n, opts: { ...n.opts, agent: { ...n.opts.agent, from: from.filter((id) => !hit(id)) } } } : n;
+  };
+  for (const b of ont.list("Board", (o) => o.status !== "deleted" && (keep == null || rank(o.minClearance) < rank(keep)))) {
+    const cards = b.cards.map(fix), archived = b.archived.map((a) => ({ ...a, item: fix(a.item) }));
+    if (cards.every((k, i) => k === b.cards[i]) && archived.every((a, i) => a.item === b.archived[i].item)) continue;
+    const gone = new Set([...b.cards.filter((k, i) => !cards[i]), ...b.archived.filter((a, i) => !archived[i].item).map((a) => a.item)].map((k) => k.id));
+    const ends = (x) => !gone.has(x.from) && !gone.has(x.to);
+    ont.upsert({ id: b.id, type: "Board", cards: cards.filter(Boolean), arrows: (b.arrows || []).filter(ends), archived: archived.filter((a) => a.item && ends(a.item)), version: b.version + 1, updatedAt: at });
+    syncAbout(ont, b.id);
+  }
+};
 const boardTitle = (t) => { if (typeof t !== "string" || !t.length || t.length > 120) throw new Error("a title is 1 to 120 characters"); return t; };
 // a card id only (the server's own for a new card): free text here would outlive a delete
 const boardRedact = (p, res) => { const id = res?.cardId ?? res?.arrowId ?? p.op?.id; return { boardId: p.boardId ?? null, originId: p.originId ?? null, op: typeof p.op?.op === "string" ? p.op.op.slice(0, 20) : null, id: /^[ca]\d{1,6}$/.test(id) ? id : null }; };
@@ -733,7 +754,15 @@ export const ACTIONS = {
       for (const d of [...ont.list("Decision"), ...ont.list("Proposal")]) if (d.params?.boardId === next.id || about.has(d.params?.aboutId) || d.objects?.includes(next.id)) ont.upsert({ ...d, minClearance: next.minClearance });
       for (const o of [...ont.list("BoardComment", (c) => c.boardId === next.id), ...ont.list("Notification", (n) => about.has(n.aboutId))]) ont.upsert({ ...o, minClearance: next.minClearance });
       // stored answers that quote it rise with it, and are never lowered below what they already need
-      for (const o of boardQuotes(ont, about)) if (rank(o.minClearance) < rank(next.minClearance)) ont.upsert({ ...o, minClearance: next.minClearance });
+      for (const o of boardQuotes(ont, named(about))) if (rank(o.minClearance) < rank(next.minClearance)) ont.upsert({ ...o, minClearance: next.minClearance });
+      // a quote on a board below can't rise with it: it goes
+      unquote(ont, ctx.now(), named(about), { keep: next.minClearance });
+    }
+    // a note deleted for good takes every quote of it (§6.9): stored answers, and turns and docs on any board
+    if (p.op?.op === "delete_card") {
+      const hit = (id) => id === `${next.id}#${p.op.id}`;
+      for (const o of boardQuotes(ont, hit)) ont.remove(o.id);
+      unquote(ont, ctx.now(), hit);
     }
     return { objects: [next.id], minClearance: next.minClearance, ...(p.op?.op === "add_card" ? { cardId: `c${next.cardSeq}` } : p.op?.op === "add_arrow" ? { arrowId: `a${next.arrowSeq}` } : {}) };
   }), redact: boardRedact },
@@ -759,8 +788,10 @@ export const ACTIONS = {
     // its comments and every notification about it or them go too
     const comments = ont.list("BoardComment", (c) => c.boardId === b.id).map((c) => c.id);
     dropNotes(ont, new Set([b.id, ...comments]));
-    // and so does every stored answer or snapshot quoting it (ruling 15)
-    for (const o of boardQuotes(ont, new Set([b.id, ...comments]))) ont.remove(o.id);
+    // and so does every stored answer or snapshot quoting it, and every turn or doc on another board (ruling 15)
+    const hit = named(new Set([b.id, ...comments]));
+    for (const o of boardQuotes(ont, hit)) ont.remove(o.id);
+    unquote(ont, ctx.now(), hit);
     for (const id of comments) ont.remove(id);
     ont.remove(b.id);
     return { objects: [b.id], minClearance: b.minClearance };
@@ -797,13 +828,11 @@ export const ACTIONS = {
     if (!mine && b.status !== "open") throw new Error(`${b.id} is closed; reopen it to edit`);
     ont.upsert({ id: c.id, type: "BoardComment", text: "", mentions: [] });
     // an @agent turn asked with these words goes from its chat, reply too (it answers them, and may echo them), as a
-    // deleted chat card's turns do; a doc it made stays its own card, without the question (plan phase 4, ruling 29)
-    const scrub = (k) => k.kind === "chat" && k.opts.turns.some((t) => t.commentId === c.id) ? { ...k, opts: { turns: k.opts.turns.filter((t) => t.commentId !== c.id) } }
-      : k.kind === "answer" && k.opts.commentId === c.id ? { ...k, opts: { ...k.opts, question: null, commentId: null } } : k;
-    const cards = b.cards.map(scrub), archived = b.archived.map((a) => ({ ...a, item: scrub(a.item) }));
-    if (cards.some((k, i) => k !== b.cards[i]) || archived.some((a, i) => a.item !== b.archived[i].item)) ont.upsert({ id: b.id, type: "Board", cards, archived, version: b.version + 1, updatedAt: ctx.now() });
+    // deleted chat card's turns do, and so does the doc that turn made; so does any turn or doc quoting it (ruling 29)
+    const hit = named(new Set([c.id]));
+    unquote(ont, ctx.now(), hit, { commentId: c.id });
     dropNotes(ont, new Set([c.id]));
-    for (const o of boardQuotes(ont, new Set([c.id]))) ont.remove(o.id); // a stored answer quoting it would outlive it
+    for (const o of boardQuotes(ont, hit)) ont.remove(o.id); // a stored answer quoting it would outlive it
     ont.remove(c.id);
     return { objects: [c.id], minClearance: b.minClearance };
   }), redact: commentRedact }

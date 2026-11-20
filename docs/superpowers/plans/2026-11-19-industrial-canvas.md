@@ -2149,8 +2149,17 @@ Phase 5 (raise issue, draft work order) bounds what is left out here.
     - `writeAnswer` (Ask page) and `writeSnapshot` store text that may quote a board.
     - A raise re-levels every Answer and ProjectSnapshot whose citations name the board or one of its comments.
     - `delete_board` removes them.
+    - The same holds on boards (review round 1): a chat turn or answer card on any board, live or archived, whose
+      citations name the board (`BRD-x`, `BRD-x#…`) or one of its comments (`BCM-…`) is removed whole when the board
+      is deleted, and from every board below the new level when it is raised (a board at or above it keeps it). The
+      cited id also leaves the source line (`opts.agent.from`) of any card such a turn made. Each touched board takes a
+      new version, so open tabs refetch.
+    - Deleting a note for good (`delete_card`, live or archived) removes every Answer, ProjectSnapshot, chat turn and
+      answer card whose citations include `<boardId>#<cardId>`, on any board, its own included.
+    - Deleting a comment does the same for citations of that comment.
 
-    *Why:* §6.9 "won't be in the agent's memory", and §6.4.
+    *Why:* §6.9 "won't be in the agent's memory", and §6.4. A doc or turn can't be re-levelled on its own: it sits
+    on a board with one level, so it goes.
 16. **A refused `create_board` is levelled in the audit** at its origin's `neededLevel`. *Why:* the audit reader
     already hides entries by `level`. Phase 2 levelled refusals by `boardId` only.
 17. **Eval questions may carry a `setup`:** actions run as named persons before the question is asked.
@@ -2255,6 +2264,8 @@ Phase 5 (raise issue, draft work order) bounds what is left out here.
     - The chat card and every artifact are archived (the default) or deleted like any card.
     - Deleting the chat card removes every turn's question and reply. No text is left anywhere: the Decisions hold
       none, and the saved state drops it. The cards it made are their own cards and stay until someone removes them.
+    - Deleting an `@agent` comment removes its turn and the answer card that turn made (`opts.commentId`), live or
+      archived: the doc's text may restate the comment (review round 1).
     - An agent turn is not on anyone's undo stack (like an assessment), because the client never sends it. A
       person's later archive of an agent card is their own edit, and can be undone.
 
