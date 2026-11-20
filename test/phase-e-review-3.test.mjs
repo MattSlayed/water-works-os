@@ -4,6 +4,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createSystem } from "../src/system.mjs";
 import { unnamer, forClaude } from "../src/kg/tools.mjs";
+import { jobCompetence } from "../src/functions.mjs";
+
+// a valid competence for the job, so a test about something else can assign anyone (Phase G2)
+const qualify = (o, pid, wo) => { const type = jobCompetence(o.get(o.get(wo).assetId), o.get(wo)).type; o.upsert({ id: `CMP-T-${pid}-${type}`, type: "Competency", personId: pid, competency: type, level: 3, validFrom: "2023-01-01", validTo: "2028-12-31" }); };
 
 for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WWOS_LLM", "WWOS_LLM_PROVIDER"]) delete process.env[k];
 
@@ -42,6 +46,7 @@ test("review 3, M3: withdrawing a verified note takes the notifications it sent"
   const P = (id) => ({ kind: "person", id, clearance: o.get(id).clearance });
   const act = (who, action, params) => { const r = s.actions.invoke({ action, params, actor: P(who) }); assert.equal(r.status, "done", `${action}: ${r.reason}`); return r.decision; };
   const wo = act("P-009", "create_work_order", { assetId: "AST-92504", title: "HLP-D sleeve" }).objects[0];
+  qualify(o, "P-029", wo); // schedule_work checks the competence (Phase G2); this test is about the notifications
   act("P-009", "schedule_work", { workOrderId: wo, assigneeId: "P-029" });
   const add = act("P-028", "add_knowledge_note", { assetId: "AST-85704", text: "sleeve oval, not undersize: measure the OD at three points", step: 8 });
   const kn = add.objects[0];

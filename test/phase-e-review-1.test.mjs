@@ -7,6 +7,10 @@ import { createOdooServer, apiKey } from "../emulators/odoo/server.mjs";
 import { generateOdoo } from "../emulators/odoo/generate.mjs";
 import { connectOdoo } from "../src/connectors/odoo.mjs";
 import { syncFromOdoo } from "../src/odoo-sync.mjs";
+import { jobCompetence } from "../src/functions.mjs";
+
+// a valid competence for the job, so a test about something else can assign anyone (Phase G2)
+const qualify = (o, pid, wo) => { const type = jobCompetence(o.get(o.get(wo).assetId), o.get(wo)).type; o.upsert({ id: `CMP-T-${pid}-${type}`, type: "Competency", personId: pid, competency: type, level: 3, validFrom: "2023-01-01", validTo: "2028-12-31" }); };
 
 const as = (sys, id) => ({ kind: "person", id, clearance: sys.ont.get(id).clearance, role: sys.ont.get(id).role });
 const tagged = (sys, tag) => sys.ont.list("Asset", (a) => a.positionTag === tag)[0];
@@ -109,6 +113,7 @@ const closeBy = (t, wo, who) => {
 };
 const job = (t, tag, who) => {
   const [wo] = t.ok(t.act("create_work_order", { assetId: tagged(t.sys, tag).id, title: `${tag}: seal` }, "P-009"));
+  qualify(t.o, who, wo); // schedule_work checks the competence (Phase G2); these tests are about the Debrief
   t.ok(t.act("schedule_work", { workOrderId: wo, assigneeId: who }, "P-009"));
   return wo;
 };

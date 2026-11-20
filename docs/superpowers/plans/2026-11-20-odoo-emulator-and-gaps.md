@@ -1340,3 +1340,61 @@ does not see the crew's jobs or anyone's chat, and a shift supervisor sees his c
 board agent sees none; people records and notifications stay out; the Site Agent's Claude and MCP follow the same
 rule. `test/kg-tools.test.mjs`: the people-data and clearance-sweep tests now allow a technician's own chats and jobs
 and still refuse every other person's.
+
+### G2 — safety gaps
+
+Tests: `test/phase-g-safety.test.mjs` (the emulator on port 0), each seen failing before its fix.
+
+**Rulings.**
+1. **Verification is a second step, not a field.** `record_isolation` no longer takes `verifiedBy` from its params, and
+   `appliedBy` is the signed-in actor (it was the unchecked `by` param, so an applier could have named someone else and
+   then verified their own work). A new human-only action, `verify_isolation { permitId, isoId | isolationPointId |
+   point }`, at supervisor clearance or above, marks one applied isolation `verified: true, verifiedBy, verifiedAt`. The
+   verifier must not be its applier. The seed holds no isolation or LOTO competence (Odoo's `loto` skill only updates
+   competences WaterOS already holds), so clearance is the test. Undo takes back only that verify, and only while it is
+   still the undoer's.
+2. **Only verified isolation unlocks.** `isolationOf` returns `unverified` too, and `isolated` needs every listed point
+   applied **and** verified (with no list, every applied isolation verified). Odoo's `verified: true` and the projects
+   seed's `verifiedBy` count as verified. `stepLock` says which is missing: "8 of 8 not applied", then "N of 8 not
+   verified", or "needs the isolation verified by a second person".
+3. **Direct assignment checks competence.** `schedule_work` refuses an assignee without a valid competence for the job:
+   `jobCompetence(asset, wo)` (moved from the Scheduler into `functions.mjs`, so both use it: the template's trade, level
+   3 for a P1, else 2), checked with `competenceCheck` on the clock's date. The refusal is "the assignee needs
+   trade:millwright: trade:millwright lapsed on 2026-09-30" and names no person.
+4. **Lifting register.** The emulator has `x_lifting.equipment` (name, tag, kind beam/chain_block/sling, `x_swl_t`, zone,
+   optional equipment, certificate number and expiry), generated last on its own `mulberry32(seed + 0x11f7)` stream, so
+   no earlier draw or id moves. Five items: the high-lift pump house beam (SWL 2 t, in date to 2027-03-31, as SOP rev D
+   step 6 says), the raw-water pump house beam, a high-lift chain block, the backwash pumps' chain block (expired
+   2026-08-31) and the sludge pump's sling (no certificate). No `minAccess`: readable like the equipment. The sync makes
+   `LFT-<tag>` `LiftingEquipment` objects (source ODOO, `odoo://x_lifting.equipment/<id>`), bound to the equipment's
+   asset when it has one, else to the zone (`LOCATED_IN`, `SERVES` links), so views prune them by zone.
+5. **The pack.** `safetyPack` shows each point as `applied` and `verified`, adds "N of M isolations not verified", and
+   for an asset whose procedure has a lift step lists `lifting.equipment` (its own gear, or its zone's unbound gear) with
+   SWL, certificate, expiry and `expired` (judged on `today`: the system clock from `assetContext`'s `now` and the
+   agents' `ctx.today`). An expired or missing certificate is a gap; a register with nothing for the asset is "no lifting
+   gear on the register for <tag>"; with no register at all (seed only, no `WWOS_ODOO_URL`) the gap is "no lifting
+   register", never complete. `lifting.certificate: null` is gone.
+6. **Z07's hazard** is "heavy lifts, rotating plant, pressurised delivery mains" (the high-lift pump house).
+
+**What changed.** `src/functions.mjs` (`isolationOf`, `stepLock`, `verifiedIso`, `TRADE_FOR`, `jobCompetence`),
+`src/actions.mjs` (`record_isolation`, `verify_isolation`, `schedule_work`), `src/agents.mjs` (Scheduler uses
+`jobCompetence`; `assetContext`'s permit isolations carry `isoId` and `verified`, no person; packs get `today`),
+`src/safety.mjs`, `emulators/odoo/generate.mjs`, `src/odoo-sync.mjs`, `src/layout.mjs`, `web/board-agent.js` (each point
+"applied and verified" / "applied, not verified" / "not applied"; the register's gear or "No lifting register"),
+`web/board.js` (a LiftingEquipment change refreshes safety cards), `web/app.js` ("Verify isolation" beside "Open permit
+and isolate" for supervisors and above: it verifies each unverified applied point on the asset's open permit and
+reports any the server refused, such as the applier's own). Existing tests that isolate and then expect a step to
+unlock now verify by a second supervisor; tests about notes or debriefs that assigned P-029 (lapsed) or a supervisor to
+a pump give the assignee a valid competence first; the seed pack's gaps gain "no lifting register"; Z07's hazard pin
+changed.
+
+**Known limits.**
+- Verification is by clearance; a LOTO competence would need WaterOS to hold Odoo's `loto` skill as a Competency (the
+  sync only updates existing ones). Add it with the HR sync if LOTO authorisation should gate verifying.
+- One trade per template (`TRADE_FOR`): an electrician's job on a pump is checked as a millwright's. A trade field on
+  the work order would fix it.
+- The register is matched by zone or equipment, not by which beam a step uses; every unbound item in the zone is in the
+  pack and any expired one blocks it. SWL is shown, not compared with the lift's mass.
+- The UI's Verify button shows for any supervisor; the server refuses the applier, and the toast says so.
+- Z07's hazard is a sentence where other zones have one-word keys; the map's zone CSS class gets several unmatched
+  words (no styling change).

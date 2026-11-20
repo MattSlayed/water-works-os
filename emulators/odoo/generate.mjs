@@ -848,6 +848,19 @@ export function generateOdoo(seed = 11) {
     doc({ name: `Investigation report ${ev.name}: ${ev.category.replace("_", " ")}`, folder_id: folder.Investigations, x_kind: "INVESTIGATION", x_min_access: "supervisor", x_effective_date: ev.date.slice(0, 10),
       x_body: [`Event: ${ev.description}`, `Root cause: ${ev.root_cause}`, `Action: ${ev.corrective_action}`].join("\n") });
 
+  // ---- lifting register (Phase G2): beams, chain blocks and slings by zone or equipment, with their load-test
+  // certificates. Its own stream, defined last, so no earlier draw or id moves. Readable at every access level, like
+  // the equipment; WaterOS prunes it by zone.
+  const lr = mulberry32(seed + 0x11f7), certNo = () => `LEC-${2024 + Math.floor(lr() * 3)}-${1000 + Math.floor(lr() * 9000)}`;
+  def("x_lifting.equipment", { equipment_id: m2o("maintenance.equipment") }, { types: { x_kind: ["beam", "chain_block", "sling"], x_swl_t: "float" } });
+  for (const [name, x_tag, x_kind, x_swl_t, x_zone, tag, cert, x_cert_expiry] of [
+    ["High-lift pump house lifting beam", "LB-Z07-01", "beam", 2, "Z07", null, true, "2027-03-31"], // SOP rev D step 6: beam SWL 2 t, in date
+    ["Raw-water pump house lifting beam", "LB-Z01-01", "beam", 2, "Z01", null, true, "2027-05-31"],
+    ["High-lift pump house chain block", "CB-Z07-01", "chain_block", 2, "Z07", null, true, "2027-03-31"],
+    ["Backwash pump chain block", "CB-Z05-01", "chain_block", 1, "Z05", null, true, "2026-08-31"], // lapsed before the clock
+    ["Sludge pump round sling", "SL-Z08-01", "sling", 1, "Z08", "SLP-A", false, false] // no certificate on file
+  ]) add("x_lifting.equipment", { name, x_tag, x_kind, x_swl_t, x_zone, equipment_id: tag ? eq[tag].id : false, x_cert_no: cert ? certNo() : false, x_cert_expiry });
+
   // create_date / write_date: the record's first and last timestamps up to the clock (rulings 3, 22)
   const NOW = `${END} 23:59:59`, DT = /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/;
   for (const m of Object.values(models)) for (const rec of m.records) {

@@ -14,6 +14,7 @@ const setup = () => {
 const permitOn = ({ sys, hlpb, act }) => {
   const p = act("open_permit", { assetId: hlpb.id, kind: "general", holderId: "P-028" }, "P-009");
   act("record_isolation", { permitId: p.decision.objects[0], point: "MCC-2 feeder 4" }, "P-009");
+  act("verify_isolation", { permitId: p.decision.objects[0], point: "MCC-2 feeder 4" }, "P-008"); // a second supervisor (Phase G2)
 };
 const start = (t) => {
   const r = t.act("start_execution", { workOrderId: t.wo.id, personId: "P-028" });

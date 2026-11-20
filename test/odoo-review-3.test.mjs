@@ -28,6 +28,8 @@ test("after v4 is released, a tightened wear-ring Spec still pins the reading st
   const pt = inv("open_permit", { assetId: "AST-30819", kind: "general", holderId: "P-028" }, "P-004")[0];
   // Phase C ruling 5: a synced pump's whole isolation list is applied before an isolation step
   for (const x of o.list("IsolationPoint", (y) => y.assetId === "AST-30819")) inv("record_isolation", { permitId: pt, point: "-", isolationPointId: x.id }, "P-004");
+  // Phase G2: and verified by a second supervisor
+  for (const x of o.list("IsolationPoint", (y) => y.assetId === "AST-30819")) inv("verify_isolation", { permitId: pt, isolationPointId: x.id }, "P-008");
   const ex = inv("start_execution", { workOrderId: wo, personId: "P-028" }, "P-028")[0];
   assert.equal(o.get(ex).procedureId, v4);
   const ring = o.get(v4).steps.find((st) => st.requires?.reading?.measure === "Diametral clearance").step;

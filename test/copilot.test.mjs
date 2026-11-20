@@ -41,6 +41,7 @@ test("with an open permit and isolation, intrusive checks appear, soft foot firs
   const { sys, hlpb } = setup();
   const p = sys.actions.invoke({ action: "open_permit", params: { assetId: hlpb.id, kind: "general", holderId: johan.id }, actor: sup });
   sys.actions.invoke({ action: "record_isolation", params: { permitId: p.decision.objects[0], point: "MCC-2 feeder 4" }, actor: sup });
+  sys.actions.invoke({ action: "verify_isolation", params: { permitId: p.decision.objects[0], point: "MCC-2 feeder 4" }, actor: { ...sup, id: "P-009" } }); // a second supervisor (Phase G2)
   const s = sys.copilot.open({ assetId: hlpb.id, user: johan });
   const r = await s.ask("what next");
   assert.ok(r.checks.some((c) => c.intrusive));

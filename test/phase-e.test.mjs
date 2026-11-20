@@ -2,6 +2,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createSystem } from "../src/system.mjs";
+import { jobCompetence } from "../src/functions.mjs";
+
+// a valid competence for the job, so a test about something else can assign anyone (Phase G2)
+const qualify = (o, pid, wo) => { const type = jobCompetence(o.get(o.get(wo).assetId), o.get(wo)).type; o.upsert({ id: `CMP-T-${pid}-${type}`, type: "Competency", personId: pid, competency: type, level: 3, validFrom: "2023-01-01", validTo: "2028-12-31" }); };
 
 const as = (sys, id) => ({ kind: "person", id, clearance: sys.ont.get(id).clearance, role: sys.ont.get(id).role });
 const tagged = (sys, tag) => sys.ont.list("Asset", (a) => a.positionTag === tag)[0];
@@ -17,6 +21,7 @@ const setup = () => {
   // an open work order on an asset, assigned (there is no open HLP-D job in the seed)
   const openWo = (tag, who, title = `${tag}: planned inspection`) => {
     const [wo] = ok(act("create_work_order", { assetId: tagged(sys, tag).id, title }, "P-009"));
+    qualify(sys.ont, who, wo);
     ok(act("schedule_work", { workOrderId: wo, assigneeId: who }, "P-009"));
     return wo;
   };
@@ -207,6 +212,7 @@ test("E4: a chat job's last step closes the work order and runs Debrief once, as
   const t = setup(), hlpb = tagged(t.sys, "HLP-B");
   const p = t.act("open_permit", { assetId: hlpb.id, kind: "general", holderId: "P-028" }, "P-009");
   t.act("record_isolation", { permitId: p.decision.objects[0], point: "MCC-2 feeder 4" }, "P-009");
+  t.act("verify_isolation", { permitId: p.decision.objects[0], point: "MCC-2 feeder 4" }, "P-008"); // a second supervisor (Phase G2)
   const say = (text) => t.sys.channels.inbound("CHN-P-028", "P-028", { text });
   await say("start");
   const values = { 7: "110.02", 8: "64.98", 10: "0.5" };
@@ -368,6 +374,7 @@ test("E7: Nomsa's HLP-B note, verified by Megan for the HSC 350-500 family, reac
     const id = (await ok(post("add_knowledge_note", { text: NOTE, assetId: hlpb.id, partId: sleeve.id, procedureId: "PRC-CENTRIFUGAL_PUMP-v3", step: 8 }, "P-028"))).decision.objects[0];
     // the HLP-D job for P-029 (no Thabo in the seed) and an RWP-A job, planned by the B-shift supervisor
     const wo = (await ok(post("create_work_order", { assetId: hlpd.id, title: "HLP-D: sleeve and seal inspection" }, "P-009"))).decision.objects[0];
+    qualify(sys.ont, "P-029", wo); // P-029's lapsed trade test renewed: schedule_work checks it (Phase G2)
     await ok(post("schedule_work", { workOrderId: wo, assigneeId: "P-029" }, "P-009"));
     const rwp = (await ok(post("create_work_order", { assetId: tagged(sys, "RWP-A").id, title: "RWP-A: seal" }, "P-009"))).decision.objects[0];
     await ok(post("schedule_work", { workOrderId: rwp, assigneeId: "P-030" }, "P-009"));

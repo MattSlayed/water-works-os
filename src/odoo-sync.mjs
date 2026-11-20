@@ -21,6 +21,7 @@ const FIELDS = {
   "maintenance.request": ["name", "x_subject", "maintenance_type", "equipment_id", "stage_id", "priority", "user_id", "schedule_date", "close_date", "duration", "x_requested_at", "x_started_at",
     "x_as_found", "x_failure_code", "x_root_cause", "x_tech_notes", "x_permit_ref", "x_downtime_h", "x_parts_wait_h"],
   "x_permit": ["name", "kind", "equipment_id", "request_id", "issued_at", "closed_at", "x_requested_at", "state", "receiver_id", "x_wait_h", "isolations", "x_note"],
+  "x_lifting.equipment": ["name", "x_tag", "x_kind", "x_swl_t", "x_zone", "equipment_id", "x_cert_no", "x_cert_expiry"],
   "x_hse.event": ["name", "state", "equipment_id", "request_id", "date", "category", "severity", "description", "root_cause", "corrective_action"],
   "documents.document": ["name", "x_kind", "x_equipment_category", "equipment_id", "x_revision", "x_status", "x_effective_date", "x_body", "x_steps", "x_points", "x_min_access"]
 };
@@ -158,6 +159,12 @@ function mapAll(ont, d, { suppliers }) {
     add("x_permit", p, { id: p.name, type: "Permit", kind: val(p.kind), state: p.state === "issued" ? "open" : val(p.state), assetId, zoneId: (assetId && ont.get(assetId)?.zoneId) || equip.get(m2o(p.equipment_id))?.rec.x_zone || null,
       holderId: person(empPerson.get(m2o(p.receiver_id))), workOrderId: woOf(p.request_id), opened: iso(val(p.issued_at)) || iso(val(p.x_requested_at)), closed: iso(val(p.closed_at)), waitH: val(p.x_wait_h), note: clean(val(p.x_note)),
       isolations: (p.isolations || []).map((i) => ({ point: clean(i.point), kind: i.type ?? null, lockNo: i.lock_no ?? null, state: "applied", verified: !!i.verified })) }, [["COVERS", assetId]]);
+  }
+  // the lifting register (Phase G2): bound to its equipment's asset when it has one, else to its zone
+  for (const l of d["x_lifting.equipment"]) {
+    const assetId = assetOf(l.equipment_id), zoneId = (assetId && ont.get(assetId)?.zoneId) || val(l.x_zone);
+    add("x_lifting.equipment", l, { id: `LFT-${l.x_tag || l.id}`, type: "LiftingEquipment", name: l.name, tag: val(l.x_tag), kind: val(l.x_kind), swlT: val(l.x_swl_t), zoneId, assetId,
+      certificate: val(l.x_cert_no), certificateExpiry: val(l.x_cert_expiry) }, [["LOCATED_IN", zoneId], ["SERVES", assetId]]);
   }
   for (const h of d["x_hse.event"]) {
     add("x_hse.event", h, { id: h.name, type: "HseEvent", minClearance: "supervisor", category: val(h.category), severity: val(h.severity), state: val(h.state), at: iso(val(h.date)), assetId: assetOf(h.equipment_id),

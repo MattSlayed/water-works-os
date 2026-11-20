@@ -15,6 +15,7 @@ const leftOpen = (s, woId) => s.ont.list("Alert", (a) => a.targetId === woId && 
 const permitWith = (s, isolate = true) => {
   const pt = act(s, "P-009", "open_permit", { assetId: HLPB, kind: "general", holderId: "P-028" }).objects[0];
   if (isolate) act(s, "P-009", "record_isolation", { permitId: pt, point: "MCC" });
+  if (isolate) act(s, "P-008", "verify_isolation", { permitId: pt, point: "MCC" }); // a second supervisor (Phase G2)
   return pt;
 };
 
@@ -69,7 +70,9 @@ test("F re-run 2: schedule_work tells the assignee if their own view holds the w
   const s = createSystem({ seed: 7 }), o = s.ont;
   const wo = act(s, "P-009", "create_work_order", { assetId: HLPB, title: "Strip HLP-B" }).objects[0];
   const mine = () => o.list("Notification", (n) => n.aboutId === wo && n.to?.includes("P-029"));
-  const d = act(s, "P-009", "schedule_work", { workOrderId: wo, assigneeId: "P-029", window: "2026-11-21 day shift" });
+  // P-029's lapsed trade test renewed: schedule_work checks it (Phase G2); this test is about the notification
+  for (const c of o.list("Competency", (c) => c.personId === "P-029" && c.competency === "trade:millwright")) o.upsert({ ...c, validTo: "2028-12-31" });
+  const d =act(s, "P-009", "schedule_work", { workOrderId: wo, assigneeId: "P-029", window: "2026-11-21 day shift" });
   const [n] = mine();
   assert.ok(n, "the assignee is told");
   assert.equal(n.message, `${o.get("P-009").name} scheduled you on ${wo}: Strip HLP-B (HLP-B), 2026-11-21 day shift`);

@@ -1,5 +1,6 @@
-// A job's safety pack (plan 2026-11-20, Phase C rulings 1-3): the isolation list, step hazards, JSA and PPE, the lifting
-// plan and the MSDS, with what keeps it from being complete. src is a view or an agent's context (anything with get and
+// A job's safety pack (plan 2026-11-20, Phase C rulings 1-3): the isolation list (each point applied and verified, Phase
+// G2), step hazards, JSA and PPE, the lifting plan with the register's gear and certificates, and the MSDS, with what keeps
+// it from being complete. src is a view or an agent's context (anything with get and
 // list), so the pack holds only what its reader sees. Fields are picked, never spread: no person and no Execution.
 import { currentProcedure, isolationOf } from "./functions.mjs";
 
@@ -10,11 +11,12 @@ const chunksOf = (src, d) => src.list("Chunk", (c) => c.documentId === d.id).sor
 const sentences = (t) => String(t).split(/\n|(?<=\.)\s+(?=[A-Z])/).map((x) => x.trim()).filter(Boolean);
 const lines = (src, docs, keep) => [...new Map(docs.flatMap((d) => chunksOf(src, d).flatMap((c) => sentences(c.text).filter(keep).map((text) => [text, { text, cite: c.id }])))).values()].slice(0, 8);
 
-export function safetyPack(src, asset, { workOrderId = null } = {}) {
+// today: the date a lifting certificate is judged on (the system clock's, from the caller)
+export function safetyPack(src, asset, { workOrderId = null, today = new Date().toISOString().slice(0, 10) } = {}) {
   const tag = asset.positionTag || asset.id;
   const permit = src.list("Permit", (p) => p.assetId === asset.id && p.state === "open")[0] || null;
   const points = src.list("IsolationPoint", (x) => x.assetId === asset.id).sort((a, b) => a.order - b.order);
-  const iso = isolationOf(permit, points), missing = new Set(iso.missing);
+  const iso = isolationOf(permit, points), missing = new Set(iso.missing), unverified = new Set(iso.unverified);
   // a valve's P&ID: the other valves on its filter in the same plant model
   const valve = src.get(asset.positionId)?.type === "Valve" ? src.get(asset.positionId) : null;
   const pid = valve ? src.list("Valve", (v) => v.modelId === valve.modelId && v.filter === valve.filter && v.id !== valve.id).map((v) => ({ id: v.id, tag: v.tag, kind: v.kind || null, normalState: v.normalState ?? null })) : [];
@@ -24,17 +26,25 @@ export function safetyPack(src, asset, { workOrderId = null } = {}) {
   const jsaLines = jsaChunk ? jsaChunk.text.split("\n").map((x) => x.trim()) : [];
   const ppe = jsaLines.find((x) => /^PPE:/.test(x));
   const sopOem = docsOf(src, asset, ["SOP", "OEM"]);
+  const lifts = steps.filter((st) => LIFT.test(st.hazard || "")).map((st) => ({ step: st.step, text: st.text }));
+  // the lifting register (Phase G2): the gear bound to this asset, or to its zone and no asset
+  const register = src.list("LiftingEquipment").length > 0;
+  const gear = src.list("LiftingEquipment", (l) => l.assetId === asset.id || (!l.assetId && !!asset.zoneId && l.zoneId === asset.zoneId))
+    .map((l) => ({ id: l.id, name: l.name, kind: l.kind || null, swlT: l.swlT ?? null, certificate: l.certificate || null, expires: l.certificateExpiry || null, expired: !!l.certificateExpiry && l.certificateExpiry < today }));
   const gaps = [
     ...(points.length ? [] : [`no isolation list for ${tag}`]),
     ...(jsaDoc ? [] : [`no JSA for ${asset.template ? asset.template.replace(/_/g, " ") : tag}`]),
     ...(permit ? [] : ["no open permit"]),
     ...(permit && points.length && missing.size ? [`${missing.size} of ${points.length} isolations not applied`] : []),
-    ...(permit && !points.length && !iso.isolated ? ["no isolation applied on the permit"] : [])
+    ...(permit && points.length && unverified.size ? [`${unverified.size} of ${points.length} isolations not verified`] : []),
+    ...(permit && !points.length && !iso.isolated ? [iso.unverified.length ? "the isolation is not verified by a second person" : "no isolation applied on the permit"] : []),
+    ...(!lifts.length ? [] : !register ? ["no lifting register"] : !gear.length ? [`no lifting gear on the register for ${tag}`]
+      : gear.flatMap((g) => (!g.certificate || !g.expires ? [`${g.name} has no certificate on record`] : g.expired ? [`${g.name} certificate expired on ${g.expires}`] : [])))
   ];
   return {
     assetId: asset.id, tag, workOrderId,
     permit: permit ? { id: permit.id, kind: permit.kind || null, state: permit.state } : null,
-    isolation: points.map((x) => ({ id: x.id, order: x.order, point: x.point, kind: x.kind || null, applied: !!permit && !missing.has(x.id) })),
+    isolation: points.map((x) => ({ id: x.id, order: x.order, point: x.point, kind: x.kind || null, applied: !!permit && !missing.has(x.id), verified: !!permit && !missing.has(x.id) && !unverified.has(x.id) })),
     pid,
     hazards: steps.filter((st) => st.hazard).map((st) => ({ step: st.step, hazard: st.hazard, permit: !!st.requires?.permit, isolation: !!st.requires?.isolation })),
     zoneHazard: src.get(asset.zoneId)?.hazard || null,
@@ -42,10 +52,10 @@ export function safetyPack(src, asset, { workOrderId = null } = {}) {
     ppe: ppe ? { text: ppe.replace(/^PPE:\s*/, ""), cite: jsaChunk.id } : null,
     // shortcut: masses and the beam's SWL are the documents' own sentences, not parsed numbers; parse them if a lift plan is ever computed
     lifting: {
-      lifts: steps.filter((st) => LIFT.test(st.hazard || "")).map((st) => ({ step: st.step, text: st.text })),
+      lifts,
       masses: lines(src, sopOem, (x) => /\d[\d,.]*\s?kg\b/.test(x) && (LIFT.test(x) || /mass/i.test(x))),
       swl: lines(src, sopOem, (x) => /\bSWL\b/.test(x)),
-      certificate: null // no lifting-equipment register in the data: check the beam's tag
+      register, equipment: gear
     },
     msds: src.list("Document", (d) => d.kind === "MSDS").map((d) => ({ id: d.id, title: d.title, cite: chunksOf(src, d)[0]?.id || d.id })),
     gaps, complete: !gaps.length

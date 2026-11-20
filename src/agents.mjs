@@ -46,7 +46,6 @@ export const AGENT_SPECS = [
 ];
 
 const HAZARD_COMPETENCE = { chlorine: "gas-safety:chlorine" };
-const TRADE_FOR = { centrifugal_pump: "millwright", blower: "millwright", clarifier_drive: "millwright", dosing_pump: "fitter" };
 
 // A verified note appended to its step as a sentence of its own: one full stop between, whatever either ends with (Phase F re-run)
 export const stepWithNote = (text, note) => {
@@ -115,10 +114,10 @@ export function assetContext(ont, viewer, assetId, { now = null } = {}) {
     asFound: jobs,
     safety: {
       zone: zone ? { id: zone.id, name: zone.name } : null, hazard: ins.hazards,
-      permit: permit ? { id: permit.id, kind: permit.kind || null, state: permit.state, isolations: (permit.isolations || []).map((i) => ({ point: i.point, kind: i.kind || null, state: i.state })) } : null,
+      permit: permit ? { id: permit.id, kind: permit.kind || null, state: permit.state, isolations: (permit.isolations || []).map((i) => ({ isoId: i.isoId ?? null, point: i.point, kind: i.kind || null, state: i.state, verified: F.verifiedIso(i) })) } : null,
       isolated: ins.isolated,
       isolationPoints: view.list("IsolationPoint", (x) => x.assetId === asset.id).sort((a, b) => a.order - b.order).map((x) => ({ id: x.id, order: x.order, point: x.point, kind: x.kind })),
-      pack: safetyPack(view, asset, { workOrderId: open?.id ?? null }) // Phase C ruling 1
+      pack: safetyPack(view, asset, { workOrderId: open?.id ?? null, ...(now ? { today: String(now).slice(0, 10) } : {}) }) // Phase C ruling 1
     },
     // the make and model's OEM chapters, to read and cite (Phase C ruling 11)
     manual: view.list("Document", (d) => d.kind === "OEM" && !!asset.template && d.template === asset.template && (!d.assetId || d.assetId === asset.id)).sort((x, y) => String(x.title).localeCompare(String(y.title)))
@@ -483,7 +482,7 @@ const LOGIC = {
       if (r.status !== "done") return;
       wo = ctx.get(r.objects[0]);
     }
-    const pack = safetyPack(ctx, asset, { workOrderId: wo.id }), applied = pack.isolation.filter((x) => x.applied).length;
+    const pack = safetyPack(ctx, asset, { workOrderId: wo.id, today: ctx.today }), applied = pack.isolation.filter((x) => x.applied).length;
     const faults = ins.manual && ins.manual.faultTree ? Object.entries(ins.manual.faultTree).map(([k, causes]) => `${k}: ${causes.join("; ")}`) : [];
     const body = [
       `Work order ${wo.id} for ${asset.name} (${asset.positionTag}, serial ${asset.serial}).`,
@@ -518,11 +517,11 @@ const LOGIC = {
     const wo = ctx.get(ctx.scope.workOrderId);
     if (!wo) return ctx.think("Work order not found.");
     const asset = ctx.get(wo.assetId);
-    const trade = TRADE_FOR[asset.template] || "fitter";
+    const need = F.jobCompetence(asset, wo), trade = need.type.slice("trade:".length);
     const comps = ctx.list("Competency");
     const load = (pid) => ctx.list("WorkOrder", (w) => w.assigneeId === pid && !["closed", "cancelled"].includes(w.state)).length;
     const candidates = ctx.list("Person", (p) => p.trade === trade && p.role !== "contractor")
-      .map((p) => ({ p, chk: ctx.fn("competenceCheck", p, comps, { type: `trade:${trade}`, level: wo.priority === "P1" ? 3 : 2 }, ctx.today), load: load(p.id) }));
+      .map((p) => ({ p, chk: ctx.fn("competenceCheck", p, comps, need, ctx.today), load: load(p.id) }));
     for (const c of candidates) if (!c.chk.ok) ctx.think(`${c.p.id} excluded: ${c.chk.reasons.join("; ")}.`);
     const ok = candidates.filter((c) => c.chk.ok).sort((a, b) => a.load - b.load);
     if (!ok.length) return ctx.think(`No competent ${trade} available.`);
@@ -592,7 +591,7 @@ const LOGIC = {
       const wo = ctx.get(ex.workOrderId), asset = ctx.get(ex.assetId), pr = ctx.get(ex.procedureId);
       const todo = (ex.steps || []).find((s) => s.state === "todo"), st = todo && pr && pr.steps.find((s) => s.step === todo.step);
       if (!wo || !asset || ["closed", "cancelled"].includes(wo.state) || !st?.requires?.isolation) continue;
-      const pack = safetyPack(ctx, asset, { workOrderId: wo.id });
+      const pack = safetyPack(ctx, asset, { workOrderId: wo.id, today: ctx.today });
       if (!pack.gaps.length || ctx.list("Alert", (a) => a.targetId === wo.id && a.state === "active" && /safety pack/.test(a.title)).length) continue;
       const title = `${pack.tag} ${wo.id}: safety pack incomplete before step ${st.step}: ${pack.gaps.join("; ")}`;
       ctx.think(title);

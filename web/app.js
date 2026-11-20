@@ -867,7 +867,7 @@ const views = {
     const tree = Object.entries(groups).map(([g, ps]) => `<div class="grp">${esc(g)}</div>${ps.map((p) => `<button data-part="${esc(p.id)}">${esc(p.name)} <span class="meta">${esc(p.din)}</span></button>`).join("")}`).join("");
     const alarmed = m.sensors.some(isAlarm);
     view.innerHTML = `<div class="row"><div><h2>${esc(a.zoneId)} · ${esc(a.serial || "")} · ${esc(a.make)} ${esc(a.model)}</h2><h1>${esc(a.name)} (${esc(a.positionTag)})</h1></div>
-        <div class="btns">${pill(a.state)}${alarmed ? pill("sensor above alarm", "high") : ""}<a class="btn" href="#/object/${encodeURIComponent(a.id)}">Object view</a><button class="btn" data-canvas="${esc(a.id)}">Open on canvas</button>${["supervisor", "engineer", "manager"].includes(state.me.clearance) ? `<button class="btn" id="permit">Open permit and isolate</button>` : ""}</div></div>
+        <div class="btns">${pill(a.state)}${alarmed ? pill("sensor above alarm", "high") : ""}<a class="btn" href="#/object/${encodeURIComponent(a.id)}">Object view</a><button class="btn" data-canvas="${esc(a.id)}">Open on canvas</button>${["supervisor", "engineer", "manager"].includes(state.me.clearance) ? `<button class="btn" id="permit">Open permit and isolate</button><button class="btn" id="verifyiso">Verify isolation</button>` : ""}</div></div>
       <div class="work">
         <nav class="panel tree" aria-label="Components"><label class="field">Filter components<input id="pf" type="search"></label><div id="tree">${tree || `<p class="empty">No part breakdown for this asset yet.</p>`}</div></nav>
         <section class="panel stage3d${m.figure ? " fig" : ""}" aria-label="Asset model">${m.figure ? `<iframe class="figure" title="${esc(a.positionTag)} figure. Click a part to open it here." sandbox="allow-scripts" src="${esc(m.figure.page)}"></iframe><button class="btn modesw" id="modesw">3D model</button>` : ""}<div class="disclose">TEMPLATE 3D · built from the released asset model · not the OEM's geometry</div>
@@ -1006,7 +1006,20 @@ const views = {
         // every point on the asset's isolation list when it has one (Phase C ruling 5), else the local isolator
         const points = (await api(`/api/assets/${encodeURIComponent(a.id)}/context`)).safety.isolationPoints;
         for (const x of points.length ? points : [null]) await api("/api/actions/record_isolation", { method: "POST", body: { params: { permitId: p.decision.objects[0], point: x ? x.point : `Local isolator at ${a.positionTag}`, ...(x ? { isolationPointId: x.id } : {}), by: state.user } } });
-        toast(`${p.decision.objects[0]} open on ${a.positionTag}, ${points.length ? `all ${points.length} isolations` : "isolation"} recorded.`);
+        toast(`${p.decision.objects[0]} open on ${a.positionTag}, ${points.length ? `all ${points.length} isolations` : "isolation"} recorded; a second supervisor verifies before intrusive steps.`);
+      } catch (e) { toast(e.message); }
+    });
+    // the second pair of eyes (Phase G2): a supervisor who did not apply them verifies each applied point; the server refuses the applier
+    $("#verifyiso")?.addEventListener("click", async () => {
+      try {
+        const pm = (await api(`/api/assets/${encodeURIComponent(a.id)}/context`)).safety.permit;
+        const todo = (pm?.isolations || []).filter((x) => x.state === "applied" && !x.verified);
+        if (!todo.length) return toast(pm ? `Every isolation on ${pm.id} is verified.` : `No open permit on ${a.positionTag}.`);
+        let done = 0, why = null;
+        for (const x of todo) {
+          try { await api("/api/actions/verify_isolation", { method: "POST", body: { params: { permitId: pm.id, isoId: x.isoId, point: x.point } } }); done++; } catch (e) { why ||= e.message; }
+        }
+        toast(`${done} of ${todo.length} isolations on ${pm.id} verified.${why ? ` ${why}` : ""}`);
       } catch (e) { toast(e.message); }
     });
   },

@@ -16,7 +16,7 @@ export const ZONES = [
   ["Z04", "Clarification", 788, 470, 70, 50, "technician", "none"],
   ["Z05", "Filtration", 788, 425, 70, 45, "technician", "none"],
   ["Z06", "Disinfection", 765, 400, 19, 45, "supervisor", "chlorine"],
-  ["Z07", "Clear water and high-lift", 765, 290, 71, 110, "technician", "none"],
+  ["Z07", "Clear water and high-lift", 765, 290, 71, 110, "technician", "heavy lifts, rotating plant, pressurised delivery mains"],
   ["Z08", "Sludge handling", 820, 400, 90, 25, "technician", "confined-space"],
   ["Z09", "Chemical store", 800, 550, 18, 10, "operator", "chemical"],
   ["Z10", "MCC and electrical", 836, 290, 50, 40, "supervisor", "electrical"],

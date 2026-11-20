@@ -71,6 +71,9 @@ test("C2 (G1): after a sync an isolation step needs every point on the asset's l
   assert.equal(o.get(pt).isolations.at(-1).point, points[6].point);
   // a synced permit's text matches the list as well
   act(s, "P-009", "record_isolation", { permitId: pt, point: points[7].point });
+  // and verified by a second supervisor (Phase G2)
+  assert.match(step(1).reason, /8 of 8 not verified/);
+  for (const x of points) act(s, "P-008", "verify_isolation", { permitId: pt, isolationPointId: x.id });
   assert.equal(step(1).status, "done");
 });
 
@@ -87,7 +90,8 @@ test("C2 (G1): HLP-B's pack holds the list, step hazards, JSA and PPE, lifting a
   assert.ok(pack.lifting.lifts.some((l) => l.step === 6));
   assert.ok(pack.lifting.masses.some((m) => /upper casing 410 kg/.test(m.text) && o.get(m.cite)?.type === "Chunk"));
   assert.ok(pack.lifting.swl.some((m) => /SWL 2 t/.test(m.text)));
-  assert.equal(pack.lifting.certificate, null);
+  // the register's beam replaces "certificate: null" (Phase G2)
+  assert.ok(pack.lifting.equipment.some((g) => g.kind === "beam" && g.swlT === 2 && !g.expired));
   assert.equal(pack.msds.length, 4);
   assert.ok(pack.msds.every((m) => o.get(m.cite)?.type === "Chunk"));
   assert.deepEqual(pack.pid, []);
@@ -101,9 +105,10 @@ test("C2 (G1): HLP-B's pack holds the list, step hazards, JSA and PPE, lifting a
   o.upsert({ id: "ISP-HLP-B-08", type: "IsolationPoint", minClearance: "supervisor" });
   assert.equal(safetyPack(o.view({ id: "P-028", clearance: "technician" }), o.get(HLPB)).isolation.length, 7);
   assert.equal(safetyPack(o.view({ id: "P-009", clearance: "supervisor" }), o.get(HLPB)).isolation.length, 8);
-  // with a permit and every point applied, the pack is complete
+  // with a permit and every point applied and verified (Phase G2), the pack is complete
   const pt = act(s, "P-009", "open_permit", { assetId: HLPB, kind: "general", holderId: "P-028" }).objects[0];
   for (const x of o.list("IsolationPoint", (y) => y.assetId === HLPB)) act(s, "P-009", "record_isolation", { permitId: pt, point: "-", isolationPointId: x.id });
+  for (const x of o.list("IsolationPoint", (y) => y.assetId === HLPB)) act(s, "P-008", "verify_isolation", { permitId: pt, isolationPointId: x.id });
   const full = safetyPack(o.view({ id: "P-009", clearance: "supervisor" }), o.get(HLPB));
   assert.deepEqual([full.gaps, full.complete, full.permit.id], [[], true, pt]);
   noPerson(s, full);
@@ -117,7 +122,7 @@ test("C2 (G1): a valve's pack has its filter's valves from the P&ID, its JSA and
   assert.match(pack.jsa.title, /Butterfly valve/);
   assert.ok(pack.lifting.masses.some((m) => /28 kg/.test(m.text)));
   const seed = createSystem({ seed: 7 }), sp = safetyPack(seed.ont.view({ id: "P-028", clearance: "technician" }), seed.ont.get(HLPB));
-  assert.deepEqual(sp.gaps, ["no isolation list for HLP-B", "no JSA for centrifugal pump", "no open permit"]);
+  assert.deepEqual(sp.gaps, ["no isolation list for HLP-B", "no JSA for centrifugal pump", "no open permit", "no lifting register"]);
   assert.ok(sp.hazards.length > 0);
 });
 
@@ -182,7 +187,7 @@ test("C3 (G1): the Safety pack chip is enabled; on a board it adds the safety ca
   assert.match(html, /MCC-2 feeder 27/);
   assert.match(html, /JSA template: Split-case pump HSC 350-500/);
   assert.match(html, /upper casing 410 kg/);
-  assert.match(html, /Lifting-beam certificate: not on record; check the tag on the beam/);
+  assert.match(html, /High-lift pump house lifting beam · SWL 2 t · certificate LEC-\d{4}-\d{4}, in date to 2027-03-31/); // the register (Phase G2)
   assert.match(html, /Anti-seize compound/);
   assert.equal(chipAnswer("safety", ctx, [], esc), html);
   // words, not colour alone, for each point's state

@@ -1,7 +1,7 @@
 // Typed ontology actions, shared by people and agents (PRD §6.3, AD-02), and the action service that applies the
 // autonomy dial (BR-04, BR-05, FR-AGT-004) and writes Decisions, Proposals and Feedback (FR-GOV-002).
 import { rank, PEOPLE } from "./ontology.mjs";
-import { currentProcedure, stepLock, isolationOf, bandCheck, partNamesIn, stepRequires, staleAfter, reviewEvent, isStale, stepNamed } from "./functions.mjs";
+import { currentProcedure, stepLock, isolationOf, bandCheck, partNamesIn, stepRequires, staleAfter, reviewEvent, isStale, stepNamed, competenceCheck, jobCompetence, verifiedIso } from "./functions.mjs";
 import { packageHash, currentPlantModel, writePlant } from "./plant.mjs";
 import { specFor, specId, promotionGap, MODES, checkWrite, approvalTerms, expectedEffect, shadowId } from "./harness.mjs";
 import { digestDoc } from "./digest.mjs";
@@ -519,6 +519,9 @@ export const ACTIONS = {
     return { objects: [pr.id], revert: () => setProps(ont, pr.id, { state: "cancelled" }) };
   }),
   schedule_work: def("act", "propose", ["workOrderId", "assigneeId"], (ont, p, ctx) => {
+    // the assignee holds the job's competence, as the Scheduler asks (Phase G2); the refusal names the competence, not the person
+    const job = ont.get(p.workOrderId), need = jobCompetence(ont.get(job.assetId), job), chk = competenceCheck(ont.get(p.assigneeId), ont.list("Competency"), need, ctx.now().slice(0, 10));
+    if (!chk.ok) throw new Error(`the assignee needs ${need.type}: ${chk.reasons.join("; ")}`);
     const undo = setProps(ont, p.workOrderId, { assigneeId: p.assigneeId, planned: p.window || null, state: "scheduled" });
     ont.link(p.workOrderId, "ASSIGNED_TO", p.assigneeId);
     // the assignee is told, only if their own view holds the work order; the tag only if it holds the asset (Phase F re-run)
@@ -560,9 +563,26 @@ export const ACTIONS = {
     const isp = p.isolationPointId == null ? null : ont.get(p.isolationPointId);
     if (p.isolationPointId != null && (isp?.type !== "IsolationPoint" || isp.assetId !== pt.assetId)) throw new Error(`${p.isolationPointId} is not on ${ont.get(pt.assetId)?.positionTag || pt.assetId}'s isolation list`);
     const isoId = nextId("ISO");
-    ont.upsert({ id: pt.id, type: "Permit", isolations: [...(pt.isolations || []), { isoId, point: isp ? isp.point : p.point, ...(isp ? { pointId: isp.id } : {}), state: "applied", appliedBy: p.by || null, verifiedBy: p.verifiedBy || null }] });
+    ont.upsert({ id: pt.id, type: "Permit", isolations: [...(pt.isolations || []), { isoId, point: isp ? isp.point : p.point, ...(isp ? { pointId: isp.id } : {}), state: "applied", appliedBy: actorId(ctx), verifiedBy: null }] });
     // relative: the revert removes this isolation only, whatever was recorded after it
     return { objects: [p.permitId], revert: () => ont.upsert({ id: pt.id, type: "Permit", isolations: (ont.get(pt.id).isolations || []).filter((i) => i.isoId !== isoId) }) };
+  }, "supervisor"),
+  // The second pair of eyes on an isolation (Phase G2): a supervisor or above who did not apply it, by its isoId, its
+  // isolation point or its text. Only a verified isolation unlocks a step (isolationOf). The undo takes back only this verify.
+  verify_isolation: def("act", "human", ["permitId"], (ont, p, ctx) => {
+    const pt = ont.get(p.permitId), by = actorId(ctx);
+    if (pt.state !== "open") throw new Error(`${pt.id} is ${pt.state}`);
+    // a point is matched by its id or its text, as isolationOf matches it
+    const isp = p.isolationPointId != null ? ont.get(p.isolationPointId) : null;
+    const hits = (pt.isolations || []).filter((x) => x.state === "applied" && (p.isoId != null ? x.isoId === p.isoId : isp ? x.pointId === isp.id || x.point === isp.point : x.point === p.point));
+    if (!hits.length) throw new Error(`no such isolation on ${pt.id}`);
+    const i = hits.find((x) => !verifiedIso(x));
+    if (!i) throw new Error(`${hits[0].point} is already verified`);
+    if (i.appliedBy === by) throw new Error("the person who applied it can't verify it; a second supervisor does");
+    const mine = (x) => x.isoId === i.isoId && x.point === i.point && x.state === "applied";
+    const patch = (f) => ont.upsert({ id: pt.id, type: "Permit", isolations: (ont.get(pt.id).isolations || []).map((x) => (mine(x) ? f(x) : x)) });
+    patch((x) => ({ ...x, verified: true, verifiedBy: by, verifiedAt: ctx.now() }));
+    return { objects: [pt.id], revert: () => patch((x) => (x.verifiedBy === by ? { ...x, verified: false, verifiedBy: null, verifiedAt: null } : x)) };
   }, "supervisor"),
   raise_alert: def("act", "act", ["targetId", "title"], (ont, p, ctx) => {
     const t = ont.get(p.targetId);

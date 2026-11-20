@@ -61,7 +61,7 @@ test("asset_context on the seed: specs, parts held on the part, sourced notes an
     { step: 8, measure: "Sleeve OD", value: 64.979, unit: "mm", inBand: true },
     { step: 10, measure: "Diametral clearance", value: 0.484, unit: "mm", inBand: true }] });
   assert.deepEqual(r.asFound.map((j) => j.date), [...r.asFound.map((j) => j.date)].sort().reverse(), "newest first");
-  assert.equal(r.safety.hazard, "none");
+  assert.equal(r.safety.hazard, "heavy lifts, rotating plant, pressurised delivery mains"); // Z07 (Phase G2)
   assert.equal(r.safety.permit, null);
   assert.deepEqual(r.safety.isolationPoints, []);
   assert.equal(r.brief.workOrderId, "WO-26043");

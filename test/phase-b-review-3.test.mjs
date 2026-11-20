@@ -64,6 +64,7 @@ test("review 4, I-1: undoing a job's last step is refused while another job hold
   const { s, w2, a } = second();
   const pt = act(s, "open_permit", { assetId: HLPB, kind: "general", holderId: mgr }).decision.objects[0];
   act(s, "record_isolation", { permitId: pt, point: "MCC" });
+  act(s, "verify_isolation", { permitId: pt, point: "MCC" }, "P-008"); // a second person (Phase G2)
   let lastStep;
   for (const st of s.ont.get(a).steps) lastStep = act(s, "complete_step", { executionId: a, step: st.step, value: 1 });
   assert.equal(s.ont.get(a).state, "done");
@@ -89,8 +90,10 @@ test("review 6, I-1: undoing a plain edit to a work order with a job on it is no
 test("review 6, M-1: a redone work order's past-job summary is the newest job's", async () => {
   const { pastJobs } = await import("../src/brief.mjs");
   const s = createSystem({ seed: 7 });
-  act(s, "record_isolation", { permitId: act(s, "open_permit", { assetId: HLPB, kind: "general", holderId: mgr }).decision.objects[0], point: "MCC" });
-  const w = act(s, "create_work_order", { assetId: HLPB, title: "redo" }).decision.objects[0];
+  const pt = act(s, "open_permit", { assetId: HLPB, kind: "general", holderId: mgr }).decision.objects[0];
+  act(s, "record_isolation", { permitId: pt, point: "MCC" });
+  act(s, "verify_isolation", { permitId: pt, point: "MCC" }, "P-008"); // a second person (Phase G2)
+  const w =act(s, "create_work_order", { assetId: HLPB, title: "redo" }).decision.objects[0];
   const run = (val) => { const id = act(s, "start_execution", { workOrderId: w, personId: mgr }).decision.objects[0]; for (const st of s.ont.get(id).steps) act(s, "complete_step", { executionId: id, step: st.step, value: val }); return id; };
   run(9999);
   act(s, "update_work_order", { workOrderId: w, patch: { state: "open" } });

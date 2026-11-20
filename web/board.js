@@ -164,7 +164,7 @@ export const canScroll = (n, dx, dy) => (dy < 0 && n.scrollTop > 0) || (dy > 0 &
   || (dx < 0 && n.scrollLeft > 0) || (dx > 0 && n.scrollLeft + n.clientWidth < n.scrollWidth - 1);
 // Whether an ontology event changes a spec card (a Spec or Reading of its asset) or a safety card (a Permit or IsolationPoint
 // of its asset); an event with no asset may be any.
-export const specHit = (e, c) => ((c.kind === "spec" && ["Spec", "Reading"].includes(e.type)) || (c.kind === "safety" && ["Permit", "IsolationPoint"].includes(e.type))) && (!e.assetId || c.ref.ids.includes(e.assetId));
+export const specHit = (e, c) => ((c.kind === "spec" && ["Spec", "Reading"].includes(e.type)) || (c.kind === "safety" && ["Permit", "IsolationPoint", "LiftingEquipment"].includes(e.type))) && (!e.assetId || c.ref.ids.includes(e.assetId));
 
 // ---- assessments (plan 2b.6): what fits a card, the card's body, and the evidence Show on board offers ----
 export const KIND_LABEL = { rca: "Root cause (RCA)", failure_risk: "Failure risk", anomaly: "Anomaly", band_check: "Band check", breakthrough_risk: "Filter breakthrough risk", consequence: "Consequence" };

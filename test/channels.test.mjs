@@ -14,6 +14,7 @@ const setup = () => {
   const permit = () => {
     const p = sys.actions.invoke({ action: "open_permit", params: { assetId: hlpb.id, kind: "general", holderId: "P-028" }, actor: as(sys, "P-009") });
     sys.actions.invoke({ action: "record_isolation", params: { permitId: p.decision.objects[0], point: "MCC-2 feeder 4" }, actor: as(sys, "P-009") });
+    sys.actions.invoke({ action: "verify_isolation", params: { permitId: p.decision.objects[0], point: "MCC-2 feeder 4" }, actor: as(sys, "P-008") }); // a second supervisor (Phase G2)
   };
   const running = () => sys.ont.list("Execution", (e) => e.personId === "P-028" && e.state === "running")[0];
   return { sys, hlpb, say, permit, running };

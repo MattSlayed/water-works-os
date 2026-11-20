@@ -90,20 +90,30 @@ export const currentProcedure = (procedures, template) => procedures.find((p) =>
 
 // A step that needs a permit or an isolation stays locked until both are on record; with an isolation list, every
 // point on it (Phase C ruling 5).
-export function stepLock(step, { permit, isolated, missing = [], listed = 0 }) {
+export function stepLock(step, { permit, isolated, missing = [], unverified = [], listed = 0 }) {
   const r = step.requires || {};
   if (r.permit && !permit) return { locked: true, reason: `Step ${step.step} needs an open permit to work and an applied isolation first.` };
-  if (r.isolation && !isolated) return { locked: true, reason: listed && missing.length ? `Step ${step.step} needs every isolation on the list applied first: ${missing.length} of ${listed} not applied.` : `Step ${step.step} needs the isolation recorded on the permit first.` };
+  if (r.isolation && !isolated) return { locked: true, reason: listed && missing.length ? `Step ${step.step} needs every isolation on the list applied first: ${missing.length} of ${listed} not applied.`
+    : listed && unverified.length ? `Step ${step.step} needs every isolation verified by a second person first: ${unverified.length} of ${listed} not verified.`
+    : unverified.length ? `Step ${step.step} needs the isolation verified by a second person first.` : `Step ${step.step} needs the isolation recorded on the permit first.` };
   return { locked: false, reason: null };
 }
 
 // Whether a permit's isolation is in place (Phase C ruling 5): with the asset's isolation list (its IsolationPoints),
-// every point applied, by its id or its text; without one, any applied isolation. missing: the points not applied.
+// every point applied, by its id or its text; without one, any applied isolation. Each must also be verified by a second
+// person (Phase G2). missing: the points not applied; unverified: the points (or, with no list, isolations) applied, not verified.
+export const verifiedIso = (i) => !!(i.verified || i.verifiedBy);
 export function isolationOf(permit, points = []) {
-  const on = (permit?.isolations || []).filter((i) => i.state === "applied");
-  const missing = points.filter((pt) => !on.some((i) => i.pointId === pt.id || i.point === pt.point)).map((pt) => pt.id);
-  return { permit: permit || null, isolated: !!permit && on.length > 0 && !missing.length, missing, listed: points.length };
+  const on = (permit?.isolations || []).filter((i) => i.state === "applied"), at = (pt) => on.filter((i) => i.pointId === pt.id || i.point === pt.point);
+  const missing = points.filter((pt) => !at(pt).length).map((pt) => pt.id);
+  const unverified = points.length ? points.filter((pt) => at(pt).length && !at(pt).some(verifiedIso)).map((pt) => pt.id) : on.filter((i) => !verifiedIso(i)).map((i) => i.isoId ?? i.point);
+  return { permit: permit || null, isolated: !!permit && on.length > 0 && !missing.length && !unverified.length, missing, unverified, listed: points.length };
 }
+
+// The competence a job asks of its assignee: the asset's trade, level 3 for a P1 (the Scheduler's rule, Phase G2).
+// shortcut: one trade per template; a job of another trade on the same asset needs a field on the work order.
+export const TRADE_FOR = { centrifugal_pump: "millwright", blower: "millwright", clarifier_drive: "millwright", dosing_pump: "fitter" };
+export const jobCompetence = (asset, wo) => ({ type: `trade:${TRADE_FOR[asset?.template] || "fitter"}`, level: wo.priority === "P1" ? 3 : 2 });
 
 // An analyser whose calibration certificate the Blue Drop pack checks (REQ-BD-CAL); the job brief uses the same test.
 export const isAnalyser = (s) => !!s.processUnitId && /turb|cl|ph/.test(s.key) && !s.id.startsWith("SEN-RAW");

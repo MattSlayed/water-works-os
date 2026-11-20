@@ -17,6 +17,7 @@ const setup = () => {
   const permit = () => {
     const p = s.actions.invoke({ action: "open_permit", params: { assetId: dp2.id, kind: "general", holderId: "P-032" }, actor: as(s, "P-008") });
     s.actions.invoke({ action: "record_isolation", params: { permitId: p.decision.objects[0], point: "MCC-1 feeder 2" }, actor: as(s, "P-008") });
+    s.actions.invoke({ action: "verify_isolation", params: { permitId: p.decision.objects[0], point: "MCC-1 feeder 2" }, actor: as(s, "P-009") }); // a second supervisor (Phase G2)
   };
   const triage = () => s.runtime.run("Spec Triage", { actingUser: SM, chain: false });
   const approve = () => s.actions.resolve(s.ont.list("Proposal", (x) => x.action === "update_spec" && x.state === "open")[0].id, { verdict: "approve", by: SM });
