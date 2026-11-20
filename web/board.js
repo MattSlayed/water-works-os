@@ -196,9 +196,10 @@ const ACTABLE = [...ASSESSABLE, "sheet", "cad", "figure", "assessment"]; // card
 const ADDS = { note: "note", chat: "chat", record: "record", sheet: "sheet", cad: "CAD", spec: "spec", model3d: "3D", figure: "figure" }; // the toolbar's add buttons
 const PICKED = ["record", "sheet", "cad", "spec", "model3d", "figure"]; // adds that open a picker first
 // What the menu offers on the surface (kind null) or on a card of kind; disabled as the matching buttons are on a closed board.
-export function menuItems(kind, open) {
+// ask: whether the card shows its Assess button (a record's shows only once its object can be assessed).
+export function menuItems(kind, open, ask = true) {
   if (!kind) return Object.entries(ADDS).map(([k, l]) => ({ id: `add:${k}`, label: `Add ${l}${PICKED.includes(k) ? "…" : ""}`, disabled: !open }));
-  return [{ id: "comment", label: "Comment" }, ...(ASSESSABLE.includes(kind) ? [{ id: "ask", label: "Assess" }] : []),
+  return [{ id: "comment", label: "Comment" }, ...(ASSESSABLE.includes(kind) && ask ? [{ id: "ask", label: "Assess" }] : []),
     ...(ACTABLE.includes(kind) ? [{ id: "act", label: "Raise…" }] : []), { id: "remove", label: "Remove…" }]
     .map((i) => ({ ...i, disabled: i.id !== "comment" && !open })); // comments can still be read on a closed board
 }
@@ -208,6 +209,23 @@ export const toBoard = (v, px, py) => ({ x: (px - v.tx) / v.k, y: (py - v.ty) / 
 export const spotFor = (cards, kind, x, y) => freeSpot(cards, { x: Math.round(x), y: Math.round(y), w: SIZE[kind][0], h: SIZE[kind][1] });
 // where the browser's own menu matters: fields, links, the live 3D view (right-drag pans it), the figure's own document
 const NATIVE = "input, textarea, select, a, .live3d, iframe";
+// Which menu a press on target opens: the browser's ("native"), a card's ({ card: its element }) or the surface's.
+// inVp: target is on the surface; bg: target is the bare paper; selBefore: text was selected before this press (macOS
+// selects the word under a right-click itself); selHolds: the selection holds target. A key or long-press open passes target only.
+export function menuTarget({ target, inVp = true, bg = false, selBefore = false, selHolds = false }) {
+  if (!inVp || target.closest(NATIVE) || (selBefore && selHolds && !bg)) return "native";
+  const card = target.closest(".bcard");
+  return card ? { card } : "surface";
+}
+// The menu's top-left for a w×h menu asked at (x, y), kept inside a vw×vh window.
+export const clampMenu = (x, y, w, h, vw, vh) => ({ left: Math.max(0, Math.min(x, vw - w)), top: Math.max(0, Math.min(y, vh - h)) });
+// A choice from the menu opened for { id: card, pt: board point }: a thunk running run.add(kind, pt) or run[action](card id); none when disabled.
+export const chooseItem = (item, { id, pt }, run) => item.disabled ? null
+  : item.id.startsWith("add:") ? () => run.add(item.id.slice(4), pt) : () => run[item.id](id);
+// Opening the menu ends the gesture under it: a pan stops, a card move or resize goes back to c0, the pointer pid is let go.
+export const cancelGesture = (drag) => ({ drag: null, revert: drag?.x ? drag.c0 : null, release: drag?.pid ?? null });
+// What a new card y of kind focuses: a note's text, a chat's question, else the card.
+export const newFocus = (y, kind) => y && (kind === "note" ? y.body.querySelector("textarea") : kind === "chat" ? y.ask : y.el);
 // When a card's DOM is rebuilt: its kind or ref changes, or (data cards) the board's level. A trend's window is not in it;
 // update re-reads that card in place.
 const sigOf = (c, level) => c.kind + JSON.stringify({ ...c.ref, window: undefined }) + (c.kind === "note" ? "" : level);
@@ -822,11 +840,12 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   // ---- adding: a note, a record from search, a released sheet ----
   // pt: the board point a right-click add was asked at (its top-left), else the view's centre; worked out at add time
   const at = (kind, pt) => { const [w, h] = SIZE[kind], c = toBoard(v, vp.clientWidth / 2, vp.clientHeight / 2); return spotFor([...cards.values()].map((x) => x.card), kind, pt ? pt.x : c.x - w / 2, pt ? pt.y : c.y - h / 2); };
-  const addCard = (card, pt) => send({ op: "add_card", card: { ...card, ...at(card.kind, pt) } });
+  const addCard = (card, pt) => send({ op: "add_card", card: { ...card, ...at(card.kind, pt) } })
+    .then((next) => { if (!disposed) newFocus(next && cards.get(`c${next.cardSeq}`), card.kind)?.focus(); return next; });
   // one add path for the toolbar and the right-click menu
   function addKind(kind, pt) {
     if (kind === "note") addCard({ kind: "note", ref: { ids: [] }, opts: { text: "" } }, pt);
-    else if (kind === "chat") addCard({ kind: "chat", ref: { ids: [] } }, pt).then((next) => next && cards.get(`c${next.cardSeq}`)?.ask?.focus());
+    else if (kind === "chat") addCard({ kind: "chat", ref: { ids: [] } }, pt);
     else addDialog(kind, pt).catch((err) => toast(err.message));
   }
   async function addDialog(kind, pt) {
@@ -1010,7 +1029,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     else if (x && open() && e.target.closest(".bcard-rz")) drag = { mode: "size", x, sx: e.clientX, sy: e.clientY, c0: { ...x.card } };
     else if (x && open() && e.target.closest(".bcard-h") && !e.target.closest("button")) drag = { mode: "move", x, sx: e.clientX, sy: e.clientY, c0: { ...x.card } };
     else return;
-    vp.setPointerCapture(e.pointerId); e.preventDefault();
+    vp.setPointerCapture(e.pointerId); drag.pid = e.pointerId; e.preventDefault();
   });
   vp.addEventListener("pointermove", (e) => {
     if (!drag) return;
@@ -1051,7 +1070,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   // ---- keyboard: arrows move (Shift 50), Delete removes, Enter opens ----
   let keyT = 0, keyMove = null;
   vp.addEventListener("keydown", (e) => {
-    if ((e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) && !e.target.closest(NATIVE)) {
+    if ((e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) && menuTarget({ target: e.target }) !== "native") {
       e.preventDefault();
       const a = e.target.closest(".bcard"), r = (a || vp).getBoundingClientRect();
       openMenu(a && cards.get(a.dataset.id), null, r.left + (a ? 8 : r.width / 2), r.top + (a ? 32 : r.height / 2)); // no point: an add goes to the centre
@@ -1075,7 +1094,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   });
   // ---- the right-click menu: right-click, ContextMenu or Shift+F10, or a 500 ms long-press on a tablet ----
   const ctx = $(".bctx");
-  let menuFor = null, pressT = 0, press = null, swallow = false;
+  let menuFor = null, pressT = 0, press = null, swallow = false, selBefore = false;
   function closeMenu(back = false) {
     if (ctx.hidden) return;
     ctx.hidden = true; ctx.innerHTML = "";
@@ -1084,23 +1103,24 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   // x: the card (none: the surface); pt: the board point an add lands at (none: the view's centre); cx, cy: where it shows
   function openMenu(x, pt, cx, cy) {
     clearTimeout(pressT);
-    const items = menuItems(x?.card.kind, open()).filter((i) => i.id !== "ask" || !x.el.querySelector("[data-ask]").hidden);
+    const d = drag, g = cancelGesture(d); drag = g.drag;
+    if (g.revert) { d.x.card = g.revert; place(d.x); }
+    if (g.release !== null && vp.hasPointerCapture(g.release)) vp.releasePointerCapture(g.release);
+    const items = menuItems(x?.card.kind, open(), !x?.el.querySelector("[data-ask]")?.hidden);
     menuFor = { id: x?.card.id, pt };
     ctx.setAttribute("aria-label", x ? `${BADGE[x.card.kind]} card: ${labelOf(x.card)}` : "Add to board");
     ctx.innerHTML = items.map((i) => `<button type="button" role="menuitem" tabindex="-1" data-ctx="${i.id}"${i.disabled ? ' aria-disabled="true"' : ""}>${esc(i.label)}</button>`).join("");
     ctx.hidden = false;
-    ctx.style.left = `${Math.max(0, Math.min(cx, innerWidth - ctx.offsetWidth))}px`; // kept inside the window
-    ctx.style.top = `${Math.max(0, Math.min(cy, innerHeight - ctx.offsetHeight))}px`;
+    const { left, top } = clampMenu(cx, cy, ctx.offsetWidth, ctx.offsetHeight, innerWidth, innerHeight);
+    ctx.style.left = `${left}px`; ctx.style.top = `${top}px`;
     ctx.querySelector("button").focus();
   }
   ctx.addEventListener("click", (e) => {
-    const btn = e.target.closest("[data-ctx]");
-    if (!btn || btn.getAttribute("aria-disabled") === "true") return;
-    const { id, pt } = menuFor, x = cards.get(id), act = btn.dataset.ctx;
-    closeMenu(true);
-    // the toolbar's and the card buttons' own handlers
-    if (act.startsWith("add:")) addKind(act.slice(4), pt);
-    else if (x) ({ comment: () => openComments(x.card.id), ask: () => openAssess(x), act: () => openAct(x), remove: () => remove(x.card.id) })[act]();
+    // the toolbar's and the card buttons' own handlers; a card gone meanwhile does nothing
+    const btn = e.target.closest("[data-ctx]"), on = (f) => (id) => { const x = cards.get(id); if (x) f(x); };
+    const go = btn && chooseItem({ id: btn.dataset.ctx, disabled: btn.getAttribute("aria-disabled") === "true" }, menuFor, { add: addKind,
+      comment: on((x) => openComments(x.card.id)), ask: on(openAssess), act: on(openAct), remove: on((x) => remove(x.card.id)) });
+    if (go) { closeMenu(true); go(); }
   });
   ctx.addEventListener("keydown", (e) => {
     const bs = [...ctx.querySelectorAll("button")], i = bs.indexOf(document.activeElement);
@@ -1112,29 +1132,35 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   $(".board-main").addEventListener("contextmenu", (e) => {
     if (!ctx.hidden || e.target.closest(".bctx")) { e.preventDefault(); return; } // the event after a key or long-press open
     const s = getSelection();
-    if (!vp.contains(e.target) || e.target.closest(NATIVE) || (!s.isCollapsed && e.target !== vp && e.target !== layer && s.containsNode(e.target, true))) return; // the browser's own menu
+    const m = menuTarget({ target: e.target, inVp: vp.contains(e.target), bg: e.target === vp || e.target === layer, selBefore, selHolds: !s.isCollapsed && s.containsNode(e.target, true) });
+    if (m === "native") return; // the browser's own menu
     e.preventDefault();
-    const a = e.target.closest(".bcard"), x = a && cards.get(a.dataset.id), r = vp.getBoundingClientRect();
+    const x = m.card && cards.get(m.card.dataset.id), r = vp.getBoundingClientRect();
     openMenu(x, x ? null : toBoard(v, e.clientX - r.left, e.clientY - r.top), e.clientX, e.clientY);
   });
-  // a long-press that stays within 10 px opens the menu; it undoes the card move it began, and its lift is no click
+  // a long-press that stays within 10 px opens the menu (which ends the pan or card move it began); its lift is no click
   vp.addEventListener("pointerdown", (e) => {
     closeMenu(); clearTimeout(pressT);
+    selBefore = !getSelection().isCollapsed; // before the press: macOS selects the word under a right-click on it
     if (e.pointerType === "mouse" || e.target.closest(NATIVE)) return;
     const t = e.target;
     press = { sx: e.clientX, sy: e.clientY };
     pressT = setTimeout(() => {
-      if (drag?.x) { drag.x.card = drag.c0; place(drag.x); }
-      drag = null; swallow = true;
+      swallow = true;
       const a = t.closest(".bcard"), x = a && cards.get(a.dataset.id), r = vp.getBoundingClientRect();
       openMenu(x, x ? null : toBoard(v, press.sx - r.left, press.sy - r.top), press.sx, press.sy);
     }, 500);
   });
   vp.addEventListener("pointermove", (e) => { if (press && Math.hypot(e.clientX - press.sx, e.clientY - press.sy) >= 10) clearTimeout(pressT); });
   for (const k of ["pointerup", "pointercancel"]) vp.addEventListener(k, () => clearTimeout(pressT));
-  bb.addEventListener("pointerdown", () => { swallow = false; }, true);
+  for (const k of ["pointerdown", "keydown"]) bb.addEventListener(k, () => { swallow = false; }, true); // a lift that made no click
   bb.addEventListener("click", (e) => { if (swallow) { swallow = false; e.stopPropagation(); e.preventDefault(); } }, true);
   bb.addEventListener("wheel", () => closeMenu(), { passive: true }); // scrolling or zooming leaves it
+  // the menu is fixed to the window: a resize, or the page or main scrolling the board under it, closes it
+  const onResize = () => closeMenu(), onScroll = (e) => { if (e.target.contains?.(el)) closeMenu(); };
+  addEventListener("resize", onResize); addEventListener("scroll", onScroll, true);
+  // the surface clips (overflow: hidden) but focusing a card can still scroll it, which would offset toBoard and the wheel anchor
+  vp.addEventListener("scroll", () => { vp.scrollLeft = vp.scrollTop = 0; });
 
   const typing = (t) => t && (t.tagName === "TEXTAREA" || t.tagName === "INPUT" || t.tagName === "SELECT");
   const onKey = (e) => {
@@ -1183,6 +1209,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
       for (const x of cards.values()) x.flush?.();
       disposed = true;
       document.removeEventListener("keydown", onKey); document.removeEventListener("keyup", onKey);
+      removeEventListener("resize", onResize); removeEventListener("scroll", onScroll, true);
       for (const x of cards.values()) x.dispose?.();
       cards.clear();
     }

@@ -535,16 +535,33 @@ that card's own actions. Client only: `web/board.js` and `web/styles.css`, tests
    Assess, Raise… and Remove… are disabled on a closed board, as their buttons are. Each item calls the same function
    as the card's button, so no logic is duplicated.
 6. **The browser's own menu stays** on text inputs, textareas and selects, on links, on the live 3D view (its orbit
-   controls pan with right-drag), on the figure frame (a separate document), when text is selected, and outside the
-   surface (the rail and the History and Comments panels).
+   controls pan with right-drag), on the figure frame (a separate document), on text that was selected before the
+   right-click and holds the clicked element, and outside the surface (the rail and the History and Comments panels).
+   A word the right-click itself selects (macOS does this) does not count: the board's menu opens.
 7. **Opening and closing.** The menu opens three ways:
    - a right-click;
    - the ContextMenu key or Shift+F10 on a focused card, or on the surface (the surface is now a tab stop);
    - a touch or pen long-press of 500 ms that moves less than 10 px. The long-press cancels the pan or card move it
      started, and swallows the click its release makes, so normal panning is unchanged.
 
-   It closes on Escape, Tab, focus leaving it, a click elsewhere, the wheel, a pan, or a choice. Focus goes back to the
-   card or the surface.
+   Every way of opening ends the gesture under it: a pan stops, a card move or resize goes back to where it began, and
+   the pointer is let go. This matters because Android Chrome fires its own `contextmenu` at about 400 ms, before the
+   500 ms timer, and a macOS Ctrl+click starts a button-0 pan before `contextmenu`. A swallowed click that never
+   comes is dropped at the next press or key.
+
+   It closes on Escape, Tab, focus leaving it, a click elsewhere, the wheel, a pan, a window resize, the page or main
+   scrolling, or a choice. Focus goes back to the card or the surface. The surface itself never scrolls (focus could
+   scroll it, which would offset the click point and the wheel-zoom anchor).
 8. **Keyboard and screen readers.** The menu is `role="menu"` with `role="menuitem"` buttons. Arrow keys, Home and End
    move between items, Enter or Space chooses one, and focus is always visible. It uses the board's white P&ID tokens
    and adds nothing to the app's main menu.
+9. **A new card takes focus.** After an add from the menu or the toolbar, a note's text field takes focus so typing
+   can start at once; a chat's question box takes it; any other kind focuses the card.
+
+**Review round 1 (2026-11-20).** The decisions are pure functions in `web/board.js` (`menuTarget`, `clampMenu`,
+`chooseItem`, `cancelGesture`, `newFocus`, and `menuItems` taking whether Assess is shown), tested by behaviour;
+only the event wiring is checked against the source. Removing any guard fails a test. Accepted as they are:
+- A board closed by someone else while the menu is open: a choice goes to the server, which refuses it with a toast.
+- Assess in the card menu toggles the Assess panel, as the card's button does.
+- A two-finger hold that stays still opens the menu.
+- Focus on click in Safari (buttons don't take focus on click there) is not verified.
