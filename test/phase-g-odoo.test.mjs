@@ -10,6 +10,7 @@ import { syncFromOdoo, odooWriteBack, pollOdooStages } from "../src/odoo-sync.mj
 import { createSystem } from "../src/system.mjs";
 import { odooFor } from "../src/server.mjs";
 import { overlay } from "../src/state.mjs";
+import { isolationOf } from "../src/functions.mjs";
 
 for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WWOS_LLM", "WWOS_LLM_PROVIDER"]) delete process.env[k];
 const servers = [];
@@ -21,7 +22,7 @@ async function emulator() {
   const odoo = connectOdoo({ url: `http://127.0.0.1:${srv.address().port}`, db: "riverbend", login: "admin", key: apiKey("admin") });
   const rec = (model, pred) => data.models[model].records.find(pred);
   const stage = (name) => rec("maintenance.stage", (s) => s.name === name).id;
-  return { odoo, rec, stage, port: srv.address().port, req: (id) => rec("maintenance.request", (r) => r.id === id) };
+  return { data, odoo, rec, stage, port: srv.address().port, req: (id) => rec("maintenance.request", (r) => r.id === id) };
 }
 const as = (s, id) => ({ kind: "person", id, clearance: s.ont.get(id).clearance });
 const act = (s, who, action, params) => { const r = s.actions.invoke({ action, params, actor: as(s, who) }); assert.equal(r.status, "done", `${action}: ${r.reason}`); return r.decision; };
@@ -152,7 +153,7 @@ test("G1b review I2: a stage write-back lost while Odoo was down is sent again a
 
 test("G1b review 2, I-B/M-a/M-f: WaterOS's own Done is known after a restart; an Odoo user's later stage is Odoo's", async () => {
   const W = "WO-MR-2026-0270", R = 314;
-  // an Odoo user reopens the request after WaterOS's close: no restart writes WaterOS's old Done back
+  // an Odoo user reopens the request after WaterOS's close: no restart writes WaterOS's old Done back, and WaterOS follows
   {
     const emu = await emulator(), s = createSystem({ seed: 7 });
     await syncFromOdoo(s, emu.odoo);
@@ -165,6 +166,7 @@ test("G1b review 2, I-B/M-a/M-f: WaterOS's own Done is known after a restart; an
       wb2.catchUp();
       await wb2.pending();
       assert.equal(emu.req(R).stage_id, emu.stage("In Progress"));
+      assert.equal(s2.ont.get(W).state, "in_progress");
     }
   }
   // after a restart, a planner's reopen of WaterOS's own close reaches Odoo, and Odoo is not blamed for a re-close
@@ -330,7 +332,7 @@ test("G1b: Odoo's Cancelled wins at the sync too, on a work order WaterOS change
   assert.equal(leftOpen(s, WO).length, 1); // a cancel under an isolated permit flags it too (review M6)
   assert.match(leftOpen(s, WO)[0].title, /cancelled with/);
   assert.equal(byOdoo(s).length, 1);
-  assert.equal(await pollOdooStages(s, emu.odoo), 0); // a cancelled one is not polled
+  assert.equal(await pollOdooStages(s, emu.odoo), 0); // polled, and already as Odoo says
   assert.equal(byOdoo(s).length, 1);
 });
 
@@ -364,4 +366,102 @@ test("G1b: WaterOS closing an Odoo-made work order sets Done in Odoo, and a rest
   act(s, "P-004", "update_work_order", { workOrderId: "WO-MR-2026-0272", patch: { state: "cancelled" } });
   await wb.pending();
   assert.equal(emu.req(316).stage_id, emu.stage("Cancelled"));
+});
+
+test("G1b follow Odoo both ways: Odoo's reopen of the end it decided reopens the work order, on the poll and at the sync", async () => {
+  const reopened = (s) => s.ont.list("Decision", (d) => d.actorId === "ODOO" && d.params.patch.state === "in_progress");
+  // the poll: ended by Odoo (final), then reopened by Odoo for rework
+  {
+    const { emu, s, wb, ex } = await running();
+    await emu.odoo.call("maintenance.request", "write", [[REQ], { stage_id: emu.stage("Done"), close_date: "2026-11-19" }]);
+    assert.equal(await wb.poll(), 1);
+    assert.equal(s.ont.get(WO).endedBy, "ODOO");
+    await emu.odoo.call("maintenance.request", "write", [[REQ], { stage_id: emu.stage("In Progress"), close_date: false }]);
+    const before = JSON.stringify(emu.req(REQ));
+    assert.equal(await wb.poll(), 1);
+    const wo = s.ont.get(WO), [dec] = reopened(s);
+    assert.deepEqual([wo.state, wo.closed ?? null, wo.endedBy ?? null], ["in_progress", null, null]);
+    assert.deepEqual([dec.actorKind, dec.reversible], ["system", false]);
+    assert.equal(s.actions.reverse(dec.id, as(s, "P-009")).status, "refused");
+    // the cancelled job stays cancelled; its person is told and starts a new one
+    assert.equal(s.ont.get(ex).state, "cancelled");
+    assert.ok(s.ont.list("Notification", (n) => n.aboutId === WO && n.to?.includes("P-028") && /Odoo reopened/.test(n.message)).length);
+    const ex2 = act(s, "P-028", "start_execution", { workOrderId: WO, personId: "P-028" }).objects[0];
+    assert.equal(s.ont.get(ex2).state, "running");
+    await wb.pending();
+    assert.equal(JSON.stringify(emu.req(REQ)), before); // following Odoo writes nothing back
+    assert.equal(await wb.poll(), 0);
+  }
+  // the restart sync: Odoo reopens while WaterOS is down
+  {
+    const { emu, s, wb } = await running();
+    await emu.odoo.call("maintenance.request", "write", [[REQ], { stage_id: emu.stage("Done"), close_date: "2026-11-19" }]);
+    assert.equal(await wb.poll(), 1);
+    await emu.odoo.call("maintenance.request", "write", [[REQ], { stage_id: emu.stage("In Progress"), close_date: false }]);
+    const s2 = await restart(s, emu);
+    assert.equal(s2.ont.get(WO).state, "in_progress");
+    assert.equal(reopened(s2).length, 1);
+    assert.equal(reopened(s2)[0].reversible, false);
+  }
+});
+
+test("G1b follow Odoo both ways: an Odoo reopen of WaterOS's close is followed; WaterOS's own or unsent write is not a reopen", async () => {
+  const W = "WO-MR-2026-0270", R = 314;
+  const emu = await emulator(), s = createSystem({ seed: 7 });
+  await syncFromOdoo(s, emu.odoo);
+  const wb = odooWriteBack(s, emu.odoo, { log: (l) => assert.fail(l) });
+  act(s, "P-004", "update_work_order", { workOrderId: W, patch: { state: "closed" } });
+  await wb.pending();
+  assert.equal(await wb.poll(), 0); // Odoo holds WaterOS's own Done
+  assert.equal(s.ont.get(W).state, "closed");
+  await emu.odoo.call("maintenance.request", "write", [[R], { stage_id: emu.stage("In Progress"), close_date: false }]);
+  assert.equal(await wb.poll(), 1);
+  assert.equal(s.ont.get(W).state, "in_progress");
+  assert.equal(byOdoo(s).length, 1);
+  // a close Odoo has not received yet is not reopened by Odoo's older stage
+  const s2 = createSystem({ seed: 7 });
+  await syncFromOdoo(s2, emu.odoo);
+  const logs = [], dead = connectOdoo({ url: "http://127.0.0.1:1", db: "riverbend", login: "admin", key: apiKey("admin"), timeoutMs: 500 });
+  const wbDead = odooWriteBack(s2, dead, { log: (l) => logs.push(l) });
+  act(s2, "P-004", "update_work_order", { workOrderId: "WO-MR-2026-0272", patch: { state: "closed" } });
+  await wbDead.pending();
+  assert.equal(logs.length, 1);
+  assert.equal(await pollOdooStages(s2, emu.odoo), 0);
+  const s3 = await restart(s2, emu);
+  assert.equal(s3.ont.get("WO-MR-2026-0272").state, "closed");
+});
+
+test("G1b permits: Odoo's close wins on a permit WaterOS changed, at the sync and on the poll, as ODOO, final; never reopened", async () => {
+  const lockOn = (s, assetId) => isolationOf(s.ont.list("Permit", (x) => x.assetId === assetId && x.state === "open")[0], s.ont.list("IsolationPoint", (x) => x.assetId === assetId));
+  const closedBy = (s) => s.ont.list("Decision", (d) => d.action === "close_permit" && d.actorId === "ODOO");
+  for (const path of ["sync", "poll"]) {
+    // the G2 round-2 repro: an isolation Odoo added is verified in WaterOS, then Odoo closes the permit
+    const emu = await emulator(), s = createSystem({ seed: 7 });
+    const pRec = emu.rec("x_permit", (p) => p.name === "PTW-1180");
+    pRec.isolations = [...pRec.isolations, { point: "Extra valve", type: "mechanical", lock_no: "L-998", applied_by_id: 46, verified: false }];
+    await syncFromOdoo(s, emu.odoo);
+    const wb = odooWriteBack(s, emu.odoo, { log: (l) => assert.fail(l) });
+    const a = s.ont.get("PTW-1180").assetId;
+    act(s, "P-008", "verify_isolation", { permitId: "PTW-1180", isoId: "PTW-1180/6" });
+    assert.equal(s.changes.has("PTW-1180"), true);
+    await emu.odoo.call("x_permit", "write", [[pRec.id], { state: "closed", closed_at: "2026-10-15 10:00:00" }]);
+    if (path === "sync") await syncFromOdoo(s, emu.odoo);
+    else assert.equal(await wb.poll(), 1);
+    const pt = s.ont.get("PTW-1180");
+    assert.deepEqual([pt.state, pt.closed], ["closed", "2026-10-15T10:00:00Z"], path);
+    assert.equal(lockOn(s, a)?.isolated ?? false, false, path); // no stale permit keeps intrusive steps unlocked
+    const [dec] = closedBy(s);
+    assert.deepEqual([dec?.actorKind, dec?.reversible], ["system", false], path);
+    assert.equal(s.actions.reverse(dec.id, as(s, "P-008")).status, "refused");
+    assert.ok(s.audit.all().some((e) => e.actor === "ODOO" && e.action === "close_permit" && e.ref === dec.id));
+    assert.equal(s.changes().objects.find((o) => o.id === "PTW-1180").state, "closed"); // saved
+    // a new permit on DP-2 can be opened
+    assert.equal(s.actions.invoke({ action: "open_permit", params: { assetId: a, kind: "general", holderId: "P-032" }, actor: as(s, "P-009") }).status, "done", path);
+    // Odoo's reopen is not followed: a reopen is a fresh permit
+    await emu.odoo.call("x_permit", "write", [[pRec.id], { state: "issued", closed_at: false }]);
+    assert.equal(await wb.poll(), 0);
+    await syncFromOdoo(s, emu.odoo);
+    assert.equal(s.ont.get("PTW-1180").state, "closed");
+    assert.equal(closedBy(s).length, 1);
+  }
 });

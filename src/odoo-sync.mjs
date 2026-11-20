@@ -195,21 +195,42 @@ function mapAll(ont, d, { suppliers }) {
   return items;
 }
 
-// Odoo is the system of primary record (Phase G1b): its Done or Cancelled wins on a work order, even one WaterOS changed.
-// Only the state and close date come over, through update_work_order's own handler as the system ODOO, so a running job
-// ends, the close is dated, a permit left open is flagged, and the decision is audited and saved. Nothing is reopened.
+// Odoo is the system of primary record (Phase G1b): WaterOS follows a work order's state there both ways, even on one
+// WaterOS changed. Its Done or Cancelled wins over any WaterOS state; its reopen (a live stage) of a work order WaterOS
+// holds ended is followed, unless WaterOS's own end has not reached Odoo yet (odooStagePending). A live stage never
+// overrides a live work order. The caller has already skipped a stage WaterOS itself wrote (ours). Only the state and
+// close date come over, through update_work_order's own handler as the system ODOO, so an end cancels the running job,
+// dates the close and flags a permit left open; a reopen clears the date and tells the job's people; each decision is
+// final, audited and saved.
 const ENDED = ["closed", "cancelled"];
-function odooEnds(sys, woId, state, closed, log) {
-  if (!ENDED.includes(state) || !sys.ont.get(woId) || sys.ont.get(woId).state === state) return 0;
+// set while WaterOS applies Odoo's own state, so the write-back does not echo it to Odoo (where it may have moved on)
+let fromOdoo = 0;
+const asOdoo = (sys, action, params) => { fromOdoo++; try { sys.actions.asSystem(action, params, "ODOO"); } finally { fromOdoo--; } };
+function odooFollows(sys, woId, state, closed, log) {
+  const w = sys.ont.get(woId);
+  if (!w || !state || w.state === state) return 0;
+  const reopen = !ENDED.includes(state);
+  if (reopen && (!ENDED.includes(w.state) || w.odooStagePending)) return 0;
   try {
-    sys.actions.asSystem("update_work_order", { workOrderId: woId, patch: { state, ...(closed ? { closed } : {}) } }, "ODOO");
+    asOdoo(sys, "update_work_order", { workOrderId: woId, patch: reopen ? { state, closed: null } : { state, ...(closed ? { closed } : {}) } });
     return 1;
   } catch (e) { log(`Odoo ${state} on ${woId} not applied: ${String(e?.message).slice(0, 200)}`); return 0; }
 }
+// A permit Odoo closed is closed in WaterOS too, through close_permit as ODOO (final, audited), so a stale open permit
+// never keeps intrusive steps unlocked or blocks a new one. Never reopened from Odoo: a reopen is a fresh permit.
+const PERMIT_ENDED = ["closed", "cancelled"];
+function odooClosesPermit(sys, ptId, closed, log) {
+  const pt = sys.ont.get(ptId);
+  if (pt?.type !== "Permit" || pt.state !== "open") return 0;
+  try {
+    asOdoo(sys, "close_permit", { permitId: ptId, ...(closed ? { closed } : {}) });
+    return 1;
+  } catch (e) { log(`Odoo close of ${ptId} not applied: ${String(e?.message).slice(0, 200)}`); return 0; }
+}
 
 // Applies the mapped objects: new ones are created, Odoo's own are updated field by field, WaterOS's seed objects are only
-// filled in, and anything WaterOS changed after the seed is left alone (ruling 3), but for Odoo's end of a work order,
-// which goes in ends for odooEnds. Returns what changed, by type.
+// filled in, and anything WaterOS changed after the seed is left alone (ruling 3), but for a work order's state Odoo
+// moves (ends, for odooFollows) and a permit Odoo closes (ends, for odooClosesPermit). Returns what changed, by type.
 function apply(ont, changes, items, ends) {
   const byType = {};
   const bump = (t) => { byType[t] = (byType[t] || 0) + 1; };
@@ -218,9 +239,11 @@ function apply(ont, changes, items, ends) {
     const prov = { source: "ODOO", source_uri: `odoo://${model}/${rec.id}`, source_version: rec.write_date || sha(JSON.stringify(rec)).slice(0, 12), extracted_at: at, confidence: 1 };
     const cur = ont.get(obj.id);
     if (!cur && changes.has(obj.id)) continue; // WaterOS removed it: it stays removed (ruling 3)
-    // every end Odoo gives a work order WaterOS holds goes through odooEnds, so it is decided, flagged and saved; its
-    // state and close date are not patched here (Phase G1b review 2, M-c). A stage WaterOS itself set is not Odoo's end.
-    const ending = cur && obj.type === "WorkOrder" && ENDED.includes(obj.state) && cur.state !== obj.state && !ours(cur, rec);
+    // every end or reopen Odoo gives a work order WaterOS holds goes through odooFollows, and every close of a permit
+    // through odooClosesPermit, so it is decided, flagged and saved; that state and close date are not patched here
+    // (Phase G1b review 2, M-c). A stage WaterOS itself set is not Odoo's.
+    const ending = cur && ((obj.type === "WorkOrder" && cur.state !== obj.state && !ours(cur, rec) && (ENDED.includes(obj.state) || (ENDED.includes(cur.state) && !cur.odooStagePending)))
+      || (obj.type === "Permit" && PERMIT_ENDED.includes(obj.state) && cur.state === "open"));
     if (ending) ends.push(obj);
     if (!cur) { ont.upsert({ ...obj, prov }); bump(obj.type); }
     else if (!changes.has(obj.id)) { // a WaterOS-changed object keeps its fields, but still gets the sync's links below
@@ -291,8 +314,9 @@ export async function syncFromOdoo(sys, odoo, { log = () => {} } = {}) {
   const items = mapAll(sys.ont, d, { suppliers: sys.connectors.erp.suppliers() });
   const ends = [], byType = sys.changes.untracked(() => apply(sys.ont, sys.changes, items, ends));
   sys.changes.relink(); // saved links to what the sync just made (tracked: they are people's)
-  const ended = ends.reduce((n, w) => n + odooEnds(sys, w.id, w.state, w.closed, log), 0); // tracked: saved like a person's close
-  if (ended) byType["WorkOrder (ended in Odoo)"] = ended;
+  // tracked: saved like a person's close
+  const ended = ends.reduce((n, o) => n + (o.type === "Permit" ? odooClosesPermit(sys, o.id, o.closed, log) : odooFollows(sys, o.id, o.state, o.closed, log)), 0);
+  if (ended) byType["WorkOrder or Permit (state from Odoo)"] = ended;
   const suggested = suggestSops(sys, d, log);
   if (suggested) byType["Suggestion (SOP review)"] = suggested;
   return { changed: Object.values(byType).reduce((a, b) => a + b, 0), byType, ms: Date.now() - t0 };
@@ -311,23 +335,26 @@ const odooReqId = (o) => Number(/^odoo:\/\/maintenance\.request\/(\d+)$/.exec(o?
 // the same second as WaterOS's reads as WaterOS's; compare a write counter if Odoo ever offers one.
 const ours = (w, r) => !!w?.odooStage && w.odooStage.id === m2o(r.stage_id) && w.odooStage.at === val(r.write_date);
 
-// The stage poll (Phase G1b): one read of the requests of WaterOS's open work orders (and of the stages, for their done
-// flag); Odoo's Done or Cancelled is applied as at the sync, unless it is the stage WaterOS itself set. Returns how many
-// it ended. odooWriteBack's poll runs it after the pending writes, one at a time.
-// shortcut: an ended work order is not polled, so Odoo's later Cancelled on a WaterOS close waits for the next start's sync.
+// The stage poll (Phase G1b): one read of the requests of WaterOS's open work orders and of those WaterOS changed and
+// holds ended (so Odoo's reopen, or its Cancelled over a Done, is seen), one of the stages for their done flag, and one
+// of the permits WaterOS holds open by name; each is applied as at the sync, unless it is the stage WaterOS itself set.
+// Returns how many it changed. odooWriteBack's poll runs it after the pending writes, one at a time.
+// shortcut: the ended work orders polled grow with WaterOS's history; bound them by close date if the read gets slow.
 export async function pollOdooStages(sys, odoo, { log = console.error } = {}) {
-  const open = sys.ont.list("WorkOrder", (w) => !ENDED.includes(w.state));
-  if (!open.length) return 0;
-  const byKey = new Map(open.map((w) => [odooReqId(w) ? `id:${odooReqId(w)}` : `name:${w.id}`, w.id]));
-  const [rows, stages] = await Promise.all([
-    odoo.searchRead("maintenance.request", ["|", ["id", "in", open.map(odooReqId).filter(Boolean)], ["name", "in", open.filter((w) => !odooReqId(w)).map((w) => w.id)]], ["name", "stage_id", "close_date", "write_date"]),
-    odoo.searchRead("maintenance.stage", [], ["name", "done"])]);
+  const watched = sys.ont.list("WorkOrder", (w) => !ENDED.includes(w.state) || sys.changes?.has(w.id));
+  const openPermits = sys.ont.list("Permit", (p) => p.state === "open").map((p) => p.id);
+  const byKey = new Map(watched.map((w) => [odooReqId(w) ? `id:${odooReqId(w)}` : `name:${w.id}`, w.id]));
+  const [rows, stages, permits] = await Promise.all([
+    watched.length ? odoo.searchRead("maintenance.request", ["|", ["id", "in", watched.map(odooReqId).filter(Boolean)], ["name", "in", watched.filter((w) => !odooReqId(w)).map((w) => w.id)]], ["name", "stage_id", "close_date", "write_date"]) : [],
+    watched.length ? odoo.searchRead("maintenance.stage", [], ["name", "done"]) : [],
+    openPermits.length ? odoo.searchRead("x_permit", [["name", "in", openPermits], ["state", "in", PERMIT_ENDED]], ["name", "closed_at"]) : []]);
   const stageOf = new Map(stages.map((s) => [s.id, s]));
   let n = 0;
   for (const r of rows) {
     const woId = byKey.get(`id:${r.id}`) || byKey.get(`name:${r.name}`);
-    if (woId && !ours(sys.ont.get(woId), r)) n += odooEnds(sys, woId, stateOf(stageOf.get(m2o(r.stage_id))), val(r.close_date), log);
+    if (woId && !ours(sys.ont.get(woId), r)) n += odooFollows(sys, woId, stateOf(stageOf.get(m2o(r.stage_id))), val(r.close_date), log);
   }
+  for (const p of permits) n += odooClosesPermit(sys, p.name, iso(val(p.closed_at)), log);
   return n;
 }
 
@@ -366,8 +393,9 @@ export function odooWriteBack(sys, odoo, { log = console.error } = {}) {
     const st = w.state, sent = () => { if (ont.get(woId)?.state === st && ont.get(woId).odooStagePending) mark(woId, { odooStagePending: null }); };
     if (!r) return sent();
     const theirs = stateOf(await one("maintenance.stage", [["id", "=", m2o(r.stage_id)]], ["name", "done"]));
-    if (ENDED.includes(theirs) && w.state !== theirs && !ours(w, r)) { sent(); odooEnds(sys, woId, theirs, val(r.close_date), log); return; }
-    const want = STAGE[w.state] && await stage(STAGE[w.state]);
+    if (ENDED.includes(theirs) && w.state !== theirs && !ours(w, r)) { sent(); odooFollows(sys, woId, theirs, val(r.close_date), log); return; }
+    // a stage already meaning this state (Odoo's Permit for scheduled, say) is left as Odoo has it
+    const want = theirs !== w.state && STAGE[w.state] && await stage(STAGE[w.state]);
     if (want && m2o(r.stage_id) !== want) {
       const dates = w.state === "closed" ? done(w) : { close_date: false, x_done_at: false };
       await odoo.call("maintenance.request", "write", [[r.id], { stage_id: want, ...dates }]);
@@ -409,7 +437,7 @@ export function odooWriteBack(sys, odoo, { log = console.error } = {}) {
     if (o.type === "WorkOrder" && last.get(o.id) !== o.state) {
       const known = last.has(o.id);
       last.set(o.id, o.state);
-      if (known) { mark(o.id, { odooStagePending: true }); later(`stage ${o.id}`, () => setStage(o.id)); }
+      if (known && !fromOdoo) { mark(o.id, { odooStagePending: true }); later(`stage ${o.id}`, () => setStage(o.id)); }
     }
     if (o.type === "Reservation" && o.state === "released") later(`release ${o.id}`, () => release(o.id));
   });

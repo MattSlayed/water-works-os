@@ -164,8 +164,8 @@ const supervisorsFor = (ont, ctx, ...ids) => {
   const sees = (x) => { const v = ont.view({ id: x.id, clearance: x.clearance }); return ids.every((id) => v.get(id)); }, own = ont.get(ont.get(actorId(ctx))?.supervisorId ?? "");
   return own?.role === "shift_supervisor" && sees(own) ? [own] : ont.list("Person", (x) => x.role === "shift_supervisor" && sees(x));
 };
-// the systems of record a system actor names (Phase G1b), and the one action each may run as itself
-const SYSTEMS = { ODOO: "Odoo" }, SYSTEM_ACTIONS = ["update_work_order"];
+// the systems of record a system actor names (Phase G1b), and the actions they may run as themselves
+const SYSTEMS = { ODOO: "Odoo" }, SYSTEM_ACTIONS = ["update_work_order", "close_permit"];
 // A work order closed (or cancelled) while an open permit on its asset still has isolations applied: an Alert on the work order, and its
 // shift supervisors who can see both are told to hand the permit back (Phase F re-run). Nothing is blocked. Returns the undo.
 // Only a permit that is this work order's (or no work order's), and never while another work order's job runs on the asset
@@ -497,13 +497,21 @@ export const ACTIONS = {
     const jobs = ends ? ont.list("Execution", (e) => e.workOrderId === p.workOrderId && e.state === "running") : [], ended = jobs.length; // only a close or cancel ends a job (review 6)
     const undoJobs = ends ? cancelJobs(ont, p.workOrderId) : () => {};
     // a close sets its date when none is given, and the undo restores what was there (Phase C ruling 13)
-    const patch = { ...p.patch, ...(p.patch.state === "closed" && p.patch.closed === undefined && was !== "closed" ? { closed: ctx.now().slice(0, 10) } : {}), ...(system && ends ? { endedBy: ctx.actor.id } : {}) };
+    // a system's end marks the work order as its; the same system's reopen clears the mark (Odoo is followed both ways)
+    const reopens = system && p.patch.state !== undefined && !ends && ["closed", "cancelled"].includes(was);
+    const patch = { ...p.patch, ...(p.patch.state === "closed" && p.patch.closed === undefined && was !== "closed" ? { closed: ctx.now().slice(0, 10) } : {}),
+      ...(system && ends ? { endedBy: ctx.actor.id } : {}), ...(reopens ? { endedBy: null } : {}) };
     const undo = setProps(ont, p.workOrderId, patch);
     // a close or cancel from a live state can leave a permit open (Phase G1b review M6), flagged once (review 2, M-d)
     const undoLeft = ends && !["closed", "cancelled"].includes(was) ? permitLeftOpen(ont, p.workOrderId, ctx) : () => {};
     // a system of record ending a job tells the job's person, who did not end it (Phase G1b review M2); a system's decision is final
     if (system) for (const e of jobs) create(ont, { id: nextId("NTF"), type: "Notification", to: [e.personId], audience: [e.personId], minClearance: neededLevel(ont, p.workOrderId),
       message: `${SYSTEMS[ctx.actor.id] ?? ctx.actor.id} ${p.patch.state} ${p.workOrderId}: your job ${e.id} on it has ended`, aboutId: p.workOrderId, at: ctx.now() });
+    // its reopen tells the assignee and whoever had a job on it; an ended job stays ended, a new one is started
+    if (reopens) for (const id of new Set([ont.get(p.workOrderId).assigneeId, ...ont.list("Execution", (e) => e.workOrderId === p.workOrderId).map((e) => e.personId)].filter((x) => ont.get(x)))) {
+      create(ont, { id: nextId("NTF"), type: "Notification", to: [id], audience: [id], minClearance: neededLevel(ont, p.workOrderId),
+        message: `${SYSTEMS[ctx.actor.id] ?? ctx.actor.id} reopened ${p.workOrderId} (${String(p.patch.state).replace(/_/g, " ")}); start a new job to work it`, aboutId: p.workOrderId, at: ctx.now() });
+    }
     return { objects: [p.workOrderId], revert: () => {
       // a job started since the reopen would be left running on a closed work order (review 5, I-2)
       if (p.patch.state && ["cancelled", "closed"].includes(was) && ont.list("Execution", (e) => e.workOrderId === p.workOrderId && e.state === "running").length) throw new Error(`a job is running on ${p.workOrderId}; end it first`);
@@ -575,7 +583,8 @@ export const ACTIONS = {
     const issued = ont.list("PermitRequest", (r) => r.assetId === p.assetId && r.state === "requested").map((r) => setProps(ont, r.id, { state: "issued", permitId: pt.id, issuedAt: ctx.now() }));
     return { objects: [pt.id], revert: () => { setProps(ont, pt.id, { state: "cancelled" }); issued.forEach((f) => f()); } };
   }, "supervisor"),
-  close_permit: def("act", "human", ["permitId"], (ont, p, ctx) => ({ objects: [p.permitId], revert: setProps(ont, p.permitId, { state: "closed", closed: ctx.now() }) }), "supervisor"),
+  // a system of record closes a permit at its own close time (Phase G1b: Odoo's close wins)
+  close_permit: def("act", "human", ["permitId"], (ont, p, ctx) => ({ objects: [p.permitId], revert: setProps(ont, p.permitId, { state: "closed", closed: (ctx.actor.kind === "system" && typeof p.closed === "string" && p.closed) || ctx.now() }) }), "supervisor"),
   record_isolation: def("act", "human", ["permitId", "point"], (ont, p, ctx) => {
     const pt = ont.get(p.permitId);
     if (!pt) throw new Error(`permit not found: ${p.permitId}`);
