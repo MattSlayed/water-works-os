@@ -129,16 +129,16 @@ export async function kgToolsFor(sys, env = process.env, { fallback = true, writ
 // what WaterOS makes. Any failure logs one line (never the key) and the server runs as without it. Unset, nothing here runs.
 // emulator: how the key is derived for a loopback URL; the image ships no emulators/ folder, so that import can fail.
 export async function odooFor(sys, env = process.env, { log: log0 = console.log, emulator = () => import("../emulators/odoo/server.mjs") } = {}) {
-  const url = env.WWOS_ODOO_URL;
-  if (!url) return null;
-  const log = (l) => log0(String(l).replace(/\/\/[^/\s@]*@/g, "//")); // a URL's user and password are never logged
+  const raw = env.WWOS_ODOO_URL;
+  if (!raw) return null;
+  // a URL's user and password are dropped before use (Odoo authenticates by key), so no message can echo them
+  let u;
+  try { u = new URL(raw); } catch { log0("Odoo sync off: WWOS_ODOO_URL is not a URL"); return null; }
+  u.username = ""; u.password = "";
+  const url = u.href.replace(/\/$/, ""), host = u.hostname, log = (l) => log0(String(l).split(raw).join(url));
   const login = env.WWOS_ODOO_LOGIN || "admin";
   let key = env.WWOS_ODOO_KEY;
-  if (!key) {
-    let host = "";
-    try { host = new URL(url).hostname; } catch { /* reported below as no key */ }
-    if (!["localhost", "127.0.0.1", "[::1]"].includes(host)) { log("Odoo sync off: WWOS_ODOO_KEY is not set (a key is derived only for an emulator on a loopback URL)"); return null; }
-  }
+  if (!key && !["localhost", "127.0.0.1", "[::1]"].includes(host)) { log("Odoo sync off: WWOS_ODOO_KEY is not set (a key is derived only for an emulator on a loopback URL)"); return null; }
   try {
     key ||= (await emulator()).apiKey(login); // the emulator's documented scheme (plan A1, ruling 4)
     const odoo = connectOdoo({ url, db: env.WWOS_ODOO_DB || "riverbend", login, key });

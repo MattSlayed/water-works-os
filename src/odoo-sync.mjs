@@ -4,6 +4,7 @@
 import { createHash } from "node:crypto";
 import { chunkByHeading } from "./kg/chunks.mjs";
 import { currentProcedure } from "./functions.mjs";
+import { actionIds } from "./actions.mjs";
 
 // every model read names its fields (a default read would fetch an employee's private fields too)
 const FIELDS = {
@@ -48,7 +49,7 @@ async function pull(odoo) {
 // surname alone (ruling 8).
 function cleaner(d) {
   const strangers = d["hr.employee"].filter((e) => !e.x_wwos_person).flatMap((e) => [e.name, e.name.split(" ")[0], e.name.split(" ").at(-1)]).filter(Boolean).sort((a, b) => b.length - a.length);
-  const named = strangers.length ? new RegExp(`(?<![\\w-])(?:${strangers.map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?![\\w-])`, "g") : null;
+  const named = strangers.length ? new RegExp(`(?<![\\w-])(?:${strangers.map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?![\\w-])`, "gi") : null;
   return (s) => (s ? (named ? String(s).replace(named, "[withheld]") : String(s)) : null);
 }
 
@@ -147,6 +148,7 @@ function apply(ont, changes, items) {
   for (const { obj, model, rec, links, override } of items) {
     const prov = { source: "ODOO", source_uri: `odoo://${model}/${rec.id}`, source_version: rec.write_date || sha(JSON.stringify(rec)).slice(0, 12), extracted_at: at, confidence: 1 };
     const cur = ont.get(obj.id);
+    if (!cur && changes.has(obj.id)) continue; // WaterOS removed it: it stays removed (ruling 3)
     if (!cur) { ont.upsert({ ...obj, prov }); bump(obj.type); }
     else if (!changes.has(obj.id)) { // a WaterOS-changed object keeps its fields, but still gets the sync's links below
       const own = cur.prov?.source === "ODOO";
@@ -162,6 +164,10 @@ function apply(ont, changes, items) {
   return byType;
 }
 
+// A reading an SOP step asks for, as the Procedure step shape holds it: a spec's part and measure for that key, else
+// shortcut: the one running reading rev D asks for (no spec bands it); another key with no spec is logged and left out.
+const RUNNING = { "de-vibration": { partName: "Drive-end bearing", measure: "DE vibration" } };
+
 // An Odoo SOP carrying steps is put to each person holding a current c-author competence as one Suggestion: review it and
 // propose the next version yourself (ruling 13). The sync never acts as a person: the integration is in the audit, and the
 // holder's own propose_procedure_version (prefilled from suggestion.proposal) is the decision. Tracked, made once each.
@@ -176,13 +182,26 @@ function suggestSops(sys, d, log) {
     const holders = [...new Set(ont.list("Competency", (c) => c.competency === "c-author" && c.validTo >= today).map((c) => c.personId))];
     if (!holders.length) { log(`Odoo sync: ${doc.name} not put to anyone: nobody holds c-author`); continue; }
     const next = Math.max(...ont.list("Procedure", (p) => p.template === template).map((p) => p.version)) + 1;
-    const steps = doc.x_steps.map((s) => ({ text: clean(s.text), intrusive: !!(s.requires?.permit || s.requires?.isolation), hazard: clean(s.hazard), expectedMinutes: s.expectedMinutes }));
+    // all of each step the shape can carry: its permit, isolation and reading as rev D gives them, and its PPE and hold
+    // point in the text the runner shows (the PPE for all steps on the first)
+    const assets = new Set(ont.list("Asset", (a) => a.template === template).map((a) => a.id));
+    const reading = (r) => {
+      if (!r) return null;
+      const spec = ont.list("Spec", (x) => x.key === r.key && assets.has(x.assetId))[0], m = spec ? { partName: spec.partName, measure: spec.measure } : RUNNING[r.key];
+      if (!m) log(`Odoo sync: ${doc.name} asks for a reading ${r.key} no part carries; left out`);
+      return m ? { ...m, unit: r.unit } : null;
+    };
+    const allPpe = /^PPE \(all steps\):.*$/m.exec(doc.x_body || "")?.[0];
+    const steps = doc.x_steps.map((s, i) => ({ text: clean([i === 0 && allPpe, s.text, s.ppe && `PPE: ${s.ppe}.`, s.holdPoint && `${s.holdPoint}.`].filter(Boolean).join(" ")),
+      intrusive: !!(s.requires?.permit || s.requires?.isolation), hazard: clean(s.hazard), expectedMinutes: s.expectedMinutes,
+      requires: { permit: !!s.requires?.permit, isolation: !!s.requires?.isolation, reading: reading(s.requires?.reading) } }));
+    const prov = { source: "ODOO", source_uri: uri, source_version: doc.write_date || sha(JSON.stringify(doc)).slice(0, 12), extracted_at: new Date().toISOString(), confidence: 1 };
     const proposal = { procedureId: cur.id, steps, reason: `${clean(doc.name)}, from Odoo (${uri})` };
     for (const personId of holders) {
       const id = `SUG-ODOO-${doc.id}-${personId}`;
       if (ont.get(id)) continue;
       ont.upsert({ id, type: "Suggestion", personId, signal: "odoo-sop", key: uri, title: `SOP rev ${doc.x_revision} for the ${template.replace(/_/g, " ")} is in the CMMS; review it and propose v${next}`,
-        evidence: [`DOC-ODOO-${doc.id}`], statement: null, savedMinPerWeek: 0, basis: `${clean(doc.name)}, from Odoo.`, proposal, state: "open", audience: [personId], at: sys.tel.now() });
+        evidence: [`DOC-ODOO-${doc.id}`], statement: null, savedMinPerWeek: 0, basis: `${clean(doc.name)}, from Odoo.`, proposal, state: "open", audience: [personId], at: sys.tel.now(), prov });
       made.push(id);
     }
   }
@@ -191,7 +210,11 @@ function suggestSops(sys, d, log) {
 }
 
 export async function syncFromOdoo(sys, odoo, { log = () => {} } = {}) {
-  const t0 = Date.now(), d = await pull(odoo);
+  const t0 = Date.now(), [d, moves] = await Promise.all([pull(odoo), odoo.searchRead("stock.move", [["reference", "=like", "WWOS/RSV-%"]], ["reference"])]);
+  // an id WaterOS wrote back is never minted again, though a start without saved state (or after a crash between saves)
+  // counts from where its state left off (review round 2, C1)
+  const held = [...d["maintenance.request"].map((r) => r.name), ...moves.map((m) => m.reference)].map((s) => Number(/^(?:WO-N-|WWOS\/RSV-)(\d+)$/.exec(s)?.[1] || 0));
+  actionIds.reserve(Math.max(0, ...held));
   const items = mapAll(sys.ont, d, { suppliers: sys.connectors.erp.suppliers() });
   const byType = sys.changes.untracked(() => apply(sys.ont, sys.changes, items));
   sys.changes.relink(); // saved links to what the sync just made (tracked: they are people's)
@@ -212,7 +235,9 @@ export function odooWriteBack(sys, odoo, { log = console.error } = {}) {
   const stage = async (name) => (await one("maintenance.stage", [["name", "=", name]]))?.id;
   const request = (woId) => one("maintenance.request", [["name", "=", woId]], ["id", "stage_id"]);
 
-  // skipped if a request with that name exists; made at the work order's stage now (a catch-up can be late)
+  const done = (w) => ({ close_date: String(w.closed || sys.tel.now()).slice(0, 10), x_done_at: dt(sys.tel.now()) });
+  // skipped if a request with that name exists; made at the work order's stage now (a catch-up can be late, and a closed
+  // one is made at Done with its close date)
   const createRequest = async (woId) => {
     const w = ont.get(woId), a = w && ont.get(w.assetId);
     if (!w || await request(woId)) return;
@@ -220,13 +245,13 @@ export function odooWriteBack(sys, odoo, { log = console.error } = {}) {
     if (!eq) throw new Error(`${woId}: no Odoo equipment for ${w.assetId}`);
     const priority = { P1: "3", P2: "2", P3: "1", P4: "0" }[w.priority] ?? "1";
     await odoo.call("maintenance.request", "create", [{ name: w.id, x_subject: w.title, description: w.title, maintenance_type: w.kind === "PM" ? "preventive" : "corrective", equipment_id: eq.id,
-      category_id: m2o(eq.category_id) || false, maintenance_team_id: m2o(eq.maintenance_team_id) || false, stage_id: await stage(STAGE[w.state] || "New Request"), priority, request_date: w.requested.slice(0, 10), x_requested_at: dt(w.requested) }]);
+      category_id: m2o(eq.category_id) || false, maintenance_team_id: m2o(eq.maintenance_team_id) || false, stage_id: await stage(STAGE[w.state] || "New Request"), priority, request_date: w.requested.slice(0, 10), x_requested_at: dt(w.requested), ...(w.state === "closed" ? done(w) : {}) }]);
   };
   // the request's stage follows the work order's state: a close, a cancel (an undone create) or a reopen (an undone close)
   const setStage = async (woId) => {
     const w = ont.get(woId), r = await request(woId), want = STAGE[w?.state] && await stage(STAGE[w.state]);
     if (!r || !want || m2o(r.stage_id) === want) return;
-    const dates = w.state === "closed" ? { close_date: String(w.closed || sys.tel.now()).slice(0, 10), x_done_at: dt(sys.tel.now()) } : { close_date: false, x_done_at: false };
+    const dates = w.state === "closed" ? done(w) : { close_date: false, x_done_at: false };
     await odoo.call("maintenance.request", "write", [[r.id], { stage_id: want, ...dates }]);
   };
   const reserve = async (rsvId) => {

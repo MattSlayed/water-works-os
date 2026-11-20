@@ -5,6 +5,7 @@ const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const view = $("#view");
 const store = { get: (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
 const state = { user: store.get("wwos.user", "P-001"), me: null, twin: null, copilot: null, layers: { assets: true, alerts: true, people: true, permits: true } };
+const proposed = {}; // suggestion id -> the procedure version it proposed, so a retry after a failed accept only accepts
 
 async function api(path, { method = "GET", body, keepalive = false } = {}) {
   const res = await fetch(path, { method, keepalive, headers: { "x-acting-user": state.user, "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
@@ -1327,6 +1328,7 @@ const views = {
       <section class="panel" id="suggested"><h2>Suggested for you</h2><p class="meta">Only you see these. Each comes from your own work in the last 30 days; nothing you view or search is recorded.</p>
         <ul class="list">${sugs.map((s) => `<li data-sug="${esc(s.id)}"><b>${esc(s.title)}</b><div class="meta">${esc(s.basis)}${s.savedMinPerWeek ? ` About ${esc(s.savedMinPerWeek)} min a week.` : ""}</div>
           <details><summary class="meta">Evidence (${s.evidence.length})</summary><p class="meta">${s.evidence.slice(0, 40).map(ev).join(" · ")}</p></details>
+          ${s.proposal ? `<details><summary class="meta">The ${s.proposal.steps.length} steps you would propose</summary><ol class="steps">${s.proposal.steps.map((st) => `<li>${esc(st.text)}${st.requires?.permit ? ` ${pill(st.requires.isolation ? "permit and isolation" : "permit", "medium")}` : ""}${st.requires?.reading ? ` ${pill(st.requires.reading.measure, "low")}` : ""}${st.hazard ? ` <span class="meta">Hazard: ${esc(st.hazard)}</span>` : ""}</li>`).join("")}</ol></details>` : ""}
           <div class="btns"><button class="btn primary" data-accept-sug="${esc(s.id)}">${s.proposal ? "Propose it as the next version" : s.statement ? "Accept: open in the studio" : "Accept"}</button><input aria-label="Reason (optional)" placeholder="Reason (optional)" data-dismiss-reason="${esc(s.id)}"><button class="btn" data-dismiss-sug="${esc(s.id)}">Dismiss</button></div></li>`).join("") || `<li class="empty">Nothing to suggest yet.</li>`}</ul></section>
       <section class="panel" id="studio" style="margin-top:14px">
         <h2>1 · Describe it</h2>
@@ -1395,6 +1397,7 @@ const views = {
       const b = e.target.closest("[data-accept-sug],[data-dismiss-sug]");
       if (!b) return;
       const id = b.dataset.acceptSug || b.dataset.dismissSug, s = sugs.find((x) => x.id === id);
+      b.disabled = true; // a double click proposes once
       try {
         if (b.dataset.dismissSug) {
           const reason = $("#suggested").querySelector(`[data-dismiss-reason="${CSS.escape(id)}"]`).value.trim();
@@ -1402,8 +1405,9 @@ const views = {
           toast("Dismissed. It will not come back for 30 days.");
           return views.studio();
         }
-        // a CMMS SOP to review (plan A2, ruling 13): accepting it is the person's own proposal of the next version
-        const made = s.proposal && await api("/api/actions/propose_procedure_version", { method: "POST", body: { params: s.proposal } });
+        // a CMMS SOP to review (plan A2, ruling 13): accepting it is the person's own proposal of the next version; a retry
+        // after a failed accept only accepts
+        const made = s.proposal && (proposed[id] ||= await api("/api/actions/propose_procedure_version", { method: "POST", body: { params: s.proposal } }));
         await api("/api/actions/accept_suggestion", { method: "POST", body: { params: { suggestionId: id } } });
         if (made) { toast("Draft proposed. The works manager releases it."); location.hash = `#/procedure/${encodeURIComponent(made.decision.objects[0])}`; return; }
         $("#suggested").querySelector(`[data-sug="${CSS.escape(id)}"]`).remove();
@@ -1412,7 +1416,7 @@ const views = {
         $("#st-text").value = s.title;
         showPlan({ screen: { verdict: "agent", reason: "From your suggestion.", questions: [] }, plan: { template: r.spec.template, spec: r.spec }, sentences: r.sentences, problems: r.problems });
         studio.scrollIntoView({ behavior: "smooth" });
-      } catch (err) { toast(err.message); }
+      } catch (err) { toast(err.message); } finally { b.disabled = false; }
     });
   },
 

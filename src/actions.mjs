@@ -37,7 +37,9 @@ const setProps = (ont, id, patch) => {
     return { kept };
   };
 };
+// a new id never lands on an object already there (an id Odoo holds from an earlier boot, A2 review 2): refuse, never merge
 const create = (ont, obj, linksTo = []) => {
+  if (ont.get(obj.id)) throw new Error(`${obj.id} already exists`);
   const o = ont.upsert(obj);
   for (const [rel, to] of linksTo) if (to && ont.get(to)) ont.link(o.id, rel, to);
   return o;
@@ -385,7 +387,11 @@ export const ACTIONS = {
     const s = ont.get(p.suggestionId);
     if (s.personId !== actorId(ctx)) throw new Error("only the person it was made for answers a suggestion");
     if (s.state !== "open") throw new Error(`${s.id} is ${s.state}`);
-    return { objects: [s.id], revert: setProps(ont, s.id, { state: "accepted", acceptedAt: ctx.now() }) };
+    const undo = [setProps(ont, s.id, { state: "accepted", acceptedAt: ctx.now() })];
+    // a CMMS SOP is adopted once: the other holders' copies close (plan A2, ruling 13)
+    const others = s.signal === "odoo-sop" ? ont.list("Suggestion", (x) => x.signal === s.signal && x.key === s.key && x.id !== s.id && x.state === "open") : [];
+    for (const x of others) undo.push(setProps(ont, x.id, { state: "dismissed", dismissedAt: ctx.now(), dismissReason: "adopted by a colleague" }));
+    return { objects: [s.id, ...others.map((x) => x.id)], revert: () => undo.map((f) => f())[0] };
   }),
   dismiss_suggestion: def("act", "human", ["suggestionId"], (ont, p, ctx) => {
     const s = ont.get(p.suggestionId);
@@ -495,7 +501,11 @@ export const ACTIONS = {
       // a new or reworded step is treated as intrusive (locked until permit and isolation) unless its author says intrusive: false
       const partNames = same ? same.partNames : partNamesIn(text, [...bands.keys()]);
       const base = same || { intrusive: s.intrusive !== false, hazard: typeof s.hazard === "string" ? s.hazard : null, expectedMinutes: Number(s.expectedMinutes) > 0 ? Number(s.expectedMinutes) : 25 };
-      return { ...base, text, partNames, documentId: cur.documentId, requires: stepRequires(text, base.intrusive, partNames, bandOf), id: `${id}-S${String(i + 1).padStart(2, "0")}`, step: i + 1 };
+      // a step may state what it requires (an SOP from the CMMS does): a reading names a part of these machines
+      const r = s.requires && typeof s.requires === "object" ? s.requires : null;
+      if (r?.reading && !(bands.has(r.reading.partName) && typeof r.reading.measure === "string" && typeof r.reading.unit === "string")) throw new Error(`step ${i + 1}: a reading on ${r.reading.partName}, which is no part of a ${cur.template}`);
+      const requires = r ? { permit: !!r.permit, isolation: !!r.isolation, reading: r.reading ? { partName: r.reading.partName, measure: r.reading.measure, unit: r.reading.unit } : null } : stepRequires(text, base.intrusive, partNames, bandOf);
+      return { ...base, text, partNames, documentId: cur.documentId, requires, id: `${id}-S${String(i + 1).padStart(2, "0")}`, step: i + 1 };
     });
     const pr = create(ont, { id, type: "Procedure", template: cur.template, documentId: cur.documentId, title: cur.title, version, state: "draft", status: "draft", sources: [...(cur.sources || []), { id: `v${cur.version}`, resource: cur.id, title: String(p.reason) }], steps, basedOn: cur.id, proposedBy: ctx.actor.id, reason: p.reason, created: ctx.now() }, [["PART_OF", cur.documentId], ["REVISES", cur.id]]);
     return { objects: [pr.id], revert: () => setProps(ont, pr.id, { state: "withdrawn", status: "deprecated" }) };

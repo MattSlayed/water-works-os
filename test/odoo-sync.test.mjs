@@ -158,9 +158,10 @@ test("idempotent: a second sync changes nothing, and sync writes are not saved s
   assert.equal(again.changed, 0);
   assert.equal(events, 0);
   const saved = sys.changes();
-  assert.ok(!saved.objects.some(odooMade));
+  assert.ok(!saved.objects.some((x) => odooMade(x) && x.type !== "Suggestion"));
   assert.ok(!saved.objects.some((x) => x.id === "WO-26042" || x.id === "STK-4112"));
-  assert.equal(saved.objects.filter((x) => x.signal === "odoo-sop").length, 2); // the suggestions are WaterOS's, for people to answer
+  // the suggestions are saved, for people to answer, with Odoo's provenance (review round 2, M8)
+  assert.equal(saved.objects.filter((x) => x.signal === "odoo-sop" && odooMade(x)).length, 2);
 });
 
 test("one way: WaterOS changes are never overwritten; Odoo changes to what the sync made are pulled", async () => {
