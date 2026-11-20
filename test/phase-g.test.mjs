@@ -6,6 +6,7 @@ import { createServer } from "../src/server.mjs";
 import { createKgTools } from "../src/kg/tools.mjs";
 import { createMemoryBackend } from "../src/kg/backend-memory.mjs";
 import { createSiteAgent } from "../src/site-agent.mjs";
+import { prefill } from "../src/boards.mjs";
 
 // G1a: Messages, Channels and Executions are KG records for a viewer whose own view holds them (product owner, 2026-11-20)
 describe("G1a", () => {
@@ -202,5 +203,70 @@ describe("G1a review", () => {
     const mgr = who(ont, "P-001");
     ont.upsert({ id: "MSG-M1", type: "Message", channelId: "CHN-P-030", direction: "in", from: "P-030", at: "2026-10-14T06:00:00Z", text: `the crew lead is on ${ont.get("CHN-P-031").address} or 060 000 1031; reading 110.01 on 2026-10-14`, media: [], audience: ["P-030"] });
     assert.equal((await run("get", { id: "MSG-M1" }, mgr)).item.text, "the crew lead is on [withheld] or [withheld]; reading 110.01 on 2026-10-14");
+  });
+});
+
+// G1a review round 2: plant pressures stay readable, more id spellings go, unaudienced records fail closed
+describe("G1a review 2", () => {
+  const setup = () => {
+    const sys = createSystem({ seed: 7 }), ont = sys.ont;
+    const tools = createKgTools({ backend: createMemoryBackend(sys), ont, tel: sys.tel, crosswalk: {} });
+    const run = (name, input, viewer) => tools.find((t) => t.name === name).run(input, viewer);
+    let i = 0;
+    // a manager reads a fresh message in P-030's chat as Claude would
+    const said = async (text) => { const id = `MSG-R2-${++i}`; ont.upsert({ id, type: "Message", channelId: "CHN-P-030", direction: "in", from: "P-030", at: "2026-10-14T06:00:00Z", text, media: [], audience: ["P-030"] }); return (await run("get", { id }, { id: "P-001", clearance: "manager" })).item.text; };
+    return { sys, ont, run, said };
+  };
+
+  test("I-1: pressure readings and a visible plant tag are kept", async () => {
+    const { ont, said } = setup();
+    for (const keep of ["discharge P 12 bar, suction P 2 bar", "P = 45 kPa at the HLP header", "P: 12 bar", "P > 25 bar trip", "P=40 kPa", "P 30 bar on the hydro test",
+      "inlet P 18 bar, outlet P 14 bar", "P-20 kPa vacuum", "P 12.5 bar", "header P=22bar", "Ph 7.2, P 16 bar", "P 16 barg", "P ≥ 30",
+      // the Phase E keep-lists
+      "HLP-B", "priority P3", "PRT-HLP-B-09", "PTW-00068", "step 8 at 25 min", "pump P&ID", "pH 7.2", "10PAC10AP001", "Rotary piston pump"]) assert.equal(await said(keep), keep);
+    ont.upsert({ id: "AST-R2-P12", type: "Asset", name: "Booster pump", positionTag: "P-12" });
+    assert.equal(await said("Pump P-12 tripped"), "Pump P-12 tripped", "a plant tag the reader sees is a tag, not a person");
+  });
+
+  test("I-1: every person-id spelling is still withheld", async () => {
+    const { said } = setup();
+    for (const s of ["P-031", "p031", "P 031", "P - 031", "P -031", "P--031", "P #031", "P(031)", "P,031", "P=031", "P = 031", "P+031", "P|031", "P\t031", "P\n031", "P−031", "P 031",
+      "Ｐ-031", "P-０３１", "P-٠٣١", "P31", "P 31", "P_031", "P:031", "P-0031", "P-030-approved", "per P030",
+      // review 2, M-a
+      "P-00031", "P----031", "P - - - 031", "\u{1D40F}-031", "ℙ-031", "Ⓟ-031", "P-①③", "P-³¹", "callP-031"]) {
+      const out = await said(`ask ${s} now`);
+      assert.match(out, /\[withheld\]/, JSON.stringify(s));
+      assert.doesNotMatch(out, /0?31|①|³|３|٣/, `${JSON.stringify(s)} -> ${out}`);
+    }
+  });
+
+  test("M-c: a chat, message or job with no audience reads as audience [] (a manager with an id only)", async () => {
+    const { ont, run } = setup();
+    ont.upsert({ id: "MSG-R2-OPEN", type: "Message", channelId: "CHN-P-030", direction: "in", from: "P-030", at: "2026-10-14T06:00:00Z", text: "no audience", media: [] });
+    ont.upsert({ id: "EXE-R2-OPEN", type: "Execution", workOrderId: null, assetId: null, personId: "P-030", state: "running", steps: [] });
+    for (const id of ["MSG-R2-OPEN", "EXE-R2-OPEN"]) {
+      for (const v of [{ id: null, clearance: "technician" }, { id: null, clearance: "manager" }, { id: "P-030", clearance: "technician" }, { id: "P-004", clearance: "supervisor" }]) assert.deepEqual(await run("get", { id }, v), { found: false }, `${v.id} ${id}`);
+      assert.equal((await run("get", { id }, { id: "P-001", clearance: "manager" })).found, true);
+    }
+    assert.ok(!(await run("events", { kinds: ["Message", "Execution"] }, { id: "P-030", clearance: "technician" })).items.some((i) => /R2-OPEN/.test(i.id)));
+  });
+
+  test("M-d: a stored answer always records its audience; an older model answer without one gives a nobody reader no text", async () => {
+    const { sys, ont, run } = setup();
+    const tools = createKgTools({ backend: createMemoryBackend(sys), ont, tel: sys.tel, crosswalk: {} });
+    const client = { beta: { messages: { create: async () => ({ stop_reason: "end_turn", content: [{ type: "text", text: "Nothing private." }] }) } } };
+    const r = await createSiteAgent({ ont, tel: sys.tel, tools, client }).ask({ question: "hi", viewer: { id: "P-028", clearance: "technician" } });
+    assert.ok("audience" in ont.get(r.answerId) && ont.get(r.answerId).audience === null);
+    ont.upsert({ id: "ANS-R2-OLD", type: "Answer", at: "2026-10-14T06:00:00Z", minClearance: "technician", by: "Site Agent", model: "m", answer: "the housing is warm", citations: [] });
+    assert.ok(!JSON.stringify(await run("get", { id: "ANS-R2-OLD" }, { id: null, clearance: "manager" })).includes("housing is warm"));
+    assert.equal((await run("get", { id: "ANS-R2-OLD" }, { id: "P-028", clearance: "technician" })).item.answer, "the housing is warm");
+  });
+
+  test("M-e: a snapshot with an empty audience is not prefilled onto a project board", () => {
+    const { sys, ont } = setup();
+    ont.upsert({ id: "PRJ-CL4", type: "Project", minClearance: "manager" }); // a manager-level project, so the level check lets it by
+    ont.upsert({ id: "PSN-PRJ-CL4-90", type: "ProjectSnapshot", projectId: "PRJ-CL4", at: "2026-10-14T06:00:00Z", minClearance: "technician", by: "Site Agent", model: "m", areas: {}, brief: "two chats", citations: [], audience: [] });
+    const ids = prefill(ont.view({ id: "P-001", clearance: "manager" }), ont, sys.tel, "PRJ-CL4").cards.flatMap((c) => c.ref?.ids || []);
+    assert.ok(!ids.includes("PSN-PRJ-CL4-90"), JSON.stringify(ids));
   });
 });

@@ -19,7 +19,12 @@ const READABLE = new Set(["Channel", "Message", "Execution"]);
 export { PEOPLE };
 // a notification is one person's mail (a mention carries the comment's words): no Claude path reads it (Phase D review 1)
 export const PRIVATE = new Set([...PEOPLE, "Notification"].filter((t) => !READABLE.has(t)));
-const sees = (view, id) => { const o = typeof id === "string" && view.get(id); return !!o && !PRIVATE.has(o.type); };
+// A chat, message or job with no audience array fails closed: it reads as audience [], a manager with an id only
+// (review 2, M-c). The viewer comes from the view, registered by viewFor; any other view counts as no manager.
+const viewers = new WeakMap();
+const viewFor = (ont, viewer) => { const v = ont.view(viewer); viewers.set(v, viewer); return v; };
+const allAudiences = (view) => { const v = viewers.get(view); return v?.id != null && rank(v.clearance) >= rank("manager"); };
+const sees = (view, id) => { const o = typeof id === "string" && view.get(id); return !!o && !PRIVATE.has(o.type) && (!READABLE.has(o.type) || Array.isArray(o.audience) || allAudiences(view)); };
 const kept = (view, items) => items.filter((i) => sees(view, i.id));
 const ID = /\b[A-Z][A-Z0-9]*(?:-[A-Za-z0-9]+)+\b/g;
 const names = (o) => [o.tag, o.positionTag, o.name, o.title].filter((x) => typeof x === "string" && x.length >= 3).map((x) => x.toLowerCase());
@@ -55,7 +60,18 @@ const INVISIBLE = /[\u0000­͏᠎​-‏⁠︀-️﻿]|\p{M}/gu;
 // same length, accents off, curly apostrophes straight; a character whose fold changes length is kept as it is
 const fold = (s) => [...s].map((ch) => { if (ch === "’" || ch === "‘") return "'"; const f = ch.normalize("NFD").match(/^./su)?.[0] ?? ch; return f.length === ch.length ? f : ch; }).join("");
 const LEFT = "(?:(?<!\\p{L})|(?<=\\p{Ll})(?=\\p{Lu})|(?<=\\p{Lu})(?=\\p{Lu}\\p{Ll}))", RIGHT = "(?:(?!\\p{L})|(?<=\\p{Ll})(?=\\p{Lu}))";
-export const unnamer = (ont) => {
+// A person id: P, up to eight non-alphanumerics of any kind, then 2–6 digits in any script, on a copy with each character
+// NFKC-folded on its own (𝐏 ℙ Ⓟ Ｐ to P; ① ³ ０ to digits). P starts a token, or follows a lower-case letter ("callP-031");
+// after a capital or a digit (10PAC10AP001), or with one digit (P1–P4), it is not a person (reviews I1, round 2 M-a).
+const PID = /(?:(?<![\p{L}\p{N}])[pP]|(?<=\p{Ll})P)([^\p{L}\p{N}]{0,8})(\p{Nd}{2,6})(?!\p{N})/gu;
+// A plant reading is not a person (review 2, I-1): unpadded digits followed by a decimal or a unit ("P 12 bar", "P 12.5",
+// "P-20 kPa"), or after a comparison ("P > 25", "P=40"). Ids are zero-padded, so "P-031" and "P=031" still go.
+// shortcut: "P 12" alone, or with a unit not listed here, still reads as P-012; add units when real notes show them
+const UNIT = /^\s*(?:[.,]\d|(?:bar[ag]?|k?pa|mpa|psi[ag]?|m(?:wc|h2o)?|mm|cm|%|°|l\/[sh]|m3\/h|m³\/h|ml\/d|kw|hz|rpm|mg\/l|ntu)(?!\p{L}))/iu;
+// each character NFKC-folded alone when it folds to one character; at[i] is where folded unit i starts in the text
+const nfkc = (s) => { let f = "", i = 0; const at = []; for (const ch of s) { const n = ch.normalize("NFKC"), c = [...n].length === 1 ? n : ch; for (let k = 0; k < c.length; k++) at.push(i); f += c; i += ch.length; } at.push(i); return { f, at }; };
+// keep: upper-case tags of plant objects the reader sees, so a tag such as "P-12" stays a tag
+export const unnamer = (ont, { keep = null } = {}) => {
   const people = ont.list("Person"), esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   // a space in a name may be any spacing or none ("van Wyk", "Vanwyk", "hendrik.vanwyk@") (Phase E review 6)
   const blind = (w) => [...w].map((ch) => (ch === " " ? "\\s*" : /\p{L}/u.test(ch) && ch.toLowerCase().length === 1 && ch.toUpperCase().length === 1 ? `[${esc(ch.toLowerCase())}${esc(ch.toUpperCase())}]` : esc(ch))).join("");
@@ -66,19 +82,33 @@ export const unnamer = (ont) => {
   const ids = new Set(people.map((p) => p.id.toUpperCase()));
   // a decimal digit of any script as its value: digit runs sit in aligned blocks of ten ("０" to "９" too)
   const digit = (ch) => { const c = ch.codePointAt(0); let z = c; while (/\p{Nd}/u.test(String.fromCodePoint(z - 1))) z--; return (c - z) % 10; };
-  const pid = (m, d) => (ids.has(`P-${String(Number([...d].map(digit).join(""))).padStart(3, "0")}`) ? "[withheld]" : m);
+  const person = (all, sep, d, tail) => {
+    const n = [...d].map(digit).join("");
+    if (!ids.has(`P-${String(Number(n)).padStart(3, "0")}`) || keep?.has(all.toUpperCase())) return false;
+    return n[0] === "0" || !(UNIT.test(tail) || /[=<>≤≥≈~]/.test(sep));
+  };
   return (s0) => {
     const s = s0.replace(INVISIBLE, ""), f = fold(s);
     let out = "", at = 0;
     if (re) for (const m of f.matchAll(re)) { out += `${s.slice(at, m.index)}[withheld]`; at = m.index + m[0].length; }
     out += s.slice(at);
-    // P (or fullwidth Ｐ), up to three non-alphanumerics of any kind ("P - 031", "P(031)", "P\n031", "P−031"), then 2–4
-    // digits in any script; a P after a letter or digit (10PAC10AP001) or with one digit (P1–P4) is not a person (review I1)
-    return out.replace(/(?<![\p{L}\p{N}])[pPＰｐ][^\p{L}\p{N}]{0,3}(\p{Nd}{2,4})(?!\p{N})/gu, (m, d) => pid(m, d));
+    const n = nfkc(out);
+    let res = "", from = 0;
+    for (const m of n.f.matchAll(PID)) {
+      const end = m.index + m[0].length;
+      if (!person(m[0], m[1], m[2], n.f.slice(end))) continue;
+      res += `${out.slice(from, n.at[m.index])}[withheld]`;
+      from = n.at[end];
+    }
+    return res + out.slice(from);
   };
 };
 // Free text as Claude may read it at this view: through the withholder, then the unnamer
-const claudeText = (ont, view) => { const w = withholder(ont, view), un = unnamer(ont); return (s) => un(w(s)); };
+const claudeText = (ont, view) => {
+  const keep = new Set(view.list(null, (o) => o.tag || o.positionTag).flatMap((o) => [o.tag, o.positionTag]).filter((x) => typeof x === "string").map((x) => x.toUpperCase()));
+  const w = withholder(ont, view), un = unnamer(ont, { keep });
+  return (s) => un(w(s));
+};
 // Any value as Claude may read it at this view: every string in it, at any depth, through the withholder and the unnamer
 // (the Copilot's context, Phase E review 1, C2; the Site Agent's own text, review 2, K1)
 export const forClaude = (ont, view) => {
@@ -108,7 +138,9 @@ const boardHead = (b) => ({ id: b.id, type: "Board", title: b.title, level: b.mi
 // It gives none either when it cites a record with an audience (a chat, a job, an Issue): one stored before G1a's
 // review, with no audience of its own, would otherwise hand a nobody reader that record's words (review C2)
 const QUOTES_BOARD = "Its text quotes a board or a private record: read and cite the board's passages instead (documents).";
-const quotesBoard = (ont, viewer, o) => viewer?.id == null && ["Answer", "ProjectSnapshot"].includes(o.type) && (o.citations || []).some((c) => /^(BRD|BCM|PSN|ANS)-/i.test(String(c?.id)) || !!ont.get(String(c?.id).split(/[@#]/)[0])?.audience);
+// A model output with no `audience` field at all was stored before the read check (review 2, M-d): it may hold what
+// Claude read, so it gives none either.
+const quotesBoard = (ont, viewer, o) => viewer?.id == null && ["Answer", "ProjectSnapshot"].includes(o.type) && (!!o.model && !("audience" in o) || (o.citations || []).some((c) => /^(BRD|BCM|PSN|ANS)-/i.test(String(c?.id)) || !!ont.get(String(c?.id).split(/[@#]/)[0])?.audience));
 const str = { type: "string" };
 const schema = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
 export const toolsFor = (tools, viewer) => tools.filter((t) => !t.minClearance || rank(viewer?.clearance) >= rank(t.minClearance));
@@ -149,7 +181,7 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
   const resolve = (view, id) => {
     const s = String(id ?? "").trim();
     const o = view.get(s) || view.get(renamed.get(s)) || exact(view, s) || exact(view, oldOf.get(s));
-    return o && !PRIVATE.has(o.type) ? o.id : null;
+    return o && sees(view, o.id) ? o.id : null;
   };
   // the person in a private record as a label: their role, never a name or id (Phase E ruling 6); the works number is "works"
   const who = (id) => { const p = ont.get(id); return id === "WORKS" ? "works" : ["Person", "Participant"].includes(p?.type) ? String(p.role || p.label || p.type).replace(/_/g, " ") : null; };
@@ -207,7 +239,7 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
     description: `What is ${name} of a plant object along the process flow, with each item's share of the water and its travel window (onset, mean, tail hours). Backwash lines are walked only in mode "backwash"; recycle items are marked and not crossed.`,
     inputSchema: schema({ id: str, mode: { enum: ["normal", "backwash"] }, flowMlD: { type: "number" } }, ["id"]),
     async run({ id, mode = "normal", flowMlD }, viewer) {
-      const view = ont.view(viewer), g = await graphFor(view), rid = resolve(view, id);
+      const view = viewFor(ont, viewer), g = await graphFor(view), rid = resolve(view, id);
       // a name can resolve off the flow graph: RES-2 is an asset with no position, and by the crosswalk structure 20UBA02;
       // an installed asset walks from its position
       const onGraph = (x) => { const n = x && (g.alias.get(x) || x); return n && g.nodes.has(n) ? n : null; };
@@ -232,7 +264,7 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
       async run({ q, types, limit = 20 }, viewer) {
         // shortcut: over-fetches 10x and then prunes, so a viewer behind many hidden hits can get fewer than limit; page if that bites
         const hits = await backend.search(q, types, limit * 10);
-        return { items: kept(ont.view(viewer), hits).slice(0, limit).map((h) => ({ ...h, cite: h.id })) };
+        return { items: kept(viewFor(ont, viewer), hits).slice(0, limit).map((h) => ({ ...h, cite: h.id })) };
       }
     },
     {
@@ -240,7 +272,7 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
       description: "One object by id, tag, KKS or canonical name. Retired ids say so, with the crosswalk entry.",
       inputSchema: schema({ id: str }, ["id"]),
       async run({ id }, viewer) {
-        const view = ont.view(viewer), rid = resolve(view, id), mine = rid && view.get(rid);
+        const view = viewFor(ont, viewer), rid = resolve(view, id), mine = rid && view.get(rid);
         // a private record is WaterOS-only (never sent to Atlas): read through the view whichever backend answers
         if (mine && READABLE.has(mine.type)) return { found: true, item: record(view, mine) };
         const o = await backend.get(rid || id);
@@ -256,7 +288,7 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
       description: "The objects linked to an object, with the relationship, its direction, and each one's type and label.",
       inputSchema: schema({ id: str, rel: str }, ["id"]),
       async run({ id, rel }, viewer) {
-        const view = ont.view(viewer), rid = resolve(view, id);
+        const view = viewFor(ont, viewer), rid = resolve(view, id);
         if (!rid) return { found: false, items: [] };
         // boards stay out of Atlas (spec §6.7), so a board's ABOUT links come from WaterOS whichever backend answers
         const boards = rel && !sameRel("ABOUT", rel) ? [] : ont.links(rid, { rel: "ABOUT", dir: "in" }).filter((l) => ont.get(l.from)?.type === "Board").map((l) => ({ rel: l.rel, dir: "in", id: l.from }));
@@ -272,7 +304,7 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
       description: `A sensor's value at each minute of [from, to] (to is clamped to the plant clock): a summary {n, min, max, mean, first, last, slopePerH, firstAboveAlarmAt} or the raw minute points (at most ${RAW_CAP}, evenly spaced, with truncated and count when cut). Stored values hold until they change; no-data minutes are left out, never read as zero. Defaults to the last 24 h of plant time.`,
       inputSchema: schema({ sensorId: str, from: str, to: str, agg: { enum: ["summary", "raw"] } }, ["sensorId"]),
       async run({ sensorId, from, to, agg = "summary" }, viewer) {
-        const view = ont.view(viewer), s = view.get(resolve(view, sensorId));
+        const view = viewFor(ont, viewer), s = view.get(resolve(view, sensorId));
         if (s?.type !== "Sensor") return { found: false };
         const now = tel.now(), iso = (ms) => new Date(ms).toISOString();
         const empty = (why) => ({ id: s.id, points: [], note: `empty window: ${why}`, cite: `${s.id}@${from}..${to}` });
@@ -298,7 +330,7 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
       description: `Alerts, work orders and samples, optionally for one object or zone and a time window. kinds: ${EVENT_KINDS.join(", ")} (the default), and ${RECORD_KINDS.join(" and ")}: the jobs (step records) and chat messages you are part of, people as role labels.`,
       inputSchema: schema({ scope: str, from: str, to: str, kinds: { type: "array", items: { enum: [...EVENT_KINDS, ...RECORD_KINDS] } } }),
       async run({ scope, from, to, kinds = EVENT_KINDS }, viewer) {
-        const view = ont.view(viewer), sid = scope ? resolve(view, scope) : null, a = scope ? assetFor(view, scope) : null;
+        const view = viewFor(ont, viewer), sid = scope ? resolve(view, scope) : null, a = scope ? assetFor(view, scope) : null;
         if (scope && !sid) return { found: false, items: [] };
         const ids = new Set([sid, a?.id, a?.positionId].filter(Boolean));
         const when = (o) => o.at || o.takenAt || o.planned || o.closed || o.startedAt || null;
@@ -314,7 +346,7 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
       description: "Document passages about an object and/or matching text, each cited by chunk id. Documents without chunks are searched through their procedure steps, cited <procedureId>#<stepId>. Boards are searched too: a closed board's conclusion (<boardId>#conclusion), its notes (<boardId>#<cardId>) and comments (<commentId>), each marked archived when it is history, not current.",
       inputSchema: schema({ aboutId: str, q: str }),
       async run({ aboutId, q }, viewer) {
-        const view = ont.view(viewer), a = aboutId ? assetFor(view, aboutId) : null, about = a ? a.id : aboutId ? resolve(view, aboutId) : null, s = String(q ?? "").toLowerCase();
+        const view = viewFor(ont, viewer), a = aboutId ? assetFor(view, aboutId) : null, about = a ? a.id : aboutId ? resolve(view, aboutId) : null, s = String(q ?? "").toLowerCase();
         if (aboutId && !about) return { items: [] };
         // every word, not the exact phrase, each by its stem ("rating" finds "rated")
         // shortcut: lexical AND with suffix stripping; upgrade to embeddings when the documents are real
@@ -350,7 +382,7 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
       description: "A project's four dashboard areas (people, plant and process, procedures, compliance), each with a status, summary and cited checks, rated for the viewer at the plant clock. projectId is an id, tag or exact title; progress reports are under documents.",
       inputSchema: schema({ projectId: str }, ["projectId"]),
       async run({ projectId }, viewer) {
-        const view = ont.view(viewer), t = String(projectId ?? "").trim().toLowerCase();
+        const view = viewFor(ont, viewer), t = String(projectId ?? "").trim().toLowerCase();
         const id = resolve(view, projectId) || view.list("Project", (p) => p.title?.toLowerCase() === t)[0]?.id;
         const r = id && projectIndicators(ont, tel, viewer, id);
         return r ? { found: true, ...r, cite: id } : { found: false };
@@ -361,7 +393,7 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
       description: "One passage in full: a chunk id, a <procedureId>#<stepId> citation, or a board's <boardId>#conclusion, <boardId>#<cardId> (a note) or <commentId>.",
       inputSchema: schema({ chunkId: str }, ["chunkId"]),
       async run({ chunkId }, viewer) {
-        const view = ont.view(viewer), c = view.get(chunkId);
+        const view = viewFor(ont, viewer), c = view.get(chunkId);
         if (c?.type === "Chunk") return { found: true, id: c.id, documentId: c.documentId, heading: c.heading, text: c.text, cite: c.id };
         const [pid, sid] = String(chunkId).split("#"), p = view.get(pid), st = p?.type === "Procedure" && (p.steps || []).find((x) => x.id === sid);
         const b = c?.type === "BoardComment" ? view.get(c.boardId) : p?.type === "Board" ? p : null, bp = b && passagesOf(view, b).find((x) => x.cite === chunkId);
@@ -374,7 +406,7 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
       description: "Where an object is in the 3D scene: its GeometryRefs (file, node, centroid, bbox), else its position's, else a sensor's anchor.",
       inputSchema: schema({ id: str }, ["id"]),
       async run({ id }, viewer) {
-        const view = ont.view(viewer), o = view.get(resolve(view, id));
+        const view = viewFor(ont, viewer), o = view.get(resolve(view, id));
         if (!o) return { items: [] };
         const geo = (x) => view.links(x, { rel: "HAS_GEOMETRY", dir: "out" }).map((l) => l.to);
         const holders = [o.positionId, ...view.links(o.id, { dir: "out" }).filter((l) => l.rel === "INSTALLED_AT" || l.rel === "CONTAINS").map((l) => l.to)].filter(Boolean);
@@ -389,7 +421,7 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
       description: "Everything about one asset for a maintenance job, at your level, in one call: specs (band, version, latest reading), parts with stock (stores on hand, bin, lead time and reservations, or the part's own count), open issues, field notes and verified findings from it and its make-and-model sisters (each with sourceTag), past as-found readings, permit, isolation points and zone hazard, the open work order's brief, and the released procedure's steps (hazard, permit and isolation, expected minutes) with step medians, the safety pack (safety.pack: the isolation list and which points are applied, step hazards, JSA and PPE, lifting masses and beam SWL, MSDS, and its gaps, each document line cited by chunk id), and the OEM manual chapters to read and cite (manual). asset is an asset id, a position id or a tag such as HLP-B.",
       inputSchema: schema({ asset: str }, ["asset"]),
       async run({ asset }, viewer) {
-        const a = assetFor(ont.view(viewer), asset), c = a && assetContext(ont, viewer, a.id, { now: tel.now() });
+        const a = assetFor(viewFor(ont, viewer), asset), c = a && assetContext(ont, viewer, a.id, { now: tel.now() });
         return c ? { found: true, ...c, cite: a.id } : { found: false };
       }
     },
@@ -398,7 +430,7 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
       description: "People {id, name, role} and where they are checked in {personId, zoneId, since}. WaterOS only; never sent to Atlas.",
       inputSchema: schema({ q: str, zoneId: str }),
       async run({ q, zoneId } = {}, viewer) {
-        const view = ont.view(viewer), s = String(q ?? "").toLowerCase();
+        const view = viewFor(ont, viewer), s = String(q ?? "").toLowerCase();
         const people = view.list("Person", (p) => !s || [p.id, p.name, p.role].some((x) => x && x.toLowerCase().includes(s))).map((p) => ({ id: p.id, name: p.name, role: p.role, cite: p.id }));
         const who = new Set(people.map((p) => p.id));
         const presence = view.list("Presence", (x) => (!zoneId || x.zoneId === zoneId) && (!s || who.has(x.personId)))
@@ -411,10 +443,10 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
   // `read` (a Set, optional) collects each record with an audience the result handed over (a chat, a job, an Issue, a
   // stored answer), by the ids in the result before the scrub, whether or not Claude cites it: what the caller stores
   // from this turn keeps their audience (G1a review, C1 and C2)
-  const audienced = (view, v, into) => { if (typeof v === "string") { const id = v.split(/[@#]/)[0]; if (view.get(id)?.audience) into.add(id); } else if (v && typeof v === "object") for (const x of Object.values(v)) audienced(view, x, into); };
+  const audienced = (view, v, into) => { if (typeof v === "string") { const id = v.split(/[@#]/)[0], o = view.get(id); if (o?.audience || READABLE.has(o?.type)) into.add(id); } else if (v && typeof v === "object") for (const x of Object.values(v)) audienced(view, x, into); };
   for (const t of tools) if (t.name !== "people") {
     const run = t.run;
-    t.run = async (input = {}, viewer, read) => { const view = ont.view(viewer), out = await run(input, viewer); if (read) audienced(view, out, read); return scrub(view, out); };
+    t.run = async (input = {}, viewer, read) => { const view = viewFor(ont, viewer), out = await run(input, viewer); if (read) audienced(view, out, read); return scrub(view, out); };
   }
 
   if (env.WWOS_KG_CYPHER === "1") tools.push({
@@ -426,7 +458,7 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
       if (rank(viewer?.clearance) < rank("manager")) return { ok: false, errors: ["cypher is manager only"] };
       const lint = lintCypher(query);
       if (!lint.ok) return lint;
-      const view = ont.view(viewer), r = await backend.cypher(query, params || {});
+      const view = viewFor(ont, viewer), r = await backend.cypher(query, params || {});
       // a row naming a WaterOS object the viewer may not see (or a person) is dropped whole, so columns stay aligned;
       // rows are tables, so the query is the citation
       const bad = (v) => (Array.isArray(v) ? v.some(bad) : hidden(view, v));
@@ -439,7 +471,7 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
   // released model itself). A feeds edge on a line the viewer may not see is dropped like its hidden ends.
   tools.graph = async (viewer) => {
     if (!backend.graph) return null;
-    const view = ont.view(viewer), { nodes, edges } = await backend.graph();
+    const view = viewFor(ont, viewer), { nodes, edges } = await backend.graph();
     const shown = nodes.filter((n) => sees(view, n.id)).map((n) => { const o = view.get(n.id); return { id: n.id, type: o.type, label: n.label || labelOf(o) }; });
     const ids = new Set(shown.map((n) => n.id));
     return { nodes: shown, edges: edges.filter((e) => ids.has(e.from) && ids.has(e.to) && (!e.lineId || view.get(e.lineId))) };

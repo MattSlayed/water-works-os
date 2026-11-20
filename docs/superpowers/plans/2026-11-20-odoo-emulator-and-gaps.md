@@ -1398,6 +1398,32 @@ test-first in `test/phase-g.test.mjs` ("G1a review"), each test seen failing fir
   - `audience` lists person ids, so a stored output now names the people it is for. It is the same field every Issue
     and Draft carries, and no tool hands it to Claude (the scrub drops person ids).
 
+**Review round 2 (clearance reviewer, 2026-11-20).** Passed with no critical. One important usability defect and
+four minors are fixed test-first in `test/phase-g.test.mjs` ("G1a review 2"); each test was seen failing first.
+- **I-1: plant pressures were withheld as person ids** ("P 12 bar", "P=40 kPa", "P > 25 bar trip", "P 12.5 bar"). The
+  unnamer now withholds P plus digits only when the digits name an existing person and either:
+  - the digits are zero-padded (ids always are, so "P-031" and "P=031" still go); or
+  - no decimal or unit follows (bar, barg, kPa, MPa, psi, m, mm, %, °, l/s, m³/h, kW, Hz, rpm, mg/l, NTU), and the
+    separator holds no comparison sign (= < > ≤ ≥ ≈ ~).
+  A token equal to the tag or position tag of a plant object the reader sees ("P-12") is kept as a tag.
+- **M-a: more id spellings.** Before matching, each character is NFKC-folded on its own, with an index map so a cut
+  lands on the text as written: 𝐏, ℙ, Ⓟ and Ｐ become P, and ①, ³ and ０ become digits. The match allows up to eight
+  separators and 2–6 digits ("P-00031", "P - - - 031"). A P that follows a lower-case letter also counts ("callP-031").
+- **M-c: fail closed.** A Channel, Message or Execution with no audience array reads, in the KG tools, as audience []:
+  only a manager with an id sees it. The tools build their views through `viewFor`, which records the viewer, and
+  `resolve` now goes through `sees`. `audienceOf` treats such a record as [] too.
+- **M-d: always stamped.** `writeAnswer` and `writeSnapshot` always write `audience`, null included. `quotesBoard`
+  gives a nobody reader no text from a model Answer or Snapshot that has no `audience` field at all: one stored before
+  the read check.
+- **M-e:** a project board's prefill skips a snapshot with any audience, an empty one included (`src/boards.mjs`).
+- **Limits recorded, not fixed:**
+  - M-b: the phone pattern covers SA-shaped numbers only, and may take a long digit run that starts with 0.
+  - M-f: 1:1 chat ids are not citable (`CHN-[withheld]`), as M2 in round 1.
+  - Chat text is copied without an audience into KnowledgeNotes and Issues by the agents in `src/agents.mjs`. This
+    predates G1a, like the ProgressClaim copy (M4).
+  - The MCP server hands the `people` tool to its clients by design; only the Site Agent drops it.
+  - "P 12" with no unit, or with an unlisted unit, still reads as P-012 when that person exists.
+
 **Tests.** `test/phase-g.test.mjs` ("G1a"): a technician reads only their own chats and jobs (get, events, search); a
 manager reads another person's message text with every seed name and `P-0xx` id withheld; a planner (supervisor)
 does not see the crew's jobs or anyone's chat, and a shift supervisor sees his crew's jobs but not their chats; the

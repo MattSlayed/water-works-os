@@ -334,7 +334,8 @@ function rcaCards(view, ont, tel, d, record, asset) {
 // so a manager's would silently raise the board), and the assets it lists as one 3D card.
 function projectCards(view, ont, p, record) {
   const lvl = rank(neededLevel(ont, p.id));
-  const snap = view.list("ProjectSnapshot", (s) => s.projectId === p.id && !s.audience?.length && rank(neededLevel(ont, s.id)) <= lvl).sort((a, b) => String(b.at).localeCompare(String(a.at)))[0];
+  // any audience, an empty one too (a manager-only snapshot, G1a review 2, M-e)
+  const snap = view.list("ProjectSnapshot", (s) => s.projectId === p.id && !s.audience && rank(neededLevel(ont, s.id)) <= lvl).sort((a, b) => String(b.at).localeCompare(String(a.at)))[0];
   const assets = (p.assetIds || []).filter((id) => PLANT.includes(view.get(id)?.type) && !view.get(id).audience?.length).slice(0, 20);
   return [record, ...(snap ? [{ kind: "record", ref: { ids: [snap.id] } }] : []), ...(assets.length ? [{ kind: "model3d", ref: { ids: assets } }] : [])];
 }

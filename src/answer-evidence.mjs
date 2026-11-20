@@ -72,7 +72,8 @@ export function answerEvidence(ont, tel, viewer, citations = []) {
 // job, an Issue, an earlier answer), so no one outside any of them reads it, nor a nobody (board) reader; [] leaves a
 // manager with an id only; null when it read nothing private (G1a review, C1 and C2)
 export const audienceOf = (ont, ids) => {
-  const all = [...new Set(ids.map((id) => String(id).split(/[@#]/)[0]))].map((id) => ont.get(id)?.audience).filter(Array.isArray);
+  const all = [...new Set(ids.map((id) => String(id).split(/[@#]/)[0]))]// a chat, message or job with no audience counts as [] (review 2, M-c)
+    .map((id) => { const o = ont.get(id); return o?.audience ?? (["Channel", "Message", "Execution"].includes(o?.type) ? [] : undefined); }).filter(Array.isArray);
   return all.length ? all.reduce((a, b) => a.filter((x) => b.includes(x))) : null;
 };
 export function writeAnswer(ont, viewer, { answer, citations, model, audience = null }, at) {
@@ -81,7 +82,7 @@ export function writeAnswer(ont, viewer, { answer, citations, model, audience = 
   const minClearance = quotesPrivate && rank(viewer.clearance) < rank("manager") ? "manager" : viewer.clearance;
   // the next number after the highest kept: a removed newest answer's number is used again (an older removed one's never)
   const n = Math.max(0, ...ont.list("Answer").map((x) => Number(x.id.slice(4)) || 0)) + 1;
-  const a = ont.upsert({ id: `ANS-${n}`, type: "Answer", at, minClearance, by: "Site Agent", model, answer, citations, ...(audience ? { audience } : {}) });
+  const a = ont.upsert({ id: `ANS-${n}`, type: "Answer", at, minClearance, by: "Site Agent", model, answer, citations, audience }); // null too: a stored answer always says it was checked (review 2, M-d)
   for (const id of ids) ont.link(a.id, "CITES", id);
   return a;
 }
