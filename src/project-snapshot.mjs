@@ -11,8 +11,8 @@ export function writeSnapshot(ont, viewer, ind, { brief, citations, model, at })
   const prev = ont.view(viewer).list("ProjectSnapshot", (s) => s.projectId === ind.id && s.minClearance === viewer.clearance).sort((a, b) => nOf(b) - nOf(a))[0];
   const areas = Object.fromEntries(Object.entries(ind.areas).map(([k, a]) => [k, { status: a.status, summary: a.summary }]));
   const changed = changedAreas(prev, areas);
-  // numbered over every snapshot of the project, including ones this viewer cannot see
-  const snapshot = ont.upsert({ id: `PSN-${ind.id}-${ont.list("ProjectSnapshot", (s) => s.projectId === ind.id).length + 1}`, type: "ProjectSnapshot", projectId: ind.id, at, minClearance: viewer.clearance, by: "Site Agent", model, areas, brief, citations });
+  // numbered over every snapshot of the project, including ones this viewer cannot see; never reused after one is removed
+  const snapshot = ont.upsert({ id: `PSN-${ind.id}-${Math.max(0, ...ont.list("ProjectSnapshot", (s) => s.projectId === ind.id).map(nOf)) + 1}`, type: "ProjectSnapshot", projectId: ind.id, at, minClearance: viewer.clearance, by: "Site Agent", model, areas, brief, citations });
   ont.link(snapshot.id, "ABOUT", ind.id);
   return { snapshot, changed };
 }

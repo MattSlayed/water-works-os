@@ -56,6 +56,9 @@ const PATCHABLE = ["title", "priority", "state", "planned", "hours", "closed"];
 const ISSUE_STATES = ["open", "triaged", "in_work", "done", "dropped"];
 // The person an action is done by or for: an agent acts for the person who launched it.
 const actorId = (ctx) => ctx.actor.onBehalfOf || ctx.actor.id;
+// A stored Answer or ProjectSnapshot quotes a board when it cites the board or one of its comments (plan phase 4, ruling 15).
+export const citesBoard = (o, ids) => (o.citations || []).some((c) => ids.has(String(c?.id).split(/[@#]/)[0]));
+const boardQuotes = (ont, ids) => [...ont.list("Answer"), ...ont.list("ProjectSnapshot")].filter((o) => citesBoard(o, ids));
 const boardTitle = (t) => { if (typeof t !== "string" || !t.length || t.length > 120) throw new Error("a title is 1 to 120 characters"); return t; };
 // a card id only (the server's own for a new card): free text here would outlive a delete
 const boardRedact = (p, res) => { const id = res?.cardId ?? res?.arrowId ?? p.op?.id; return { boardId: p.boardId ?? null, originId: p.originId ?? null, op: typeof p.op?.op === "string" ? p.op.op.slice(0, 20) : null, id: /^[ca]\d{1,6}$/.test(id) ? id : null }; };
@@ -707,7 +710,9 @@ export const ACTIONS = {
     return { objects: [m.id, ...issues] };
   }, "engineer"),
   // Boards (Industrial Canvas spec §6.2, §6.4, §6.9). A board decision is levelled like the board and keeps no content.
-  create_board: { ...def("act", "act", [], (ont, p, ctx) => {
+  // Every board action is human-only (plan phase 4, ruling 1): a proposal would keep its text; the agent's answer lands
+  // as the asker's own server-made update_board.
+  create_board: { ...def("act", "human", [], (ont, p, ctx) => {
     const by = actorId(ctx), at = ctx.now();
     const pre = p.originId ? prefill(ont.view({ id: by, clearance: ctx.actor.clearance }), ont, ctx.tel, p.originId) : { origin: null, title: null, cards: [] };
     if (p.title != null) boardTitle(p.title);
@@ -717,7 +722,7 @@ export const ACTIONS = {
     syncAbout(ont, b.id);
     return { objects: [b.id], minClearance: b.minClearance };
   }), redact: boardRedact },
-  update_board: { ...def("act", "act", ["boardId", "version", "op"], (ont, p, ctx) => {
+  update_board: { ...def("act", "human", ["boardId", "version", "op"], (ont, p, ctx) => {
     const was = ont.get(p.boardId)?.minClearance;
     const next = ont.upsert(applyOp(ont, ont.get(p.boardId), p.op, { actor: { id: actorId(ctx), clearance: ctx.actor.clearance }, at: ctx.now(), version: Number(p.version), serverMade: ctx.serverMade === true }));
     syncAbout(ont, next.id);
@@ -727,17 +732,19 @@ export const ACTIONS = {
       const about = new Set([next.id, ...ont.list("BoardComment", (c) => c.boardId === next.id).map((c) => c.id)]);
       for (const d of [...ont.list("Decision"), ...ont.list("Proposal")]) if (d.params?.boardId === next.id || about.has(d.params?.aboutId) || d.objects?.includes(next.id)) ont.upsert({ ...d, minClearance: next.minClearance });
       for (const o of [...ont.list("BoardComment", (c) => c.boardId === next.id), ...ont.list("Notification", (n) => about.has(n.aboutId))]) ont.upsert({ ...o, minClearance: next.minClearance });
+      // stored answers that quote it rise with it, and are never lowered below what they already need
+      for (const o of boardQuotes(ont, about)) if (rank(o.minClearance) < rank(next.minClearance)) ont.upsert({ ...o, minClearance: next.minClearance });
     }
     return { objects: [next.id], minClearance: next.minClearance, ...(p.op?.op === "add_card" ? { cardId: `c${next.cardSeq}` } : p.op?.op === "add_arrow" ? { arrowId: `a${next.arrowSeq}` } : {}) };
   }), redact: boardRedact },
-  close_board: { ...def("act", "act", ["boardId", "conclusion"], (ont, p, ctx) => {
+  close_board: { ...def("act", "human", ["boardId", "conclusion"], (ont, p, ctx) => {
     const b = ont.get(p.boardId), at = ctx.now();
     if (b.status !== "open") throw new Error(`${b.id} is closed; reopen it to edit`);
     if (typeof p.conclusion !== "string" || !p.conclusion.trim() || p.conclusion.length > 4000) throw new Error("a conclusion is 1 to 4000 characters");
     ont.upsert({ id: b.id, type: "Board", status: "archived", conclusion: { text: p.conclusion, by: actorId(ctx), at }, version: b.version + 1, updatedAt: at });
     return { objects: [b.id], minClearance: b.minClearance };
   }), redact: boardRedact },
-  reopen_board: { ...def("act", "act", ["boardId"], (ont, p, ctx) => {
+  reopen_board: { ...def("act", "human", ["boardId"], (ont, p, ctx) => {
     const b = ont.get(p.boardId), at = ctx.now();
     if (b.status === "open") throw new Error(`${b.id} is already open`);
     ont.upsert({ id: b.id, type: "Board", status: "open", version: b.version + 1, updatedAt: at });
@@ -752,6 +759,8 @@ export const ACTIONS = {
     // its comments and every notification about it or them go too
     const comments = ont.list("BoardComment", (c) => c.boardId === b.id).map((c) => c.id);
     dropNotes(ont, new Set([b.id, ...comments]));
+    // and so does every stored answer or snapshot quoting it (ruling 15)
+    for (const o of boardQuotes(ont, new Set([b.id, ...comments]))) ont.remove(o.id);
     for (const id of comments) ont.remove(id);
     ont.remove(b.id);
     return { objects: [b.id], minClearance: b.minClearance };
@@ -801,7 +810,9 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
   // the reason still goes back to the person who tried.
   const refuse = (action, actor, reason, params) => {
     const r = ACTIONS[action]?.redact, ids = r && params ? [params.boardId, params.originId].filter((x) => typeof x === "string") : [];
-    const level = (r && typeof params?.boardId === "string" ? ont.get(params.boardId) : boardAbout(ont, params?.aboutId))?.minClearance ?? null;
+    // a refused create_board is levelled at its origin's level, when the origin exists (plan phase 4, ruling 16)
+    const level = (r && typeof params?.boardId === "string" ? ont.get(params.boardId) : boardAbout(ont, params?.aboutId))?.minClearance
+      ?? (action === "create_board" && typeof params?.originId === "string" ? neededLevel(ont, params.originId) : null) ?? null;
     log({ actor: actor && actor.id, actorKind: actor && actor.kind, signedIn: actor?.signedIn ?? null, action, outcome: "refused", reason: r ? "refused" : reason, ...(ids.length ? { objects: ids } : {}), ...(level ? { level } : {}) });
     return { status: "refused", reason };
   };
@@ -905,7 +916,7 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
       if (lv(eff) >= lv(a.needs)) return { ...apply(action, params, actor, { autonomy: eff, runId, ...stamp }), hits };
       if (lv(eff) >= lv("propose")) {
         const prp = ont.upsert({
-          zoneId: zoneFor(params), audience: audienceFor(params), minClearance: a.redact && params.boardId ? ont.get(params.boardId)?.minClearance ?? null : null, id: nextId("PRP"), type: "Proposal", action, params, actorId: actor.id, actorKind: actor.kind, runId: runId || null,
+          zoneId: zoneFor(params), audience: audienceFor(params), minClearance: null, id: nextId("PRP"), type: "Proposal", action, params, actorId: actor.id, actorKind: actor.kind, runId: runId || null,
           assetId: params.assetId || (params.partIds && ont.get(params.partIds[0]) && ont.get(params.partIds[0]).assetId) || null,
           evidence: evidence || [], risk: risk || null, state: "open", created: now(), ...stamp, ...approvalTerms(spec, now()),
           card: { evidence: chk.ages, constraintsChecked: chk.checked, expectedEffect: expectedEffect(action), alternatives: Array.isArray(alternatives) ? alternatives : [] }
