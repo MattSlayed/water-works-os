@@ -422,6 +422,8 @@ export const ACTIONS = {
     const steward = ctx.actor.kind === "agent" && ctx.actor.id === "Procedure Steward" && p.signal === "verified-note"
       && ont.list("Competency", (c) => c.personId === p.personId && c.competency === "c-author" && c.validTo >= ctx.now().slice(0, 10)).length > 0;
     if (actorId(ctx) !== p.personId && !steward) throw new Error("a suggestion is only made for the person whose work it reads");
+    // once per note and person, whoever the Steward runs for (it may not see another person's suggestions)
+    if (steward && ont.list("Suggestion", (x) => x.signal === p.signal && x.key === p.key && x.personId === p.personId).length) throw new Error("already suggested");
     const audience = Array.isArray(p.audience) && p.audience.includes(p.personId) ? p.audience.map(String) : [p.personId];
     const s = create(ont, { id: nextId("SUG"), type: "Suggestion", personId: p.personId, signal: p.signal, key: p.key, title: String(p.title), evidence: Array.isArray(p.evidence) ? p.evidence.map(String) : [],
       statement: p.statement || null, savedMinPerWeek: Number(p.savedMinPerWeek) || 0, basis: p.basis || null, ...(steward && p.proposal ? { proposal: p.proposal } : {}), state: "open", audience, at: ctx.now() });

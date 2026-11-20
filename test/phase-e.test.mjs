@@ -355,3 +355,40 @@ test("E6: the Hub verifies with a scope, My work answers debriefs, and the field
   assert.match(app, /\["knowledge", "Knowledge"\]/);
   assert.equal((app.match(/\{ nav: "/g) || []).length, 7);
 });
+
+// E7: the worked example, end to end over HTTP as the browser runs it (Phase F re-runs it)
+test("E7: Nomsa's HLP-B note, verified by Megan for the HSC 350-500 family, reaches P-029's HLP-D brief, the RWP pumps and the agents; the Steward's step 8 wording becomes Megan's v4", async () => {
+  const sys = createSystem({ seed: 7 }), { srv, get } = await serve(sys);
+  const post = (action, params, who) => fetch(`http://127.0.0.1:${srv.address().port}/api/actions/${action}`, { method: "POST", headers: { "content-type": "application/json", "x-acting-user": who }, body: JSON.stringify({ params }) }).then(async (r) => ({ status: r.status, json: await r.json() }));
+  const ok = async (p) => { const r = await p; assert.equal(r.status, 200, JSON.stringify(r.json)); return r.json; };
+  try {
+    const hlpb = tagged(sys, "HLP-B"), hlpd = tagged(sys, "HLP-D"), sleeve = sys.ont.list("Part", (p) => p.assetId === hlpb.id && p.name === "Shaft sleeve")[0];
+    // 1. Nomsa (P-028) records on HLP-B at step 8
+    const id = (await ok(post("add_knowledge_note", { text: NOTE, assetId: hlpb.id, partId: sleeve.id, procedureId: "PRC-CENTRIFUGAL_PUMP-v3", step: 8 }, "P-028"))).decision.objects[0];
+    // the HLP-D job for P-029 (no Thabo in the seed) and an RWP-A job, planned by the B-shift supervisor
+    const wo = (await ok(post("create_work_order", { assetId: hlpd.id, title: "HLP-D: sleeve and seal inspection" }, "P-009"))).decision.objects[0];
+    await ok(post("schedule_work", { workOrderId: wo, assigneeId: "P-029" }, "P-009"));
+    const rwp = (await ok(post("create_work_order", { assetId: tagged(sys, "RWP-A").id, title: "RWP-A: seal" }, "P-009"))).decision.objects[0];
+    await ok(post("schedule_work", { workOrderId: rwp, assigneeId: "P-030" }, "P-009"));
+    // a technician can't verify; 2. Megan (P-002) verifies for the family
+    assert.equal((await post("verify_knowledge_note", { noteId: id, scope: "family" }, "P-029")).status, 403);
+    await ok(post("verify_knowledge_note", { noteId: id, scope: "family" }, "P-002"));
+    // 3. P-029 is told, and it is in his HLP-D brief, first among the watch-outs; and in the RWP-A job's
+    const line = `On HLP-B, step 8: ${NOTE} (${id}, verified).`;
+    assert.ok((await get("/api/me/notifications", "P-029")).some((n) => n.aboutId === id && n.message.includes(`${wo} on HLP-D`)));
+    assert.equal((await get(`/api/workorders/${wo}/brief`, "P-029")).full.watchOuts[0].text, line);
+    assert.ok((await get(`/api/workorders/${rwp}/brief`, "P-030")).full.watchOuts.some((x) => x.text === line));
+    for (const tag of ["RWP-A", "RWP-B", "RWP-C"]) assert.ok((await get(`/api/assets/${tag}/context`, "P-030")).notes.some((n) => n.id === id && n.verified && n.by === "millwright"), tag);
+    // 4. the Procedure Steward, run from the Agent Hub by Megan, puts the step 8 wording to her; she proposes it as v4
+    await ok(fetch(`http://127.0.0.1:${srv.address().port}/api/agents/${encodeURIComponent("Procedure Steward")}/run`, { method: "POST", headers: { "content-type": "application/json", "x-acting-user": "P-002" }, body: "{}" }).then(async (r) => ({ status: r.status, json: await r.json() })));
+    const sug = (await get("/api/suggestions", "P-002")).find((s) => s.signal === "verified-note" && s.key === id);
+    assert.equal(sug.proposal.steps[7].text, STEP8);
+    await ok(fetch(`http://127.0.0.1:${srv.address().port}/api/agents/${encodeURIComponent("Procedure Steward")}/run`, { method: "POST", headers: { "content-type": "application/json", "x-acting-user": "P-002" }, body: "{}" }).then(async (r) => ({ status: r.status, json: await r.json() })));
+    assert.equal(sys.ont.list("Suggestion", (s) => s.key === id).length, 2, "one each for P-002 and P-003, however often it runs");
+    const v4 = (await ok(post("propose_procedure_version", sug.proposal, "P-002"))).decision.objects[0];
+    await ok(post("accept_suggestion", { suggestionId: sug.id }, "P-002"));
+    const p4 = (await get(`/api/procedures/${v4}`, "P-001")).procedure;
+    assert.deepEqual([p4.version, p4.state, p4.steps[7].text, p4.reason], [4, "draft", STEP8, `Verified field note ${id}: ${NOTE}`]);
+    assert.ok((await get("/api/me/notifications", "P-001")).some((n) => n.aboutId === v4));
+  } finally { srv.close(); }
+});

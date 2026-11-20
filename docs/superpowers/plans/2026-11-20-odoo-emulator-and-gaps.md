@@ -1067,11 +1067,34 @@ Steward suggestion that becomes the engineer's own `propose_procedure_version`. 
     can be filed on any step of the running job.
 
 **Tasks:**
-- [ ] **E1** Verify with scope, reach, level refusal, notifications, re-verify (rulings 2–5).
-- [ ] **E2** `notesReaching` in the brief, `asset_context` and the Copilot (ruling 6).
-- [ ] **E3** Odoo technician notes mined into candidates (ruling 7).
-- [ ] **E4** Debrief at close and `answer_debrief` (ruling 8).
-- [ ] **E5** Procedure Steward suggestion and stale flag; Shift Handover lines (rulings 9–11).
-- [ ] **E6** `/api/knowledge`, the Hub's lists and Verify, My work's debriefs, the field note's step (rulings 12–13).
-- [ ] **E7** The worked example end to end (Nomsa, Megan, P-029 on HLP-D, the RWP pumps, the step 8 proposal), and
+- [x] **E1** Verify with scope, reach, level refusal, notifications, re-verify (rulings 2–5).
+- [x] **E2** `notesReaching` in the brief, `asset_context` and the Copilot (ruling 6).
+- [x] **E3** Odoo technician notes mined into candidates (ruling 7).
+- [x] **E4** Debrief at close and `answer_debrief` (ruling 8).
+- [x] **E5** Procedure Steward suggestion and stale flag; Shift Handover lines (rulings 9–11).
+- [x] **E6** `/api/knowledge`, the Hub's lists and Verify, My work's debriefs, the field note's step (rulings 12–13).
+- [x] **E7** The worked example end to end (Nomsa, Megan, P-029 on HLP-D, the RWP pumps, the step 8 proposal), and
   the full suite green (1189 before).
+
+**Outcome (2026-11-20):**
+- Suite: 1209 tests, all passing (1189 before plus 20 in `test/phase-e.test.mjs`). No older test changed.
+- The worked example (`E7`, over HTTP): P-028 files the note on HLP-B step 8; P-009 plans an HLP-D job for P-029 and an
+  RWP-A job for P-030; P-029 can't verify (403); P-002 verifies for the family; P-029 is told, the note is the first
+  watch-out of his HLP-D brief ("On HLP-B, step 8: … (KN-…, verified)."), it is in the RWP-A job's brief and in RWP-A/B/C's
+  `asset_context`; the Steward, run from the Agent Hub by P-002, puts step 8 as "Inspect the shaft sleeve for scoring and
+  measure the OD. Sleeve oval, not undersize: measure the OD at three points." to P-002 and P-003 once each; P-002
+  proposes it as v4 (draft) and the works manager is told.
+- With the Odoo emulator synced, 11 candidates are mined, six of them Johan's (no author id, "former staff, from Odoo").
+- Fixed during the work: the Steward run by an engineer can't see another author's suggestions, so `record_suggestion`
+  itself refuses a second one for the same note and person (test `E7`).
+- Known limits:
+  - No photo on a field note: there is no upload path to reuse.
+  - `reach` is fixed at verification: a pump added to the family later is not in it until the note is verified again.
+  - A `site` scope leaves out assets above the note's level rather than refusing; a `family` scope refuses.
+  - The miner's advice verbs and the step-from-text rule are tuned to the Riverbend notes (a `shortcut:` comment marks
+    them); a lesson naming no part with a six-letter word (the rigging, the split joint, the seal flush) has no step.
+  - The Steward's wording is the step's text followed by the note's, deterministic; an author who wants other words
+    dismisses it and proposes their own from the released procedure's page.
+  - Debrief answers are given on My work only (not on the works chat, which already asks its own end-of-job question).
+  - The Studio's "Suggested for you" heading still says each suggestion comes from your own work; a Steward
+    suggestion comes from a verified note (its title says so).
