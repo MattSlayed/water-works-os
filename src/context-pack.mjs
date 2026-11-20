@@ -100,7 +100,8 @@ const SKILL = {
 const words = (s) => String(s).replace(/_/g, " ");
 // Every string read from the graph goes in as one plain line: no newlines (no headings or instructions of its own), no
 // backticks or table pipes, capped, so a hostile name or title can't restructure a file an AI reads.
-const clean = (v, max = 160) => { const t = String(v ?? "").replace(/[`|]/g, "").replace(/\s+/g, " ").trim(); return t.length > max ? `${t.slice(0, max - 1)}\u2026` : t; };
+// Control (Cc) and format (Cf: zero-width) characters count as breaks too; the cap counts code points, never splitting one.
+const clean = (v, max = 160) => { const t = [...String(v ?? "").replace(/[`|]/g, "").replace(/[\s\p{Cc}\p{Cf}]+/gu, " ").trim()]; return t.length > max ? `${t.slice(0, max - 1).join("")}\u2026` : t.join(""); };
 const deepClean = (v) => (typeof v === "string" ? clean(v) : Array.isArray(v) ? v.map(deepClean) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, deepClean(x)])) : v);
 const sortBy = (k) => (a, b) => String(a[k]).localeCompare(String(b[k]));
 const who = (name) => {
@@ -169,7 +170,7 @@ export function renderPack(raw, sees) {
     "- An object in a zone above the viewer is not shown.",
     "- An object naming an audience is shown only to the people on it and to managers.",
     "- Assignment grants sight: a person given work in a zone above them sees that work order, its asset, the zone and the asset's open permit and isolation points, until the work order ends. Only a person at supervisor or above gives that grant.",
-    "- A job's step records are seen by the person who did it, their supervisor, the engineers and the managers; a chat by its members and the managers.", ""].join("\n");
+    "- A job's step records are seen by the person who did it and the managers, and also by their supervisor and the engineers for a work-order job, or by the project owner for a project job; a chat by its members and the managers.", ""].join("\n");
 
   files["_config/competence.md"] = ["# Competence", "",
     "A job asks two things of the person doing it, checked when the job is scheduled and when it starts:",
@@ -237,8 +238,9 @@ export const buildPack = (ont, viewer) => renderPack(packSources(ont), seer(ont,
 export const packHash = (files) => createHash("sha256").update(JSON.stringify(files)).digest("hex");
 const released = (ont) => ont.list("ContextPack", (p) => p.state === "released")[0] || null;
 
-// The pack every fresh works starts with, released as seeded procedures are: built from the seed's sources, at a fixed
-// time and id, with no random draw, so no other seed id moves. Laid down before changes are tracked.
+// The pack every works starts with, released as seeded procedures are: built from the seed's sources, at a fixed time and
+// id, with no random draw, so no other seed id moves. Laid down once, after changes are tracked, so the saved state keeps
+// the hash it was released with and a later wording change shows it behind (src/system.mjs).
 export function seedContextPack(ont) {
   const sources = packSources(ont), at = "2025-02-01T00:00:00Z";
   ont.upsert({ id: "CTX-v1", type: "ContextPack", version: 1, hash: packHash(renderPack(sources, seer(ont, REF_VIEWER))), state: "released", minClearance: "engineer", sources, basedOn: null, proposedBy: null,
@@ -258,13 +260,14 @@ const narrow = (files, persona, path) => {
 // The latest draft, as its reviewer reads it before release: its own stored sources (never the live graph), through the
 // reader's view, every file headed as a draft. Engineers and above see a draft; never served to assistants.
 export const DRAFT_HEAD = "# DRAFT \u2014 not released";
-const latestDraft = (ont, viewer) => ont.view(viewer).list("ContextPack", (p) => p.state === "draft").sort((a, b) => b.version - a.version)[0] || null;
+// a draft older than the released version can't be released, so it is not offered
+const latestDraft = (ont, viewer) => { const v = released(ont)?.version ?? 0; return ont.view(viewer).list("ContextPack", (p) => p.state === "draft" && p.version > v).sort((a, b) => b.version - a.version)[0] || null; };
 export function draftView(ont, viewer, { persona = null, path = null } = {}) {
   const d = latestDraft(ont, viewer);
   if (!d) throw Object.assign(new Error("no draft context pack"), { status: 404 });
   const head = `${DRAFT_HEAD}\n\nContext pack v${d.version} as proposed, for review before release. Assistants are not served it.\n\n`;
   const files = Object.fromEntries(Object.entries(narrow(renderPack(d.sources, seer(ont, viewer)), persona, path)).map(([p, t]) => [p, head + t]));
-  return { id: d.id, version: d.version, state: d.state, files };
+  return { id: d.id, version: d.version, state: d.state, hash: draftHash(ont, d), files };
 }
 export const draftPack = (ont, viewer, opts) => draftView(ont, viewer, opts).files;
 // What a release must match: the draft rendered for the reference viewer with today's wording.

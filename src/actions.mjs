@@ -1428,15 +1428,17 @@ Object.assign(ACTIONS, {
     const notes = ont.list("Person", (x) => x.role === "works_manager").map((x) => create(ont, { id: nextId("NTF"), type: "Notification", to: [x.id], audience: [x.id], minClearance: null, message, aboutId: pk.id, at: ctx.now() }).id);
     return { objects: [pk.id, ...notes], revert: () => { setProps(ont, pk.id, { state: "withdrawn" }); for (const n of notes) if (ont.get(n)) ont.remove(n); } };
   }, "engineer"),
-  release_context_pack: def("act", "human", ["packId"], (ont, p, ctx) => {
+  release_context_pack: def("act", "human", ["packId", "hash"], (ont, p, ctx) => {
     const next = typeof p.packId === "string" ? ont.get(p.packId) : null;
     if (next?.type !== "ContextPack") throw new Error(`packId ${String(p.packId).slice(0, 40)} not found`);
     if (next.state !== "draft") throw new Error(`${next.id} is ${next.state}, not a draft`);
     const prev = ont.list("ContextPack", (x) => x.state === "released")[0];
-    // no rollback by an old draft; and what is released is exactly what the releaser was shown (hash, when sent)
+    // no rollback by an old draft; and what is released is exactly what the releaser was shown, by its hash, which the
+    // released pack keeps, so a freshly released pack is not behind
     if (prev && next.version < prev.version) throw new Error(`v${next.version} is older than the released v${prev.version}; propose a new version instead`);
-    if (p.hash != null && p.hash !== draftHash(ont, next)) throw new Error(`${next.id} changed since you read it; reload it before releasing`);
-    const undo = [setProps(ont, next.id, { state: "released", releasedBy: ctx.actor.id, releasedAt: ctx.now() })];
+    const hash = draftHash(ont, next);
+    if (p.hash !== hash) throw new Error(`${next.id} changed since you read it; reload it before releasing`);
+    const undo = [setProps(ont, next.id, { hash, state: "released", releasedBy: ctx.actor.id, releasedAt: ctx.now() })];
     if (prev) undo.push(setProps(ont, prev.id, { state: "superseded" }));
     return { objects: [next.id, ...(prev ? [prev.id] : [])], revert: () => undo.forEach((f) => f()) };
   }, "manager")

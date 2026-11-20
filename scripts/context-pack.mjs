@@ -24,17 +24,32 @@ const viewer = { id: p.id, kind: "person", clearance: p.clearance, role: p.role 
 let pk;
 try { pk = draft ? draftView(sys.ont, viewer, { persona }) : servedPack(sys.ont, viewer, { persona }); } catch (e) { console.error(e.message); process.exit(1); }
 
-const root = path.resolve(out), inside = (rel) => { const d = path.resolve(root, rel); if (!d.startsWith(root + path.sep)) { console.error(`refused: ${rel} is outside ${root}`); process.exit(1); } return d; };
-if (fs.existsSync(root) && fs.readdirSync(root).length) {
-  if (!force) { console.error(`${root} is not empty; pass --force to replace the pack's files in it`); process.exit(1); }
+const root = path.resolve(out), refuse = (why) => { console.error(`refused: ${why}`); process.exit(1); };
+const inside = (rel) => { const d = path.resolve(root, rel); if (!d.startsWith(root + path.sep)) refuse(`${rel} is outside ${root}`); return d; };
+const nonEmpty = fs.existsSync(root) && fs.readdirSync(root).length > 0;
+if (nonEmpty && !force) refuse(`${root} is not empty; pass --force to replace the pack's files in it`);
+fs.mkdirSync(root, { recursive: true });
+const realRoot = fs.realpathSync(root);
+// The pack's folders, shallow first. None may be a link (a symlink or a junction) or resolve outside --out: nothing is
+// removed or written through one.
+const dirs = [...new Set(PACK_PATHS.flatMap((rel) => { const parts = rel.split("/").slice(0, -1); return parts.map((_, i) => parts.slice(0, i + 1).join("/")); }))].sort((a, b) => a.length - b.length);
+const checkFolders = () => { for (const d of dirs) {
+  const full = inside(d);
+  if (!fs.existsSync(full) && !fs.lstatSync(full, { throwIfNoEntry: false })) continue;
+  if (fs.lstatSync(full).isSymbolicLink()) refuse(`${d} is a linked folder`);
+  if (!fs.realpathSync(full).startsWith(realRoot + path.sep)) refuse(`${d} resolves outside ${root}`);
+} };
+checkFolders();
+if (nonEmpty) {
   for (const rel of PACK_PATHS) fs.rmSync(inside(rel), { force: true });
   // then the pack's own folders, deepest first, once empty
-  const dirs = [...new Set(PACK_PATHS.flatMap((rel) => { const parts = rel.split("/").slice(0, -1); return parts.map((_, i) => parts.slice(0, i + 1).join("/")); }))].sort((a, b) => b.length - a.length);
-  for (const d of dirs) { const full = inside(d); if (fs.existsSync(full) && !fs.readdirSync(full).length) fs.rmdirSync(full); }
+  for (const d of [...dirs].reverse()) { const full = inside(d); if (fs.existsSync(full) && !fs.readdirSync(full).length) fs.rmdirSync(full); }
 }
 for (const [rel, text] of Object.entries(pk.files)) {
   const dest = inside(rel);
   fs.mkdirSync(path.dirname(dest), { recursive: true });
+  const real = fs.realpathSync(path.dirname(dest));
+  if (real !== realRoot && !real.startsWith(realRoot + path.sep)) refuse(`${rel} resolves outside ${root}`);
   fs.writeFileSync(dest, text);
 }
 console.log(`context pack v${pk.version} (${draft ? "DRAFT, not released" : `${pk.state}${pk.behind ? ", behind the knowledge graph" : ""}`}): ${Object.keys(pk.files).length} files in ${root}`);
