@@ -16,7 +16,8 @@ export function correctionsFor(view, asset, workOrder = null) {
     .sort((a, b) => a[0] - b[0] || String(b[1].at).localeCompare(String(a[1].at))).map(([, c]) => c);
 }
 
-const lowerFirst = (t) => (t ? t[0].toLowerCase() + t.slice(1) : t);
+// mid-sentence a measure reads lower case, but an acronym keeps its capitals: "Sleeve OD" -> "sleeve OD", "DE bore diameter" stays
+const lowerFirst = (t) => (t && !/^.[A-Z]/.test(t) ? t[0].toLowerCase() + t.slice(1) : t);
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const newestFirst = (k) => (a, b) => String(b[k] || "").localeCompare(String(a[k] || ""));
 const item = (text, refs) => ({ text, refs: refs.filter(Boolean) });

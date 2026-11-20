@@ -132,3 +132,9 @@ test("B2: the Brief tab counts the readings of a job the technician cannot see a
     assert.equal(b.full.lastTime[0].text, 'Last time: WO-26005 "Corrective: High-lift pump B" in July, 3 readings, first time right.');
   } finally { srv.close(); }
 });
+
+test("Phase B review: the Target line keeps a measure's acronym (DE bore diameter), lowering only a capitalised word", () => {
+  const s = createSystem();
+  assert.equal(brief(s, "WO-26043").lines.find((l) => l.startsWith("Target:")), "Target: DE bore diameter 110–110.035 mm (SOP revision C, confirmed by Precious Sithole).");
+  assert.match(brief(s).lines[1], /^Target: delivery at 60% stroke/); // "Delivery …" still reads lower case mid-sentence
+});

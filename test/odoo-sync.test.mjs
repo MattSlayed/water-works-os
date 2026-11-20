@@ -265,3 +265,16 @@ test("write-back failures are logged in one line and never block WaterOS", async
   assert.match(logs[0], /Odoo write-back/);
   assert.ok(!logs[0].includes(key));
 });
+
+test("Phase B review: a seeded finding gets the job Odoo closed on its asset that day (FND-002 -> WO-26042), so the Brief can attach it", async () => {
+  assert.equal(createSystem({ seed: 7 }).ont.get("FND-002").workOrderId, undefined); // the seed alone doesn't link it
+  const { sys } = await synced(), f = sys.ont.get("FND-002");
+  assert.equal(f.workOrderId, "WO-26042");
+  assert.equal(f.prov.source, "APP"); // only filled in: it keeps its seed provenance
+  assert.equal(sys.ont.get("FND-001").workOrderId, createSystem({ seed: 7 }).ont.get("FND-001").workOrderId); // a seeded link stays
+  // a finding WaterOS changed is never touched
+  const emu = await emulator(), s2 = createSystem({ seed: 7 });
+  s2.ont.upsert({ id: "FND-002", type: "Finding", text: "Seal faces cracked; flush line blocked." });
+  await syncFromOdoo(s2, emu.odoo);
+  assert.equal(s2.ont.get("FND-002").workOrderId, undefined);
+});

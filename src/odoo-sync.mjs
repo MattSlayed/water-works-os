@@ -108,6 +108,14 @@ function mapAll(ont, d, { suppliers }) {
     add("maintenance.request", r, { id: `AF-${id}`, type: "AsFound", workOrderId: id, assetId, at: iso(val(r.x_started_at)) || iso(val(r.schedule_date)), readings, failureCode: val(r.x_failure_code), rootCause: clean(val(r.x_root_cause)) }, [["FOR", id]]);
   }
 
+  // a seeded finding with no job is filled in with the one Odoo closed on its part's asset the day it was found (FND-002);
+  // two such jobs that day: neither (ruling 3 only fills in)
+  for (const f of ont.list("Finding", (x) => !x.workOrderId && x.at)) {
+    const assetId = ont.get(f.partId)?.assetId ?? f.assetId, day = String(f.at).slice(0, 10);
+    const hits = [...reqs.values()].filter((r) => assetOf(r.equipment_id) === assetId && String(val(r.close_date)).slice(0, 10) === day);
+    if (assetId && hits.length === 1) add("maintenance.request", hits[0], { id: f.id, type: "Finding", workOrderId: woIdOf(hits[0].name) });
+  }
+
   for (const p of d["x_permit"]) {
     const assetId = assetOf(p.equipment_id);
     add("x_permit", p, { id: p.name, type: "Permit", kind: val(p.kind), state: p.state === "issued" ? "open" : val(p.state), assetId, zoneId: (assetId && ont.get(assetId)?.zoneId) || equip.get(m2o(p.equipment_id))?.rec.x_zone || null,
