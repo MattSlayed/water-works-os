@@ -471,7 +471,7 @@ button.srcn:hover { border-color: var(--teal); }
 /* assessments (plan 2b.6): the Assess menu under a card's header, and the assessment card's verdict, numbers and inputs */
 .board-main .bask-b { min-height: 24px; padding: 0 6px; font-size: 11px; cursor: pointer; }
 .bask { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px 8px; border-bottom: 1px solid #1f2937; background: #ffffff; }
-.bask[hidden] { display: none; }
+.bask[hidden], .board-dlg .field[hidden] { display: none; }
 .board-main .bask .btn { min-height: 26px; padding: 0 8px; font-size: 12px; }
 .bverdict { font-weight: 700; font-size: 14px; color: #0f172a; line-height: 1.35; }
 .bnums { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; margin: 4px 0 6px; font-size: 12px; }

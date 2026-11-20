@@ -4,6 +4,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createSystem } from "../src/system.mjs";
 import { createServer } from "../src/server.mjs";
+import { actDraft } from "../web/board.js";
 
 for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WWOS_LLM", "WWOS_LLM_PROVIDER"]) delete process.env[k];
 
@@ -92,4 +93,13 @@ test("only the two actions, only the listed fields", async () => {
   const r = await post(`/api/boards/${b.id}/act`, { action: "raise_issue", title: "x", assetId: "AST-85704", audience: ["P-008"], evidence: ["SECRET"], source: "SECRET", workOrderId: "WO-1" }, "P-008");
   const iss = sys.ont.get(r.json.made);
   assert.deepEqual([iss.audience, iss.evidence, iss.workOrderId, r.json.cards.some((c) => c.ref.ids?.includes(iss.id))], [null, [], null, true]);
+});
+
+test("actDraft: an asset is itself; an alert or sensor its assetId; a position its installed asset; the title is the record's own", () => {
+  assert.deepEqual(actDraft({ object: { id: "AST-1", type: "Asset", positionTag: "HLP-B", name: "High-lift pump B" }, links: [] }), { assetId: "AST-1", title: "HLP-B: ", label: "HLP-B" });
+  assert.deepEqual(actDraft({ object: { id: "ALT-1", type: "Alert", assetId: "AST-1", title: "DE vibration high" }, links: [] }), { assetId: "AST-1", title: "DE vibration high", label: "ALT-1" });
+  assert.deepEqual(actDraft({ object: { id: "SEN-1", type: "Sensor", assetId: "AST-1", name: "DE vibration" }, links: [] }), { assetId: "AST-1", title: "DE vibration: ", label: "DE vibration" });
+  const pos = { object: { id: "POS-HLP-B", type: "Position", tag: "HLP-B" }, links: [{ rel: "INSTALLED_AT", dir: "in", other: { id: "AST-1", type: "Asset" } }] };
+  assert.deepEqual(actDraft(pos), { assetId: "AST-1", title: "HLP-B: ", label: "HLP-B" });
+  assert.deepEqual(actDraft({ object: { id: "PM-RB-A:STR-14UGE04", type: "Structure", tag: "14UGE04" }, links: [] }), { assetId: null, title: "14UGE04: ", label: "14UGE04" });
 });

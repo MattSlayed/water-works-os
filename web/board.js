@@ -141,6 +141,11 @@ export const subjectId = (p) => ["Asset", "Sensor"].includes(p.object.type) ? p.
   : p.object.type === "Position" ? p.links.find((l) => l.rel === "INSTALLED_AT" && l.dir === "in" && l.other?.type === "Asset")?.other.id ?? null : null;
 // Whether a record card offers Assess: an assessable object, a position with an installed asset, or a placement (via its position).
 export const canAssess = (p) => assessKinds(p.object).length > 0 || (p.object.type === "Position" && subjectId(p) != null) || (p.object.type === "MachinePlacement" && !!p.object.positionId);
+// What Raise issue / Draft work order fill in from an object reply (plan phase 5, ruling 6): its asset, a title, a label.
+export function actDraft(p) {
+  const o = p.object, label = o.positionTag || o.tag || o.name || o.id;
+  return { assetId: o.type === "Asset" ? o.id : o.type === "Position" ? subjectId(p) : o.assetId ?? null, title: o.title ? String(o.title) : `${label}: `, label };
+}
 const human = (k) => k.replace(/([A-Z])/g, " $1").toLowerCase().replace(/_/g, " ");
 const fmtV = (v) => v == null ? "—" : typeof v === "number" ? String(Math.round(v * 1000) / 1000) : typeof v === "boolean" ? (v ? "yes" : "no")
   : Array.isArray(v) ? v.map(fmtV).join("; ") || "none"
@@ -186,6 +191,7 @@ export function arrowLine(a, b) {
 export const archivedMeta = (a, nameOf) => `archived by ${nameOf(a.by)} · ${when(a.at)}${a.reason ? ` · ${a.reason}` : ""}`;
 export const arrowName = (a, from, to) => `Arrow from ${from} to ${to}${a.label ? `: ${a.label}` : ""}`;
 const ASSESSABLE = ["record", "spec", "model3d", "trend"]; // cards that can carry an Assess menu
+const ACTABLE = [...ASSESSABLE, "sheet", "cad", "figure", "assessment"]; // cards that can carry Raise… (plan phase 5)
 // When a card's DOM is rebuilt: its kind or ref changes, or (data cards) the board's level. A trend's window is not in it;
 // update re-reads that card in place.
 const sigOf = (c, level) => c.kind + JSON.stringify({ ...c.ref, window: undefined }) + (c.kind === "note" ? "" : level);
@@ -219,6 +225,12 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
       <div class="btns"><button class="btn primary" value="archive" autofocus>Archive</button><button class="btn" value="delete">Delete for good</button><button class="btn" value="cancel">Cancel</button></div></form></dialog>
     <dialog class="board-dlg" id="bdel" aria-labelledby="bdelh"><form method="dialog"><h3 id="bdelh">Remove board</h3><p class="sub">Archiving closes the board with a conclusion. It stays readable, and the agent can learn from it.</p>
       <div class="btns"><button class="btn primary" value="archive" autofocus>Archive</button><button class="btn" value="delete">Delete for good</button><button class="btn" value="cancel">Cancel</button></div></form></dialog>
+    <dialog class="board-dlg" id="bact" aria-labelledby="bacth"><form method="dialog"><h3 id="bacth">Raise issue or draft work order</h3>
+      <label class="field">What<select name="what"><option value="raise_issue">Raise issue</option><option value="create_work_order">Draft work order</option></select></label>
+      <label class="field">About<select name="about"></select></label><label class="field">Title<input name="ttl" maxlength="200" autocomplete="off" required></label>
+      <label class="field" data-pri>Priority<select name="priority"><option>P1</option><option>P2</option><option selected>P3</option><option>P4</option></select></label>
+      <p class="sub">Made as you, with your clearance. It goes on this board only if everyone on the board may see it. Undo or removing its card never cancels it.</p>
+      <div class="btns"><button class="btn primary" value="ok">Submit</button><button class="btn" value="cancel" formnovalidate>Cancel</button></div></form></dialog>
     <dialog class="board-dlg" id="badd" aria-labelledby="baddh"><form method="dialog"><h3 id="baddh"></h3><div class="badd-body"></div><div class="btns"><button class="btn" value="cancel">Cancel</button></div></form></dialog></div>`;
   const $ = (s) => el.querySelector(s), vp = $(".board-vp"), layer = $(".board-layer"), hist = $(".board-hist"), svg = $(".board-arrows"), pick = $(".board-pick");
   const open = () => b.status === "open";
@@ -470,6 +482,47 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
       if (!gone && !disposed) toast(e.message);
     } finally { st.remove(); pane.querySelectorAll("button").forEach((n) => { n.disabled = false; }); }
   }
+  // ---- raise an issue or draft a work order (plan phase 5): the card's objects, the selected tag first on a drawing ----
+  async function openAct(x) {
+    if (!open()) return;
+    const lv = enc(b.minClearance), sel = DRAWN.includes(x.card.kind) && lastSel[0] && Object.values(x.tags || {}).includes(lastSel[0]) ? [lastSel[0]] : [];
+    const subs = [];
+    for (const id of [...new Set([...sel, ...x.card.ref.ids])].slice(0, 6)) {
+      try {
+        let p = await api(`/api/objects/${enc(id)}?level=${lv}`);
+        if (p.object.type === "MachinePlacement" && p.object.positionId) p = await api(`/api/objects/${enc(p.object.positionId)}?level=${lv}`);
+        subs.push(actDraft(p));
+      } catch { /* not visible at the board's level: nothing to offer for it */ }
+    }
+    if (disposed) return;
+    if (!subs.length) { toast("Nothing on this card to raise an issue about."); return; }
+    const dlg = $("#bact"), f = dlg.querySelector("form");
+    f.about.innerHTML = subs.map((s, i) => `<option value="${i}">${esc(s.label)}${s.assetId ? (s.assetId === s.label ? "" : ` · ${esc(s.assetId)}`) : " · no asset"}</option>`).join("");
+    f.what.value = "raise_issue"; f.priority.value = "P3"; f.ttl.value = subs[0].title;
+    const pri = dlg.querySelector("[data-pri]"), sync = () => { pri.hidden = f.what.value !== "create_work_order"; };
+    sync(); f.what.onchange = sync;
+    // a title the person hasn't touched follows the object they pick
+    f.about.onchange = () => { if (subs.some((s) => s.title === f.ttl.value)) f.ttl.value = subs[Number(f.about.value)].title; };
+    dlg.returnValue = ""; // Escape keeps the last returnValue
+    dlg.onclose = async () => {
+      if (dlg.open) return; // a close still queued from a quick cancel is not this choice
+      dlg.onclose = null;
+      if (dlg.returnValue !== "ok") { x.el.focus(); return; }
+      const action = f.what.value, s = subs[Number(f.about.value)];
+      try {
+        const next = await api(`/api/boards/${enc(b.id)}/act`, { method: "POST", body: { action, title: f.ttl.value, assetId: s.assetId, from: x.card.id, ...(action === "create_work_order" ? { priority: f.priority.value } : {}) } });
+        if (disposed) return;
+        update(next);
+        toast(next.note || `${next.made} ${action === "raise_issue" ? "raised" : "drafted"} and added to the board`);
+        (cards.get(next.cardId) || x).el.focus();
+      } catch (e) {
+        if (disposed) return;
+        if (e.status === 404) await refetch();
+        if (!gone && !disposed) toast(e.message);
+      }
+    };
+    dlg.showModal();
+  }
   function renderAssessment(x) {
     const r = x.card.opts?.result;
     if (!r) { x.body.innerHTML = `<p class="meta">No result on this card.</p>`; return; }
@@ -585,7 +638,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     const a = document.createElement("article");
     a.className = "bcard"; a.tabIndex = 0; a.dataset.id = c.id;
     a.setAttribute("role", "group"); a.setAttribute("aria-label", `${BADGE[c.kind]} card: ${labelOf(c)}`);
-    a.innerHTML = `<header class="bcard-h"><span class="bbadge">${esc(BADGE[c.kind])}</span><span class="blabel">${esc(labelOf(c))}</span>${c.kind === "model3d" ? `<span class="bview" role="group" aria-label="View">${Object.entries(VIEW).map(([k, l]) => `<button class="btn" data-view="${k}" aria-pressed="false">${l}</button>`).join("")}</span>` : ""}${ASSESSABLE.includes(c.kind) ? `<button class="btn bask-b" data-ask aria-expanded="false" aria-controls="bask-${esc(c.id)}"${c.kind === "record" ? " hidden" : ""}>Assess</button>` : ""}<button class="btn bcm-b" data-cmts aria-controls="bcmt" hidden></button><button class="bx" aria-label="Remove ${esc(labelOf(c))}">✕</button></header>${ASSESSABLE.includes(c.kind) ? `<div class="bask" id="bask-${esc(c.id)}" role="group" aria-label="Assess" hidden></div>` : ""}${c.opts?.agent ? `<p class="bprov bagent">${esc(agentSource(c.opts.agent))}</p>` : ""}<div class="bcard-b"></div>${FOOTED.includes(c.kind) ? `<p class="bprov bcard-src"></p>` : ""}<span class="bcard-rz" aria-hidden="true"></span>`;
+    a.innerHTML = `<header class="bcard-h"><span class="bbadge">${esc(BADGE[c.kind])}</span><span class="blabel">${esc(labelOf(c))}</span>${c.kind === "model3d" ? `<span class="bview" role="group" aria-label="View">${Object.entries(VIEW).map(([k, l]) => `<button class="btn" data-view="${k}" aria-pressed="false">${l}</button>`).join("")}</span>` : ""}${ASSESSABLE.includes(c.kind) ? `<button class="btn bask-b" data-ask aria-expanded="false" aria-controls="bask-${esc(c.id)}"${c.kind === "record" ? " hidden" : ""}>Assess</button>` : ""}${ACTABLE.includes(c.kind) ? `<button class="btn bask-b" data-act aria-haspopup="dialog" aria-label="Raise an issue or draft a work order from ${esc(labelOf(c))}">Raise…</button>` : ""}<button class="btn bcm-b" data-cmts aria-controls="bcmt" hidden></button><button class="bx" aria-label="Remove ${esc(labelOf(c))}">✕</button></header>${ASSESSABLE.includes(c.kind) ? `<div class="bask" id="bask-${esc(c.id)}" role="group" aria-label="Assess" hidden></div>` : ""}${c.opts?.agent ? `<p class="bprov bagent">${esc(agentSource(c.opts.agent))}</p>` : ""}<div class="bcard-b"></div>${FOOTED.includes(c.kind) ? `<p class="bprov bcard-src"></p>` : ""}<span class="bcard-rz" aria-hidden="true"></span>`;
     const x = { card: c, el: a, body: a.querySelector(".bcard-b"), src: a.querySelector(".bcard-src"), sig: sigOf(c, b.minClearance) };
     svg.before(a); place(x); render(x); // cards before the arrows in tab order; the arrows paint under them (z-index)
     return x;
@@ -630,6 +683,8 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     // assessments run, and evidence is added, on an open board only
     for (const x of cards.values()) {
       const ask = x.el.querySelector("[data-ask]");
+      const act = x.el.querySelector("[data-act]");
+      if (act) act.disabled = !open();
       if (ask) { ask.disabled = !open(); if (!open()) { x.el.querySelector(".bask").hidden = true; ask.setAttribute("aria-expanded", "false"); } }
       if (x.miss) drawMissing(x);
       x.redraw?.(); // a chat's new turn, and what its cites and made cards now are
@@ -962,6 +1017,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     else if (arw) remove(arw.dataset.arrow, true);
     else if (bx) remove(bx.closest(".bcard").dataset.id);
     else if (at && ask) openAssess(at);
+    else if (at && e.target.closest("[data-act]")) openAct(at);
     else if (at && run) runAssess(at, run.dataset.assess, run.dataset.subject);
     else if (at && shw) showOnBoard(at);
     else if (at && ev) addEvidence(at, Number(ev.dataset.addev));
