@@ -55,7 +55,7 @@ function cleaner(d) {
 
 // A technician-note line that gives advice (Phase E ruling 7): a sentence or clause starting with one of these verbs, or
 // "always." or "never". shortcut: the verbs the Riverbend notes use; widen them from a real site's notes.
-const LESSON = /(?:^|[.:;]\s+)(?:measure|rig|rod|break|torque|check|order|clear)\s+(?:the|it|at|stock|both|\d)\b|\balways[.!]|\bnever\b/i;
+export const LESSON = /(?:^|[.:;]\s+)(?:measure|rig|rod|break|torque|check|order|clear)\s+(?:the|it|at|stock|both|\d)\b|\balways[.!]|\bnever\b/i;
 
 // The ontology objects (and links) an Odoo pull stands for. Pure: it reads the ontology, writes nothing.
 function mapAll(ont, d, { suppliers }) {
