@@ -1227,3 +1227,6 @@ Steward suggestion that becomes the engineer's own `propose_procedure_version`. 
   - One older test changed on purpose: `boards.test.mjs` "bad input is refused or bounded" now expects the refusal.
 - Rule for later code: text bound for Claude is scrubbed whole, then cut. Text that is stored is kept whole or refused,
   never stored cut.
+- [x] **Review round 11** (Phase E). Important: the fallback brief stored an earlier board's conclusion cut at 300
+  characters after the withholder only, so a split staff name reached the next Claude ask. It now runs both scrubs
+  before the cut. Minor: the Studio's text box has `maxlength="2000"`, the length the server reads.

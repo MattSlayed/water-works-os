@@ -149,3 +149,12 @@ test("review 10: no text bound for Claude is cut before both scrubs; an over-lon
   // a permit request note over 500 characters is refused
   assert.equal(s.actions.invoke({ action: "request_permit", params: { assetId: "AST-85704", note: "y".repeat(501) }, actor: tech }).status, "refused");
 });
+
+test("review 11: an earlier board's conclusion in the fallback brief is scrubbed whole before it is cut", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(new URL("../src/board-agent.mjs", import.meta.url), "utf8");
+  // the memory line runs both scrubs (withholder, then unnamer) before the 300-character cut
+  assert.match(src, /concluded: \$\{cut\(unnamer\(ont\)\(withholder\(ont, view\)\(o\.conclusion\.text\)\), 300\)\}/);
+  // and the Studio's text box holds what the server reads
+  assert.match(readFileSync(new URL("../web/app.js", import.meta.url), "utf8"), /id="st-text" rows="3" maxlength="2000"/);
+});

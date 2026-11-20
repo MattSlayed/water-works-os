@@ -1384,7 +1384,7 @@ const views = {
           <div class="btns"><button class="btn primary" data-accept-sug="${esc(s.id)}">${s.proposal ? "Propose it as the next version" : s.statement ? "Accept: open in the studio" : "Accept"}</button><input aria-label="Reason (optional)" placeholder="Reason (optional)" data-dismiss-reason="${esc(s.id)}"><button class="btn" data-dismiss-sug="${esc(s.id)}">Dismiss</button></div></li>`).join("") || `<li class="empty">Nothing to suggest yet.</li>`}</ul></section>
       <section class="panel" id="studio" style="margin-top:14px">
         <h2>1 · Describe it</h2>
-        <label class="field">What do you do by hand?<textarea id="st-text" rows="3" placeholder="When a supplier invoice comes into the accounts inbox, read it, check it against the PO and file it in the right supplier folder."></textarea></label>
+        <label class="field">What do you do by hand?<textarea id="st-text" rows="3" maxlength="2000" placeholder="When a supplier invoice comes into the accounts inbox, read it, check it against the PO and file it in the right supplier folder."></textarea></label>
         <div class="btns"><label class="meta">Example document <select id="st-doc"><option value="">none</option>${docs.map((d) => `<option value="${esc(d.id)}">${esc(d.name)} · ${esc(d.verdict)}</option>`).join("")}</select></label><button class="btn primary" id="st-plan">Plan it</button></div>
         <div id="st-screen"></div><div id="st-read"></div><div id="st-replay"></div><div id="st-start"></div>
       </section>`;

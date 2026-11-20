@@ -140,7 +140,7 @@ export function createBoardAgent({ ont, tel, actions, siteAgent, read = (id, w) 
     const mine = new Set(aboutIds(board));
     return view.list("Board", (o) => o.id !== board.id && o.status === "archived" && o.conclusion?.text && aboutIds(o).some((id) => mine.has(id)))
       .sort((a, b) => String(b.conclusion.at).localeCompare(String(a.conclusion.at))).slice(0, 2)
-      .map((o) => `Earlier board "${o.title}" concluded: ${cut(withholder(ont, view)(o.conclusion.text), 300)} [${o.id}#conclusion]`);
+      .map((o) => `Earlier board "${o.title}" concluded: ${cut(unnamer(ont)(withholder(ont, view)(o.conclusion.text)), 300)} [${o.id}#conclusion]`);
   };
 
   async function askIn(touched, viewer, boardId, question, { chatId = null, commentId = null } = {}) {
