@@ -152,3 +152,43 @@ test("the draft path: a comment read mid-run then raised gives 409, no draft tex
     async () => { upd(V.id, { op: "set_level", level: "manager" }, "P-001"); return said(`Decided: valve code ZEBRA-SECRET-9 [${bcm}].`); }];
   assert.equal(await go(agent.draftConclusion(as("P-028"), Y.id)), "409");
 });
+
+// Phase 4 review round 7: the scrub is built when the turn lands, not when the run starts, and the draft reads the live board.
+const titled = (who, title) => ont.get(act("create_board", { originId: "AST-85704", title }, who).decision.objects[0]);
+
+test("a board read mid-run and raised: its title never lands on the lower board (ask)", async () => {
+  const Y = board("P-028"), V = titled("P-001", "Operation Kestrel Shutdown");
+  script = [async () => use("get", { id: V.id }), async () => { upd(V.id, { op: "set_level", level: "manager" }, "P-001"); return said("The crew is planning Operation Kestrel Shutdown next week [SEN-RAW-turb]."); }];
+  assert.equal(await go(agent.ask(as("P-028"), Y.id, "what is planned?")), "landed");
+  assert.ok(!lastTurn(Y.id).text.includes("Kestrel"), lastTurn(Y.id).text);
+});
+
+test("a board read mid-run and raised: its title never reaches the draft", async () => {
+  const Y = board("P-028"), V = titled("P-001", "Project Osprey Layoffs");
+  script = [async () => use("get", { id: V.id }), async () => { upd(V.id, { op: "set_level", level: "manager" }, "P-001"); return said("Decided after Project Osprey Layoffs review [SEN-RAW-turb]."); }];
+  const d = await agent.draftConclusion(as("P-028"), Y.id);
+  assert.ok(!d.text.includes("Osprey"), d.text);
+});
+
+test("a failed Claude draft falls back to the board as it is now: a quote removed mid-run is not in it", async () => {
+  const Y = board("P-028"), V = board("P-008");
+  upd(V.id, { op: "add_card", card: { kind: "note", opts: { text: "Pump bypass PIN is 7731" } } }, "P-008");
+  script = [said(`V's note says the PIN is 7731 [${V.id}#c${ont.get(V.id).cardSeq}].`)];
+  assert.equal(await go(agent.ask(as("P-028"), Y.id, "what does V say?")), "landed");
+  script = [async () => { upd(V.id, { op: "set_level", level: "supervisor" }, "P-008"); throw Object.assign(new Error("overloaded"), { status: 529 }); }];
+  const d = await agent.draftConclusion(as("P-028"), Y.id);
+  assert.ok(!d.text.includes("7731"), d.text);
+});
+
+test("the board itself raised above the drafter mid-run: 404, as on the ask path", async () => {
+  const Y = board("P-008");
+  script = [async () => { upd(Y.id, { op: "set_level", level: "supervisor" }, "P-008"); throw new Error("x"); }];
+  assert.equal(await go(agent.draftConclusion(as("P-028"), Y.id)), "404");
+});
+
+// a level is only raised (boards.mjs set_level), so a raise the asker can still see is the one case left
+test("the board's own level raised mid-run: the turn is refused (409)", async () => {
+  const Y = board("P-001");
+  script = [async () => { upd(Y.id, { op: "set_level", level: "supervisor" }, "P-001"); return said("ok [SEN-RAW-turb]"); }];
+  assert.equal(await go(agent.ask(as("P-001"), Y.id, "q?")), "409");
+});

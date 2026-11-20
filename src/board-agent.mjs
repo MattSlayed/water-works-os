@@ -63,7 +63,7 @@ const seenAt = (ont, board) => { const v = ont.view(atLevel(board)); return new 
 // visible at that moment are added, so a guessed id in the question never arms a 409 for something made hidden later.
 const reading = (ont, board, seen) => {
   const view = ont.view(atLevel(board)), un = unnamer(ont);
-  return (s) => { for (const id of String(s).match(/\b(?:BRD|BCM|PSN|ANS)-\d+/g) || []) if (view.get(id)) seen.add(id); return un(s); };
+  return (s) => { for (const id of String(s).match(/\b(?:BRD|BCM|PSN|ANS)-[A-Za-z0-9-]*[A-Za-z0-9]/g) || []) if (view.get(id)) seen.add(id); return un(s); };
 };
 const changed = (ont, board, texts, touched, seen) => { const view = ont.view(atLevel(board)); return texts.some((t) => citeIds(t ?? "").some((c) => { const id = c.split(/[@#]/)[0]; return TRACKED.test(c) && seen.has(id) && touched.has(id) && !there(view, c) && !unmade(view, c); })); };
 // a citation's label is the cited object's title, which a later raise could hide: scrubbed like the text
@@ -156,16 +156,23 @@ export function createBoardAgent({ ont, tel, actions, siteAgent, read = (id, w) 
     if (chatId != null && !chat) throw fail(400, `no chat ${chatId} on this board`);
     if (chat && chat.opts.turns.length >= 40) throw fail(400, "this chat holds 40 turns; archive it and start a new one");
     const k = count(viewer), seen = seenAt(ont, board);
-    const reader = atLevel(board), view = ont.view(reader), w = withholder(ont, view), at = tel.now();
+    const reader = atLevel(board), view = ont.view(reader), at = tel.now();
+    // Claude reads the question as the preface shows it: no person's name or id (an @Full Name included); the board stores it with members named
+    const r = await siteAgent.ask({ question: withholder(ont, view)(q), viewer: reader, preface: boardPreface(ont, board, chat?.id ?? null), record: false, propose: true, scrub: reading(ont, board, seen) });
+    const raw = r.model ? r.answer : [r.answer, ...memory(view, board)].join("\n");
+    const props = (r.model ? r.proposals : proposalsFor(q, raw, view)).slice(0, 4);
+    // one assessment a turn, never an RCA (it writes a Draft as a person), read as nobody at the board's level (ruling 33);
+    // it is the last await, so everything after it is scrubbed as the board's level stands when the turn lands (review round 7)
+    const one = props.find((p) => p.kind === "assessment" && p.ids?.length && p.assess !== "rca" && ASSESS_KINDS.includes(p.assess) && !checkCard(ont, board, { kind: "assessment", ref: { ids: [p.ids[0]] } }));
+    let ran = null;
+    if (one) try { ran = await assess(one.assess, { view, tel, read, runtime: null, actor: reader }, one.ids[0], Object.hasOwn(WINDOWS, one.window) ? one.window : undefined); } catch { /* no card */ }
+    const w = withholder(ont, view);
     // the board keeps the question scrubbed at its level, a member's name kept (product owner, 2026-11-20; ruling 22)
     const shown = withholder(ont, view, { members: board.minClearance })(q);
-    // Claude reads the question as the preface shows it: no person's name or id (an @Full Name included); the board stores it with members named
-    const r = await siteAgent.ask({ question: w(q), viewer: reader, preface: boardPreface(ont, board, chat?.id ?? null), record: false, propose: true, scrub: reading(ont, board, seen) });
-    const text = w(r.model ? r.answer : [r.answer, ...memory(view, board)].join("\n")).slice(0, 4000);
+    const text = w(raw).slice(0, 4000);
     const citations = cites(view, w, text), model = r.model ? llmModel() : null;
-    let assessed = false;
     // each proposal as a card; agent_turn then checks each as a client's add_card at the board's level (ruling 25)
-    const artifact = async (p) => {
+    const artifact = (p) => {
       const ids = p.ids || [];
       if (p.kind === "doc") {
         const t = w(p.text ?? text).slice(0, 8000), cs = cites(view, w, t);
@@ -175,22 +182,14 @@ export function createBoardAgent({ ont, tel, actions, siteAgent, read = (id, w) 
       if (p.kind === "trend") return { kind: "trend", ref: { ids: ids.slice(0, 4), ...(Object.hasOwn(WINDOWS, p.window) ? { window: p.window } : {}) } };
       if (p.kind === "sheet" || p.kind === "cad") return { kind: p.kind, ref: { ids, sheet: p.sheet } };
       if (p.kind !== "assessment") return { kind: p.kind, ref: { ids } };
-      // one run a turn, never an RCA (it writes a Draft as a person), read as nobody at the board's level (ruling 33)
-      const card = { kind: "assessment", ref: { ids: [ids[0]] } };
-      if (assessed || p.assess === "rca" || !ASSESS_KINDS.includes(p.assess) || checkCard(ont, board, card)) return null;
-      assessed = true;
-      try {
-        const res = await assess(p.assess, { view, tel, read, runtime: null, actor: reader }, ids[0], Object.hasOwn(WINDOWS, p.window) ? p.window : undefined);
-        return { ...card, opts: { result: { ...leaves(res, w), by: viewer.id, at } } };
-      } catch { return null; }
+      return p === one && ran ? { kind: "assessment", ref: { ids: [ids[0]] }, opts: { result: { ...leaves(ran, w), by: viewer.id, at } } } : null;
     };
-    const cards = [], props = (r.model ? r.proposals : proposalsFor(q, text, view)).slice(0, 4);
-    for (const p of props) { const c = await artifact(p); if (c) cards.push(c); }
-    // the run can be slow: the board may have been deleted, hidden or closed meanwhile, its chat filled, and what it cites
-    // gone; a turn that can't land then isn't the person's doing, so it gives the ask back
+    const cards = props.map(artifact).filter(Boolean);
+    // the run can be slow: the board may have been deleted, hidden, closed or re-levelled meanwhile, its chat filled, and
+    // what it cites gone; a turn that can't land then isn't the person's doing, so it gives the ask back
     try {
       const still = openBoard(viewer, boardId);
-      if (changed(ont, board, [r.answer, text, ...props.map((p) => p.text)], touched, seen)) throw fail(409, CHANGED);
+      if (still.minClearance !== board.minClearance || changed(ont, board, [r.answer, text, ...props.map((p) => p.text)], touched, seen)) throw fail(409, CHANGED);
       const res = actions.invoke({ action: "update_board", actor: { ...viewer, clearance: still.minClearance }, serverMade: true,
         params: { boardId, version: still.version, op: { op: "agent_turn", chatId: chatId ?? newestChat(still)?.id ?? null, turn: { question: shown, text, citations, model, commentId }, cards } } });
       if (res.status !== "done") throw fail(/no longer|is closed/.test(res.reason) ? 409 : 400, res.reason);
@@ -203,10 +202,15 @@ export function createBoardAgent({ ont, tel, actions, siteAgent, read = (id, w) 
   async function draftIn(touched, viewer, boardId) {
     const board = openBoard(viewer, boardId);
     const k = count(viewer), seen = seenAt(ont, board);
-    const view = ont.view(atLevel(board)), w = withholder(ont, view);
     const r = await siteAgent.ask({ question: DRAFT_QUESTION, viewer: atLevel(board), preface: boardPreface(ont, board), record: false, scrub: reading(ont, board, seen) });
-    if (!r.model) return { text: w(draftFrom(board)), citations: [], model: null };
-    if (changed(ont, board, [r.answer], touched, seen)) { uncount(k); throw fail(409, CHANGED); }
+    // after the run: the board as it is now, scrubbed as its level stands now (review round 7)
+    let still;
+    try {
+      still = openBoard(viewer, boardId);
+      if (still.minClearance !== board.minClearance || (r.model && changed(ont, board, [r.answer], touched, seen))) throw fail(409, CHANGED);
+    } catch (e) { uncount(k); throw e; }
+    const view = ont.view(atLevel(still)), w = withholder(ont, view);
+    if (!r.model) return { text: w(draftFrom(still)), citations: [], model: null };
     const text = w(r.answer).slice(0, 4000);
     return { text, citations: cites(view, w, text), model: llmModel() };
   }
