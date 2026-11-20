@@ -1098,3 +1098,33 @@ Steward suggestion that becomes the engineer's own `propose_procedure_version`. 
   - Debrief answers are given on My work only (not on the works chat, which already asks its own end-of-job question).
   - The Studio's "Suggested for you" heading still says each suggestion comes from your own work; a Steward
     suggestion comes from a verified note (its title says so).
+
+### Phase E review
+
+- [x] **Review round 1: FAIL, fixed.** Tests first, in `test/phase-e-review-1.test.mjs` (10). Revised rulings:
+  - **C1 (rulings 9, 3).** A procedure is read at the lowest level of itself and its template's assets
+    (`procedureLevel` in `src/boards.mjs`; today that is technician for every procedure). The Steward never builds a
+    suggestion from a note above that level, and never puts one to a holder below the note's level. `record_suggestion`'s
+    Steward exception refuses such a holder. `propose_procedure_version` refuses step text or a reason that carries the
+    words of a note above that level, naming nothing ("step 2 carries a note above the level this procedure is read at"),
+    so the rule holds whoever drafts the version. A supervisor-zone CHL-A note verified for the dosing-pump family
+    reaches DP-1/DP-2 as before (it stays at its own level) but never goes into the procedure.
+  - **C2 (rulings 6, 7).** The Copilot's whole Claude context and question go through the withholder and the unnamer
+    (`forClaude` in `src/kg/tools.mjs`, where the unnamer now lives, shared with the board agent). A mined Odoo note
+    names a held person by role ("Stripped with a millwright."), never by name.
+  - **I1 (rulings 5, 11).** A withdrawn note is never verified. The Shift Handover and the Steward pass on only
+    `verifiedLive` notes (verified, not withdrawn; `src/brief.mjs`).
+  - **I2 (ruling 8).** The Debrief is drafted at the work order's own level, for the job's people (the assignee and the
+    closer as its audience), so P-029 answers it when P-009 closes his HLP-D job. `draft_document` lets an agent name a
+    level between what the draft is about and its own clearance, never outside that. One E4 line changed: another
+    technician (P-029 on Nomsa's job) now gets "not found" instead of "the person who did the job, or a supervisor".
+  - Minors: undoing a close withdraws its unanswered Debrief (an answered one is kept: its answers are notes) and the
+    next close drafts a new one. A mined lesson's id is its first job's (`KN-ODOO-<first request id>-<line>`), so a
+    newer job repeating it is no second note beside a verified one; the six multi-job lessons' ids changed
+    (KN-ODOO-136-1 is now KN-ODOO-1-1).
+- Known limits:
+  - The procedure check matches a note's words as written; a paraphrase passes it, so the Steward's level check is the
+    guard for the Steward's own wording.
+  - The miner replaces full names only; a bare first name or surname in a mined line stays in the stored text (members
+    see it) and is withheld on every Claude path by the unnamer.
+  - Only the closer and the assignee see a Debrief (and managers); another supervisor can't answer it.
