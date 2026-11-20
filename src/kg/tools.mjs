@@ -20,7 +20,7 @@ const escape = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // Free text as the view may read it: each id naming an object the view can't see, or a person, becomes [withheld], and so
 // does such an object's tag, position tag, name or title, as a whole token in any case (so "Chlorinator A" goes, not
 // "Chlorinators"). A term under 3 characters, or one an object the view sees also carries, is left alone: it tells nothing.
-function withholder(ont, view) {
+export function withholder(ont, view) {
   const all = ont.list(null), shown = new Set(all.filter((o) => sees(view, o.id)).flatMap(names));
   const terms = [...new Set(all.filter((o) => !sees(view, o.id)).flatMap(names))].filter((t) => !shown.has(t)).sort((a, b) => b.length - a.length);
   const named = terms.length ? new RegExp(`(?<![\\w-])(?:${terms.map(escape).join("|")})(?![\\w-])`, "gi") : null;
