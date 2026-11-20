@@ -150,3 +150,50 @@ test("E2: asset_context (both agents) and the Copilot carry the verified family 
   assert.ok(s.insight.notes.some((x) => x.id === id));
   assert.ok((await s.ask("what happened before")).answer.includes(`${id} (${t.o.get(id).at.slice(0, 10)}, field note, verified, from HLP-B): ${NOTE}`));
 });
+
+// E3: the Riverbend emulator (seed 11) on port 0, as test/odoo-sync.test.mjs
+import { after } from "node:test";
+import { createOdooServer, apiKey } from "../emulators/odoo/server.mjs";
+import { generateOdoo } from "../emulators/odoo/generate.mjs";
+import { connectOdoo } from "../src/connectors/odoo.mjs";
+import { syncFromOdoo } from "../src/odoo-sync.mjs";
+
+const odooServers = [];
+after(() => odooServers.forEach((x) => x.close()));
+const syncedSystem = async () => {
+  const srv = createOdooServer(generateOdoo());
+  await new Promise((ok) => srv.listen(0, "127.0.0.1", ok));
+  odooServers.push(srv);
+  const odoo = connectOdoo({ url: `http://127.0.0.1:${srv.address().port}`, db: "riverbend", login: "admin", key: apiKey("admin") });
+  const sys = createSystem({ seed: 7 });
+  await syncFromOdoo(sys, odoo);
+  return { sys, odoo };
+};
+const mined = (sys) => sys.ont.list("KnowledgeNote", (n) => n.status === "candidate" && n.prov?.source === "ODOO");
+
+test("E3: the 18 months of Odoo technician notes are mined into candidates: one per lesson and family, Johan's unnamed", async () => {
+  const { sys, odoo } = await syncedSystem(), c = mined(sys);
+  assert.equal(c.length, 11);
+  const johan = c.filter((n) => n.authorLabel === "former staff, from Odoo");
+  assert.equal(johan.length, 6, "the retired millwright's six lessons, each from his own jobs");
+  assert.ok(johan.every((n) => n.authorId === null && !/Johan|Coetzee/.test(JSON.stringify(n))));
+  const sleeve = c.find((n) => n.text.startsWith("Measure the sleeve OD at 3 points, 120 apart."));
+  assert.equal(sleeve.procedureId, "PRC-CENTRIFUGAL_PUMP-v3");
+  assert.equal(sleeve.step, 8);
+  assert.equal(sys.ont.get(sleeve.partId).name, "Shaft sleeve");
+  assert.equal(sleeve.sources.length, 3, "one lesson, three of his jobs");
+  assert.match(sleeve.prov.source_uri, /^odoo:[/][/]maintenance[.]request[/]\d+$/);
+  // a lesson on a WaterOS person's job is theirs; a line with no part named has no step
+  const oval = c.find((n) => /It was oval, not undersize: measure at 3 points/.test(n.text));
+  assert.deepEqual([oval.authorId, oval.step, sys.ont.get(oval.assetId).positionTag], ["P-030", 8, "RWP-B"]);
+  assert.equal(c.find((n) => n.text.startsWith("Break the split joint")).step, null);
+  assert.ok(!c.some((n) => /Torque trend|Check valves|always did these/.test(n.text)), "no log line, no 'check valve', no line about a person");
+  // candidates reach nobody until verified
+  const rwpb = tagged(sys, "RWP-B");
+  assert.ok(!assetContext(sys.ont, as(sys, "P-030"), rwpb.id).notes.some((n) => n.id === oval.id));
+  // idempotent, and a verified candidate is WaterOS's and stays verified
+  assert.equal(sys.actions.invoke({ action: "verify_knowledge_note", params: { noteId: sleeve.id, scope: "family" }, actor: as(sys, "P-002") }).status, "done");
+  assert.equal((await syncFromOdoo(sys, odoo)).changed, 0);
+  assert.equal(sys.ont.get(sleeve.id).status, "stable");
+  assert.ok(assetContext(sys.ont, as(sys, "P-029"), tagged(sys, "HLP-D").id).notes.some((n) => n.id === sleeve.id && n.by === "former staff, from Odoo"));
+});

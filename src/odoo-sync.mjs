@@ -53,6 +53,20 @@ function cleaner(d) {
   return (s) => (s ? (named ? String(s).replace(named, "[withheld]") : String(s)) : null);
 }
 
+// A technician-note line that gives advice (Phase E ruling 7): a sentence or clause starting with one of these verbs, or
+// "always." or "never". shortcut: the verbs the Riverbend notes use; widen them from a real site's notes.
+const LESSON = /(?:^|[.:;]\s+)(?:measure|rig|rod|break|torque|check|order|clear)\s+(?:the|it|at|stock|both|\d)\b|\balways[.!]|\bnever\b/i;
+// The step a lesson is about: the procedure step naming most of the parts the line names, by whole name or by a last word
+// of six letters or more ("sleeve", not "guard" or "motor"); none named, no step.
+function lessonStep(ont, proc, asset, line) {
+  const t = line.toLowerCase(), hit = (w) => new RegExp(`\\b${w.toLowerCase()}s?\\b`).test(t), last = (n) => n.split(" ").at(-1);
+  const names = [...new Set((proc?.steps || []).flatMap((s) => s.partNames))].filter((n) => ((n.includes(" ") || n.length >= 6) && hit(n)) || (last(n).length >= 6 && hit(last(n))));
+  if (!names.length) return { partId: null, step: null };
+  const st = [...proc.steps].sort((a, b) => b.partNames.filter((n) => names.includes(n)).length - a.partNames.filter((n) => names.includes(n)).length || a.step - b.step)[0];
+  const part = ont.list("Part", (p) => p.assetId === asset.id && p.name === st.partNames.find((n) => names.includes(n)))[0];
+  return { partId: part?.id ?? null, step: st.step };
+}
+
 // The ontology objects (and links) an Odoo pull stands for. Pure: it reads the ontology, writes nothing.
 function mapAll(ont, d, { suppliers }) {
   const byId = (model) => new Map(d[model].map((r) => [r.id, r]));
@@ -106,6 +120,27 @@ function mapAll(ont, d, { suppliers }) {
     const tag = equip.get(m2o(r.equipment_id))?.tag;
     const readings = Object.entries(r.x_as_found).map(([key, value]) => ({ key, value, specId: ont.get(`SPC-${tag}-${key}`) ? `SPC-${tag}-${key}` : null }));
     add("maintenance.request", r, { id: `AF-${id}`, type: "AsFound", workOrderId: id, assetId, at: iso(val(r.x_started_at)) || iso(val(r.schedule_date)), readings, failureCode: val(r.x_failure_code), rootCause: clean(val(r.x_root_cause)) }, [["FOR", id]]);
+  }
+
+  // the technician notes' advice, mined as candidate notes: one per wording and family, on its newest job's asset, by
+  // that job's assignee (a person WaterOS does not hold is no author: a label), every job a source (Phase E ruling 7)
+  const lessons = new Map();
+  for (const r of reqs.values()) {
+    const asset = ont.get(assetOf(r.equipment_id) ?? ""), at = val(r.close_date) || val(r.schedule_date)?.slice(0, 10);
+    if (!asset || !at) continue;
+    (clean(val(r.x_tech_notes)) || "").split("\n").forEach((line, i) => {
+      if (!LESSON.test(line)) return;
+      const key = `${asset.template || asset.id}|${line.trim().toLowerCase()}`, l = lessons.get(key), job = woIdOf(r.name);
+      if (!l || at > l.at) lessons.set(key, { r, i, line: line.trim(), asset, at, jobs: [...(l?.jobs || []), job] });
+      else l.jobs.push(job);
+    });
+  }
+  for (const { r, i, line, asset, at, jobs } of lessons.values()) {
+    const proc = asset.template ? currentProcedure(ont.list("Procedure"), asset.template) : null, authorId = person(userPerson.get(m2o(r.user_id)));
+    const { partId, step } = lessonStep(ont, proc, asset, line);
+    add("maintenance.request", r, { id: `KN-ODOO-${r.id}-${i + 1}`, type: "KnowledgeNote", text: line, authorId, authorLabel: authorId ? null : "former staff, from Odoo", assetId: asset.id, partId,
+      procedureId: proc?.id ?? null, step, executionId: null, messageId: null, workOrderId: woIdOf(r.name), status: "candidate", at: `${at}T00:00:00.000Z`,
+      sources: jobs.sort().map((w) => ({ id: "odoo", resource: w, title: "Odoo technician notes" })) }, [["ABOUT", partId || asset.id], ["ON", proc?.id]]);
   }
 
   // a seeded finding with no job is filled in with the one Odoo closed on its part's asset the day it was found (FND-002);
