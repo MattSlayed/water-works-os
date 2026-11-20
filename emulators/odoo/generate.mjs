@@ -244,6 +244,9 @@ const JOHAN_NOTES = [
   "Torque the split joint in three passes, crossing from the middle out, 560 at the end. Anti-seize on the studs."
 ];
 
+const INTRUSIVE = /^(pump_(overhaul|insp|seal|vibcm|brg|ring2|ringfail|coupling)|blower_(pm|brg|cm)|dosing_.*|clar_.*|valve_(reseal|cm)|gen_cm|filter_pm)$/; // under a permit
+const LIFT = /^pump_(overhaul|seal|ring2|ringfail)$/; // the upper casing comes off: a rigged lift
+
 export function generateOdoo(seed = 11) {
   const r = mulberry32(seed);
   const num = (lo, hi) => lo + r() * (hi - lo);
@@ -443,18 +446,22 @@ export function generateOdoo(seed = 11) {
 
   // ---- the job list: PM schedules, failures, WaterOS's work orders and the planted events ----
   const jobs = [];
-  const job = (o) => { const j = { parts: [], notes: [], asFound: false, asLeft: false, failure: false, cause: false, planted: false, ...o }; jobs.push(j); return j; };
   const mill = ["P-028", "P-029", "P-030", "P-031"], fitters = ["P-032", "P-033", "P-034"], elec = ["P-035", "P-036", "P-037"], inst = ["P-038", "P-039"];
-  const techFor = (pool, t, johan = 0) => {
-    if (johan && t < at(P[JOHAN].retired) && chance(johan)) return JOHAN;
-    const ok = pool.filter((pid) => !(pid === "P-029" && t > at("2026-09-30"))); // the lapsed millwright only works in the planted lapse
-    return pick(ok);
+  // a lapsed certificate keeps its holder off the matching work, except the planted lapse (ruling 23)
+  const LAPSE = { "P-029": ["2026-09-30", /./], "P-033": ["2026-06-15", LIFT], "P-034": ["2026-07-31", INTRUSIVE] }; // trade, rigging, LOTO (the grants above)
+  const lapsed = (pid, t, type) => !!LAPSE[pid] && t >= at(LAPSE[pid][0]) && LAPSE[pid][1].test(type);
+  const fitTech = (j) => {
+    if (j.name || j.planted || !lapsed(j.tech, j.start, j.type)) return;
+    j.tech = pick([mill, fitters, elec, inst].find((pool) => pool.includes(j.tech)).filter((pid) => !lapsed(pid, j.start, j.type)));
   };
+  const job = (o) => { const j = { parts: [], notes: [], asFound: false, asLeft: false, failure: false, cause: false, planted: false, ...o }; fitTech(j); jobs.push(j); return j; };
+  const techFor = (pool, t, johan = 0) => (johan && t < at(P[JOHAN].retired) && chance(johan) ? JOHAN : pick(pool));
   const workHour = (t) => t + (7 + int(0, 2)) * HOUR + int(0, 3) * 15 * 60000;
   const pumps = Object.values(eq).filter((e) => e.tpl === "centrifugal_pump");
-  const superDates = {};
-  for (const l of WORK_ORDERS.split("\n")) { const [wo, , tag, , , , , closed] = l.split("|"); if (EXE[wo]) (superDates[tag] ??= []).push(at(closed)); }
-  const near = (tag, t, days) => (superDates[tag] || []).some((x) => Math.abs(x - t) < days * DAY);
+  // generated annual overhauls keep clear of WaterOS's pump work orders and of every fixed casing lift (ruling 20)
+  const woDates = {}, liftDates = { "HLP-A": [at("2025-09-09")], "HLP-E": [at("2025-06-17")], "RWP-A": [at("2026-05-21")] }; // + the planted overhauls
+  for (const l of WORK_ORDERS.split("\n")) { const [wo, , tag, , , , planned, closed] = l.split("|"); (woDates[tag] ??= []).push(at(closed || planned)); if (EXE[wo]) (liftDates[tag] ??= []).push(at(closed)); }
+  const near = (list, t, days) => (list || []).some((x) => Math.abs(x - t) < days * DAY);
   const HORIZON = T1 + 30 * DAY;
   // planted dates: no generated overhaul in the same weeks on these pumps
   const PLANTED_PUMP = { "HLP-A": ["2025-09-09", "2025-10-21", "2026-01-21"], "HLP-E": ["2025-06-17", "2025-12-03"], "RWP-A": ["2026-05-21"], "RWP-B": ["2026-04-09"], "HLP-C": ["2026-09-22"], "HLP-B": ["2025-06-24", "2025-11-12"] };
@@ -462,7 +469,7 @@ export function generateOdoo(seed = 11) {
 
   pumps.forEach((e, i) => {
     for (let t = T0 + (3 + i * 14) * DAY; t < HORIZON; t += 182 * DAY) job({ eq: e, type: "pump_vib", kind: "preventive", start: workHour(t), hours: rd(num(1.5, 2.5), 1), tech: techFor(mill, t, 0.4) });
-    for (let t = T0 + (40 + i * 27) * DAY; t < HORIZON; t += 365 * DAY) if (!near(e.tag, t, 120) && !plantedNear(e.tag, t)) job({ eq: e, type: "pump_overhaul", kind: "preventive", start: workHour(t), hours: rd(num(8, 12), 1), tech: techFor(mill, t, 0.55) });
+    for (let t = T0 + (40 + i * 27) * DAY; t < HORIZON; t += 365 * DAY) if (!near(woDates[e.tag], t, 45) && !near(liftDates[e.tag], t, 330) && !plantedNear(e.tag, t)) job({ eq: e, type: "pump_overhaul", kind: "preventive", start: workHour(t), hours: rd(num(8, 12), 1), tech: techFor(mill, t, 0.55) });
     const n = int(1, 2);
     for (let k = 0; k < n; k++) {
       const t = T0 + num(10, 540) * DAY;
@@ -501,10 +508,10 @@ export function generateOdoo(seed = 11) {
 
   // WaterOS's work orders, with their own ids, dates and hours (ruling 7)
   const CM_TYPE = { centrifugal_pump: "pump_vibcm", blower: "blower_cm", dosing_pump: "dosing_cm", clarifier_drive: "clar_cm" };
-  const PM_TYPE = { centrifugal_pump: "pump_overhaul", blower: "blower_pm", dosing_pump: "dosing_pm", clarifier_drive: "clar_pm" };
+  const PM_TYPE = { centrifugal_pump: "pump_insp", blower: "blower_pm", dosing_pump: "dosing_pm", clarifier_drive: "clar_pm" };
   for (const l of WORK_ORDERS.split("\n")) {
     const [wo, kind, tag, state, prio, pid, planned, closed, hours, title] = l.split("|"), e = eq[tag];
-    const type = wo === "WO-26043" ? "pump_vib" : wo === "WO-26042" ? "pump_seal" : kind === "PM" ? PM_TYPE[e.tpl] : CM_TYPE[e.tpl];
+    const type = wo === "WO-26043" ? "pump_vib" : wo === "WO-26042" ? "pump_seal" : EXE[wo] ? "pump_overhaul" : kind === "PM" ? PM_TYPE[e.tpl] : CM_TYPE[e.tpl]; // EXE-H01..H06 lifted the casing
     job({ eq: e, type, kind: kind === "PM" ? "preventive" : "corrective", name: wo, title, tech: pid, hours: +hours, priority: prio, fixed: { planned, closed: closed || null, state }, start: at(closed || planned) + 7 * HOUR, exe: EXE[wo] });
   }
   const J = (name) => jobs.find((j) => j.name === name);
@@ -514,13 +521,15 @@ export function generateOdoo(seed = 11) {
     notes: ["Seal faces showed thermal cracking; flush line was partly blocked. Cleared the flush line and replaced the seal.", "Third seal on this pump in nine months. The flush line blocks on HLP-x at the orifice: clear it every seal job."] });
   Object.assign(J("WO-26044"), { failure: "DOSE-LOW", cause: "Air in the suction line or a worn suction check-valve ball", parts: [["STK-4306", 1]] });
   Object.assign(J("WO-26043"), { hours: 2 });
+  // ISS-H02: the same millwright's SOP issue, a month after this RWP-B lift
+  J("WO-26018").notes.push(`${P["P-029"].name} rigged the beam over the motor end first, as after the RWP-A near-miss in May. SOP step 6 still says withdraw the back pull-out unit: it needs changing.`);
 
   // planted events (ruling 16)
   const plant = (o) => job({ kind: "corrective", ...o });
   plant({ eq: eq["HLP-B"], type: "pump_seal", start: at("2025-06-24 08:10:00"), tech: "P-031", planted: "repeat_seal_blocked_flush", failure: "SEAL-LEAK", cause: "Seal faces glazed; taken as normal wear", notes: ["NDE seal leaking, faces glazed. Replaced seal and O-rings. Ran fine."] });
   plant({ eq: eq["HLP-B"], type: "pump_seal", start: at("2025-11-12 07:40:00"), tech: "P-029", planted: "repeat_seal_blocked_flush", failure: "SEAL-LEAK", cause: "Seal faces worn; put down to dry running after the October outage", notes: ["Seal leaking again on the same side as June. Faces worn. Replaced. Possibly ran dry after the outage."] });
   plant({ eq: eq["HLP-A"], type: "pump_overhaul", kind: "preventive", start: at("2025-09-09 07:15:00"), tech: "P-028", planted: "wrong_wear_ring_qty", forceRing: 0.66, ringQty: 1, ringLeft: 0.64, buyRing: true,
-    notes: ["Both wear rings over the limit (0.66 and 0.64). Only 1 ring in the kit: the BOM says 1 off. Fitted it on the suction side that was worst; the coupling-end ring went back in at 0.64. Need another ring."] });
+    notes: ["Both wear rings over the limit (0.66 and 0.64). The kit was picked from the BOM, which lists 1 wear ring per pump, so 1 ring came out of stores. Fitted it on the suction side that was worst; the coupling-end ring went back in at 0.64 to make the outage window. Need the other ring fitted."] });
   plant({ eq: eq["HLP-A"], type: "pump_ring2", start: at("2025-10-21 07:20:00"), tech: "P-028", planted: "wrong_wear_ring_qty", hours: 9, failure: "RING-WEAR", cause: "Second wear ring not ordered: BOM rev 2 listed 1 per pump",
     notes: ["Second outage for the same job: fitted the other wear ring. Order 2 per pump, it is double suction."] });
   plant({ eq: eq["HLP-A"], type: "pump_seal", start: at("2026-01-21 07:30:00"), tech: "P-031", planted: "loto_near_miss_flush", noFlushIso: true, failure: "SEAL-LEAK", cause: "Seal faces worn",
@@ -535,7 +544,7 @@ export function generateOdoo(seed = 11) {
   plant({ eq: eq["RWP-A"], type: "pump_overhaul", kind: "preventive", start: at("2026-05-21 07:15:00"), tech: "P-029", planted: "lifting_near_miss",
     notes: ["Upper casing swung toward the guard rail as it came off the dowels: the beam was rigged over the pump end. Stopped, re-rigged over the motor end. Rig the beam over the motor end first."] });
   plant({ eq: eq["HLP-C"], type: "pump_seal", start: at("2026-09-22 07:10:00"), tech: "P-031", planted: "sleeve_stockout_midstrip", sleeve: true, sleeveOd: 64.951, midStrip: "STK-4108", failure: "SEAL-LEAK", cause: "Sleeve scored under the seal face",
-    notes: ["Shaft sleeve scored. No spare sleeve in stores although the system showed one; pump left stripped for a week. Check stock before you strip the pump."] });
+    notes: [`Shaft sleeve scored. No spare sleeve in stores although the system showed {gone}; pump left stripped for a week. Check stock before you strip the pump. Stripped with ${P["P-030"].name}.`] });
   plant({ eq: eq["15AA03-outlet"], type: "valve_cm", start: at("2026-06-08 08:30:00"), tech: "P-036", planted: "valve_actuator_no_spare", hours: 6, failure: "ACT-FAIL", cause: "Actuator motor winding burnt out",
     parts: [["STK-4501", 1]], emergency: { supplier: "riverside", lead: 21, late: 5 }, notes: ["Outlet valve will not stroke, actuator motor burnt out. No spare actuator on site: F03 out of service, outlet on the manual handwheel until the new one comes."] });
   plant({ eq: eq["BWP-B"], type: "pump_coupling", start: at("2026-10-02 07:30:00"), tech: "P-029", planted: "competency_lapse_late", failure: "VIB-HIGH", cause: "Coupling elements worn", parts: [["STK-4102", 1]], notes: ["Coupling elements worn, replaced. Aligned 0.04 mm."] });
@@ -564,6 +573,7 @@ export function generateOdoo(seed = 11) {
     "Obstruction on the scraper": [["STK-4403", 1]], "Slewing ring wear": [["STK-4403", 1]], "Actuator limit switch out of adjustment": [["STK-4505", 1]], "Actuator motor thermal trip on a binding valve": [],
     "Starter batteries at end of life": [["STK-4606", 2]], "Gland packing leak": [["STK-4503", 1]] };
   const NOTE = {
+    pump_insp: (a) => pick([`DE ${a["de-vibration"]} mm/s on duty. Coupling guard off: elements fine, alignment within 0.05 mm.`, "Soft foot checked at each motor foot, coupling ok, guard refitted.", "Running checks and coupling inspection. Bearings greased."]),
     pump_vib: (a) => pick([`DE ${a["de-vibration"]} mm/s, bearing ${a["de-bearing-temperature"]} °C. Running smooth.`, `Vib on the DE at ${a["de-vibration"]}, keep an eye. Grease ok.`, `Readings taken on duty. All normal, DE ${a["de-vibration"]}.`]),
     blower_pm: () => pick(["Belts checked and re-tensioned. Filter dP fine.", "Guard bolts tight again, soaked overnight. Belts ok.", "Belt deflection read with the tension gauge. Inlet filter cleaned."]),
     dosing_pm: () => pick(["Check valves cleaned, balls fine. Draw-down done.", "Suction ball worn, replaced kit. Primed and checked delivery by draw-down.", "Bled air at the high point of the suction line. Delivery ok."]),
@@ -581,7 +591,7 @@ export function generateOdoo(seed = 11) {
   const running = (s, high) => ({ "de-vibration": rd(high ? num(4.6, 7.5) : 1.4 + (s.ring - 0.4) * 5 + num(0, 0.8), 1), "de-bearing-temperature": Math.round(high ? num(72, 88) : num(55, 70)) });
   let johanNote = 0;
   for (const j of [...jobs].sort((a, b) => a.start - b.start)) {
-    const e = j.eq, fail = FAIL[j.type];
+    const e = j.eq, fail = FAIL[j.type] || (j.exe && j.kind === "corrective" ? FAIL.pump_vibcm : null);
     if (fail && !j.failure) { j.failure = fail[0]; j.cause = pick(fail[1]); }
     if (!j.hours) j.hours = rd(num(...(fail ? fail[2] : [8, 12])), 1); // the planted overhauls take an overhaul's hours
     if (j.cause && !j.parts.length && CAUSE_PARTS[j.cause]) j.parts = CAUSE_PARTS[j.cause].map((x) => [...x]);
@@ -589,22 +599,20 @@ export function generateOdoo(seed = 11) {
       const s = pumpState[e.tag];
       advance(s, j.start);
       if (j.forceRing) s.ring = j.forceRing;
-      if (j.exe) { // WaterOS's recorded readings (EXE-H01..H06)
-        [s.bore, s.sleeve, s.ring] = j.exe;
-        j.asFound = { "de-bore-diameter": j.exe[0], "sleeve-od": j.exe[1], "diametral-clearance": j.exe[2] };
-        j.asLeft = { ...j.asFound };
-      } else if (j.type === "pump_vib") j.asFound = running(s, false);
+      if (j.type === "pump_vib" || j.type === "pump_insp") j.asFound = running(s, false);
       else if (j.type === "pump_overhaul") {
-        j.asFound = { ...running(s, false), "de-bore-diameter": rd(s.bore, 3), "sleeve-od": rd(s.sleeve, 3), "diametral-clearance": rd(s.ring, 3) };
-        const rings = j.ringQty ?? (s.ring > 0.58 ? 2 : 0), sleeves = s.sleeve < 64.972 || chance(0.1) ? 2 : 0;
+        if (j.exe) [s.bore, s.sleeve, s.ring] = j.exe; // WaterOS's recorded readings (EXE-H01..H06)
+        j.asFound = j.exe ? { "de-bore-diameter": j.exe[0], "sleeve-od": j.exe[1], "diametral-clearance": j.exe[2] }
+          : { ...running(s, false), "de-bore-diameter": rd(s.bore, 3), "sleeve-od": rd(s.sleeve, 3), "diametral-clearance": rd(s.ring, 3) };
+        const rings = j.ringQty ?? (s.ring > 0.58 ? 2 : 0), sleeves = s.sleeve < 64.972 || (!j.exe && chance(0.1)) ? 2 : 0;
         j.parts.push(["STK-4109", 2], ["STK-4114", 1], ["STK-4116", 1], ["STK-4601", 1]);
         if (rings) j.parts.push(["STK-4112", rings]);
         if (sleeves) { j.parts.push(["STK-4108", sleeves]); s.sleeve = num(64.992, 64.999); }
         if (chance(0.3)) j.parts.push(["STK-4105", 1], ["STK-4106", 1]);
         s.ring = j.ringLeft ?? (rings ? num(0.41, 0.45) : s.ring);
         if (j.buyRing) j.ringPoAfter = true;
-        j.asLeft = { "de-vibration": rd(num(1.3, 2.4), 1), "sleeve-od": rd(s.sleeve, 3), "diametral-clearance": rd(s.ring, 3) };
-        if (!j.notes.length) j.notes.push(`Lifted the upper casing. Rings ${j.asFound["diametral-clearance"]}, sleeves ${j.asFound["sleeve-od"]}, bore ${j.asFound["de-bore-diameter"]}. ${rings ? "Replaced both rings." : "Rings in band."}${sleeves ? " Replaced both sleeves." : ""} New seals, gasket. Torqued and aligned.`);
+        j.asLeft = j.exe ? { ...j.asFound } : { "de-vibration": rd(num(1.3, 2.4), 1), "sleeve-od": rd(s.sleeve, 3), "diametral-clearance": rd(s.ring, 3) };
+        if (!j.planted) j.notes.unshift(`${j.cause ? `${j.cause}. ` : ""}Lifted the upper casing. Rings ${j.asFound["diametral-clearance"]}, sleeves ${j.asFound["sleeve-od"]}, bore ${j.asFound["de-bore-diameter"]}. ${rings ? "Replaced both rings." : "Rings in band."}${sleeves ? " Replaced both sleeves." : ""} New seals, gasket. Torqued and aligned.`);
       } else if (j.type === "pump_seal") {
         j.asFound = { ...running(s, false), "sleeve-od": rd(j.sleeveOd ?? s.sleeve, 3) };
         if (!j.parts.length) j.parts.push(["STK-4109", 1], ["STK-4116", 1]);
@@ -639,10 +647,9 @@ export function generateOdoo(seed = 11) {
     if (!j.notes.length && NOTE[j.type]) j.notes.push(NOTE[j.type](j.asFound || {}));
     if (!j.notes.length && j.cause) j.notes.push(`${j.cause}. Fixed and tested.`);
   }
-  const INTRUSIVE = /^(pump_(overhaul|seal|vibcm|brg|ring2|ringfail|coupling)|blower_(pm|brg|cm)|dosing_.*|clar_.*|valve_(reseal|cm)|gen_cm|filter_pm)$/;
   const PERMIT_KIND = (j) => (j.type.startsWith("dosing") ? "chemical" : j.type === "filter_pm" || j.type === "clar_cm" ? "confined_space" : j.type === "gen_cm" || j.type === "valve_cm" ? "electrical" : "general");
   const TITLE = {
-    pump_vib: "6-monthly vibration survey", pump_overhaul: "annual overhaul (wear rings, sleeves, seals)", pump_seal: "mechanical seal leaking", pump_vibcm: "high DE vibration", pump_brg: "high DE bearing temperature",
+    pump_vib: "6-monthly vibration survey", pump_insp: "planned inspection (running readings, coupling and alignment)", pump_overhaul: "annual overhaul (wear rings, sleeves, seals)", pump_seal: "mechanical seal leaking", pump_vibcm: "high DE vibration", pump_brg: "high DE bearing temperature",
     pump_ring2: "fit the second wear ring", pump_ringfail: "loss of head and high vibration", pump_coupling: "coupling elements worn", blower_pm: "quarterly inspection (belts, inlet filter)", blower_brg: "annual bearing service",
     blower_cm: "high vibration and belt squeal", dosing_pm: "quarterly check-valve service", dosing_diaphragm: "annual diaphragm replacement", dosing_cm: "low dose flow", clar_pm: "6-monthly gearbox oil and slewing ring inspection",
     clar_cm: "high drive torque", valve_stroke: "annual stroke test", valve_reseal: "3-yearly reseal", valve_cm: "valve fails to stroke", gen_test: "monthly test run", gen_cm: "failed to start on test",
@@ -670,8 +677,15 @@ export function generateOdoo(seed = 11) {
     get("purchase.order", poId).order_line.push(line);
     if (rcv <= T1) { move({ code, qty, from: LOC.vendor, to: p.loc, t: rcv, reference: `WH/IN/${String(++inN).padStart(5, "0")}`, origin: name, line }); ladd(code, rcv, qty); }
     else move({ code, qty, from: LOC.vendor, to: p.loc, t: rcv, reference: `WH/IN/${String(++inN).padStart(5, "0")}`, origin: name, line, state: "assigned" });
-    (onOrder[code] ??= []).push({ t: rcv, qty });
+    (onOrder[code] ??= []).push({ t: rcv, qty, name });
     return rcv;
+  };
+  // planned work is kitted ahead: a short kit gets a normal PO placed to land 3 days before the job (ruling 21)
+  const ensure = (code, qty, t) => {
+    const short = qty - headroom(code, t);
+    if (short <= 0) return t;
+    const p = prod[code], when = Math.max(T0 + HOUR, t - (p.lead + 3) * DAY);
+    return buy(code, Math.max(short, p.max - onHand(code, when) - pending(code, when)), when, { late: 0 }) + HOUR;
   };
   const reorder = (code, t) => {
     const p = prod[code], proj = onHand(code, t) + pending(code, t);
@@ -685,14 +699,22 @@ export function generateOdoo(seed = 11) {
   const operators = pool(["process_controller"]).map((p) => p.pid);
   let mrN = 0, ptwN = 1000;
   for (const j of [...jobs].sort((a, b) => a.start - b.start || (a.name || "").localeCompare(b.name || ""))) {
-    const e = j.eq, S0 = j.start, fx = j.fixed;
+    const e = j.eq, fx = j.fixed;
+    const cancelled = !fx && !j.planted && j.kind === "preventive" && chance(0.03);
+    // every job but an unplanted breakdown has its kit ahead; a generated PM moves to the kit's arrival
+    if (!cancelled && j.start <= T1 && !(fx && fx.state !== "closed") && (j.kind === "preventive" || j.planted || fx)) {
+      let ready = j.start;
+      for (const [code, qty] of j.parts) if (code !== j.midStrip && !j.emergency) ready = Math.max(ready, ensure(code, qty, j.start));
+      if (j.midStrip) ensure(j.midStrip, 2, j.start); // the system shows sleeves on the shelf
+      if (ready > j.start && !fx && !j.planted) { j.start = workHour(Math.ceil(ready / DAY) * DAY); fitTech(j); }
+    }
+    const S0 = j.start;
     const corrective = j.kind === "corrective", lead = corrective ? num(2, 40) * HOUR : num(10, 21) * DAY;
     let requested = Math.max(S0 - lead, T0 + HOUR); // the window opens on ${START}; older PMs were raised before it
     if (fx) requested = Math.min(at(fx.planned) + 8 * HOUR, S0 - 6 * HOUR, T1 - 9 * DAY) - num(1, 5) * DAY;
     if (requested > T1) continue; // not yet raised at the clock
     const plannedAt = fx ? Math.min(at(fx.planned) + 6 * HOUR, S0 - HOUR, T1 - 6 * DAY) : requested + num(0.5, 0.85) * (S0 - requested);
     const approved = requested + num(0.1, 0.9) * (plannedAt - requested);
-    const cancelled = !fx && !j.planted && j.kind === "preventive" && chance(0.03);
     const intrusive = INTRUSIVE.test(j.type);
     const open = fx ? fx.state === "open" : S0 > T1;
     const inProgressFixed = fx && fx.state === "in_progress";
@@ -730,9 +752,18 @@ export function generateOdoo(seed = 11) {
       if (headroom(code, t) >= qty) {
         rec.x_parts_used.push(move({ code, qty, from: prod[code].loc, to: LOC.maint, t, reference: `WH/OUT/${String(++outN).padStart(5, "0")}`, origin: name, request: id })); ladd(code, t, -qty);
       } else {
-        const em = j.emergency || (j.midStrip ? { supplier: "vaal", lead: 5, late: 2 } : {});
-        const rcv = buy(code, qty + Math.max(0, prod[code].min), t + 2 * HOUR, { emergency: true, request: id, origin: name, planted: j.midStrip === code || j.emergency ? j.planted : false, supplier: em.supplier, lead: em.lead ?? Math.max(2, Math.round(prod[code].lead * 0.5)), late: em.late });
+        // a breakdown short of parts waits for the open order if it lands before an emergency order would
+        const em = j.emergency || (j.midStrip ? { supplier: "vaal", lead: 5, late: 2 } : {}), forced = j.emergency || j.midStrip === code;
+        const emLead = em.lead ?? Math.max(2, Math.round(prod[code].lead * 0.5));
+        const due = forced ? null : (onOrder[code] || []).filter((o) => o.t > t && o.t <= T1).sort((a, b) => a.t - b.t).find((o) => headroom(code, o.t) >= qty);
+        let rcv, po;
+        if (due && due.t <= t + 2 * HOUR + emLead * DAY) [rcv, po] = [due.t, due.name];
+        else {
+          rcv = buy(code, qty + Math.max(0, prod[code].min), t + 2 * HOUR, { emergency: true, request: id, origin: name, planted: forced ? j.planted : false, supplier: em.supplier, lead: emLead, late: em.late });
+          po = `P${String(poN).padStart(5, "0")}`;
+        }
         if (rcv + HOUR <= T1) { rec.x_parts_used.push(move({ code, qty, from: prod[code].loc, to: LOC.maint, t: rcv + HOUR, reference: `WH/OUT/${String(++outN).padStart(5, "0")}`, origin: name, request: id })); ladd(code, rcv + HOUR, -qty); }
+        if (!j.planted) j.notes.push(`No ${get("product.product", prod[code].id).name} in stores: ${po === due?.name ? "waited for the open order" : "emergency order"} ${po}, ${e.tag} out of service until it came.`);
         ready = Math.max(ready, rcv + HOUR);
       }
       reorder(code, t);
@@ -742,6 +773,7 @@ export function generateOdoo(seed = 11) {
       for (const [code, qty] of j.parts) issue(code, qty, started);
       if (j.midStrip) {
         const t = started + 2 * HOUR, gone = Math.max(0, Math.min(onHand(j.midStrip, t), headroom(j.midStrip, t)));
+        j.notes = j.notes.map((n) => n.replace("{gone}", gone));
         if (gone) { move({ code: j.midStrip, qty: gone, from: prod[j.midStrip].loc, to: LOC.adjust, t, reference: `Cycle count ${prod[j.midStrip].bin}`, note: `Bin ${prod[j.midStrip].bin} found empty during the ${e.tag} strip; system showed ${gone}` }); ladd(j.midStrip, t, -gone); }
         issue(j.midStrip, 2, t + HOUR);
       }
@@ -803,5 +835,12 @@ export function generateOdoo(seed = 11) {
     doc({ name: `Investigation report ${ev.name}: ${ev.category.replace("_", " ")}`, folder_id: folder.Investigations, x_kind: "INVESTIGATION", x_min_access: "supervisor", x_effective_date: ev.date.slice(0, 10),
       x_body: [`Event: ${ev.description}`, `Root cause: ${ev.root_cause}`, `Action: ${ev.corrective_action}`].join("\n") });
 
-  return { db: "riverbend", models };
+  // create_date / write_date: the record's first and last timestamps up to the clock (rulings 3, 22)
+  const NOW = `${END} 23:59:59`, DT = /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/;
+  for (const m of Object.values(models)) for (const rec of m.records) {
+    const ts = Object.values(rec).filter((v) => typeof v === "string" && DT.test(v) && v <= NOW).sort();
+    rec.create_date = ts[0] || `${START} 00:00:00`;
+    rec.write_date = ts.at(-1) || rec.create_date;
+  }
+  return { db: "riverbend", now: NOW, models };
 }

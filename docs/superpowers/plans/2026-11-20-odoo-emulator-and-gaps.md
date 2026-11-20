@@ -44,9 +44,17 @@ Everything lives under `emulators/odoo/`. Nothing in `src/`, `web/`, the seed or
    - `hr.employee` private fields (`private_phone`, `private_email`, `birthday`, `emergency_contact`,
      `emergency_phone`) need supervisor. Below that, they are left out of default reads, and naming one in
      `fields` or in a domain raises AccessError.
-   - Create and write follow the same rules as read.
+   - Create and write follow the same rules as read, then the write rules (ruling 18).
+   - Archived records (`active=false`) are left out of `search_read` and `search_count` unless
+     `context.active_test` is false or the domain names `active`. `read` by id still returns them.
 6. **Methods:** only the six in scope: `search_read`, `read`, `search_count`, `fields_get`, `create` and `write`.
-   - Domains support `= != in not-in like ilike < <= > >=` and prefix `& | !`, with an implicit `&`.
+   - Domains support `= != in not-in like ilike not-like not-ilike =like =ilike < <= > >=` and prefix `& | !`, with an
+     implicit `&`. In the like family `%` and `_` are wildcards; `like`/`ilike` wrap the value in `%`, `=like`/`=ilike`
+     don't, and the negative ones also match empty values. Odoo's `(1, '=', 1)` and `(0, '=', 1)` leaves are TRUE and FALSE.
+   - A negative `limit` or `offset` is a ValueError. `display_name` reads on every model.
+   - x2many writes take a plain id list or the commands `(6, 0, ids)`, `(4, id)`, `(3, id)` and `(5,)`.
+   - Service, method, model and field names are looked up as own properties; `__proto__`, `constructor`, `toString`
+     and the like are invalid field names.
    - On a many2one, `=` and `in` compare ids, and `like`/`ilike` compare the display name.
    - On an id list, `=` and `in` mean "contains".
    - Not supported: `search`, `unlink`, `name_search`, dotted paths and `child_of`. Each raises a clear error.
@@ -69,7 +77,8 @@ Everything lives under `emulators/odoo/`. Nothing in `src/`, `web/`, the seed or
    So the sync maps straight onto `SPC-<tag>-<key>`.
 10. **Stock is simulated move by move, in time order.**
     - Parts are issued at job start.
-    - A shortage raises an emergency PO, and the issue waits for its receipt, extending the job and its downtime.
+    - Planned work is kitted ahead (ruling 21). A breakdown short of parts waits for the open order if it lands first,
+      otherwise raises an emergency PO, and the issue waits for the receipt, extending the job and its downtime.
     - Reorder points raise normal POs, some of which arrive late.
     - The planted stock-out is a cycle-count adjustment (bin found empty) followed by the shortage path.
     - `stock.quant` equals the sum of done moves, and reservations equal the sum of assigned moves.
@@ -103,6 +112,52 @@ Everything lives under `emulators/odoo/`. Nothing in `src/`, `web/`, the seed or
     - SOP rev D also carries `x_steps` (json) in the WaterOS Procedure step shape, so phase A2 can propose it as
       Procedure v4.
     - Investigation reports are an extra `x_kind` (`INVESTIGATION`), held at supervisor level with `x_min_access`.
+
+Added after review round 1 (2026-11-20):
+
+18. **Write rules** (Odoo's model access rights, by WaterOS clearance). Every written field first passes the read
+    check of ruling 5, so a private or unknown field is refused.
+    - `maintenance.request`: technician and up may create and write. Below supervisor only the work fields: `name`,
+      `x_subject`, `description`, `equipment_id`, `maintenance_type`, `priority`, `request_date`, `x_requested_at`,
+      `stage_id`, `duration`, `x_tech_notes`, `x_as_found`, `x_as_left`, `x_failure_code`, `x_root_cause`, `x_started_at`,
+      `x_done_at`, `close_date`, `x_parts_used`. Assignment and scheduling are a supervisor's.
+    - `stock.move`: technician and up may create a goods issue (out of a bin, never into one, and without
+      `purchase_line_id` or `price_unit`). Writing a move needs supervisor.
+    - `x_permit`: supervisor and up.
+    - Every other model (users, employees, documents, quants, POs, equipment, HSE…) is the manager's.
+    - Read-only for everyone, managers included: `id`, `display_name`, `create_date`, `write_date` and `x_planted`.
+19. **`x_planted` is the phase F answer key.** Readable (the year-on grader reads it), never writable.
+20. **Pump work types.** A job that lifts the upper casing is `pump_overhaul`: WaterOS's EXE-H01…H06 work orders
+    (WO-26018/19/22/05/08/09, preventive or corrective), the generated annual overhauls and the planted ones. WaterOS's
+    other pump PMs are `pump_insp` (running readings, coupling and alignment, under a permit, no lift).
+    - Generated overhauls are at least 330 days apart, keep 45 days clear of every WaterOS work order on the pump and
+      330 days clear of every fixed casing lift, and take 8–12 h, above SOP rev D's 385 minutes of steps.
+    - WO-26009 (EXE-H06) keeps WaterOS's 6 h, below SOP rev D's 6.4 h: WaterOS is the source of its hours.
+    - Every casing lift issues seals, a casing gasket, an O-ring kit and anti-seize.
+21. **Parts.** Every job except an unplanted breakdown is kitted ahead: if the projected stock at the job's start is
+    short, a normal PO (late 0) is placed to land 3 days before. A generated PM that still can't be kitted moves to the
+    kit's arrival, so no preventive job waits for parts. Planted jobs, permit-wait jobs included, wait only where their
+    story is a stock-out (the mid-strip sleeve, the valve actuator). An unplanted breakdown that waits says why in its
+    notes, naming the PO. `stock.move` create/write keeps `stock.quant`: an assigned move out of a bin reserves, a done
+    move moves the quantity (a new bin gets a quant).
+22. **Dates and the clock.** Every generated record has `create_date` and `write_date`: its first and last datetime
+    up to "now" (`START 00:00:00` when it has none). The dataset carries `now` = `2026-10-14 23:59:59`; the store's
+    clock starts there and moves one second per create or write, so later writes always have a later `write_date`.
+23. **Competency lapses keep people off the matching work**, except the planted `competency_lapse_late`:
+    P-029's millwright trade (2026-09-30) from all work, P-033's rigging (2026-06-15) from casing lifts and P-034's LOTO
+    (2026-07-31) from permit work. A generated job that lands on a lapsed person goes to another of the same trade.
+24. **Inherited WaterOS assignments are kept**, so electricians, instrument technicians and fitters hold pump work orders
+    (electrical and instrumentation: WO-26008, 26012, 26016, 26017, 26021, 26035, 26038; fitters: WO-26005, 26024, 26031,
+    26037). Phase F must not attribute results by trade.
+25. **WaterOS's issues and notes line up with the planted jobs.**
+    - The HLP-C stock-out is assigned to P-031 (KN-H03's author); its note says it was stripped with P-030, who raised
+      ISS-H01.
+    - The lifting near-miss is KN-H04's RWP-A lift on 2026-05-21 by P-029. ISS-H02 (RWP-B, 2026-08-14, P-029) follows
+      the RWP-B overhaul WO-26018, whose note records P-029 rigging over the motor end and SOP step 6 still being wrong.
+    - The wrong-ring overhaul issued 1 ring because the kit was picked from the BOM line (1 off), with more on the
+      shelf; the mid-strip note gives the same number as the cycle count.
+26. **Accepted, as in Odoo:** a technician sees PO-line prices through `stock.move` (`price_unit`, the
+    `purchase_line_id` name); `fields_get` ignores `allfields`; a many2one orders by id, not by its display name.
 
 ### Tasks
 
@@ -139,6 +194,10 @@ Everything lives under `emulators/odoo/`. Nothing in `src/`, `web/`, the seed or
   - every planted key;
   - SOP rev D content (readings before isolation, "upper casing") and the BOM's 2 wear rings;
   - size and time bounds.
+- [x] **A1.5 Review round 1** (rulings 18–26): write rules, own-property lookups, fuller domains, x2many commands,
+  `create_date`/`write_date`, `active_test`, quant-keeping moves; overhauls vs inspections, kits ahead, lapses, the
+  issue/note alignment. Tests: a technician key refused over HTTP (escalation, deactivating admin, private fields,
+  SOP body, quants, `x_planted`); live drift of every WaterOS work order, EXE reading and competency.
 - [x] **A1.4 Full suite** green (983 tests before this phase plus the new ones), with no change outside
   `emulators/odoo/`, `test/odoo-*.test.mjs` and this plan.
 
@@ -153,6 +212,8 @@ Everything lives under `emulators/odoo/`. Nothing in `src/`, `web/`, the seed or
   - 112 documents;
   - 46 employees;
   - 81 equipment.
+- After review round 1: 1.05 MB, about 50 ms; 322 maintenance requests (MR numbers renumbered, last MR/2026/0278),
+  367 stock moves, 80 purchase orders (2 emergency, both planted), 185 permits, 13 HSE events, 112 documents.
 
 ## Phase A2 — WaterOS ↔ Odoo
 

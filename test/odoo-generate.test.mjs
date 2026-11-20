@@ -170,7 +170,7 @@ test("a superset of WaterOS: its 44 work orders by id, with the as-found reading
 
 test("readings sit around the WaterOS bands with drift and the occasional out-of-band value", () => {
   const ring = recs("maintenance.request").map((r) => r.x_as_found && r.x_as_found["diametral-clearance"]).filter((v) => typeof v === "number");
-  assert.ok(ring.length >= 20);
+  assert.ok(ring.length >= 15, `${ring.length} ring readings`); // casing lifts only: overhauls and the ring jobs
   assert.ok(ring.some((v) => v > 0.6), "an over-band ring");
   assert.ok(ring.filter((v) => v >= 0.4 && v <= 0.6).length > ring.length / 2);
   const valveTests = recs("maintenance.request").filter((r) => r.x_as_found && "stroke-time" in r.x_as_found);
@@ -243,4 +243,118 @@ test("record rules on the real data: a technician key sees no HSE events, no pri
   assert.ok(S.searchRead("hr.employee", [], {}, tech).every((e) => !("private_phone" in e)));
   assert.ok(S.searchCount("documents.document", [], tech) < S.searchCount("documents.document", [], sup));
   assert.ok(S.searchRead("maintenance.request", [["x_tech_notes", "ilike", "3 points"]], { fields: ["name"] }, tech).length >= 2);
+});
+
+// ---- review round 1 ----
+const stageOf = (r) => byId("maintenance.stage", r.stage_id).name;
+const issued = (r) => (r.x_parts_used || []).map((id) => byId("stock.move", id)).filter((m) => m.state === "done").map((m) => [byId("product.product", m.product_id).default_code, m.quantity]);
+const days = (a, b) => (Date.parse(`${b.replace(" ", "T")}Z`) - Date.parse(`${a.replace(" ", "T")}Z`)) / 864e5;
+
+test("drift: WaterOS's work orders, EXE readings and competencies match a live createSystem({ seed: 7 })", () => {
+  const PRIO = { P1: "3", P2: "2", P3: "1", P4: "0" }, STATE = { closed: "Done", open: "Planned", in_progress: "In Progress" };
+  for (const w of wos.list("WorkOrder")) {
+    const r = req(w.id);
+    assert.deepEqual([r.maintenance_type, r.priority, r.x_subject, stageOf(r)], [w.kind === "PM" ? "preventive" : "corrective", PRIO[w.priority], w.title, STATE[w.state]], w.id);
+    // an open request has no recorded duration yet: WO-26043's 2 h estimate stays in WaterOS (by design)
+    if (w.id === "WO-26043") assert.deepEqual([w.hours, r.duration], [2, 0]);
+    else assert.equal(r.duration, w.hours, w.id);
+  }
+  const KEY = { "Bearing housing": "de-bore-diameter", "Shaft sleeve": "sleeve-od", "Wear ring": "diametral-clearance" };
+  const exes = wos.list("Execution").filter((x) => /^EXE-H\d\d$/.test(x.id) && x.steps.some((s) => s.value !== null)); // H07-H09 record no readings
+  assert.deepEqual(exes.map((x) => x.id), ["EXE-H01", "EXE-H02", "EXE-H03", "EXE-H04", "EXE-H05", "EXE-H06"]);
+  for (const x of exes) {
+    const proc = wos.get(x.procedureId), r = req(x.workOrderId);
+    for (const s of x.steps.filter((st) => st.value !== null)) {
+      const key = KEY[proc.steps.find((p) => p.step === s.step).requires.reading.partName];
+      assert.equal(r.x_as_found[key], s.value, `${x.id} ${key}`);
+    }
+  }
+  const skills = recs("hr.employee.skill");
+  for (const c of wos.list("Competency")) {
+    const e = recs("hr.employee").find((x) => x.x_wwos_person === c.personId);
+    const s = skills.find((x) => x.employee_id === e.id && byId("hr.skill", x.skill_id).x_key === c.competency);
+    assert.ok(s, `${c.personId} ${c.competency}`);
+    assert.deepEqual([s.x_level, s.x_expiry], [c.level, c.validTo], `${c.personId} ${c.competency}`);
+  }
+});
+
+test("pump overhauls: annual at most (planted and corrective aside), long enough for SOP rev D, and WaterOS's other pump PMs are inspections", () => {
+  const sop = recs("documents.document").find((d) => d.x_kind === "SOP" && d.x_revision === "D");
+  const sopHours = sop.x_steps.reduce((s, x) => s + x.expectedMinutes, 0) / 60;
+  const ovh = recs("maintenance.request").filter((r) => r.x_job_type === "pump_overhaul" && stageOf(r) !== "Cancelled");
+  const byPump = {};
+  for (const r of ovh) {
+    // WO-26009 (EXE-H06) is WaterOS's: 6 h recorded against SOP rev D's 6.4 h of steps
+    if (r.name !== "WO-26009") assert.ok(r.duration >= sopHours, `${r.name} ${r.duration} h < ${sopHours.toFixed(1)} h`);
+    if (r.maintenance_type === "preventive" && !r.x_planted) (byPump[tagOfEq(r.equipment_id)] ??= []).push(r);
+  }
+  for (const [tag, list] of Object.entries(byPump)) {
+    list.sort((a, b) => a.schedule_date.localeCompare(b.schedule_date));
+    for (let i = 1; i < list.length; i++) assert.ok(days(list[i - 1].schedule_date, list[i].schedule_date) >= 330, `${tag}: ${list[i - 1].name} then ${list[i].name}`);
+  }
+  for (const id of ["WO-26017", "WO-26027", "WO-26037", "WO-26024", "WO-26039", "WO-26030", "WO-26031", "WO-26012"]) assert.equal(req(id).x_job_type, "pump_insp", id);
+  for (const id of ["WO-26018", "WO-26019", "WO-26022", "WO-26005", "WO-26008", "WO-26009"]) assert.equal(req(id).x_job_type, "pump_overhaul", id);
+  assert.equal(req("WO-26005").x_failure_code, "VIB-HIGH");
+});
+
+test("parts: no unexplained waits, no preventive job waits, permit waits are only permit waits, and fixed jobs issue their kit", () => {
+  const all = recs("maintenance.request");
+  for (const r of all.filter((x) => x.x_parts_wait_h > 0)) {
+    assert.notEqual(r.maintenance_type, "preventive", `${r.name} waited ${r.x_parts_wait_h} h`);
+    assert.notEqual(r.x_planted, "permit_waits", r.name);
+    if (r.x_parts_wait_h > 24 && !r.x_planted) {
+      const po = (r.x_tech_notes || "").match(/P\d{5}/);
+      assert.ok(po && recs("purchase.order").some((p) => p.name === po[0]), `${r.name}: ${r.x_parts_wait_h} h unexplained`);
+    }
+  }
+  assert.ok(issued(req("WO-26042")).some(([c, q]) => c === "STK-4109" && q >= 1), "WO-26042 issues a mechanical seal");
+  for (const r of all.filter((x) => stageOf(x) === "Done" && x.x_as_found && "de-bore-diameter" in x.x_as_found))
+    assert.ok(issued(r).some(([c]) => c === "STK-4114"), `${r.name} lifted the casing without a gasket`);
+});
+
+test("competency: nobody works on a lapsed certificate outside the planted lapse", () => {
+  const skills = recs("hr.employee.skill"), key = (s) => byId("hr.skill", s.skill_id).x_key;
+  const LIFT = /^pump_(overhaul|seal|ring2|ringfail)$/;
+  const bad = [];
+  for (const r of recs("maintenance.request").filter((x) => x.x_started_at && x.x_planted !== "competency_lapse_late")) {
+    const e = recs("hr.employee").find((x) => x.user_id === r.user_id), day = r.x_started_at.slice(0, 10);
+    for (const s of skills.filter((x) => x.employee_id === e.id && x.x_expiry < day)) {
+      const k = key(s);
+      if (k.startsWith("trade:") || ((k === "loto" || k === "permit-receiver") && r.x_permit_id) || (k === "rigging" && LIFT.test(r.x_job_type))) bad.push(`${r.name} ${e.name} ${k} ${s.x_expiry}`);
+    }
+  }
+  assert.deepEqual(bad, []);
+});
+
+test("the planted stories agree with stock and with WaterOS's issues and notes", () => {
+  const planted = (k) => recs("maintenance.request").filter((r) => r.x_planted === k).sort((a, b) => a.schedule_date.localeCompare(b.schedule_date));
+  // wrong ring quantity: the kit was picked from the BOM line (1 off), so 1 ring was issued with more on the shelf
+  const ring = planted("wrong_wear_ring_qty")[0];
+  assert.deepEqual(issued(ring).filter(([c]) => c === "STK-4112"), [["STK-4112", 1]]);
+  assert.match(ring.x_tech_notes, /BOM/);
+  assert.doesNotMatch(ring.x_tech_notes, /only 1 ring in (stores|the store)/i);
+  // the mid-strip stock-out: the note and the cycle count tell the same number
+  const so = planted("sleeve_stockout_midstrip")[0];
+  const count = recs("stock.move").find((m) => /^Cycle count/.test(m.reference) && m.x_note && m.x_note.includes("HLP-C"));
+  assert.ok(count && count.quantity > 0);
+  assert.match(so.x_tech_notes, new RegExp(`system showed ${count.quantity}\\b`));
+  // ISS-H01 (raised by one millwright) and KN-H03 (by the other) were the same HLP-C strip
+  const iss1 = wos.get("ISS-H01"), kn3 = wos.get("KN-H03");
+  assert.equal(byId("res.users", so.user_id).x_wwos_person, kn3.authorId);
+  assert.ok(so.x_tech_notes.includes(wos.get(iss1.raisedBy).name), "the HLP-C note names the millwright who raised ISS-H01");
+  // the lifting near-miss is KN-H04's RWP-A lift; ISS-H02 is the same millwright's SOP issue after the RWP-B overhaul
+  const lift = planted("lifting_near_miss")[0], kn4 = wos.get("KN-H04"), iss2 = wos.get("ISS-H02");
+  assert.deepEqual([byId("maintenance.equipment", lift.equipment_id).x_wwos_asset, byId("res.users", lift.user_id).x_wwos_person, lift.x_started_at.slice(0, 10)], [kn4.assetId, kn4.authorId, kn4.at.slice(0, 10)]);
+  const rwpb = recs("maintenance.request").filter((r) => byId("maintenance.equipment", r.equipment_id).x_wwos_asset === iss2.assetId && r.x_done_at && r.x_done_at < iss2.at.replace("T", " ") && /motor end/.test(r.x_tech_notes || ""));
+  assert.ok(rwpb.some((r) => r.x_tech_notes.includes(wos.get(iss2.raisedBy).name)), "an RWP-B job before ISS-H02 records the rigging and who raised it");
+});
+
+test("every record carries create_date and write_date, deterministic and never after the clock", () => {
+  assert.equal(data.now, `${END} 23:59:59`);
+  for (const [name, m] of Object.entries(data.models)) for (const r of m.records) {
+    assert.match(r.create_date, /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/, `${name}#${r.id}`);
+    assert.ok(r.create_date <= r.write_date && r.write_date <= data.now, `${name}#${r.id} ${r.create_date} ${r.write_date}`);
+  }
+  assert.equal(req("WO-26043").write_date <= data.now, true);
+  assert.ok(req("WO-26042").write_date >= req("WO-26042").x_done_at, "a closed request was last written at its close");
 });
