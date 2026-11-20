@@ -79,9 +79,11 @@ test("F re-run 2: schedule_work tells the assignee if their own view holds the w
   assert.deepEqual(n.audience, ["P-029"]);
   assert.equal(s.actions.reverse(d.id, as(s, "P-009")).status, "done");
   assert.equal(mine().length, 0);
-  // a work order above the assignee's view tells them nothing
+  // a work order above the assignee's view is not theirs to do: refused (G2 review round 2), and they are told nothing
   o.upsert({ id: wo, type: "WorkOrder", minClearance: "manager" });
-  act(s, "P-001", "schedule_work", { workOrderId: wo, assigneeId: "P-029" });
+  const r = s.actions.invoke({ action: "schedule_work", params: { workOrderId: wo, assigneeId: "P-029" }, actor: as(s, "P-001") });
+  assert.equal(r.status, "refused");
+  assert.match(r.reason, new RegExp(`the assignee can't see ${wo}`));
   assert.equal(mine().length, 0);
 });
 

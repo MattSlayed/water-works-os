@@ -90,8 +90,9 @@ export const currentProcedure = (procedures, template) => procedures.find((p) =>
 
 // A step that needs a permit or an isolation stays locked until both are on record; with an isolation list, every
 // point on it (Phase C ruling 5).
-export function stepLock(step, { permit, isolated, missing = [], unverified = [], listed = 0 }) {
+export function stepLock(step, { permit, isolated, missing = [], unverified = [], listed = 0, clash = null }) {
   const r = step.requires || {};
+  if ((r.permit || r.isolation) && clash) return { locked: true, reason: `Step ${step.step} is locked: ${clash}.` };
   if (r.permit && !permit) return { locked: true, reason: `Step ${step.step} needs an open permit to work and an applied isolation first.` };
   if (r.isolation && !isolated) return { locked: true, reason: listed && missing.length ? `Step ${step.step} needs every isolation on the list applied first: ${missing.length} of ${listed} not applied.`
     : listed && unverified.length ? `Step ${step.step} needs every isolation verified by a second person first: ${unverified.length} of ${listed} not verified.`
@@ -102,13 +103,26 @@ export function stepLock(step, { permit, isolated, missing = [], unverified = []
 // Whether a permit's isolation is in place (Phase C ruling 5): with the asset's isolation list (its IsolationPoints),
 // every point applied, by its id or its text; without one, any applied isolation. Each must also be verified by a second
 // person (Phase G2). missing: the points not applied; unverified: the points (or, with no list, isolations) applied, not verified.
+// Only a point's latest application counts: a re-applied point needs verifying again (G2 review round 2).
 export const verifiedIso = (i) => !!(i.verified || i.verifiedBy);
+export const pointIso = (permit, pt) => (permit?.isolations || []).filter((i) => i.state === "applied" && (i.pointId === pt.id || i.point === pt.point)).at(-1) || null;
 export function isolationOf(permit, points = []) {
-  const on = (permit?.isolations || []).filter((i) => i.state === "applied"), at = (pt) => on.filter((i) => i.pointId === pt.id || i.point === pt.point);
-  const missing = points.filter((pt) => !at(pt).length).map((pt) => pt.id);
-  const unverified = points.length ? points.filter((pt) => at(pt).length && !at(pt).some(verifiedIso)).map((pt) => pt.id) : on.filter((i) => !verifiedIso(i)).map((i) => i.isoId ?? i.point);
+  const on = (permit?.isolations || []).filter((i) => i.state === "applied");
+  const missing = points.filter((pt) => !pointIso(permit, pt)).map((pt) => pt.id);
+  const unverified = points.length ? points.filter((pt) => pointIso(permit, pt) && !verifiedIso(pointIso(permit, pt))).map((pt) => pt.id) : on.filter((i) => !verifiedIso(i)).map((i) => i.isoId ?? i.point);
   return { permit: permit || null, isolated: !!permit && on.length > 0 && !missing.length && !unverified.length, missing, unverified, listed: points.length };
 }
+// An asset's isolation, from its open permit. Two or more open permits are never read as the first one: nothing unlocks
+// and clash says why (G2 review round 2). src is the ontology or a view.
+export function assetIsolation(src, assetId) {
+  const open = src.list("Permit", (x) => x.assetId === assetId && x.state === "open").sort((a, b) => String(a.id).localeCompare(String(b.id)));
+  const iso = isolationOf(open[0], src.list("IsolationPoint", (x) => x.assetId === assetId));
+  if (open.length < 2) return { ...iso, clash: null };
+  return { ...iso, isolated: false, clash: `${open.length} open permits on ${src.get(assetId)?.positionTag || assetId} (${open.map((p) => p.id).join(", ")}): close one` };
+}
+
+// The hazard competence a zone asks of anyone working in it (level 1), as the Zone Guard checks presence.
+export const HAZARD_COMPETENCE = { chlorine: "gas-safety:chlorine" };
 
 // The competence a job asks of its assignee: the asset's trade, level 3 for a P1 (the Scheduler's rule, Phase G2); null
 // for the lab's raw-water sampling round, which is no trade's. Project jobs are seeded, not started from a work order.

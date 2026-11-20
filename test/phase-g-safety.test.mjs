@@ -191,13 +191,14 @@ test("G2 review minors: verify picks another's isolation, keys one without an is
   // (a) by its text, P-008 verifies the one P-009 applied, not their own
   act(s, "P-008", "verify_isolation", { permitId: pt, point: "MCC" });
   assert.deepEqual(o.get(pt).isolations.map((i) => i.verifiedBy ?? null), [null, "P-008"]);
-  // (b) two isolations with the same text and no isoId: one verify marks one, and its undo takes back that one
+  // (b) two isolations with the same text and no isoId: one verify marks one (the latest, which is the one that counts,
+  // review round 2), and its undo takes back that one
   o.upsert({ id: pt, type: "Permit", isolations: [{ point: "X", state: "applied", appliedBy: "P-010" }, { point: "X", state: "applied", appliedBy: "P-010" }] });
   const d = act(s, "P-008", "verify_isolation", { permitId: pt, point: "X" });
-  assert.deepEqual(o.get(pt).isolations.map((i) => !!i.verified), [true, false]);
+  assert.deepEqual(o.get(pt).isolations.map((i) => !!i.verified), [false, true]);
   act(s, "P-009", "verify_isolation", { permitId: pt, point: "X" });
   assert.equal(s.actions.reverse(d.id, as(s, "P-008")).status, "done");
-  assert.deepEqual(o.get(pt).isolations.map((i) => i.verifiedBy ?? null), [null, "P-009"]);
+  assert.deepEqual(o.get(pt).isolations.map((i) => i.verifiedBy ?? null), ["P-009", null]);
   // (c) a point of another asset is refused
   o.upsert({ id: "ISP-T-01", type: "IsolationPoint", assetId: "AST-80576", order: 1, point: "X" });
   assert.match(refused(s, "P-008", "verify_isolation", { permitId: pt, isolationPointId: "ISP-T-01" }), /ISP-T-01 is not on HLP-B's isolation list/);
@@ -224,4 +225,118 @@ test("G2 review: a second open permit on an asset, and an isolation on a closed 
   assert.match(refused(s, "P-008", "open_permit", { assetId: HLPB, kind: "general", holderId: "P-028" }), new RegExp(`HLP-B already has an open permit, ${pt}`));
   act(s, "P-009", "close_permit", { permitId: pt });
   assert.match(refused(s, "P-009", "record_isolation", { permitId: pt, point: "MCC" }), new RegExp(`${pt} is closed`));
+});
+
+// ---- review round 2 ----
+// an emulator with extra x_permit records (made by mutate), synced into a fresh seed system after before(s) runs
+const syncWith = async (mutate, before = () => {}) => {
+  const data = generateOdoo(), m = data.models, emp = (pid) => m["hr.employee"].records.find((e) => e.x_wwos_person === pid).id;
+  const eq = (tag) => m["maintenance.equipment"].records.find((e) => e.x_tag === tag).id;
+  let id = Math.max(...m.x_permit.records.map((r) => r.id));
+  const permit = (o) => m.x_permit.records.push({ id: ++id, kind: "general", request_id: false, x_requested_at: "2026-10-14 06:00:00", issued_at: "2026-10-14 06:30:00", closed_at: false, state: "issued",
+    issuer_id: emp("P-009"), receiver_id: emp("P-028"), x_wait_h: 0.5, x_note: false, create_date: "2026-10-14 06:00:00", write_date: "2026-10-14 06:30:00", ...o });
+  mutate({ permit, emp, eq, data });
+  const srv2 = createOdooServer(data);
+  await new Promise((ok) => srv2.listen(0, "127.0.0.1", ok));
+  const s = createSystem({ seed: 7 });
+  before(s);
+  const odoo = connectOdoo({ url: `http://127.0.0.1:${srv2.address().port}`, db: "riverbend", login: "admin", key: apiKey("admin") });
+  await syncFromOdoo(s, odoo);
+  return { s, o: s.ont, odoo, close: () => srv2.close() };
+};
+
+test("G2 review 2, I-2: undoing a close is refused while another permit is open; two open permits lock the steps and the pack", () => {
+  const s = createSystem({ seed: 7 }), o = s.ont;
+  const wo = act(s, "P-009", "create_work_order", { assetId: HLPB, title: "rings" }).objects[0];
+  const p1 = act(s, "P-009", "open_permit", { assetId: HLPB, kind: "general", holderId: "P-028" }).objects[0];
+  act(s, "P-009", "record_isolation", { permitId: p1, point: "A" });
+  act(s, "P-008", "verify_isolation", { permitId: p1, point: "A" });
+  const cl = act(s, "P-009", "close_permit", { permitId: p1 });
+  const p2 = act(s, "P-010", "open_permit", { assetId: HLPB, kind: "general", holderId: "P-028" }).objects[0];
+  const ex = act(s, "P-028", "start_execution", { workOrderId: wo, personId: "P-028" }).objects[0];
+  const step = () => s.actions.invoke({ action: "complete_step", params: { executionId: ex, step: 1 }, actor: as(s, "P-028") });
+  assert.equal(step().status, "refused");
+  const r = s.actions.reverse(cl.id, as(s, "P-009"));
+  assert.equal(r.status, "refused");
+  assert.match(r.reason, new RegExp(`HLP-B has another open permit, ${p2}`));
+  assert.equal(o.get(p1).state, "closed");
+  // two open permits however they came (a sync, an old state): never read the first silently
+  o.upsert({ id: p1, type: "Permit", state: "open" });
+  assert.match(step().reason, new RegExp(`2 open permits on HLP-B \\(${p1}, ${p2}\\): close one`));
+  assert.ok(safetyPack(tech(s), o.get(HLPB)).gaps.includes(`2 open permits on HLP-B (${p1}, ${p2}): close one`));
+});
+
+test("G2 review 2, I-2: Odoo issuing a permit on an asset WaterOS holds open keeps both, locked, and tells the supervisors once", async () => {
+  let mine;
+  const t = await syncWith(({ permit, eq, emp }) => permit({ name: "PTW-9002", equipment_id: eq("HLP-B"), isolations: [{ point: "MCC-2 feeder 27", type: "electrical", lock_no: "L-902", applied_by_id: emp("P-009"), verified: true }] }),
+    (s) => { mine = act(s, "P-009", "open_permit", { assetId: HLPB, kind: "general", holderId: "P-028" }).objects[0]; });
+  try {
+    const open = t.o.list("Permit", (p) => p.assetId === HLPB && p.state === "open").map((p) => p.id).sort();
+    assert.deepEqual(open, [mine, "PTW-9002"].sort());
+    const alerts = () => t.o.list("Alert", (a) => a.assetId === HLPB && a.state === "active" && /open permits on HLP-B/.test(a.title));
+    assert.equal(alerts().length, 1);
+    const told = t.o.list("Notification", (n) => n.aboutId === alerts()[0].id);
+    assert.ok(told.length && told.every((n) => n.to.every((id) => t.o.get(id).role === "shift_supervisor")));
+    noName(t.s, alerts()[0].title);
+    await syncFromOdoo(t.s, t.odoo);
+    assert.equal(alerts().length, 1, "a second sync adds no second alert");
+  } finally { t.close(); }
+});
+
+test("G2 review 2, I-3: the gate asks the zone's hazard competence too, and refuses a person whose view lacks the work order", () => {
+  const s = createSystem({ seed: 7 }), o = s.ont, CHLA = "AST-50676";
+  const wo = act(s, "P-009", "create_work_order", { assetId: CHLA, title: "diaphragm" }).objects[0];
+  const blind = refused(s, "P-009", "schedule_work", { workOrderId: wo, assigneeId: "P-041" }); // a contractor: Z06 is above technician
+  assert.match(blind, new RegExp(`the assignee can't see ${wo}`));
+  noName(s, blind);
+  assert.match(refused(s, "P-009", "start_execution", { workOrderId: wo, personId: "P-041" }), new RegExp(`the person can't see ${wo}`));
+  // the planner sees Z06 and is given the fitter trade, but holds no chlorine competence
+  o.upsert({ id: "CMP-T-P-004", type: "Competency", personId: "P-004", competency: "trade:fitter", level: 3, validFrom: "2023-01-01", validTo: "2028-12-31" });
+  assert.match(refused(s, "P-009", "schedule_work", { workOrderId: wo, assigneeId: "P-004" }), /the assignee needs gas-safety:chlorine: no gas-safety:chlorine competence on record/);
+  o.upsert({ id: "CMP-T-P-004-CL", type: "Competency", personId: "P-004", competency: "gas-safety:chlorine", level: 1, validFrom: "2023-01-01", validTo: "2028-12-31" });
+  act(s, "P-009", "schedule_work", { workOrderId: wo, assigneeId: "P-004" });
+});
+
+test("G2 review 2 minors: a wait notice names its isolations; undo and verify take only theirs; only verifier roles verify", () => {
+  const s = createSystem({ seed: 7 }), o = s.ont;
+  const pt = act(s, "P-009", "open_permit", { assetId: HLPB, kind: "general", holderId: "P-028" }).objects[0];
+  const a = act(s, "P-009", "record_isolation", { permitId: pt, point: "A" });
+  act(s, "P-009", "record_isolation", { permitId: pt, point: "B" });
+  const told = () => o.list("Notification", (n) => n.verifyFor === pt && n.to.includes("P-008"));
+  assert.equal(told().length, 1);
+  assert.equal(s.actions.reverse(a.id, as(s, "P-009")).status, "done");
+  assert.equal(told().length, 1, "B still waits");
+  // (2) a planner and a finance officer hold supervisor clearance but are not verifiers
+  for (const who of ["P-004", "P-044"]) assert.match(refused(s, who, "verify_isolation", { permitId: pt, point: "B" }), /verifying an isolation needs a shift supervisor, the safety officer, an engineer or the works manager/);
+  const v = act(s, "P-040", "verify_isolation", { permitId: pt, point: "B" });
+  assert.equal(told().length, 0, "nothing waits");
+  assert.equal(s.actions.reverse(v.id, as(s, "P-040")).status, "done");
+  assert.equal(told().length, 1, "the undo brings the notice back");
+});
+
+test("G2 review 2 minors: only a point's latest application counts; Odoo's verified isolations say so with no person", async () => {
+  const { isolationOf } = await import("../src/functions.mjs");
+  const twice = { isolations: [{ pointId: "P1", point: "p", state: "applied", verified: true }, { pointId: "P1", point: "p", state: "applied" }] };
+  assert.deepEqual([isolationOf(twice, [{ id: "P1", point: "p" }]).isolated, isolationOf(twice, [{ id: "P1", point: "p" }]).unverified], [false, ["P1"]]);
+  const POINT = "MCC-2 feeder 27 (HLP-B motor): lock and tag, rack out";
+  const t = await syncWith(({ permit, eq, emp }) => permit({ name: "PTW-9003", equipment_id: eq("HLP-B"), isolations: [{ point: POINT, type: "electrical", lock_no: "L-903", applied_by_id: emp("P-009"), verified: true }] }));
+  try {
+    assert.equal(t.o.get("PTW-9003").isolations[0].verifiedBy, "ODOO");
+    assert.ok(t.o.get("PTW-1001").isolations.every((i) => i.verifiedBy === "ODOO"));
+    const pack = safetyPack(t.o.view({ id: "P-009", clearance: "supervisor" }), t.o.get(HLPB));
+    assert.deepEqual([pack.isolation[0].verified, pack.isolation[0].verifiedIn], [true, "Odoo"]);
+    assert.equal(pack.isolation[1].verifiedIn, null);
+  } finally { t.close(); }
+});
+
+test("G2 review 2 minors: undoing an abandon re-checks the person's competence", () => {
+  const s = createSystem({ seed: 7 }), o = s.ont;
+  const wo = act(s, "P-009", "create_work_order", { assetId: HLPB, title: "rings" }).objects[0];
+  const ex = act(s, "P-028", "start_execution", { workOrderId: wo, personId: "P-028" }).objects[0];
+  const ab = act(s, "P-009", "abandon_execution", { executionId: ex, reason: "wrong pump" });
+  for (const c of o.list("Competency", (c) => c.personId === "P-028" && c.competency === "trade:millwright")) o.upsert({ ...c, validTo: "2026-10-01" });
+  const r = s.actions.reverse(ab.id, as(s, "P-009"));
+  assert.equal(r.status, "refused");
+  assert.match(r.reason, /the person needs trade:millwright: trade:millwright lapsed on 2026-10-01/);
+  assert.equal(o.get(ex).state, "cancelled");
 });

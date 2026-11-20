@@ -3,7 +3,7 @@
 // (rulings 3-17). odooWriteBack sends Odoo only what WaterOS made: new work orders, their close, reservations (ruling 19).
 import { createHash } from "node:crypto";
 import { chunkByHeading } from "./kg/chunks.mjs";
-import { currentProcedure, stepNamed } from "./functions.mjs";
+import { currentProcedure, stepNamed, assetIsolation } from "./functions.mjs";
 import { actionIds } from "./actions.mjs";
 
 // every model read names its fields (a default read would fetch an employee's private fields too)
@@ -162,7 +162,7 @@ function mapAll(ont, d, { suppliers }) {
     add("x_permit", p, { id: p.name, type: "Permit", kind: val(p.kind), state: p.state === "issued" ? "open" : val(p.state), assetId, zoneId: (assetId && ont.get(assetId)?.zoneId) || equip.get(m2o(p.equipment_id))?.rec.x_zone || null,
       holderId: person(empPerson.get(m2o(p.receiver_id))), workOrderId: woOf(p.request_id), opened: iso(val(p.issued_at)) || iso(val(p.x_requested_at)), closed: iso(val(p.closed_at)), waitH: val(p.x_wait_h), note: clean(val(p.x_note)),
       // each keeps a stable id and its applier (a person WaterOS holds, else null), so a second person verifies it (Phase G2 review)
-      isolations: (p.isolations || []).map((i, k) => ({ isoId: `${p.name}/${k + 1}`, point: clean(i.point), kind: i.type ?? null, lockNo: i.lock_no ?? null, state: "applied", appliedBy: person(empPerson.get(m2o(i.applied_by_id))), verified: !!i.verified })) }, [["COVERS", assetId]]);
+      isolations: (p.isolations || []).map((i, k) => ({ isoId: `${p.name}/${k + 1}`, point: clean(i.point), kind: i.type ?? null, lockNo: i.lock_no ?? null, state: "applied", appliedBy: person(empPerson.get(m2o(i.applied_by_id))), verified: !!i.verified, verifiedBy: i.verified ? "ODOO" : null })) }, [["COVERS", assetId]]);
   }
   // the lifting register (Phase G2): bound to its equipment's asset when it has one, else to its zone
   for (const l of d["x_lifting.equipment"]) {
@@ -305,6 +305,24 @@ function suggestSops(sys, d, log) {
   return made.length;
 }
 
+// Odoo issuing a permit on an asset WaterOS already holds one open for keeps both, fail safe: assetIsolation locks every
+// intrusive step until one is closed. The shift supervisors who can see the asset are told once per set of permits, by an
+// alert the sync raises as ODOO (G2 review round 2). Returns how many it raised.
+function twoPermitsAlert(sys) {
+  const { ont } = sys, made = [], at = sys.tel.now();
+  for (const [assetId, ps] of Map.groupBy(ont.list("Permit", (p) => p.state === "open" && !!p.assetId), (p) => p.assetId)) {
+    const id = `ALT-2PTW-${assetId}`, evidence = ps.map((p) => p.id).sort();
+    if (ps.length < 2 || same(ont.get(id)?.evidence, evidence)) continue;
+    const title = `${assetIsolation(ont, assetId).clash}; intrusive steps stay locked until then`;
+    ont.upsert({ id, type: "Alert", targetId: assetId, assetId, zoneId: ont.get(assetId)?.zoneId ?? null, title, severity: "high", evidence, score: null, state: "active", at });
+    for (const x of ont.list("Person", (y) => y.role === "shift_supervisor" && ont.view({ id: y.id, clearance: y.clearance }).get(assetId)))
+      ont.upsert({ id: `NTF-2PTW-${assetId}-${x.id}`, type: "Notification", to: [x.id], audience: [x.id], minClearance: null, message: title, aboutId: id, at });
+    made.push(id);
+  }
+  if (made.length) sys.audit.append({ actor: "ODOO", actorKind: "system", action: "raise_alert", outcome: "done", objects: made });
+  return made.length;
+}
+
 export async function syncFromOdoo(sys, odoo, { log = () => {} } = {}) {
   const t0 = Date.now(), [d, moves] = await Promise.all([pull(odoo), odoo.searchRead("stock.move", [["reference", "=like", "WWOS/RSV-%"]], ["reference"])]);
   // an id WaterOS wrote back is never minted again, though a start without saved state (or after a crash between saves)
@@ -319,6 +337,8 @@ export async function syncFromOdoo(sys, odoo, { log = () => {} } = {}) {
   if (ended) byType["WorkOrder or Permit (state from Odoo)"] = ended;
   const suggested = suggestSops(sys, d, log);
   if (suggested) byType["Suggestion (SOP review)"] = suggested;
+  const clashes = twoPermitsAlert(sys);
+  if (clashes) byType["Alert (two open permits)"] = clashes;
   return { changed: Object.values(byType).reduce((a, b) => a + b, 0), byType, ms: Date.now() - t0 };
 }
 

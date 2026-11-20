@@ -45,7 +45,7 @@ export const AGENT_SPECS = [
     reads: [{ source: "connector:m365.mail" }, { source: "connector:m365.files" }, { source: "connector:google.sheets" }] })
 ];
 
-const HAZARD_COMPETENCE = { chlorine: "gas-safety:chlorine" };
+const { HAZARD_COMPETENCE } = F; // shared with the competence gate on assignment and start (G2 review round 2)
 
 // A verified note appended to its step as a sentence of its own: one full stop between, whatever either ends with (Phase F re-run)
 export const stepWithNote = (text, note) => {
@@ -70,9 +70,9 @@ export function assetInsight(ctx, assetId, partId) {
   const history = ctx.list("WorkOrder", (w) => w.assetId === assetId).sort((a, b) => String(b.planned).localeCompare(String(a.planned))).slice(0, 5);
   const deviations = ctx.list("Deviation", (d) => d.assetId === assetId && d.state !== "withdrawn");
   const permit = ctx.list("Permit", (p) => p.assetId === assetId && p.state === "open")[0] || null;
-  const iso = F.isolationOf(permit, ctx.list("IsolationPoint", (x) => x.assetId === assetId)), isolated = iso.isolated;
+  const iso = F.assetIsolation(ctx, assetId), isolated = iso.isolated;
   // in words, for the Copilot and the asset page: applied but unverified waits for a second person (Phase G2 review)
-  const isolation = isolated ? "applied and verified" : permit && !iso.missing.length && iso.unverified.length ? "applied, waiting for a second person's verification" : "not recorded";
+  const isolation = isolated ? "applied and verified" : iso.clash ? `locked: ${iso.clash}` : permit &&!iso.missing.length && iso.unverified.length ? "applied, waiting for a second person's verification" : "not recorded";
   const zone = ctx.get(asset.zoneId);
   const proc = F.currentProcedure(ctx.list("Procedure"), asset.template);
   const steps = proc ? proc.steps : [];
@@ -274,7 +274,7 @@ const LOGIC = {
 
     const me = m.from;
     const ex = runningJobOf(ctx, me);
-    const permitOn = (assetId) => F.isolationOf(ctx.list("Permit", (p) => p.assetId === assetId && p.state === "open")[0], ctx.list("IsolationPoint", (x) => x.assetId === assetId));
+    const permitOn = (assetId) => F.assetIsolation(ctx, assetId);
     const stepLine = (e) => {
       const pr = ctx.get(e.procedureId);
       const st = pr.steps.find((s) => s.step === e.steps.find((x) => x.state === "todo").step);

@@ -2,7 +2,7 @@
 // G2), step hazards, JSA and PPE, the lifting plan with the register's gear and certificates, and the MSDS, with what keeps
 // it from being complete. src is a view or an agent's context (anything with get and
 // list), so the pack holds only what its reader sees. Fields are picked, never spread: no person and no Execution.
-import { currentProcedure, isolationOf } from "./functions.mjs";
+import { currentProcedure, assetIsolation, pointIso } from "./functions.mjs";
 
 const LIFT = /\blift/i;
 // the current documents of the asset's make and model of these kinds, held on no other asset, and their chunks
@@ -14,9 +14,10 @@ const lines = (src, docs, keep) => [...new Map(docs.flatMap((d) => chunksOf(src,
 // today: the date a lifting certificate is judged on (the system clock's, from the caller)
 export function safetyPack(src, asset, { workOrderId = null, today = new Date().toISOString().slice(0, 10) } = {}) {
   const tag = asset.positionTag || asset.id;
-  const permit = src.list("Permit", (p) => p.assetId === asset.id && p.state === "open")[0] || null;
+  // two open permits are a gap of their own, never read as the first (G2 review round 2)
+  const iso = assetIsolation(src, asset.id), permit = iso.permit;
   const points = src.list("IsolationPoint", (x) => x.assetId === asset.id).sort((a, b) => a.order - b.order);
-  const iso = isolationOf(permit, points), missing = new Set(iso.missing), unverified = new Set(iso.unverified);
+  const missing = new Set(iso.missing), unverified = new Set(iso.unverified);
   // a valve's P&ID: the other valves on its filter in the same plant model
   const valve = src.get(asset.positionId)?.type === "Valve" ? src.get(asset.positionId) : null;
   const pid = valve ? src.list("Valve", (v) => v.modelId === valve.modelId && v.filter === valve.filter && v.id !== valve.id).map((v) => ({ id: v.id, tag: v.tag, kind: v.kind || null, normalState: v.normalState ?? null })) : [];
@@ -32,6 +33,7 @@ export function safetyPack(src, asset, { workOrderId = null, today = new Date().
   const gear = src.list("LiftingEquipment", (l) => l.assetId === asset.id || (!l.assetId && !!asset.zoneId && l.zoneId === asset.zoneId))
     .map((l) => ({ id: l.id, name: l.name, kind: l.kind || null, swlT: l.swlT ?? null, certificate: l.certificate || null, expires: l.certificateExpiry || null, expired: !!l.certificateExpiry && l.certificateExpiry < today }));
   const gaps = [
+    ...(iso.clash ? [iso.clash] : []),
     ...(points.length ? [] : [`no isolation list for ${tag}`]),
     ...(jsaDoc ? [] : [`no JSA for ${asset.template ? asset.template.replace(/_/g, " ") : tag}`]),
     ...(permit ? [] : ["no open permit"]),
@@ -44,7 +46,8 @@ export function safetyPack(src, asset, { workOrderId = null, today = new Date().
   return {
     assetId: asset.id, tag, workOrderId,
     permit: permit ? { id: permit.id, kind: permit.kind || null, state: permit.state } : null,
-    isolation: points.map((x) => ({ id: x.id, order: x.order, point: x.point, kind: x.kind || null, applied: !!permit && !missing.has(x.id), verified: !!permit && !missing.has(x.id) && !unverified.has(x.id) })),
+    isolation: points.map((x) => ({ id: x.id, order: x.order, point: x.point, kind: x.kind || null, applied: !!permit && !missing.has(x.id), verified: !!permit && !missing.has(x.id) && !unverified.has(x.id),
+      verifiedIn: !!permit && pointIso(permit, x)?.verifiedBy === "ODOO" ? "Odoo" : null })), // no person: only where it was verified
     pid,
     hazards: steps.filter((st) => st.hazard).map((st) => ({ step: st.step, hazard: st.hazard, permit: !!st.requires?.permit, isolation: !!st.requires?.isolation })),
     zoneHazard: src.get(asset.zoneId)?.hazard || null,

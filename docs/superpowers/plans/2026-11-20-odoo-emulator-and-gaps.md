@@ -1575,4 +1575,36 @@ review" tests in `test/phase-g-safety.test.mjs`, each seen failing first.
   an open permit, PTW-…"), since the step lock and the pack read the asset's first open permit; `record_isolation`
   refuses a permit that is not open.
 - Limits: the verify notice is per permit, not per isolation, and stays after the last point is verified (it is not
-  withdrawn on verify).
+  withdrawn on verify). Superseded in round 2.
+
+#### G2 review round 2
+
+The round-2 reviewer failed dacce93 on three Important findings. I-1 (Odoo-closed permits stayed open) was fixed in G1b
+(5ae3276: `close_permit` as ODOO at the sync and the poll). Tests: the "G2 review 2" tests in
+`test/phase-g-safety.test.mjs`, each seen failing first.
+- [x] **I-2: one open permit per asset, on every path.** `close_permit`'s undo is refused while another permit is open
+  on the asset ("HLP-B has another open permit, PTW-…; close it first"). Wherever two open permits exist anyway (Odoo,
+  an old state), nothing reads the first one silently: `assetIsolation(src, assetId)` in `functions.mjs` (used by
+  `complete_step`'s lock, Chat Intake's step line, `assetInsight` and `safetyPack`) returns `isolated: false` and a
+  `clash`, "2 open permits on HLP-B (PTW-a, PTW-b): close one". `stepLock` refuses any permit or isolation step with it,
+  the pack lists it as a gap, the Copilot says "locked: …". **Ruling (fail safe):** when Odoo issues a permit on an asset
+  WaterOS already holds one open for, the sync keeps both, so both stay locked, and raises one alert `ALT-2PTW-<asset>`
+  as ODOO (audited) with a notice to each shift supervisor who can see the asset; a later sync with the same permits
+  adds nothing.
+- [x] **I-3: the gate checks more than the trade.** `competent()` now also refuses a person whose own view does not
+  hold the work order ("the assignee can't see WO-…") and asks the zone's hazard competence at level 1
+  (`HAZARD_COMPETENCE`, moved to `functions.mjs` and shared with the Zone Guard): a chlorine-house job needs
+  `gas-safety:chlorine`. `test/phase-f-rerun` scheduled P-029 on a manager-level work order to show no notice was
+  sent; that is now a refusal, and still no notice.
+- [x] **Minors.** (1) A "waits for verification" notice is one per permit per supervisor and names the isolations it
+  waits on (`isoIds`); undoing one `record_isolation` takes only its own isolation off; a verify takes the isolation
+  off, a notice waiting on nothing goes, and the verify's undo brings it back. (2) Verifiers are by role as well as
+  clearance: shift supervisor, safety officer, reliability engineer, works manager; the planner and the finance officer
+  are refused. (3) The asset page's "Verify isolation" opens a list of the unverified points, each with its own
+  "Verify this point" button; nothing verifies them all at once. (4) An isolation Odoo marks verified carries
+  `verifiedBy: "ODOO"`, and the pack shows "applied and verified in Odoo" (`verifiedIn`), no person. One Odoo applied
+  with no applier WaterOS holds keeps `appliedBy: null`, so any verifier may verify it. (5) Only a point's latest
+  application counts (`pointIso`): a re-applied point needs verifying again, and a verify by text picks the latest.
+  (6) Undoing `abandon_execution` re-runs the competence gate, so a lapsed person's job does not come back.
+- Limits: the two-permit alert is not withdrawn when one permit closes (the steps unlock on their own); the role list
+  is the seed's role names, so a site with other titles needs it widened.
