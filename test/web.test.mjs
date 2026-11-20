@@ -479,8 +479,8 @@ test("an answer card escapes its text, marks its citations, and offers Add to bo
   assert.match(h, /data-addcite="SEN-HLP-B-vib_de"/);
   assert.match(h, /href="#\/board\/BRD-00001"/);
   assert.ok(!/data-addcite="BRD-/.test(h));
-  assert.ok(h.includes('<span class="bcite">[SEN-HLP-B-vib_de]</span>'));
-  assert.ok(!h.includes('<span class="bcite">[withheld]'), "only cited ids are marked as cites");
+  assert.match(h, /<span class="bcite" title="SEN-HLP-B-vib_de">\[[^\]]+\]<\/span>/);
+  assert.ok(!/<span class="bcite"[^>]*>\[withheld\]/.test(h), "only cited ids are marked as cites");
   assert.ok(h.includes('href="#/object/SEN-HLP-B-vib_de"'));
   assert.deepEqual([citeAdd("SEN-RAW-turb@2026-10-14T05:00Z..2026-10-14T06:00Z", []), citeAdd("BCM-00002", []), citeAdd("SEN-HLP-B-vib_de", [{ kind: "trend", ref: { ids: ["SEN-HLP-B-vib_de"] } }])], ["SEN-RAW-turb", null, null]);
   // a stored answer or snapshot's level rises with a board it quotes, so a cite of one is never added as a card
@@ -543,7 +543,7 @@ test("on a board, a primary button (Ask, Post) is white on blue, and a click on 
 test("a reply marks a cite written in any case or form, alone or in a bracket of several", async () => {
   const { answerHtml } = await import("../web/board.js");
   const html = answerHtml({ opts: { text: "see [brd-12@C7, SEN-X] and [BRD-12#c7;SEN-X] and [withheld]", citations: [{ id: "BRD-12#c7" }, { id: "SEN-X" }] } }, { esc: (s) => String(s ?? ""), nameOf: () => "x", cards: [] });
-  assert.match(html, /<span class="bcite">\[brd-12@C7, SEN-X\]<\/span>/);
-  assert.match(html, /<span class="bcite">\[BRD-12#c7;SEN-X\]<\/span>/);
-  assert.ok(!html.includes(`<span class="bcite">[withheld]`));
+  assert.match(html, /<span class="bcite" title="brd-12@C7, SEN-X">\[brd-12@C7; SEN-X\]<\/span>/);
+  assert.match(html, /<span class="bcite" title="BRD-12#c7;SEN-X">\[BRD-12#c7; SEN-X\]<\/span>/);
+  assert.ok(!/<span class="bcite"[^>]*>\[withheld\]/.test(html));
 });

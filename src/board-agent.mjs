@@ -55,7 +55,10 @@ const there = (view, cite) => {
 };
 // a card number past the board's cardSeq was never made, so a board touched by someone else during the run is no change
 const unmade = (view, cite) => { const [id, part = ""] = cite.split(/[@#]/), o = view.get(id); return !!o && /^c\d+$/.test(part) && num(part) > (o.cardSeq || 0); };
-const changed = (ont, board, texts, touched) => { const view = ont.view(atLevel(board)); return texts.some((t) => citeIds(t ?? "").some((c) => TRACKED.test(c) && touched.has(c.split(/[@#]/)[0]) && !there(view, c) && !unmade(view, c))); };
+// Only what the board could see when the run started counts (review round 5): a board, comment, answer or snapshot hidden
+// from it then, or made since, is no change, just withheld, so a 409 never tells that something above the board exists.
+const seenAt = (ont, board) => { const v = ont.view(atLevel(board)); return new Set(["Board", "BoardComment", "Answer", "ProjectSnapshot"].flatMap((t) => v.list(t).map((o) => o.id))); };
+const changed = (ont, board, texts, touched, seen) => { const view = ont.view(atLevel(board)); return texts.some((t) => citeIds(t ?? "").some((c) => { const id = c.split(/[@#]/)[0]; return TRACKED.test(c) && seen.has(id) && touched.has(id) && !there(view, c) && !unmade(view, c); })); };
 // a citation's label is the cited object's title, which a later raise could hide: scrubbed like the text
 const cites = (view, w, text) => citationsIn(view, text).filter((c) => !TRACKED.test(c.id) || there(view, c.id)).map((c) => ({ ...c, label: w(c.label) }));
 
@@ -145,7 +148,7 @@ export function createBoardAgent({ ont, tel, actions, siteAgent, read = (id, w) 
     const chat = chatId == null ? newestChat(board) : board.cards.find((c) => c.id === chatId && c.kind === "chat");
     if (chatId != null && !chat) throw fail(400, `no chat ${chatId} on this board`);
     if (chat && chat.opts.turns.length >= 40) throw fail(400, "this chat holds 40 turns; archive it and start a new one");
-    const k = count(viewer);
+    const k = count(viewer), seen = seenAt(ont, board);
     const reader = atLevel(board), view = ont.view(reader), w = withholder(ont, view), at = tel.now();
     // the board keeps the question scrubbed at its level, a member's name kept (product owner, 2026-11-20; ruling 22)
     const shown = withholder(ont, view, { members: board.minClearance })(q);
@@ -180,7 +183,7 @@ export function createBoardAgent({ ont, tel, actions, siteAgent, read = (id, w) 
     // gone; a turn that can't land then isn't the person's doing, so it gives the ask back
     try {
       const still = openBoard(viewer, boardId);
-      if (changed(ont, board, [r.answer, text, ...props.map((p) => p.text)], touched)) throw fail(409, CHANGED);
+      if (changed(ont, board, [r.answer, text, ...props.map((p) => p.text)], touched, seen)) throw fail(409, CHANGED);
       const res = actions.invoke({ action: "update_board", actor: { ...viewer, clearance: still.minClearance }, serverMade: true,
         params: { boardId, version: still.version, op: { op: "agent_turn", chatId: chatId ?? newestChat(still)?.id ?? null, turn: { question: shown, text, citations, model, commentId }, cards } } });
       if (res.status !== "done") throw fail(/no longer|is closed/.test(res.reason) ? 409 : 400, res.reason);
@@ -192,11 +195,11 @@ export function createBoardAgent({ ont, tel, actions, siteAgent, read = (id, w) 
   // Nothing is written: the person edits the draft and confirms it with close_board (ruling 8).
   async function draftIn(touched, viewer, boardId) {
     const board = openBoard(viewer, boardId);
-    const k = count(viewer);
+    const k = count(viewer), seen = seenAt(ont, board);
     const view = ont.view(atLevel(board)), w = withholder(ont, view);
     const r = await siteAgent.ask({ question: DRAFT_QUESTION, viewer: atLevel(board), preface: boardPreface(ont, board), record: false, scrub: unnamer(ont) });
     if (!r.model) return { text: w(draftFrom(board)), citations: [], model: null };
-    if (changed(ont, board, [r.answer], touched)) { uncount(k); throw fail(409, CHANGED); }
+    if (changed(ont, board, [r.answer], touched, seen)) { uncount(k); throw fail(409, CHANGED); }
     const text = w(r.answer).slice(0, 4000);
     return { text, citations: cites(view, w, text), model: llmModel() };
   }

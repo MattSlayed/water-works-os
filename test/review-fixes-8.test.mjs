@@ -1,0 +1,101 @@
+// Phase 4 review round 5: a mid-run change counts only for what the board could see at the start (no oracle for hidden
+// boards), card cites read c07 as c7, a raise/delete clears a lower board's origin it hides, and the chat's cite text.
+for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WWOS_LLM", "WWOS_LLM_PROVIDER"]) delete process.env[k];
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createSystem } from "../src/system.mjs";
+import { createKgTools } from "../src/kg/tools.mjs";
+import { createMemoryBackend } from "../src/kg/backend-memory.mjs";
+import { createSiteAgent, canonCite } from "../src/site-agent.mjs";
+import { createBoardAgent } from "../src/board-agent.mjs";
+import { canPick, citeText, answerHtml } from "../web/board.js";
+
+const sys = createSystem({ seed: 7 }), { ont } = sys;
+const as = (id) => ({ kind: "person", id, clearance: ont.get(id).clearance });
+const act = (action, params, who) => sys.actions.invoke({ action, params, actor: as(who) });
+const board = (who) => ont.get(act("create_board", { originId: "AST-85704" }, who).decision.objects[0]);
+const upd = (id, op, who = "P-028") => act("update_board", { boardId: id, version: ont.get(id).version, op }, who);
+const tools = createKgTools({ backend: createMemoryBackend(sys), ont, tel: sys.tel, crosswalk: {} });
+let script = [];
+const calls = [];
+const client = { beta: { messages: { create: async (req) => { calls.push(req); const r = script.shift(); return typeof r === "function" ? r() : r; } } } };
+const site = createSiteAgent({ ont, tel: sys.tel, tools, client });
+const agent = createBoardAgent({ ont, tel: sys.tel, actions: sys.actions, siteAgent: site, today: () => "2026-11-20" });
+const said = (text) => ({ stop_reason: "end_turn", content: [{ type: "text", text }] });
+const go = (p) => p.then(() => "landed", (e) => String(e.status));
+const lastTurn = (b) => ont.get(b).cards.find((c) => c.kind === "chat")?.opts.turns.at(-1);
+const hidden = () => { const h = board("P-001"); upd(h.id, { op: "set_level", level: "manager" }, "P-001"); return h; };
+
+test("a hidden board touched mid-run lands with its cite withheld: no 409 to tell it exists", async () => {
+  const Y = board("P-028"), H = hidden();
+  script = [async () => { upd(H.id, { op: "add_card", card: { kind: "note", opts: { text: "t" } } }, "P-001"); return said(`x [${H.id}#c1] y`); }];
+  assert.equal(await go(agent.ask(as("P-028"), Y.id, "q?")), "landed");
+  assert.ok(!lastTurn(Y.id).text.includes(H.id) && !lastTurn(Y.id).citations.some((c) => c.id.startsWith(H.id)));
+});
+
+test("a hidden board created, or a hidden comment posted, mid-run lands", async () => {
+  const Y = board("P-028"), H = hidden();
+  script = [async () => { const n = board("P-001"); upd(n.id, { op: "set_level", level: "manager" }, "P-001"); return said(`see [${n.id}]`); }];
+  assert.equal(await go(agent.ask(as("P-028"), Y.id, "q?")), "landed");
+  script = [async () => { act("comment_on_board", { boardId: H.id, text: "secret talk" }, "P-001"); return said(`see [${ont.list("BoardComment").at(-1).id}]`); }];
+  assert.equal(await go(agent.ask(as("P-028"), Y.id, "q?")), "landed");
+});
+
+test("the draft path: a hidden board touched mid-run gives a draft, not a 409", async () => {
+  const Y = board("P-028"), H = hidden();
+  script = [async () => { upd(H.id, { op: "add_card", card: { kind: "note", opts: { text: "t" } } }, "P-001"); return said(`Decided [${H.id}#c1].`); }];
+  assert.equal(await go(agent.draftConclusion(as("P-028"), Y.id)), "landed");
+});
+
+test("a board visible at the start and raised mid-run still refuses the turn", async () => {
+  const Y = board("P-028"), V = board("P-001");
+  script = [async () => { upd(V.id, { op: "set_level", level: "manager" }, "P-001"); return said(`see [${V.id}]`); }];
+  assert.equal(await go(agent.ask(as("P-028"), Y.id, "q?")), "409");
+  const W = board("P-001"); script = [async () => { upd(W.id, { op: "set_level", level: "manager" }, "P-001"); return said(`Decided [${W.id}].`); }];
+  assert.equal(await go(agent.draftConclusion(as("P-028"), Y.id)), "409");
+});
+
+test("a zero-padded card cite is that card: c07 is c7, no false 409 when its board is touched", async () => {
+  assert.equal(canonCite("brd-00012#c07"), "BRD-00012#c7");
+  assert.equal(canonCite("BRD-00012@C010"), "BRD-00012#c10");
+  const Y = board("P-028"), V = board("P-028");
+  script = [async () => { upd(V.id, { op: "add_card", card: { kind: "note", opts: { text: "t" } } }); return said(`see [${V.id}#c01]`); }];
+  assert.equal(await go(agent.ask(as("P-028"), Y.id, "q?")), "landed");
+  assert.ok(lastTurn(Y.id).citations.some((c) => c.id === `${V.id}#c1`));
+});
+
+test("a raise clears a lower board's origin that names a quoting Answer, and its ABOUT link", () => {
+  const B = board("P-008"); upd(B.id, { op: "add_card", card: { kind: "note", opts: { text: "BNOTE" } } }, "P-008");
+  ont.upsert({ id: "ANS-801", type: "Answer", minClearance: "technician", answer: "q", citations: [{ id: `${B.id}#c${ont.get(B.id).cardSeq}` }] });
+  const L = board("P-028");
+  ont.upsert({ ...ont.get(L.id), origin: { id: "ANS-801", type: "Answer" } }); ont.link(L.id, "ABOUT", "ANS-801"); // as before 878f573
+  assert.equal(upd(B.id, { op: "set_level", level: "supervisor" }, "P-008").status, "done");
+  assert.equal(ont.get(L.id).origin, null);
+  assert.ok(!ont.links(L.id, { rel: "ABOUT", dir: "out" }).some((l) => l.to === "ANS-801"));
+});
+
+test("+ Record offers no stored Answer or Snapshot, like Add to board", () => {
+  for (const type of ["Answer", "ProjectSnapshot"]) assert.ok(!canPick("record", { type }), type);
+  assert.ok(canPick("record", { type: "WorkOrder" }));
+});
+
+test("a cite bracket shows its short label, or the bare id without the range, still marked", () => {
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => `&${{ "&": "amp", "<": "lt", ">": "gt", '"': "quot" }[c]};`);
+  const id = "SEN-HLP-B-temp_de@2026-10-07T06:44:00Z..2026-10-14T06:45:00.000Z";
+  const out = citeText(esc(`Rising [${id}] and [SEN-X@2026-10-07..2026-10-08; WO-1] but [withheld].`), [{ id, label: "DE bearing temperature · 7 d" }, { id: "SEN-X@2026-10-07..2026-10-08" }], esc);
+  assert.ok(!out.replace(/<[^>]*>/g, "").includes("2026-10-07T06:44"), out); // the full id stays only as the title
+  assert.ok(out.includes(`<span class="bcite"`) && out.includes("[DE bearing temperature · 7 d]"), out);
+  assert.ok(out.includes("[SEN-X; WO-1]") && out.includes("[withheld]"), out);
+  const html = answerHtml({ opts: { by: "P-028", question: "q", text: `see [${id}]`, citations: [{ id, label: "DE <temp>" }] } }, { esc, nameOf: (x) => x, cards: [] });
+  const para = html.match(/<p class="banswer-t">.*?<\/p>/)[0];
+  assert.ok(para.includes("[DE &lt;temp&gt;]") && !para.replace(/<[^>]*>/g, "").includes("06:44:00Z.."), para);
+  // the web mirror reads a zero-padded card cite as the server does
+  assert.ok(citeText("[BRD-00012#c07]", [{ id: "BRD-00012#c7", label: "Note" }], esc).includes("[Note]"));
+});
+
+test("the board ask's system prompt says to claim only what put_on_board made this turn", async () => {
+  const Y = board("P-028");
+  calls.length = 0; script = [said("ok [SEN-RAW-turb]")];
+  await agent.ask(as("P-028"), Y.id, "q?");
+  assert.ok(calls[0].system.includes("Only say you put something on the board if you proposed it with put_on_board in this turn; say what is already on the board as already there."));
+});

@@ -41,7 +41,8 @@ export const tagsFor = (tags, ids) => Object.keys(tags).filter((t) => ids.includ
 const PLANT = ["Asset", "Position", "MachinePlacement", "Structure"]; // PLANT in src/boards.mjs
 // NOT_CARDS in src/boards.mjs, and PEOPLE in src/ontology.mjs (a person's data)
 export const NO_CARD = ["Board", "Decision", "Proposal", "BoardComment", "Person", "Competency", "Presence", "Participant", "Channel", "Message", "Execution", "Feedback"];
-export const canPick = (kind, o) => !o.audience?.length && (kind === "spec" || kind === "figure" ? o.type === "Asset" : kind === "model3d" ? PLANT.includes(o.type) : !NO_CARD.includes(o.type));
+// a stored Answer or Snapshot isn't offered either, as Add to board doesn't offer it (its level can rise with a board it quotes)
+export const canPick = (kind, o) => !o.audience?.length && (kind === "spec" || kind === "figure" ? o.type === "Asset" : kind === "model3d" ? PLANT.includes(o.type) : ![...NO_CARD, "Answer", "ProjectSnapshot"].includes(o.type));
 const VIEW = { physical: "Physical", blueprint: "Blueprint" };
 const DRAWN = ["sheet", "cad"]; // drawing cards: their SVG items carry data-tag
 const FOOTED = [...DRAWN, "model3d", "figure"]; // a drawing, 3D or figure body has no room for a source line: it sits under the body
@@ -81,13 +82,23 @@ export function citeAdd(cite, cards) {
   return /^(BRD|BCM|ANS|PSN)-/.test(id) || cards.some((c) => c.kind !== "answer" && c.ref?.ids?.includes(id)) ? null : id;
 }
 // Mirrors canonCite in src/site-agent.mjs (src/ isn't served).
-const canonCite = (c) => c.replace(/^(brd|bcm)-/i, (m) => m.toUpperCase()).replace(/^(psn|ans)-.*$/i, (m) => m.toUpperCase()).replace(/^(BRD-\d+)[@#](c\d+|conclusion)$/i, (m, b, p) => `${b}#${p.toLowerCase()}`);
+const canonCite = (c) => c.replace(/^(brd|bcm)-/i, (m) => m.toUpperCase()).replace(/^(psn|ans)-.*$/i, (m) => m.toUpperCase()).replace(/^(BRD-\d+)[@#](c\d+|conclusion)$/i, (m, b, p) => `${b}#${/^c\d/i.test(p) ? `c${Number(p.slice(1))}` : "conclusion"}`);
 // A reply's text, escaped, each [cite] of its citations marked (underlined, not colour alone); then the citations: an
 // object links to its page, a board to the board, and anything not yet a card offers Add to board.
+// Escaped text with each [cite] bracket marked and shown short: a cite's label from the citations, else its id without
+// its time range ("[SEN-HLP-B-temp_de@2026-10-07..]" reads "[DE bearing temperature · 7 d]"); the full id stays as its title.
+// A bracket of no citation ("[withheld]") is left as it is.
+export function citeText(text, citations, esc) {
+  const label = new Map((citations || []).map((c) => [c.id, c.label]));
+  return text.replace(/\[([^\]]{1,400})\]/g, (m, s) => {
+    const parts = s.split(/[;,]\s*/).map((x) => x.trim());
+    if (!parts.some((id) => label.has(canonCite(id)))) return m;
+    return `<span class="bcite" title="${s}">[${parts.map((id) => (label.get(canonCite(id)) ? esc(label.get(canonCite(id))) : id.replace(/@\d{4}-.*$/, ""))).join("; ")}]</span>`;
+  });
+}
 function replyHtml(t, { esc, cards }) {
-  const cited = new Set((t.citations || []).map((c) => c.id));
   // a bracket may hold several cites in any case or form, read as the server reads them; "[withheld]" is no cite
-  const text = esc(t.text).replace(/\[([^\]]{1,400})\]/g, (m, s) => s.split(/[;,]\s*/).some((id) => cited.has(canonCite(id.trim()))) ? `<span class="bcite">${m}</span>` : m);
+  const text = citeText(esc(t.text), t.citations, esc);
   const cites = (t.citations || []).map((c) => {
     const base = String(c.id).split(/[@#]/)[0], add = citeAdd(c.id, cards);
     // an object links to its page, a board to the board; a comment links nowhere (its board isn't in its id)

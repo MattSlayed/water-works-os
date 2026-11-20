@@ -1,6 +1,6 @@
 // Typed ontology actions, shared by people and agents (PRD §6.3, AD-02), and the action service that applies the
 // autonomy dial (BR-04, BR-05, FR-AGT-004) and writes Decisions, Proposals and Feedback (FR-GOV-002).
-import { rank } from "./ontology.mjs";
+import { rank, PEOPLE } from "./ontology.mjs";
 import { currentProcedure, stepLock, bandCheck, partNamesIn, stepRequires, staleAfter, reviewEvent } from "./functions.mjs";
 import { packageHash, currentPlantModel, writePlant } from "./plant.mjs";
 import { specFor, specId, promotionGap, MODES, checkWrite, approvalTerms, expectedEffect, shadowId } from "./harness.mjs";
@@ -74,7 +74,8 @@ const boardQuotes = (ont, hit) => {
 // when keep is null), live or archived, with their arrows; the cited id leaves the source line of any card a turn made.
 // A doc a removed turn made goes with it, cited or not, since it restates the turn; its other cards stay. A doc of an
 // @agent comment's turn goes with that comment (ruling 29). A card of any kind holding a quoting Answer or Snapshot goes
-// too, since its id would be left above the board (review round 4). Each touched board takes a new version.
+// too, since its id would be left above the board (review round 4), and so does an origin naming one, or a person's data,
+// set before such origins were refused (review round 5). Each touched board takes a new version.
 const unquote = (ont, at, hit, { keep = null, commentId = null } = {}) => {
   const quotes = (x) => (commentId != null && x.commentId === commentId) || cites(x, hit);
   for (const b of ont.list("Board", (o) => o.status !== "deleted" && (keep == null || rank(o.minClearance) < rank(keep)))) {
@@ -85,10 +86,11 @@ const unquote = (ont, at, hit, { keep = null, commentId = null } = {}) => {
       return from?.some(hit) ? { ...n, opts: { ...n.opts, agent: { ...n.opts.agent, from: from.filter((id) => !hit(id)) } } } : n;
     };
     const cards = b.cards.map(fix), archived = b.archived.map((a) => ({ ...a, item: fix(a.item) }));
-    if (cards.every((k, i) => k === b.cards[i]) && archived.every((a, i) => a.item === b.archived[i].item)) continue;
+    const origin = b.origin && (hit(b.origin.id) || PEOPLE.has(b.origin.type)) ? null : b.origin ?? null;
+    if (origin === (b.origin ?? null) && cards.every((k, i) => k === b.cards[i]) && archived.every((a, i) => a.item === b.archived[i].item)) continue;
     const gone = new Set([...b.cards.filter((k, i) => !cards[i]), ...b.archived.filter((a, i) => !archived[i].item).map((a) => a.item)].map((k) => k.id));
     const ends = (x) => !gone.has(x.from) && !gone.has(x.to);
-    ont.upsert({ id: b.id, type: "Board", cards: cards.filter(Boolean), arrows: (b.arrows || []).filter(ends), archived: archived.filter((a) => a.item && ends(a.item)), version: b.version + 1, updatedAt: at });
+    ont.upsert({ id: b.id, type: "Board", cards: cards.filter(Boolean), arrows: (b.arrows || []).filter(ends), archived: archived.filter((a) => a.item && ends(a.item)), origin, version: b.version + 1, updatedAt: at });
     syncAbout(ont, b.id);
   }
 };
