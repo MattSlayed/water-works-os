@@ -58,17 +58,20 @@ export function boardPreface(ont, board, chatId = null) {
 // The deterministic draft (ruling 10): the board's notes, the agent's last answers, and what was tried and dropped.
 export function draftFrom(board) {
   const notes = board.cards.filter((c) => c.kind === "note").slice(0, 5).map((c) => `- ${cut(c.opts?.text, 300)}`);
-  const answers = board.cards.flatMap((c) => (c.kind === "chat" ? c.opts.turns : c.kind === "answer" ? [c.opts] : [])).slice(-3).map((t) => `- ${t.question}: ${cut(t.text, 200)}`);
+  const answers = board.cards.flatMap((c) => (c.kind === "chat" ? c.opts.turns : c.kind === "answer" ? [c.opts] : [])).slice(-3).map((t) => `- ${t.question ?? "(question removed)"}: ${cut(t.text, 200)}`);
   const dropped = board.archived.filter((a) => !isArrow(a)).slice(0, 5).map((a) => cardLine(a.item));
   const out = [...(notes.length ? ["Notes on the board:", ...notes] : []), ...(answers.length ? ["Agent answers:", ...answers] : []), ...(dropped.length ? [`Tried and dropped: ${dropped.join(", ")}`] : [])];
   return out.length ? out.join("\n") : NOTHING;
 }
 
-// Claude off, the request's words choose the artifacts (ruling 27): a trend of the reply's cited sensors, then a doc.
+// Claude off, the request's words choose the artifacts (ruling 27): a trend of the reply's cited sensors that the request
+// names by a word of their name, tag or key (so "chart the turbidity" never charts vibration), then a doc.
+const words = (s) => String(s ?? "").toLowerCase().match(/[a-z0-9]+/g) || [];
+const names = (q, o) => { const own = words(`${o.name} ${o.tag} ${o.key}`); return words(q).some((w) => own.includes(w) || (w.length >= 4 && own.some((x) => x.startsWith(w)))); };
 export function proposalsFor(question, text, view) {
   const q = String(question), out = [];
   if (/\b(trends?|charts?|graphs?|plots?|visuali[sz]e)\b/i.test(q)) {
-    const ids = [...new Set(citationsIn(view, text).map((c) => c.id.split(/[@#]/)[0]))].filter((id) => view.get(id)?.type === "Sensor").slice(0, 4);
+    const ids = [...new Set(citationsIn(view, text).map((c) => c.id.split(/[@#]/)[0]))].filter((id) => view.get(id)?.type === "Sensor" && names(q, view.get(id))).slice(0, 4);
     if (ids.length) out.push({ kind: "trend", ids, window: /\b(week|7d|7 days|seven days)\b/i.test(q) ? "7d" : /\b(4h|4 hours|four hours|hour)\b/i.test(q) ? "4h" : "24h" });
   }
   if (/\b(docs?|documents?|reports?|write[- ]?up|summary|summari[sz]e)\b/i.test(q)) out.push({ kind: "doc" });

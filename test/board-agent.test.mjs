@@ -86,8 +86,19 @@ test("Claude off: the brief plus earlier conclusions; a chart or report request 
   for (const x of cards()) for (const y of cards()) assert.ok(x === y || !overlap(x, y), `${x.id} overlaps ${y.id}`);
   assert.deepEqual((await g.ask(as("P-028"), b.id, "Chart the turbidity over the last week")).made, []);   // already on the board
   assert.match(boardPreface(ont, ont.get(b.id), "c7"), /This chat so far \(oldest first\):\nNomsa Dlamini asked: What was decided before\?\nYou answered: /);
-  assert.deepEqual([proposalsFor("Plot it for the last 4 hours", "x [SEN-RAW-turb] [ALT-00005]", ont.view(as("P-028"))), proposalsFor("What next?", "x [SEN-RAW-turb]", ont.view(as("P-028")))],
+  assert.deepEqual([proposalsFor("Plot the turbidity for the last 4 hours", "x [SEN-RAW-turb] [ALT-00005]", ont.view(as("P-028"))), proposalsFor("What next?", "x [SEN-RAW-turb]", ont.view(as("P-028")))],
     [[{ kind: "trend", ids: ["SEN-RAW-turb"], window: "4h" }], []]);
+});
+test("Claude off, a chart is of the cited sensors the request names (name, tag or key), and none when it names none of them", () => {
+  const v = ont.view(as("P-028"));
+  assert.deepEqual(proposalsFor("Chart the turbidity", "x [SEN-HLP-B-vib_de] [SEN-RAW-turb]", v), [{ kind: "trend", ids: ["SEN-RAW-turb"], window: "24h" }]);
+  assert.deepEqual(proposalsFor("Chart the turbidity", "x [SEN-HLP-B-vib_de] [SEN-HLP-B-temp_de]", v), []);
+  assert.deepEqual(proposalsFor("Trend VT-602 over the week", "x [SEN-HLP-B-vib_de] [SEN-HLP-B-temp_de]", v), [{ kind: "trend", ids: ["SEN-HLP-B-vib_de"], window: "7d" }]);
+  assert.deepEqual(proposalsFor("Plot it for the last 4 hours", "x [SEN-RAW-turb]", v), []);
+});
+test("Claude off, a draft names a doc whose question was removed as such", () => {
+  const d = draftFrom({ cards: [{ kind: "answer", opts: { question: null, text: "Regrease the DE bearing" } }], archived: [] });
+  assert.equal(d, "Agent answers:\n- (question removed): Regrease the DE bearing");
 });
 test("with no chat named, a turn goes to the newest live chat; an archived one is skipped", async () => {
   const b = board("P-028", "AST-85704"), g = agent();

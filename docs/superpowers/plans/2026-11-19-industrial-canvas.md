@@ -2242,8 +2242,10 @@ Phase 5 (raise issue, draft work order) bounds what is left out here.
     Card refs are never scrubbed: a ref the level can't see drops the card (ruling 25). *Why:* "never reveal" holds
     for everything the agent writes, not just the first answer.
 27. **Claude off, the request's words choose the artifacts** (`proposalsFor(question, text, view)`):
-    - `/\b(trends?|charts?|graphs?|plots?|visuali[sz]e)\b/i` gives one `trend` of the reply's cited sensors (at most
-      4; none means no card). The window is `7d` for `week`, `7d`, `7 days` or `seven days`. It is `4h` for `4h`,
+    - `/\b(trends?|charts?|graphs?|plots?|visuali[sz]e)\b/i` gives one `trend` of the reply's cited sensors that the
+      request names: a word of the request equals a word of the sensor's name, tag or key, or (4+ letters) starts one
+      (at most 4; none means no card, so "chart the turbidity" on a pump board charts nothing rather than vibration;
+      review round 1). The window is `7d` for `week`, `7d`, `7 days` or `seven days`. It is `4h` for `4h`,
       `4 hours`, `four hours` or `hour`. Otherwise it is `24h`.
     - `/\b(docs?|documents?|reports?|write[- ]?up|summary|summari[sz]e)\b/i` gives a `doc` of the reply.
     - The trend comes first. Other words give no artifact.
