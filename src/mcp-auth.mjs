@@ -19,9 +19,10 @@ export const bindingFor = (ont, subject) => { const h = subjectHash(subject); re
 // The issuer's keys: its metadata (RFC 8414 first, then OIDC) names jwks_uri; keys are cached an hour. One fetch is in
 // flight at a time, shared by every request waiting on it, and a new one starts at most once a minute (an unknown kid, or
 // a failed discovery or JWKS read), for all requests together: made-up kids cannot hammer the issuer (review 1, M1).
-export function issuerKeys(issuer, fetchImpl = fetch, now = Date.now) {
+// Each fetch gives up after timeoutMs, so a hung issuer cannot hold a request (review 2).
+export function issuerKeys(issuer, fetchImpl = fetch, now = Date.now, timeoutMs = 5e3) {
   let jwksUri = null, keys = null, at = 0, tried = -Infinity, inflight = null;
-  const get = async (u) => { const r = await fetchImpl(u, { redirect: "error" }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); };
+  const get = async (u) => { const r = await fetchImpl(u, { redirect: "error", signal: AbortSignal.timeout(timeoutMs) }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); };
   const discover = async () => {
     const u = new URL(issuer), p = u.pathname.replace(/\/$/, "");
     for (const m of [`${u.origin}/.well-known/oauth-authorization-server${p}`, `${u.origin}/.well-known/openid-configuration${p}`, `${u.origin}${p}/.well-known/openid-configuration`]) {
@@ -37,7 +38,9 @@ export function issuerKeys(issuer, fetchImpl = fetch, now = Date.now) {
   return async (refresh) => {
     const due = now() - tried >= 60e3 && (!keys || refresh || now() - at > 3600e3);
     if (due && !inflight) { tried = now(); inflight = load().finally(() => { inflight = null; }); }
-    if (inflight) await inflight.catch(() => {}); // a failed refresh keeps the keys we had
+    // only a caller that needs fresh keys waits; a cached kid is answered at once, whoever started the refresh (review 2).
+    // A failed refresh keeps the keys we had.
+    if (inflight && (refresh || !keys)) await inflight.catch(() => {});
     if (!keys) throw new Error("issuer keys unavailable");
     return keys;
   };

@@ -407,6 +407,33 @@ test("issuer keys: one fetch in flight at a time, a failed discovery waits a min
   assert.ok(calls >= 2, "and is tried again after the minute");
 });
 
+test("issuer keys: a known kid never waits behind a refresh, and a hung issuer times out (review 2)", async () => {
+  const issuer = "https://idp.example";
+  let clock = 1e12, delay = 0, hang = false, signals = 0;
+  const fetchImpl = async (u, { signal } = {}) => {
+    if (signal) signals++;
+    if (hang) return new Promise((_, reject) => signal?.addEventListener("abort", () => reject(signal.reason)));
+    if (u.includes("well-known")) return { ok: true, json: async () => ({ issuer, jwks_uri: `${issuer}/jwks` }) };
+    await new Promise((r) => setTimeout(r, delay));
+    return { ok: true, json: async () => ({ keys: [{ kty: "RSA", kid: "k1" }] }) };
+  };
+  const keys = issuerKeys(issuer, fetchImpl, () => clock, 300);
+  assert.equal((await keys(false))[0].kid, "k1");
+  // a minute on, an unknown kid starts a slow refresh; a caller whose kid is cached is answered from the cache meanwhile
+  clock += 61e3; delay = 2000;
+  const refreshing = keys(true);
+  const t0 = Date.now();
+  assert.equal((await keys(false))[0].kid, "k1");
+  assert.ok(Date.now() - t0 < 500, `the cached kid waited ${Date.now() - t0} ms`);
+  await refreshing;
+  // an issuer that never answers: the fetch is abandoned after the timeout instead of holding the request
+  hang = true;
+  const cold = issuerKeys(issuer, fetchImpl, () => clock, 300), t1 = Date.now();
+  await assert.rejects(cold(false), /unavailable/);
+  assert.ok(Date.now() - t1 < 2000, `a hung issuer held the request ${Date.now() - t1} ms`);
+  assert.ok(signals > 0, "every fetch carries an abort signal");
+});
+
 test("the email is one configured claim, and only when email_verified is absent or true (M2)", async () => {
   const aud = "http://127.0.0.1:1/mcp", keys = async () => (await (await fetch(`${idp.issuer}/jwks`)).json()).keys;
   const who = (c, emailClaim) => verifyAccessToken(idp.sign({ iss: idp.issuer, aud, sub: "auth0|someone", iat: nowS(), exp: nowS() + 600, scope: "wateros.read", ...c }), { issuer: idp.issuer, audience: aud, keys, emailClaim }).then((r) => r.subject);
