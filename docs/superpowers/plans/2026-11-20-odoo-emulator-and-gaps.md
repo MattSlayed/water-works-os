@@ -153,3 +153,159 @@ Everything lives under `emulators/odoo/`. Nothing in `src/`, `web/`, the seed or
   - 112 documents;
   - 46 employees;
   - 81 equipment.
+
+## Phase A2 — WaterOS ↔ Odoo
+
+**Goal:** WaterOS reads the Riverbend Odoo emulator (or a real Odoo with the same models) at start, one way, into
+ontology objects with `source: "ODOO"` provenance, and writes back only what WaterOS itself made: new work orders,
+their close, and part reservations. Without `WWOS_ODOO_URL` nothing changes.
+
+New files: `src/connectors/odoo.mjs`, `src/odoo-sync.mjs`, `test/odoo-connector.test.mjs`, `test/odoo-sync.test.mjs`.
+Small edits:
+- `src/state.mjs`: untracked writes.
+- `src/connectors/index.mjs` and `src/agents.mjs`: the `erp.stockItems` and `cmms` reads.
+- `src/server.mjs`: boot.
+- `src/actions.mjs`: a proposed step may say it is not intrusive.
+
+`emulators/odoo/` is not touched.
+
+### Rulings
+
+1. **Client.** `connectOdoo({ url, db, login, key, timeoutMs = 10000 })` speaks Odoo's external JSON-RPC
+   (`common.authenticate`, then `object.execute_kw`).
+   - An Odoo error becomes an `Error` named `OdooError` carrying Odoo's exception name and message.
+   - The key is never put in a message or a log line; any echo of it is redacted.
+   - `searchRead` pages by `id` in pages of 200 and always names its fields, so `hr.employee` private fields are never
+     fetched.
+2. **Boot.**
+   - `WWOS_ODOO_URL` turns the sync on. `WWOS_ODOO_DB` defaults to `riverbend`.
+   - The service account is `WWOS_ODOO_LOGIN`, default `admin`. The sync reads as an integration user with full
+     access, and WaterOS applies its own clearance afterwards.
+   - The key is `WWOS_ODOO_KEY`. Only for a loopback URL (`localhost`, `127.0.0.1`, `::1`) is it derived by the
+     emulator's documented scheme (A1 ruling 4).
+   - The sync runs after `createSystem` and before the start-of-shift agents.
+   - Any failure logs one line (no key) and the server starts as today. With no URL, no code path changes.
+3. **One way, and Odoo never overwrites WaterOS.**
+   - An object WaterOS changed after the seed (an id in the change tracker) is never touched.
+   - A seed object that Odoo also holds is only filled in: a field is added when WaterOS has none.
+   - An object the sync made is updated field by field when Odoo's record changed.
+   - The exception is a Competency expiry, where Odoo (HR) is the system of record.
+4. **Provenance.** `{ source: "ODOO", source_uri: "odoo://<model>/<id>", source_version }`.
+   - `source_version` is `write_date` when the record has one. The emulator has none, so it falls back to the first 12
+     hex characters of a sha256 of the record.
+   - A sync-filled seed object keeps its seed provenance.
+5. **Sync writes are not saved state.** They are redone at every start, so `trackChanges` ignores writes made inside
+   `changes.untracked(fn)`.
+   - A later change by a person or an agent to a synced object is tracked and saved as usual.
+   - The SOP proposal (ruling 13) is a real WaterOS decision, so it is tracked.
+6. **Idempotent.** A second sync emits no ontology event and returns `changed: 0`. Records deleted in Odoo are not
+   removed (the emulator has no unlink); that is left for a later phase.
+7. **Work orders.** `maintenance.request` maps to `WorkOrder`.
+   - Ids: the 44 seeded requests keep their `WO-260xx` ids. Every other name becomes `WO-` + the name with `/` → `-`
+     (`MR/2025/0001` → `WO-MR-2025-0001`).
+   - Fields: `assetId` from the equipment, `title` = `x_subject`, `kind` CM/PM, and `priority` "3"…"0" → P1…P4.
+   - `state`: New Request → requested, Approved → open, Planned or Permit → scheduled, In Progress → in_progress,
+     Done → closed, Cancelled → cancelled.
+   - Also: `assigneeId` from the user's `x_wwos_person`, `planned`, `closed`, `hours`, `requested`, `failureCode`,
+     `rootCause`, `downtimeH`, `partsWaitH` and `permitId` (the permit reference).
+8. **Technician notes.** `x_tech_notes` comes in as `WorkOrder.notes` and is shown as it is, like board comments:
+   - the KG scrub already withholds WaterOS people's names and ids from Claude;
+   - the name of a person WaterOS does not hold (the retired millwright, A1 ruling 13) is replaced with `[withheld]` at
+     import, in every free-text field the sync brings in.
+
+   Mining the notes into Findings or KnowledgeNotes is phase E, not here.
+9. **As-found.** One unnamed **AsFound** per request with `x_as_found`, id `AF-<woId>`:
+   `{ workOrderId, assetId, at, readings: [{ key, value, specId }], failureCode, rootCause }`.
+   - It carries no person id or name: it is not a people type and agents may read it.
+   - `specId` is `SPC-<tag>-<key>` when that Spec exists, else null.
+   - It is linked FOR its work order.
+10. **Stock.**
+    - One **StockItem** per `product.product`, with id = `default_code` (`STK-4112`):
+      `{ code, name, onHand, reserved, bin, leadDays, supplierId, supplierName, unitPrice }`.
+    - `onHand` and `reserved` are the sums of its `stock.quant` rows.
+    - `supplierId` is the WaterOS ERP supplier (`SUP-xx`) with the same name, else null.
+    - `Part.stockItemId` is set by matching `Part.erpNo` to a product's `x_wwos_erp_no`, only among the products on
+      that asset's equipment BOM, because the old codes collide across families.
+    - The sync never changes `Part.stock`.
+11. **Valve assets.** The 48 valve equipment records become `Asset`s with id `AST-VLV-<x_tag>`.
+    - `template` = the category's `x_template` (`valve_butterfly`…) and `assetClass` = the category name.
+    - `positionTag` = the tag. Make, model, serial, criticality, state and installed come from the equipment.
+    - `positionId` = `x_wwos_valve`, the released plant model's Valve item. `zoneId` = that Valve's zone.
+    - Valves have no Position, sensors or procedure, so the PLANT lists, Asset Watch and the brief see no new shape.
+      A test runs every start-of-shift agent after a sync.
+12. **Documents.** Every `documents.document` becomes a `Document` with id `DOC-ODOO-<id>`.
+    - Fields: `kind` = `x_kind` as is (SOP, OEM, JSA, MSDS, PROCESS, ISOLATION, INVESTIGATION), `title`, `revision`,
+      `status`, `effective`, `template` (from the category), `assetId` (from the equipment), `body`, and
+      `minClearance` = `x_min_access`.
+    - It is chunked with `chunkByHeading` (its title as the heading) and linked by HAS_CHUNK. Each chunk carries the
+      document's `minClearance`.
+    - The superseded SOP rev C comes in with `status: "superseded"`.
+13. **SOP rev D is proposed, not released.** A `SOP` document with `x_steps` is proposed as the next Procedure version
+    of its template through `propose_procedure_version`, as a person.
+    - The person is the first WaterOS person holding a current `c-author` competence, since only such a person may
+      propose. The reason names the Odoo document.
+    - A manager releases it through the existing flow.
+    - A proposal whose reason already names the document is not made again.
+    - `propose_procedure_version` gains one thing: a new step may say `intrusive: false`, and may give its `hazard` and
+      `expectedMinutes`. Without that, rev D's readings step (taken with the pump running) would be locked behind the
+      permit.
+14. **Isolation points.** One **IsolationPoint** per `x_points` entry of an ISOLATION document:
+    `ISP-<tag>-<nn>` = `{ assetId, documentId, order, point, kind }`.
+15. **HSE.** `x_hse.event` → **HseEvent** (id = name), `minClearance: "supervisor"`:
+    `{ category, severity, state, at, assetId, workOrderId, description, rootCause, correctiveAction }`.
+    It holds no person: the injured or reporting employee is not imported.
+16. **Permits.** `x_permit` → `Permit` (id = name, `PTW-1001`…), in the WaterOS permit shape:
+    `{ kind, state (issued → open), assetId, zoneId, holderId (the receiver), workOrderId, opened, closed, waitH, note,
+    isolations: [{ point, kind, lockNo, state: "applied", verified }] }`.
+    - Who applied each lock and who issued the permit are not imported.
+    - The seeded open `PTW-0412` is only filled in.
+17. **Competencies.** For each `hr.employee.skill` with an expiry, the matching WaterOS Competency (same person, and
+    `competency` = the skill's `x_key`) takes Odoo's `validTo` when it differs. Skills WaterOS doesn't track are not
+    created, and people are not imported.
+18. **Connector reads.**
+    - `erp.stockItems()` lists the StockItems.
+    - `cmms` gives `workHistory(assetId)`, `asFound(assetId)` and `documents(kind, template)`.
+    - Both are in the agents' `READS` allowlist and the IT catalogue lines that already exist.
+    - `cmms` reads through the run's view, so clearance holds. Its work history leaves out the assignee and the notes.
+    - Purchase orders stay the accounts-payable set already seeded; the Odoo POs are not imported in A2.
+19. **Write-back** applies only to what WaterOS made. It runs after the action has succeeded, never blocks, and logs a
+    failure in one line.
+    - `create_work_order` → `maintenance.request` create, named with the WaterOS id. It is skipped if a request with
+      that name already exists.
+    - A non-Odoo work order turning `closed` → `write` stage Done on the request with its name.
+    - `reserve_parts` → one `stock.move` per stock item (state `assigned`, reference `WWOS/<RSV id>`). It is skipped if
+      that reference exists.
+    - `pending()` lets a test wait for the writes.
+
+### Tasks
+
+- [ ] **A2.1 Client** (`src/connectors/odoo.mjs`). Tests (`test/odoo-connector.test.mjs`), against the emulator on
+  port 0:
+  - authenticate and `searchRead` paging;
+  - an Odoo error is thrown as `OdooError` with Odoo's name;
+  - a bad key is refused, and the key is in no message;
+  - a hung server times out.
+- [ ] **A2.2 Sync** (`src/odoo-sync.mjs`, `src/state.mjs`, `src/actions.mjs`). Tests (`test/odoo-sync.test.mjs`), with
+  `createSystem({ seed: 7 })` and the emulator at seed 11:
+  - WO-26042's failure code;
+  - AsFound for WO-26005 with 0.484 and no person in it;
+  - StockItem STK-4112's on-hand = its quant;
+  - `PRT-HLP-B-13.stockItemId`;
+  - 48 valve Assets on their Valve items;
+  - SOP rev D proposed as v4 (draft), with v3 still released;
+  - HLP-B isolation points;
+  - a technician view sees no HSE event or investigation, and a supervisor does;
+  - a second sync changes nothing;
+  - a WaterOS change is never overwritten, and an Odoo change to a synced object is pulled;
+  - sync writes are not in `changes()`;
+  - every start-of-shift agent runs clean after a sync.
+- [ ] **A2.3 Connector reads** (`erp.stockItems`, `cmms`): through the view, and on the READS allowlist.
+- [ ] **A2.4 Boot and write-back** (`src/server.mjs` `odooFor`, `src/odoo-sync.mjs` `odooWriteBack`). Tests:
+  - no URL → null and no log;
+  - a non-loopback URL without a key is off, with one line;
+  - a loopback URL syncs;
+  - `create_work_order` → the request exists in the emulator under the WaterOS id;
+  - a close → stage Done;
+  - `reserve_parts` → a stock move;
+  - the key appears in no log line.
+- [ ] **A2.5 Full suite** green (1006 before), with the existing tests untouched.
