@@ -12,7 +12,7 @@ import { jobBrief, correctionsFor } from "./brief.mjs";
 import { WORKS_MAILBOX } from "./connectors/engineering.mjs";
 import { runEvals } from "./evals.mjs";
 import { rank, CLEARANCES } from "./ontology.mjs";
-import { aboutIds, applyOp } from "./boards.mjs";
+import { aboutIds, applyOp, freeSpot, neededLevel } from "./boards.mjs";
 import { assess, ASSESS_KINDS } from "./assess.mjs";
 import { llmEnabled } from "./llm.mjs";
 import { dueStudioAgents, screen, planFromText, composeWithClaude, validateStatement, statementFromSentences, replay } from "./studio.mjs";
@@ -522,6 +522,28 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       const r = actions.invoke({ action: "update_board", params: { boardId: board.id, version: still.version, op: { op: "add_card", card } }, actor, serverMade: true });
       if (r.status !== "done") throw new HttpError(boardStatus(r.reason), r.reason);
       return { ...ont.view(v).get(board.id), cardId: r.decision.params.id }; // the card it made, so the client moves that one
+    }],
+    // raise an issue or draft a work order from a card (plan phase 5): the action runs as the person, unchanged; its
+    // record is carded by their own add_card only when the board's level sees it, else they alone are told
+    ["POST", /^\/api\/boards\/([^/]+)\/act$/, async (v, m, url, req) => {
+      const b = await body(req), board = ont.view(v).get(decodeURIComponent(m[1]));
+      if (board?.type !== "Board") throw new HttpError(404, "This board was deleted, or you can no longer see it.");
+      if (board.status !== "open") throw new HttpError(409, `${board.id} is closed; reopen it to edit`);
+      if (!["raise_issue", "create_work_order"].includes(b.action)) throw new HttpError(400, "a board raises an issue or drafts a work order, nothing else");
+      const title = typeof b.title === "string" ? b.title.trim() : "";
+      if (!title || title.length > 200) throw new HttpError(400, "a title is 1 to 200 characters");
+      if (b.action === "create_work_order" && b.priority != null && !["P1", "P2", "P3", "P4"].includes(b.priority)) throw new HttpError(400, "priority is P1, P2, P3 or P4");
+      const params = { title, assetId: b.assetId ?? null, ...(b.action === "create_work_order" && b.priority ? { priority: b.priority } : {}) };
+      const made = boardAct(v, b.action, params);
+      const need = neededLevel(ont, made), from = board.cards.find((c) => c.id === b.from);
+      let cardId = null, note = null;
+      if (!need || rank(need) > rank(board.minClearance)) note = `${made} is made, but it needs ${need ?? "more"} clearance and this board is ${board.minClearance}, so it is not on the board.`;
+      else {
+        const at = freeSpot(board.cards, { x: from ? from.x + from.w + 40 : 40, y: from ? from.y : 40, w: 340, h: 220 });
+        const r = actions.invoke({ action: "update_board", params: { boardId: board.id, version: board.version, op: { op: "add_card", card: { kind: "record", ref: { ids: [made] }, ...at } } }, actor: v });
+        if (r.status === "done") cardId = r.decision.params.id; else note = `${made} is made, but it is not on the board: ${r.reason}`;
+      }
+      return { ...ont.view(v).get(board.id), made, cardId, note };
     }],
     // the released model's P&ID sheets, drawn and pruned to the viewer like the 3D view (src/drawings/sheet.mjs)
     ["GET", /^\/api\/plant\/sheets$/, () => pidSheets().map((s) => ({ number: s.number, rev: s.rev }))],
