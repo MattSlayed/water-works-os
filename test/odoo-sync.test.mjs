@@ -44,9 +44,9 @@ test("work orders: the 44 seeded ones keep their ids and are only filled in; the
   assert.deepEqual([mr.kind, mr.state, mr.assetId, mr.title, mr.planned], ["PM", "closed", "AST-30819", src.x_subject, "2025-04-18"]);
   assert.equal(mr.prov.source, "ODOO");
   assert.equal(mr.prov.source_uri, "odoo://maintenance.request/1");
-  assert.match(mr.prov.source_version, /^[0-9a-f]{12}$/);
+  assert.match(mr.prov.source_version, /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/); // the record's write_date
   assert.ok(o.links(mr.id, { rel: "TARGETS", dir: "out" }).some((l) => l.to === "AST-30819"));
-  assert.equal(o.list("WorkOrder", odooMade).length, 325 - 44);
+  assert.equal(o.list("WorkOrder", odooMade).length, 322 - 44);
   // the retired millwright is not a WaterOS person: his name is withheld from every imported text
   const johan = o.list("WorkOrder", (w) => /Nobody wrote down how/.test(w.notes || ""))[0];
   assert.match(johan.notes, /\[withheld\] always did these/);
