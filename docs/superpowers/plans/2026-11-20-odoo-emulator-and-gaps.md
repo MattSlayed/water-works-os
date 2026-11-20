@@ -1159,10 +1159,19 @@ Steward suggestion that becomes the engineer's own `propose_procedure_version`. 
     Priorities (P1–P4) and plant ids are left alone.
   - M1: cypher rows go through the unnamer too.
   - M2: a note of 3+ words and 15+ characters, copied whole, is refused.
-  - M3: withdrawing a note removes the notifications its verify sent, and the undo restores them.
+  - M3: withdrawing a note removes the notifications its verify sent. A withdraw is itself a reverse, which nothing undoes,
+    so its returned undo is never run.
 - Known limits:
   - The unnamer also takes a staff name that is a common word ("Zulu time", "a precious gift"). No equipment word collides.
   - Deliberate Unicode obfuscation of a name or a copied note (zero-width spaces, homoglyphs) passes, the same class
     as a paraphrase.
   - The miner's role substitution keeps the old token rule, so a stored note can keep a hyphenated name. Members
     may read it; Claude never sees it.
+- [x] **Review round 4** (Phase E). C1: an isiZulu prefix joined to a name ("uZanele", "noSipho", "kaZulu") hid it
+  from the unnamer; this is natural writing, not obfuscation. A lower-to-upper change is now a token edge, which also
+  covers CamelCase joins ("ZaneleZulu", "vanWyk"). Person ids are now caught with any separator (space, underscore, dot,
+  en dash) and with extra zeros ("P-0030"). Field names ("assetId", "workOrderId") are unchanged, and the
+  over-redaction sweep found no equipment word lost.
+- Known limits:
+  - A tag "P-12" to "P-45" would be read as a person id. No such tag exists in the data.
+  - Lowercase joins ("zanelezulu@…") and the Afrikaans diminutive ("Wernertjie") pass.

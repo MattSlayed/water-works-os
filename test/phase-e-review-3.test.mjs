@@ -50,3 +50,14 @@ test("review 3, M3: withdrawing a verified note takes the notifications it sent"
   assert.equal(s.actions.reverse(add.id, P("P-028")).status, "done");
   assert.equal(o.list("Notification", (x) => x.aboutId === kn).length, 0);
 });
+
+test("review 4, C1: an isiZulu prefix or a CamelCase join hides no name, and a person id goes in any separator", () => {
+  const s = createSystem({ seed: 7 }), o = s.ont, un = unnamer(o);
+  const [first, last] = [o.get("P-028").name.split(" ")[0], o.get("P-028").name.split(" ").at(-1)];
+  for (const c of [`u${first} uthi akukho`, `no${first}`, `ku${first}`, `ka${last}`, `${first}${last}`, `@${first}Z`]) {
+    const out = un(c);
+    assert.doesNotMatch(out, new RegExp(`${first}|${last}`), `${c} -> ${out}`);
+  }
+  for (const c of ["P 030", "P_030", "P.030", "P\u2013030", "P-0030"]) assert.equal(un(`ask ${c} first`), "ask [withheld] first", c);
+  for (const keep of ["assetId", "workOrderId", "positionTag", "KnowledgeNote", "PRT-HLP-B-09", "priority P3", "P&ID"]) assert.equal(un(keep), keep);
+});

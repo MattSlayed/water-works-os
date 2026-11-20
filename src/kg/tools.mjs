@@ -46,8 +46,15 @@ export const unnamer = (ont) => {
     .filter((x) => x.length >= 3 && !PARTICLES.has(x.toLowerCase())).sort((a, b) => b.length - a.length).map((x) => esc(x).replace(/ /g, "\\s+"));
   const re = t.length ? new RegExp(`(?<!\\p{L})(?:${t.join("|")})(?!\\p{L})`, "giu") : null;
   const ids = new Set(people.map((p) => p.id.toUpperCase()));
-  const pid = (m, d) => (ids.has(`P-${d.padStart(3, "0")}`) ? "[withheld]" : m);
-  return (s) => { const u = re ? s.replace(re, "[withheld]") : s; return u.replace(/(?<![\p{L}\d])p(?:-(\d{2,4})|(\d{3,4}))(?!\d)/giu, (m, a, b) => pid(m, a ?? b)); };
+  const pid = (m, d) => (ids.has(`P-${String(Number(d)).padStart(3, "0")}`) ? "[withheld]" : m);
+  // a lower-to-upper change is a token edge too, so an isiZulu prefix ("uZanele", "noSipho", "kaZulu") or a CamelCase join
+  // ("ZaneleZulu", "vanWyk") hides no name; a NUL marks the edge for the match and goes after (Phase E review 4, C1)
+  const EDGE = "\u0000";
+  return (s) => {
+    const marked = s.replace(/(\p{Ll})(?=\p{Lu})/gu, `$1${EDGE}`);
+    const u = (re ? marked.replace(re, "[withheld]") : marked).replaceAll(EDGE, "");
+    return u.replace(/(?<![\p{L}\d])p(?:[-_ .–](\d{2,4})|(\d{3,4}))(?!\d)/giu, (m, a, b) => pid(m, a ?? b));
+  };
 };
 // Free text as Claude may read it at this view: through the withholder, then the unnamer
 const claudeText = (ont, view) => { const w = withholder(ont, view), un = unnamer(ont); return (s) => un(w(s)); };
