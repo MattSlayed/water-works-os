@@ -6,8 +6,8 @@ import { sheetOf } from "./drawings/make.mjs";
 import { WINDOWS } from "./history.mjs";
 import { figureFor } from "./figures.mjs";
 
-export const KINDS = ["sheet", "model3d", "trend", "record", "note", "spec", "cad", "assessment", "figure", "answer", "chat"];
-export const SIZE = { sheet: [660, 440], model3d: [660, 440], trend: [340, 200], record: [340, 220], note: [260, 180], spec: [340, 320], cad: [660, 440], assessment: [340, 260], figure: [480, 380], answer: [380, 300], chat: [380, 420] };
+export const KINDS = ["sheet", "model3d", "trend", "record", "note", "spec", "cad", "assessment", "figure", "answer", "chat", "procedure"];
+export const SIZE = { sheet: [660, 440], model3d: [660, 440], trend: [340, 200], record: [340, 220], note: [260, 180], spec: [340, 320], cad: [660, 440], assessment: [340, 260], figure: [480, 380], answer: [380, 300], chat: [380, 420], procedure: [440, 480] };
 // what an agent turn may put on a board (plan phase 4, ruling 24)
 export const ARTIFACT_KINDS = KINDS.filter((k) => k !== "note" && k !== "chat");
 // their level can rise after they land on a lower board, which would leave their id behind
@@ -38,6 +38,12 @@ export function checkCard(ont, board, card) {
   }
   if ((card.kind === "spec" || card.kind === "figure") && refIds(card).length !== 1) return `a ${card.kind} card is one asset`;
   if (card.kind === "figure" && !figureFor(refIds(card)[0])) return `${labelOf(ont.get(refIds(card)[0]))} has no figure`;
+  // a procedure card is the procedure and the asset it is run on, which the Start job and the spec bands need (Phase B ruling 9)
+  if (card.kind === "procedure") {
+    const [p, a] = refIds(card).map((id) => ont.get(id));
+    if (refIds(card).length !== 2 || p.type !== "Procedure" || a.type !== "Asset") return "a procedure card is one procedure and its asset";
+    if (p.template !== a.template) return `${p.id} is not ${labelOf(a)}'s procedure`;
+  }
   if (card.kind === "sheet" && !sheets(ont).includes(card.ref.sheet)) return `no sheet ${card.ref.sheet}`;
   if (card.kind === "cad" && !dxfs(ont).includes(card.ref.sheet)) return `no drawing ${card.ref.sheet}`;
   return null;

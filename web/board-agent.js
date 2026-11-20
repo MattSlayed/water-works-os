@@ -14,11 +14,58 @@ export function madeText(made, cards, badge = {}) {
   return live.length ? `Put on the board: ${live.map((c) => `${badge[c.kind] || c.kind} ${c.id}`).join(", ")}` : "";
 }
 
+// ---- the chips (2026-11-20 plan, Phase B ruling 8): on the chat card and the Technician Copilot; none calls Claude ----
+export const CHIPS = [{ id: "sop", label: "What is the SOP for this?" }, { id: "steps", label: "Create a list of instructions" },
+  { id: "safety", label: "Safety pack", disabled: true, note: "coming" }, { id: "past", label: "Past jobs" }, { id: "spares", label: "Spares" }];
+// off: every chip disabled (a closed board); Safety pack always is, until Phase C
+export const chipsHtml = (esc, off = false) => `<div class="btns bchips" role="group" aria-label="Quick looks, from the records (no Claude)">${CHIPS.map((c) => `<button type="button" class="btn" data-chip="${c.id}"${c.disabled || off ? " disabled" : ""}${c.note ? ` title="${esc(c.label)}: ${c.note}"` : ""}>${esc(c.label)}${c.note ? ` (${c.note})` : ""}</button>`).join("")}</div>`;
+// The asset a board's chips are about: its origin when an asset or position, else the asset on a procedure, spec or figure
+// card, else a 3D card's one plant item (a work order's board shows its position). The server resolves a position.
+export function chipSubject(board) {
+  if (["Asset", "Position"].includes(board.origin?.type)) return board.origin.id;
+  const c = board.cards.find((x) => ["procedure", "spec", "figure"].includes(x.kind));
+  if (c) return c.kind === "procedure" ? c.ref.ids[1] : c.ref.ids[0];
+  return board.cards.find((x) => x.kind === "model3d" && x.ref.ids.length === 1)?.ref.ids[0] ?? null;
+}
+// Closed work orders newest first (by closing date), none private to named people. Mirrors lastClosed in src/boards.mjs.
+export const lastClosed = (wos, n = Infinity) => wos.filter((w) => w.state === "closed" && !w.audience?.length)
+  .sort((a, b) => String(b.closed || b.planned || "").localeCompare(String(a.closed || a.planned || "")) || b.id.localeCompare(a.id)).slice(0, n);
+// What a chip puts on a board from the asset's context (GET /api/assets/:id/context) and its work orders; null: nothing.
+export function chipCard(chip, ctx, wos = []) {
+  const rec = (ids) => (ids.length ? { kind: "record", ref: { ids } } : null);
+  if (chip === "sop" || chip === "steps") return ctx.procedure ? { kind: "procedure", ref: { ids: [ctx.procedure.id, ctx.asset.id] } } : null;
+  if (chip === "past") return rec(lastClosed(wos, 3).map((w) => w.id));
+  // a card holds at most 20 records (src/boards.mjs)
+  if (chip === "spares") return rec(ctx.parts.map((p) => (p.stock?.source === "StockItem" ? p.stock.stockItemId : p.id)).slice(0, 20));
+  return null;
+}
+// A procedure's steps with what each needs, and the spec band and latest reading for the step's measure; ex: my running job.
+export const procedureRows = (proc, specs = [], ex = null) => proc.steps.map((st) => ({ step: st.step, text: st.text, hazard: st.hazard || null,
+  permit: !!st.requires?.permit, isolation: !!st.requires?.isolation, reading: st.requires?.reading || null, minutes: st.expectedMinutes ?? null,
+  specs: specs.filter((s) => s.step === st.step), done: ex?.steps.find((x) => x.step === st.step)?.state === "done" }));
+const inBand = (s, v) => v >= s.lo && v <= s.hi;
+const specLine = (s, esc) => `${esc(s.measure)} ${esc(s.lo)}–${esc(s.hi)} ${esc(s.unit)}${s.target != null ? ` (target ${esc(s.target)})` : ""} · ${s.latest
+  ? `latest ${esc(s.latest.value)} ${esc(s.latest.unit || s.unit)} · ${esc(String(s.latest.at).slice(0, 10))} · ${inBand(s, Number(s.latest.value)) ? "within band" : "outside band"}` : "no reading yet"}`;
+// next: the step my running job is on, which gets its Done button (and the reading it takes); flags are words, not colour alone
+export const procedureHtml = (rows, esc, { next = null } = {}) => `<ol class="bproc">${rows.map((r) => `<li${r.done ? ' class="done"' : ""}><p><b>Step ${esc(r.step)}.</b> ${esc(r.text)}${r.done ? " · done" : ""}</p>
+  <p class="meta">${[r.permit && `<span class="bflag">PERMIT</span>`, r.isolation && `<span class="bflag">ISOLATION</span>`, r.hazard && `Hazard: ${esc(r.hazard)}`, r.minutes != null && `${esc(r.minutes)} min`].filter(Boolean).join(" · ")}</p>
+  ${r.specs.map((s) => `<p class="meta">Spec: ${specLine(s, esc)}</p>`).join("")}${r.step === next ? `<div class="btns">${r.reading ? `<label class="field">${esc(r.reading.measure)} (${esc(r.reading.unit)})<input data-val inputmode="decimal" autocomplete="off"></label>` : ""}<button class="btn primary" type="button" data-tick="${esc(r.step)}">Done</button></div>` : ""}</li>`).join("")}</ol>`;
+export const sparesHtml = (parts, esc) => `<table class="bspec"><thead><tr><th scope="col">Part</th><th scope="col">On hand</th><th scope="col">Bin</th><th scope="col">Lead time</th></tr></thead><tbody>${parts.map((p) => {
+  const s = p.stock || {};
+  return `<tr><td>${esc(p.name)}</td><td>${esc(s.onHand ?? 0)}${s.reserved ? ` (${esc(s.reserved)} reserved)` : ""}</td><td>${s.bin ? esc(s.bin) : "—"}</td><td>${s.leadDays != null ? `${esc(s.leadDays)} d` : "—"}</td></tr>`;
+}).join("")}</tbody></table>`;
+// What a chip shows in the Technician Copilot: the same step list, the last three closed jobs, or the spares
+export const chipAnswer = (chip, ctx, wos, esc) => chip === "past" ? pastHtml(lastClosed(wos, 3), esc)
+  : chip === "spares" ? (ctx.parts.length ? sparesHtml(ctx.parts, esc) : `<p class="meta">No parts on record.</p>`)
+  : ctx.procedure ? `<p class="meta">${esc(ctx.procedure.title)} v${esc(ctx.procedure.version)}</p>${procedureHtml(procedureRows(ctx.procedure, ctx.specs), esc)}` : `<p class="meta">No released procedure for this asset.</p>`;
+export const pastHtml = (wos, esc) => (wos.length ? `<ul class="bli">${wos.map((w) => `<li><a href="#/object/${esc(encodeURIComponent(w.id))}">${esc(w.id)}</a> · ${esc(w.title || "")}${w.closed ? ` · closed ${esc(w.closed)}` : ""}</li>`).join("")}</ul>` : `<p class="meta">No closed jobs on record.</p>`);
+
 // onTurn(reply): the /ask reply (the board, chatId, made); the board redraws, then calls said() with madeText.
-export function mountAsk(el, { board, chatId, api, toast, onTurn }) {
+// onChip(id): a chip was picked (board.js puts its card on the board)
+export function mountAsk(el, { board, chatId, api, toast, onTurn, onChip, esc = (s) => s }) {
   let b = board, quota = null, busy = false, disposed = false;
   const id = `bask-${chatId}`;
-  el.innerHTML = `<form class="bask-form"><label class="field" for="${id}">Ask the Site Agent about this board</label>
+  el.innerHTML = `${onChip ? chipsHtml(esc, board.status !== "open") : ""}<form class="bask-form"><label class="field" for="${id}">Ask the Site Agent about this board</label>
     <textarea id="${id}" rows="2" maxlength="500" aria-keyshortcuts="Control+Enter" aria-describedby="${id}-n"></textarea>
     <p class="meta bask-st" role="status"></p><p class="meta bask-left" aria-live="polite"></p><p class="bprov bask-n" id="${id}-n"></p>
     <div class="btns"><button class="btn primary" type="submit">Ask</button></div></form>`;
@@ -28,6 +75,7 @@ export function mountAsk(el, { board, chatId, api, toast, onTurn }) {
     const can = open() && !busy && (!quota || quota.left > 0);
     ta.disabled = btn.disabled = !can;
     btn.textContent = busy ? "Asking…" : "Ask";
+    el.querySelectorAll("[data-chip]").forEach((n) => { n.disabled = !open() || !!CHIPS.find((c) => c.id === n.dataset.chip).disabled; });
     form.querySelector(".bask-left").textContent = quota ? asksLeftText(quota) : "";
     form.querySelector(".bask-n").textContent = quota ? noticeFor(quota.llm) : "";
     if (!open()) st.textContent = "This board is closed; reopen it to ask.";
@@ -58,6 +106,7 @@ export function mountAsk(el, { board, chatId, api, toast, onTurn }) {
     }
   }
   form.addEventListener("submit", (e) => { e.preventDefault(); ask(); });
+  el.querySelector(".bchips")?.addEventListener("click", (e) => { const c = e.target.closest("[data-chip]"); if (c && !c.disabled) onChip(c.dataset.chip); });
   ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); ask(); } });
   draw(); refresh();
   return {

@@ -860,7 +860,7 @@ const views = {
           <button class="btn" id="iso">Isolate</button><button class="btn" id="loc">Locate</button><button class="btn" id="reset">Reset</button></div></section>
         <aside class="side">
           <section class="panel"><div class="tabs" role="tablist"><button class="on" data-tab="part" role="tab">Part</button><button data-tab="tel" role="tab">Telemetry</button><button data-tab="proc" role="tab">Procedure</button><button data-tab="brief" role="tab">Brief</button><button data-tab="specs" role="tab">Specs</button></div><div id="tab"></div></section>
-          <section class="panel" aria-label="Technician Copilot"><h2 style="color:var(--violet)">Technician Copilot</h2><div class="chat" id="chat"><div class="msg">Select a part or ask what to check next.</div></div>
+          <section class="panel" aria-label="Technician Copilot"><h2 style="color:var(--violet)">Technician Copilot</h2><div id="chips"></div><div id="chipout" aria-live="polite"></div><div class="chat" id="chat"><div class="msg">Select a part or ask what to check next.</div></div>
             <form id="ask" class="btns" style="flex-wrap:nowrap"><label class="sr" for="q">Ask the Copilot</label><input id="q" placeholder="What should I check next?" style="flex:1;background:var(--bg2);border:1px solid var(--line);padding:8px"><button class="btn primary">Ask</button></form></section>
         </aside>
       </div>`;
@@ -969,6 +969,15 @@ const views = {
     };
     chat.addEventListener("click", async (e) => { if (e.target.matches("[data-confirm]:not(:disabled)")) { try { await ask("Yes"); } catch (err) { toast(err.message); } } });
     $("#ask").addEventListener("submit", async (e) => { e.preventDefault(); const q = $("#q").value.trim(); if (!q) return; $("#q").value = ""; try { await ask(q); } catch (err) { toast(err.message); } });
+    // the chips (Phase B ruling 8): the asset's context at my own view, shown here; none calls Claude
+    const chips = await import("/board-agent.js");
+    $("#chips").innerHTML = chips.chipsHtml(esc);
+    $("#chips").addEventListener("click", async (e) => {
+      const c = chips.CHIPS.find((x) => x.id === e.target.closest("[data-chip]")?.dataset.chip);
+      if (!c || c.disabled) return;
+      try { $("#chipout").innerHTML = `<div class="msg"><b>${esc(c.label)}</b>${chips.chipAnswer(c.id, await api(`/api/assets/${encodeURIComponent(id)}/context`), c.id === "past" ? (await api(`/api/objects/${encodeURIComponent(id)}`)).related.workOrders : [], esc)}<span class="cite">from the records, not Claude</span></div>`; }
+      catch (err) { toast(err.message); }
+    });
     drawTab();
     $("#permit")?.addEventListener("click", async () => {
       try {

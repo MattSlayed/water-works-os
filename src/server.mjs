@@ -688,6 +688,13 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     }],
     // IT's catalogue: IT administrators edit it (through the action route); the works manager reads it
     ["GET", /^\/api\/assets\/([^/]+)\/specs$/, (v, m) => specsPayload(v, decodeURIComponent(m[1]))],
+    // the chips and the procedure card (Phase B rulings 8–9): the asset_context tool itself, so it is read at the caller's
+    // view (or ?level) and scrubbed as the agents get it: no person's name or id, not even a brief line's spec confirmer
+    ["GET", /^\/api\/assets\/([^/]+)\/context$/, async (v, m) => {
+      const c = await kgTools.find((t) => t.name === "asset_context").run({ asset: decodeURIComponent(m[1]) }, v);
+      if (!c.found) throw new HttpError(404, "not found");
+      return c;
+    }],
     ["GET", /^\/api\/workorders\/([^/]+)\/brief$/, (v, m) => {
       const view = ont.view(v), id = decodeURIComponent(m[1]), b = jobBrief(view, id, { now: tel.now(), jobs: pastJobs(ont, view, view.get(id)?.assetId) });
       if (!b) throw new HttpError(404, "not found");

@@ -479,6 +479,13 @@ button.srcn:hover { border-color: var(--teal); }
 .bnums dd { margin: 0; color: #1f2937; }
 .bh { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: #374151; margin-top: 6px !important; }
 .bli { margin: 0 0 4px; padding-left: 16px; font-size: 12px; color: #1f2937; }
+/* Phase B: the chips above a chat (and in the Copilot), and the procedure card's steps; flags are words, not colour alone */
+.bchips { flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
+.board-main .bchips .btn { min-height: 26px; padding: 0 8px; font-size: 12px; }
+.bproc { margin: 0 0 4px; padding-left: 18px; font-size: 12px; }
+.bproc li { margin-bottom: 6px; }
+.bproc p { margin: 0; }
+.bflag { font: 600 10px var(--mono); border: 1px solid currentColor; padding: 0 4px; }
 .board-main .bcard-b .linkbtn { color: #1d4ed8; text-decoration: underline; } /* 6.7:1 on white, and underlined */
 .board-main .bcard-b .linkbtn:disabled { color: #4b5563; text-decoration: none; cursor: default; }
 .bmark { margin: 6px 0 0; font-weight: 700; color: #1d4ed8; } /* says "Evidence:" in words, not by colour alone */

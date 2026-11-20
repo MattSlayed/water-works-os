@@ -8,10 +8,11 @@ import { inverseOp, redoOf } from "../web/undo.js";
 
 for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WWOS_LLM", "WWOS_LLM_PROVIDER"]) delete process.env[k];
 
-test("the surface menu is the toolbar's eight adds, in order; a picker kind ends in an ellipsis", () => {
+test("the surface menu is the toolbar's adds, in order; a picker kind ends in an ellipsis", () => {
   const m = menuItems(null, true);
-  assert.deepEqual(m.map((i) => i.label), ["Add note", "Add chat", "Add record…", "Add sheet…", "Add CAD…", "Add spec…", "Add 3D…", "Add figure…"]);
-  assert.deepEqual(m.map((i) => i.id), ["add:note", "add:chat", "add:record", "add:sheet", "add:cad", "add:spec", "add:model3d", "add:figure"]);
+  // Phase B3 added the procedure card, with its toolbar button
+  assert.deepEqual(m.map((i) => i.label), ["Add note", "Add chat", "Add record…", "Add sheet…", "Add CAD…", "Add spec…", "Add 3D…", "Add figure…", "Add procedure…"]);
+  assert.deepEqual(m.map((i) => i.id), ["add:note", "add:chat", "add:record", "add:sheet", "add:cad", "add:spec", "add:model3d", "add:figure", "add:procedure"]);
   assert.ok(m.every((i) => !i.disabled));
   const src = readFileSync(new URL("../web/board.js", import.meta.url), "utf8");
   for (const i of m) assert.match(src, new RegExp(`data-b="${i.id.slice(4)}"`)); // each has its toolbar button

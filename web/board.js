@@ -2,8 +2,8 @@
 // the client saw; the server merges it (src/boards.mjs). Helpers come in through mountBoard's options, never app.js.
 import { DELETE_ASK, mountComments } from "./board-comments.js";
 import { createUndo, inverseOp, redoOf } from "./undo.js";
-import { madeText, mountAsk } from "./board-agent.js";
-export const BADGE = { sheet: "sheet", model3d: "3D", trend: "trend", record: "record", note: "note", spec: "spec", cad: "CAD", assessment: "assessment", figure: "figure", answer: "answer", chat: "chat" };
+import { madeText, mountAsk, chipSubject, chipCard, procedureRows, procedureHtml } from "./board-agent.js";
+export const BADGE = { sheet: "sheet", model3d: "3D", trend: "trend", record: "record", note: "note", spec: "spec", cad: "CAD", assessment: "assessment", figure: "figure", answer: "answer", chat: "chat", procedure: "procedure" };
 const LEVELS = ["technician", "operator", "supervisor", "engineer", "manager"]; // CLEARANCES in src/ontology.mjs
 // The levels a board may be raised to: above its own, up to the viewer's (the server refuses anything else too).
 export const raiseLevels = (board, mine) => LEVELS.slice(LEVELS.indexOf(board) + 1, LEVELS.indexOf(mine) + 1);
@@ -42,7 +42,7 @@ const PLANT = ["Asset", "Position", "MachinePlacement", "Structure"]; // PLANT i
 // NOT_CARDS in src/boards.mjs, and PEOPLE in src/ontology.mjs (a person's data)
 export const NO_CARD = ["Board", "Decision", "Proposal", "BoardComment", "Person", "Competency", "Presence", "Participant", "Channel", "Message", "Execution", "Feedback"];
 // a stored Answer or Snapshot isn't offered either, as Add to board doesn't offer it (its level can rise with a board it quotes)
-export const canPick = (kind, o) => !o.audience?.length && (kind === "spec" || kind === "figure" ? o.type === "Asset" : kind === "model3d" ? PLANT.includes(o.type) : ![...NO_CARD, "Answer", "ProjectSnapshot"].includes(o.type));
+export const canPick = (kind, o) => !o.audience?.length && (kind === "spec" || kind === "figure" || kind === "procedure" ? o.type === "Asset" : kind === "model3d" ? PLANT.includes(o.type) : ![...NO_CARD, "Answer", "ProjectSnapshot"].includes(o.type));
 const VIEW = { physical: "Physical", blueprint: "Blueprint" };
 const DRAWN = ["sheet", "cad"]; // drawing cards: their SVG items carry data-tag
 const FOOTED = [...DRAWN, "model3d", "figure"]; // a drawing, 3D or figure body has no room for a source line: it sits under the body
@@ -124,6 +124,19 @@ export function chatHtml(card, { esc, nameOf, cards, archived }) {
     <p class="bprov">${esc(String(t.at).slice(11, 16))} · ${esc(cardSource("answer", t))}</p>${t.made?.length ? `<p class="bh">Put on the board:</p><ul class="bli bmade">${t.made.map(made).join("")}</ul>` : ""}</div>`).join("")
     || `<p class="meta">Ask the Site Agent about this board below.</p>`}</div>`;
 }
+// A record card's body: one record in full, or several as a list (a History or Spares card); one not visible says so.
+// A stock item or part shows its stores, so a Spares card reads on hand, bin and lead time.
+const recordFacts = (o) => o.type === "StockItem" ? [`${o.onHand ?? 0} on hand${o.reserved ? `, ${o.reserved} reserved` : ""}`, o.bin && `bin ${o.bin}`, o.leadDays != null && `lead ${o.leadDays} d`]
+  : o.type === "Part" ? [`${o.stock ?? 0} in stores${o.reserved ? `, ${o.reserved} reserved` : ""}`, o.erpNo]
+  : [o.state || o.status, o.type === "WorkOrder" && o.closed && `closed ${o.closed}`];
+export function recordHtml(items, esc) {
+  const gone = (id) => `${esc(id)} is gone, or not visible to you.`, src = `<p class="bprov">${esc(cardSource("record"))}</p>`;
+  if (items.length === 1) {
+    const { id, object: o } = items[0];
+    return o ? `<p class="meta">${esc(o.type)}</p><p class="brec-name">${esc(o.name || o.title || o.id)}</p>${recordFacts(o).filter(Boolean).map((f) => `<p>${esc(f)}</p>`).join("")}<a href="#/object/${enc(id)}">Open ${esc(id)}</a>${src}` : `<p class="meta">${gone(id)}</p>`;
+  }
+  return `<ul class="bli">${items.map(({ id, object: o }) => (o ? `<li><a href="#/object/${enc(id)}">${esc(o.name || o.title || id)}</a> <span class="meta">${esc([o.type, ...recordFacts(o)].filter(Boolean).join(" · "))}</span></li>` : `<li class="meta">${gone(id)}</li>`)).join("")}</ul>${src}`;
+}
 // Whether a scroller n can move by (dx, dy): if so the wheel scrolls the card, else it zooms the board.
 export const canScroll = (n, dx, dy) => (dy < 0 && n.scrollTop > 0) || (dy > 0 && n.scrollTop + n.clientHeight < n.scrollHeight - 1)
   || (dx < 0 && n.scrollLeft > 0) || (dx > 0 && n.scrollLeft + n.clientWidth < n.scrollWidth - 1);
@@ -193,8 +206,8 @@ export const arrowName = (a, from, to) => `Arrow from ${from} to ${to}${a.label 
 const ASSESSABLE = ["record", "spec", "model3d", "trend"]; // cards that can carry an Assess menu
 const ACTABLE = [...ASSESSABLE, "sheet", "cad", "figure", "assessment"]; // cards that can carry Raise… (plan phase 5)
 // ---- the right-click menu (2026-11-20 plan, Phase D): the toolbar's adds on the surface, a card's own actions on a card ----
-const ADDS = { note: "note", chat: "chat", record: "record", sheet: "sheet", cad: "CAD", spec: "spec", model3d: "3D", figure: "figure" }; // the toolbar's add buttons
-const PICKED = ["record", "sheet", "cad", "spec", "model3d", "figure"]; // adds that open a picker first
+const ADDS = { note: "note", chat: "chat", record: "record", sheet: "sheet", cad: "CAD", spec: "spec", model3d: "3D", figure: "figure", procedure: "procedure" }; // the toolbar's add buttons
+const PICKED = ["record", "sheet", "cad", "spec", "model3d", "figure", "procedure"]; // adds that open a picker first
 // What the menu offers on the surface (kind null) or on a card of kind; disabled as the matching buttons are on a closed board.
 // ask: whether the card shows its Assess button (a record's shows only once its object can be assessed).
 export function menuItems(kind, open, ask = true) {
@@ -203,7 +216,7 @@ export function menuItems(kind, open, ask = true) {
     ...(ACTABLE.includes(kind) ? [{ id: "act", label: "Raise…" }] : []), { id: "remove", label: "Remove…" }]
     .map((i) => ({ ...i, disabled: i.id !== "comment" && !open })); // comments can still be read on a closed board
 }
-export const SIZE = { note: [260, 180], chat: [380, 420], record: [340, 220], sheet: [660, 440], cad: [660, 440], spec: [340, 320], model3d: [660, 440], trend: [340, 200], figure: [480, 380] }; // SIZE in src/boards.mjs
+export const SIZE = { note: [260, 180], chat: [380, 420], record: [340, 220], sheet: [660, 440], cad: [660, 440], spec: [340, 320], model3d: [660, 440], trend: [340, 200], figure: [480, 380], procedure: [440, 480] }; // SIZE in src/boards.mjs
 // The board point under the viewport point (px, py), and the spot a new card of kind takes with its top-left there.
 export const toBoard = (v, px, py) => ({ x: (px - v.tx) / v.k, y: (py - v.ty) / v.k });
 export const spotFor = (cards, kind, x, y) => freeSpot(cards, { x: Math.round(x), y: Math.round(y), w: SIZE[kind][0], h: SIZE[kind][1] });
@@ -241,7 +254,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   const cards = new Map(); // card id -> { card, el, body, sig }
   el.innerHTML = `<div class="bboard">
     <div class="board-top"><button class="btn" data-b="back">Back</button><h1 class="board-title"></h1><span class="pill board-level"></span><span class="bppl" role="group" aria-label="On this board"></span>
-      <span class="btns"><button class="btn" data-b="share">Share</button><button class="btn" data-b="boardroom" aria-pressed="false">Boardroom</button><button class="btn" data-b="present" aria-pressed="false">Present</button><button class="btn" data-b="undo" aria-disabled="true" aria-keyshortcuts="Control+Z">Undo</button><button class="btn" data-b="redo" aria-disabled="true" aria-keyshortcuts="Control+Shift+Z Control+Y">Redo</button><button class="btn" data-b="note">+ Note</button><button class="btn" data-b="chat">+ Chat</button><button class="btn" data-b="record">+ Record</button><button class="btn" data-b="sheet">+ Sheet</button><button class="btn" data-b="cad">+ CAD</button><button class="btn" data-b="spec">+ Spec</button><button class="btn" data-b="model3d">+ 3D</button><button class="btn" data-b="figure">+ Figure</button>
+      <span class="btns"><button class="btn" data-b="share">Share</button><button class="btn" data-b="boardroom" aria-pressed="false">Boardroom</button><button class="btn" data-b="present" aria-pressed="false">Present</button><button class="btn" data-b="undo" aria-disabled="true" aria-keyshortcuts="Control+Z">Undo</button><button class="btn" data-b="redo" aria-disabled="true" aria-keyshortcuts="Control+Shift+Z Control+Y">Redo</button><button class="btn" data-b="note">+ Note</button><button class="btn" data-b="chat">+ Chat</button><button class="btn" data-b="record">+ Record</button><button class="btn" data-b="sheet">+ Sheet</button><button class="btn" data-b="cad">+ CAD</button><button class="btn" data-b="spec">+ Spec</button><button class="btn" data-b="model3d">+ 3D</button><button class="btn" data-b="figure">+ Figure</button><button class="btn" data-b="procedure">+ Procedure</button>
       <button class="btn" data-b="comments" aria-expanded="false" aria-controls="bcmt">Comments</button><button class="btn" data-b="history" aria-expanded="false" aria-controls="bhist">History</button><button class="btn" data-b="fit">Fit</button>
       <button class="btn" data-b="in" aria-label="Zoom in">+</button><button class="btn" data-b="out" aria-label="Zoom out">−</button></span>
       <details class="bmenu"><summary class="btn">Board menu</summary><div class="bmenu-pop">
@@ -320,12 +333,9 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
 
   // ---- card bodies ----
   async function renderRecord(x) {
-    const id = x.card.ref.ids[0];
-    try {
-      const p = await api(`/api/objects/${enc(id)}?level=${enc(b.minClearance)}`), ob = p.object, st = ob.state || ob.status;
-      x.el.querySelector("[data-ask]").hidden = !canAssess(p);
-      x.body.innerHTML = `<p class="meta">${esc(ob.type)}</p><p class="brec-name">${esc(ob.name || ob.title || ob.id)}</p>${st ? `<p>${esc(st)}</p>` : ""}<a href="#/object/${enc(id)}">Open ${esc(id)}</a><p class="bprov">${esc(cardSource("record"))}</p>`;
-    } catch { x.body.innerHTML = `<p class="meta">${esc(id)} is gone, or not visible to you.</p>`; }
+    const ids = x.card.ref.ids, ps = await Promise.all(ids.map((id) => api(`/api/objects/${enc(id)}?level=${enc(b.minClearance)}`).catch(() => null)));
+    x.el.querySelector("[data-ask]").hidden = !ps.some((p) => p && canAssess(p));
+    x.body.innerHTML = recordHtml(ids.map((id, i) => ({ id, object: ps[i]?.object || null })), esc);
   }
   function renderNote(x) {
     const ta = document.createElement("textarea");
@@ -609,6 +619,50 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
       x.body.replaceChildren(f);
     } catch { x.body.innerHTML = `<p class="meta">${esc(id)} is gone, has no figure, or is not visible to you.</p>`; }
   }
+  // procedure (2026-11-20 plan, Phase B rulings 9–10): the asset's released steps at the board's level. Start job and the
+  // ticks run as me through the actions: no board operation, nothing about the job on the board, so the agent never reads it.
+  async function renderProcedure(x) {
+    const [pid, aid] = x.card.ref.ids;
+    try {
+      const ctx = await api(`/api/assets/${enc(aid)}/context?level=${enc(b.minClearance)}`), pr = ctx.procedure, wo = ctx.brief?.workOrderId ?? null;
+      if (!pr) throw new Error("no released procedure");
+      // my running job on the asset's open work order, read at my own view
+      const ex = wo ? (await api(`/api/executions?personId=${enc(me.id)}`)).find((e) => e.workOrderId === wo && e.state === "running") ?? null : null;
+      Object.assign(x, { wo, ex });
+      const done = ex ? ex.steps.filter((s) => s.state === "done").length : 0;
+      x.body.innerHTML = `<p class="meta">${esc(ctx.asset.tag || aid)} · ${esc(pr.title)} v${esc(pr.version)}${pr.id !== pid ? ` · released since this card was added, over ${esc(pid)}` : ""}</p>
+        ${!wo ? `<p class="meta">No open work order on this asset.</p>` : ex ? `<p class="meta" role="status">Your job on ${esc(wo)}: ${done} of ${ex.steps.length} steps done</p>` : `<div class="btns"><button class="btn primary" type="button" data-start>Start job · ${esc(wo)}</button></div>`}
+        ${procedureHtml(procedureRows(pr, ctx.specs, ex), esc, { next: ex?.steps.find((s) => s.state === "todo")?.step ?? null })}<p class="bprov">Released procedure · spec bands seeded, synthetic · readings: WaterOS field records · synthetic</p>`;
+      if (x.wired) return;
+      x.wired = true;
+      x.body.addEventListener("click", async (e) => {
+        const btn = e.target.closest("[data-start], [data-tick]");
+        if (!btn) return;
+        btn.disabled = true;
+        try {
+          if (btn.hasAttribute("data-start")) await api("/api/actions/start_execution", { method: "POST", body: { params: { workOrderId: x.wo, personId: me.id } } });
+          else await api("/api/actions/complete_step", { method: "POST", body: { params: { executionId: x.ex.id, step: Number(btn.dataset.tick), value: x.body.querySelector("[data-val]")?.value.trim() || null } } });
+        } catch (err) { toast(err.message); } // a lock or a refusal: the action's own sentence
+        if (!disposed && cards.get(x.card.id) === x) renderProcedure(x);
+      });
+    } catch { x.body.innerHTML = `<p class="meta">${esc(aid)} is gone, has no released procedure, or is not visible at this board's level.</p>`; }
+  }
+  // a chip on a chat card (Phase B ruling 8): its card beside the chat, an ordinary undoable add; nothing goes to Claude
+  async function chipAdd(x, chip) {
+    if (!open()) return;
+    const sub = chipSubject(b), lv = enc(b.minClearance);
+    if (!sub) { toast("This board is about no asset yet: add the asset's spec card first."); return; }
+    try {
+      const ctx = await api(`/api/assets/${enc(sub)}/context?level=${lv}`);
+      const wos = chip === "past" ? (await api(`/api/objects/${enc(ctx.asset.id)}?level=${lv}`)).related.workOrders : [];
+      const card = chipCard(chip, ctx, wos);
+      if (!card) { toast(`${{ past: "No closed jobs", spares: "No parts" }[chip] || "No released procedure"} for ${ctx.asset.tag || ctx.asset.id} at this board's level.`); return; }
+      const have = b.cards.find((c) => c.kind === card.kind && c.ref.ids.join() === card.ref.ids.join());
+      if (have) { goTo(have.id); return; }
+      const next = await send({ op: "add_card", card: { ...card, ...freeSpot(b.cards, { x: x.card.x + x.card.w + 40, y: x.card.y, w: SIZE[card.kind][0], h: SIZE[card.kind][1] }) } });
+      if (next) cards.get(`c${next.cardSeq}`)?.el.focus();
+    } catch (e) { toast(e.status === 404 ? `${sub} is no asset visible at this board's level.` : e.message); }
+  }
   // ---- the agent's cards (Task 4.9): redrawn in place when the board changes (a new turn, a card made or removed) ----
   const who = (id) => cm.nameOf(id); // names from the comments panel's people (ruling 19)
   const redrawn = (x, h) => {
@@ -638,7 +692,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     };
     x.redraw();
     // the ask form under the thread (ruling 34); a turn goes to /ask, never through send, so it is not undoable
-    x.ask = mountAsk(foot, { board: b, chatId: x.card.id, api, toast, onTurn });
+    x.ask = mountAsk(foot, { board: b, chatId: x.card.id, api, toast, onTurn, onChip: (chip) => chipAdd(x, chip), esc });
     x.dispose = () => x.ask.dispose();
   }
   // A turn landed (from a chat's form, or an @agent comment): the board redraws, that chat shows its newest turn and
@@ -664,7 +718,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     v = { k: v.k, tx: vp.clientWidth / 2 - (y.card.x + y.card.w / 2) * v.k, ty: vp.clientHeight / 2 - (y.card.y + y.card.h / 2) * v.k }; apply(true);
     y.el.focus({ preventScroll: true });
   }
-  const RENDER = { record: renderRecord, note: renderNote, sheet: renderSheet, cad: renderSheet, model3d: renderModel, trend: renderTrend, spec: renderSpec, assessment: renderAssessment, figure: renderFigure, answer: renderAnswer, chat: renderChat };
+  const RENDER = { record: renderRecord, note: renderNote, sheet: renderSheet, cad: renderSheet, model3d: renderModel, trend: renderTrend, spec: renderSpec, assessment: renderAssessment, figure: renderFigure, answer: renderAnswer, chat: renderChat, procedure: renderProcedure };
   const render = (x) => (RENDER[x.card.kind] || ((y) => { y.body.textContent = `${BADGE[y.card.kind]} · ${labelOf(y.card)}`; }))(x);
   const disposeCard = (x) => { x.dispose?.(); x.el.remove(); };
 
@@ -848,9 +902,16 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     else if (kind === "chat") addCard({ kind: "chat", ref: { ids: [] } }, pt);
     else addDialog(kind, pt).catch((err) => toast(err.message));
   }
+  // a procedure card is the picked asset's released procedure at the board's level, and the asset
+  async function addProcedure(id, pt) {
+    try {
+      const ctx = await api(`/api/assets/${enc(id)}/context?level=${enc(b.minClearance)}`), card = chipCard("sop", ctx);
+      if (card) addCard(card, pt); else toast(`No released procedure for ${ctx.asset.tag || id} at this board's level.`);
+    } catch (e) { toast(e.message); }
+  }
   async function addDialog(kind, pt) {
     const dlg = $("#badd"), body = dlg.querySelector(".badd-body");
-    dlg.querySelector("h3").textContent = { record: "Add a record", spec: "Add a spec", model3d: "Add a 3D view", sheet: "Add a sheet", cad: "Add a CAD drawing", figure: "Add a figure" }[kind];
+    dlg.querySelector("h3").textContent = { record: "Add a record", spec: "Add a spec", model3d: "Add a 3D view", sheet: "Add a sheet", cad: "Add a CAD drawing", figure: "Add a figure", procedure: "Add an asset's procedure" }[kind];
     if (!DRAWN.includes(kind) && kind !== "figure") {
       body.innerHTML = `<label class="field">Search<input type="search" autocomplete="off" maxlength="100"></label><ul class="list badd-res" aria-live="polite"></ul>`;
       const inp = body.querySelector("input"), res = body.querySelector(".badd-res");
@@ -860,7 +921,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
         const list = q ? await api(`/api/objects?q=${enc(q)}&level=${enc(b.minClearance)}`).catch(() => []) : [];
         res.innerHTML = list.filter((o) => canPick(kind, o)).slice(0, 12).map((o) => `<li><button class="linkbtn" value="cancel" data-add="${esc(o.id)}">${esc(o.id)} · ${esc(o.type)} · ${esc(o.name || o.title || o.tag || "")}</button></li>`).join("") || (q ? `<li class="empty">Nothing visible matches.</li>` : "");
       }, 250); });
-      res.addEventListener("click", (e) => { const a = e.target.closest("[data-add]"); if (a) addCard({ kind, ref: { ids: [a.dataset.add] }, ...(kind === "model3d" ? { opts: { view: "physical" } } : {}) }, pt); });
+      res.addEventListener("click", (e) => { const a = e.target.closest("[data-add]"); if (a) (kind === "procedure" ? addProcedure(a.dataset.add, pt) : addCard({ kind, ref: { ids: [a.dataset.add] }, ...(kind === "model3d" ? { opts: { view: "physical" } } : {}) }, pt)); });
     } else {
       // the released model's own lists (P&ID sheets, or its DXF drawings: GA, hydraulic profile), or the anatomy figures
       // (web/figures/index.json, technician-level assets only; the server checks the board's level on add)
