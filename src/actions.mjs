@@ -56,6 +56,7 @@ const syncAbout = (ont, boardId, want = aboutIds(ont.get(boardId))) => {
 const TARGET_TYPES = { sceneId: ["Scene"], aoiId: ["Region"], detectionId: ["GeoDetection"], chemicalId: ["Chemical"], modelId: ["PlantModel"], channelId: ["Channel"], messageId: ["Message"], documentId: ["Draft"], onBehalfOf: ["Person", "Project"], procedureId: ["Procedure"], executionId: ["Execution"], issueId: ["Issue"], noteId: ["KnowledgeNote"], personId: ["Person"], projectId: ["Project"], workOrderId: ["WorkOrder"], assetId: ["Asset"], partIds: ["Part"], partId: ["Part"], alertId: ["Alert"], permitId: ["Permit"], isolationPointId: ["IsolationPoint"], assigneeId: ["Person"], holderId: ["Person"], intakeId: ["DocumentIntake"], suggestionId: ["Suggestion"], itemId: ["Part", "Chemical"], targetId: null, boardId: ["Board"], originId: null, commentId: ["BoardComment"] };
 const PATCHABLE = ["title", "priority", "state", "planned", "hours", "closed"];
 const ISSUE_STATES = ["open", "triaged", "in_work", "done", "dropped"];
+const PERMIT_KINDS = ["general", "electrical", "chemical", "confined_space"]; // the CMMS's permit kinds
 // The person an action is done by or for: an agent acts for the person who launched it.
 const actorId = (ctx) => ctx.actor.onBehalfOf || ctx.actor.id;
 // A stored Answer or ProjectSnapshot quotes a board when it cites the board or one of its comments (plan phase 4, ruling 15).
@@ -455,10 +456,31 @@ export const ACTIONS = {
     ont.link(p.workOrderId, "ASSIGNED_TO", p.assigneeId);
     return { objects: [p.workOrderId], revert };
   }),
+  // A technician asks for a permit (Phase C ruling 7): a request, and the shift supervisor who can see the asset is told
+  request_permit: def("act", "propose", ["assetId"], (ont, p, ctx) => {
+    const a = ont.get(p.assetId), tag = a.positionTag || a.id, kind = p.kind ?? "general", by = actorId(ctx);
+    if (!PERMIT_KINDS.includes(kind)) throw new Error(`kind is one of ${PERMIT_KINDS.join(", ")}`);
+    if (p.workOrderId != null && ont.get(p.workOrderId).assetId !== a.id) throw new Error(`${p.workOrderId} is not on ${tag}`);
+    if (ont.list("PermitRequest", (r) => r.assetId === a.id && r.state === "requested" && (r.workOrderId ?? null) === (p.workOrderId ?? null)).length) throw new Error(`${tag} already has an open permit request${p.workOrderId ? ` for ${p.workOrderId}` : ""}`);
+    const sees = (x) => !!ont.view({ id: x.id, clearance: x.clearance }).get(a.id), own = ont.get(ont.get(by)?.supervisorId ?? "");
+    const to = own?.role === "shift_supervisor" && sees(own) ? [own] : ont.list("Person", (x) => x.role === "shift_supervisor" && sees(x));
+    if (!to.length) throw new Error(`no shift supervisor can see ${tag}`);
+    const rq = create(ont, { id: nextId("PRQ"), type: "PermitRequest", assetId: a.id, zoneId: a.zoneId || null, workOrderId: p.workOrderId || null, kind, note: p.note ? String(p.note).slice(0, 500) : null, requestedBy: by, state: "requested", at: ctx.now() }, [["COVERS", a.id], ["FOR", p.workOrderId]]);
+    const message = `${ont.get(by)?.name || by} requests a permit to work on ${tag}${rq.workOrderId ? ` for ${rq.workOrderId}` : ""}${rq.note ? `: ${rq.note}` : ""}`;
+    const notes = to.map((x) => create(ont, { id: nextId("NTF"), type: "Notification", to: [x.id], audience: [x.id], minClearance: null, message, aboutId: a.id, requestId: rq.id, at: ctx.now() }).id);
+    return { objects: [rq.id, ...notes], revert: () => {
+      if (ont.get(rq.id).state !== "requested") throw new Error(`${rq.id} is ${ont.get(rq.id).state}`);
+      setProps(ont, rq.id, { state: "withdrawn" });
+      for (const id of notes) if (ont.get(id)) ont.remove(id);
+    } };
+  }),
   open_permit: def("act", "human", ["assetId", "kind", "holderId"], (ont, p, ctx) => {
     const a = ont.get(p.assetId);
-    const pt = create(ont, { id: nextId("PTW"), type: "Permit", kind: p.kind, state: "open", assetId: p.assetId, zoneId: a && a.zoneId, holderId: p.holderId, opened: ctx.now(), isolations: [] }, [["COVERS", p.assetId]]);
-    return { objects: [pt.id], revert: () => setProps(ont, pt.id, { state: "cancelled" }) };
+    if (p.workOrderId != null && ont.get(p.workOrderId).assetId !== p.assetId) throw new Error(`${p.workOrderId} is not on ${a.positionTag || a.id}`);
+    const pt = create(ont, { id: nextId("PTW"), type: "Permit", kind: p.kind, state: "open", assetId: p.assetId, zoneId: a && a.zoneId, holderId: p.holderId, workOrderId: p.workOrderId || null, opened: ctx.now(), isolations: [] }, [["COVERS", p.assetId]]);
+    // the asset's open permit requests are issued with it, and come back with its undo (Phase C ruling 7)
+    const issued = ont.list("PermitRequest", (r) => r.assetId === p.assetId && r.state === "requested").map((r) => setProps(ont, r.id, { state: "issued", permitId: pt.id, issuedAt: ctx.now() }));
+    return { objects: [pt.id], revert: () => { setProps(ont, pt.id, { state: "cancelled" }); issued.forEach((f) => f()); } };
   }, "supervisor"),
   close_permit: def("act", "human", ["permitId"], (ont, p, ctx) => ({ objects: [p.permitId], revert: setProps(ont, p.permitId, { state: "closed", closed: ctx.now() }) }), "supervisor"),
   record_isolation: def("act", "human", ["permitId", "point"], (ont, p, ctx) => {

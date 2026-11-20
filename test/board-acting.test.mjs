@@ -80,17 +80,19 @@ test("a viewer below the board's level gets 404 and nothing is made; so does a m
   assert.deepEqual([hid.status, count("Issue")], [404, n]);
 });
 
-test("only the two actions, only the listed fields", async () => {
+test("only the three actions (Phase C added request_permit), only the listed fields", async () => {
   const b = (await post("/api/boards", { originId: "AST-85704" }, "P-008")).json;
   const before = [count("Issue"), count("WorkOrder"), count("Decision")];
   for (const action of ["request_setpoint_change", "update_board", "change_asset_state", undefined]) {
     const r = await post(`/api/boards/${b.id}/act`, { action, title: "x", assetId: "AST-85704", targetId: "AST-85704", setpoint: "flow", value: 1 }, "P-008");
-    assert.deepEqual([r.status, r.json.error], [400, "a board raises an issue or drafts a work order, nothing else"]);
+    assert.deepEqual([r.status, r.json.error], [400, "a board raises an issue, drafts a work order or requests a permit, nothing else"]);
   }
   for (const title of ["", "   ", "x".repeat(201), 42]) assert.deepEqual((await post(`/api/boards/${b.id}/act`, { action: "raise_issue", title }, "P-008")).json.error, "a title is 1 to 200 characters");
   assert.deepEqual((await post(`/api/boards/${b.id}/act`, { action: "create_work_order", title: "x", assetId: "AST-85704", priority: "P9" }, "P-008")).json.error, "priority is P1, P2, P3 or P4");
   assert.deepEqual([count("Issue"), count("WorkOrder"), count("Decision")], before);
-  const r = await post(`/api/boards/${b.id}/act`, { action: "raise_issue", title: "x", assetId: "AST-85704", audience: ["P-008"], evidence: ["SECRET"], source: "SECRET", workOrderId: "WO-1" }, "P-008");
+  // Phase C ruling 8: workOrderId is now a listed field, so one not on the asset is refused
+  assert.deepEqual((await post(`/api/boards/${b.id}/act`, { action: "raise_issue", title: "x", assetId: "AST-85704", workOrderId: "WO-1" }, "P-008")).status, 400);
+  const r = await post(`/api/boards/${b.id}/act`, { action: "raise_issue", title: "x", assetId: "AST-85704", audience: ["P-008"], evidence: ["SECRET"], source: "SECRET" }, "P-008");
   const iss = sys.ont.get(r.json.made);
   assert.deepEqual([iss.audience, iss.evidence, iss.workOrderId, r.json.cards.some((c) => c.ref.ids?.includes(iss.id))], [null, [], null, true]);
 });

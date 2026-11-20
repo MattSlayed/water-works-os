@@ -156,6 +156,8 @@ export const subjectId = (p) => ["Asset", "Sensor"].includes(p.object.type) ? p.
   : p.object.type === "Position" ? p.links.find((l) => l.rel === "INSTALLED_AT" && l.dir === "in" && l.other?.type === "Asset")?.other.id ?? null : null;
 // Whether a record card offers Assess: an assessable object, a position with an installed asset, or a placement (via its position).
 export const canAssess = (p) => assessKinds(p.object).length > 0 || (p.object.type === "Position" && subjectId(p) != null) || (p.object.type === "MachinePlacement" && !!p.object.positionId);
+// Whether a record card offers Assign… (Phase C ruling 9): it holds one open work order.
+export const canAssign = (ps) => ps.length === 1 && ps[0]?.object?.type === "WorkOrder" && !["closed", "cancelled"].includes(ps[0].object.state);
 // What Raise issue / Draft work order fill in from an object reply (plan phase 5, ruling 6): its asset, a title, a label.
 export function actDraft(p) {
   const o = p.object, label = o.positionTag || o.tag || o.name || o.id;
@@ -288,12 +290,18 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
       <div class="btns"><button class="btn primary" value="archive" autofocus>Archive</button><button class="btn" value="delete">Delete for good</button><button class="btn" value="cancel">Cancel</button></div></form></dialog>
     <dialog class="board-dlg" id="bdel" aria-labelledby="bdelh"><form method="dialog"><h3 id="bdelh">Remove board</h3><p class="sub">Archiving closes the board with a conclusion. It stays readable, and the agent can learn from it.</p>
       <div class="btns"><button class="btn primary" value="archive" autofocus>Archive</button><button class="btn" value="delete">Delete for good</button><button class="btn" value="cancel">Cancel</button></div></form></dialog>
-    <dialog class="board-dlg" id="bact" aria-labelledby="bacth"><form method="dialog"><h3 id="bacth">Raise issue or draft work order</h3>
-      <label class="field">What<select name="what"><option value="raise_issue">Raise issue</option><option value="create_work_order">Draft work order</option></select></label>
-      <label class="field">About<select name="about"></select></label><label class="field">Title<input name="ttl" maxlength="200" autocomplete="off" required></label>
+    <dialog class="board-dlg" id="bact" aria-labelledby="bacth"><form method="dialog"><h3 id="bacth">Raise issue, draft work order or request a permit</h3>
+      <label class="field">What<select name="what"><option value="raise_issue">Raise issue</option><option value="create_work_order">Draft work order</option><option value="request_permit">Request permit</option></select></label>
+      <label class="field">About<select name="about"></select></label>
+      <label class="field" data-part>Part (optional)<select name="part"></select></label><label class="field" data-wo>Work order (optional)<select name="wo"></select></label>
+      <label class="field">Title<input name="ttl" maxlength="200" autocomplete="off" required></label>
       <label class="field" data-pri>Priority<select name="priority"><option>P1</option><option>P2</option><option selected>P3</option><option>P4</option></select></label>
       <p class="sub">Made as you, with your clearance. It goes on this board only if everyone on the board may see it. Undo or removing its card never cancels it.</p>
       <div class="btns"><button class="btn primary" value="ok">Submit</button><button class="btn" value="cancel" formnovalidate>Cancel</button></div></form></dialog>
+    <dialog class="board-dlg" id="bassign" aria-labelledby="bassignh"><form method="dialog"><h3 id="bassignh">Assign work order</h3><p class="sub bassign-wo"></p>
+      <label class="field">Search people who may open this board<input name="q" autocomplete="off" maxlength="60"></label><label class="field">Assignee<select name="who" required></select></label>
+      <label class="field">Window (optional)<input name="win" maxlength="120" autocomplete="off"></label><p class="sub">Assigned as you, through schedule_work; the server's rules decide.</p>
+      <div class="btns"><button class="btn primary" value="ok">Assign</button><button class="btn" value="cancel" formnovalidate>Cancel</button></div></form></dialog>
     <dialog class="board-dlg" id="badd" aria-labelledby="baddh"><form method="dialog"><h3 id="baddh"></h3><div class="badd-body"></div><div class="btns"><button class="btn" value="cancel">Cancel</button></div></form></dialog></div>`;
   const $ = (s) => el.querySelector(s), vp = $(".board-vp"), layer = $(".board-layer"), hist = $(".board-hist"), svg = $(".board-arrows"), pick = $(".board-pick");
   const open = () => b.status === "open";
@@ -354,7 +362,33 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     const pids = [...new Set(ps.map((p) => p?.object.assigneeId).filter(Boolean))];
     const names = new Map(await Promise.all(pids.map(async (pid) => [pid, (await api(`/api/objects/${enc(pid)}`).catch(() => null))?.object.name ?? null])));
     x.el.querySelector("[data-ask]").hidden = !ps.some((p) => p && canAssess(p));
-    x.body.innerHTML = recordHtml(ids.map((id, i) => ({ id, object: ps[i]?.object || null, who: names.get(ps[i]?.object.assigneeId) ?? null })), esc);
+    x.body.innerHTML = recordHtml(ids.map((id, i) => ({ id, object: ps[i]?.object || null, who: names.get(ps[i]?.object.assigneeId) ?? null })), esc)
+      + (canAssign(ps) && open() ? `<div class="btns"><button class="btn" type="button" data-assign aria-haspopup="dialog">Assign…</button></div>` : "");
+  }
+  // assign a work order from its card (Phase C ruling 9): the mention search's people, then schedule_work as me
+  function openAssign(x) {
+    if (!open()) return;
+    const dlg = $("#bassign"), f = dlg.querySelector("form"), wo = x.card.ref.ids[0];
+    dlg.querySelector(".bassign-wo").textContent = wo;
+    let t = 0;
+    const find = async () => {
+      const ps = await api(`/api/boards/${enc(b.id)}/people?q=${enc(f.q.value.trim())}`).catch(() => []);
+      f.who.innerHTML = ps.map((p) => `<option value="${esc(p.id)}">${esc(p.name)} · ${esc(String(p.role).replace(/_/g, " "))}</option>`).join("");
+    };
+    f.q.value = ""; f.win.value = ""; find();
+    f.q.oninput = () => { clearTimeout(t); t = setTimeout(find, 250); };
+    dlg.returnValue = "";
+    dlg.onclose = async () => {
+      if (dlg.open) return;
+      dlg.onclose = null; clearTimeout(t);
+      if (dlg.returnValue !== "ok" || !f.who.value) { x.el.focus(); return; }
+      try {
+        await api("/api/actions/schedule_work", { method: "POST", body: { params: { workOrderId: wo, assigneeId: f.who.value, ...(f.win.value.trim() ? { window: f.win.value.trim() } : {}) } } });
+        if (!disposed) toast(`${wo} assigned`);
+      } catch (e) { if (!disposed) toast(e.message); }
+      if (!disposed) x.el.focus();
+    };
+    dlg.showModal();
   }
   function renderNote(x) {
     const ta = document.createElement("textarea");
@@ -562,10 +596,22 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     const dlg = $("#bact"), f = dlg.querySelector("form");
     f.about.innerHTML = subs.map((s, i) => `<option value="${i}">${esc(s.label)}${s.assetId ? (s.assetId === s.label ? "" : ` · ${esc(s.assetId)}`) : " · no asset"}</option>`).join("");
     f.what.value = "raise_issue"; f.priority.value = "P3"; f.ttl.value = subs[0].title;
-    const pri = dlg.querySelector("[data-pri]"), sync = () => { pri.hidden = f.what.value !== "create_work_order"; };
+    const pri = dlg.querySelector("[data-pri]"), partF = dlg.querySelector("[data-part]"), woF = dlg.querySelector("[data-wo]");
+    const sync = () => { pri.hidden = f.what.value !== "create_work_order"; partF.hidden = f.what.value !== "raise_issue"; woF.hidden = f.what.value === "create_work_order"; };
     sync(); f.what.onchange = sync;
+    // the part and the work order to link (Phase C ruling 8): the card's parts, else the asset's, and its open work orders,
+    // from asset_context at the board's level
+    const links = async () => {
+      const s = subs[Number(f.about.value)], opt = (v, l) => `<option value="${esc(v)}">${esc(l)}</option>`;
+      const ctx = s.assetId ? await api(`/api/assets/${enc(s.assetId)}/context?level=${lv}`).catch(() => null) : null;
+      const onCard = (ctx?.parts || []).filter((p) => x.card.ref.ids.includes(p.id));
+      f.part.innerHTML = opt("", "None") + (onCard.length ? onCard : ctx?.parts || []).map((p) => opt(p.id, p.name)).join("");
+      f.wo.innerHTML = opt("", "None") + (ctx?.openWork || []).map((w) => opt(w.id, `${w.id}${w.title ? ` · ${w.title}` : ""}`)).join("");
+    };
+    await links();
+    if (disposed) return;
     // a title the person hasn't touched follows the object they pick
-    f.about.onchange = () => { if (subs.some((s) => s.title === f.ttl.value)) f.ttl.value = subs[Number(f.about.value)].title; };
+    f.about.onchange = () => { if (subs.some((s) => s.title === f.ttl.value)) f.ttl.value = subs[Number(f.about.value)].title; links(); };
     dlg.returnValue = ""; // Escape keeps the last returnValue
     dlg.onclose = async () => {
       if (dlg.open) return; // a close still queued from a quick cancel is not this choice
@@ -573,10 +619,10 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
       if (dlg.returnValue !== "ok") { x.el.focus(); return; }
       const action = f.what.value, s = subs[Number(f.about.value)];
       try {
-        const next = await api(`/api/boards/${enc(b.id)}/act`, { method: "POST", body: { action, title: f.ttl.value, assetId: s.assetId, from: x.card.id, ...(action === "create_work_order" ? { priority: f.priority.value } : {}) } });
+        const next = await api(`/api/boards/${enc(b.id)}/act`, { method: "POST", body: { action, title: f.ttl.value, assetId: s.assetId, from: x.card.id, ...(action === "create_work_order" ? { priority: f.priority.value } : {}), partId: f.part.value || null, workOrderId: f.wo.value || null } });
         if (disposed) return;
         update(next);
-        toast(next.note || `${next.made} ${action === "raise_issue" ? "raised" : "drafted"} and added to the board`);
+        toast(next.note || `${next.made} ${{ raise_issue: "raised", create_work_order: "drafted", request_permit: "requested" }[action]} and added to the board`);
         (cards.get(next.cardId) || x).el.focus();
       } catch (e) {
         if (disposed) return;
@@ -1169,6 +1215,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     else if (bx) remove(bx.closest(".bcard").dataset.id);
     else if (at && ask) openAssess(at);
     else if (at && e.target.closest("[data-act]")) openAct(at);
+    else if (at && e.target.closest("[data-assign]")) openAssign(at);
     else if (at && run) runAssess(at, run.dataset.assess, run.dataset.subject);
     else if (at && shw) showOnBoard(at);
     else if (at && ev) addEvidence(at, Number(ev.dataset.addev));

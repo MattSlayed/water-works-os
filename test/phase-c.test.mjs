@@ -188,3 +188,85 @@ test("C3 (G1): the Safety pack chip is enabled; on a board it adds the safety ca
   // words, not colour alone, for each point's state
   assert.match(html, /not applied/);
 });
+
+// ---- C4 (G6): permit requests and linking ----
+test("C4 (G6): a technician requests a permit; their shift supervisor is told; one open request per job; undo withdraws it", () => {
+  const s = createSystem({ seed: 7 }), o = s.ont;
+  const d = act(s, "P-028", "request_permit", { assetId: HLPB, workOrderId: "WO-26043", note: "wear ring and sleeve" });
+  const rq = o.get(d.objects[0]);
+  assert.deepEqual([rq.type, rq.state, rq.assetId, rq.workOrderId, rq.kind, rq.requestedBy], ["PermitRequest", "requested", HLPB, "WO-26043", "general", "P-028"]);
+  const told = o.list("Notification", (n) => n.requestId === rq.id);
+  assert.deepEqual(told.map((n) => n.to), [["P-009"]]); // P-028's own supervisor, a shift supervisor
+  assert.match(told[0].message, /requests a permit to work on HLP-B for WO-26043: wear ring and sleeve/);
+  assert.equal(told[0].aboutId, HLPB);
+  const no = (who, params) => s.actions.invoke({ action: "request_permit", params, actor: as(s, who) }).reason;
+  assert.match(no("P-028", { assetId: HLPB, workOrderId: "WO-26043" }), /HLP-B already has an open permit request for WO-26043/);
+  assert.match(no("P-028", { assetId: HLPB, workOrderId: o.list("WorkOrder", (w) => w.assetId !== HLPB)[0].id }), /is not on HLP-B/);
+  assert.match(no("P-028", { assetId: HLPB, kind: "hot work" }), /kind is one of general, electrical, chemical, confined_space/);
+  // an agent only proposes it
+  assert.equal(s.actions.invoke({ action: "request_permit", params: { assetId: "AST-30819" }, actor: { kind: "agent", id: "Scheduler", clearance: "manager" }, autonomy: "act" }).status, "proposed");
+  assert.equal(s.actions.reverse(d.id, as(s, "P-028")).status, "done");
+  assert.equal(o.get(rq.id).state, "withdrawn");
+  assert.equal(o.list("Notification", (n) => n.requestId === rq.id).length, 0);
+});
+
+test("C4 (G6): opening a permit issues the asset's open requests and can name the work order; no supervisor who can see it, no request", () => {
+  const s = createSystem({ seed: 7 }), o = s.ont;
+  const rq = act(s, "P-028", "request_permit", { assetId: HLPB, workOrderId: "WO-26043" }).objects[0];
+  const d = act(s, "P-009", "open_permit", { assetId: HLPB, kind: "general", holderId: "P-028", workOrderId: "WO-26043" });
+  const pt = d.objects[0];
+  assert.deepEqual([o.get(rq).state, o.get(rq).permitId, o.get(pt).workOrderId], ["issued", pt, "WO-26043"]);
+  assert.equal(s.actions.reverse(d.id, as(s, "P-009")).status, "done");
+  assert.deepEqual([o.get(rq).state, o.get(rq).permitId ?? null], ["requested", null]);
+  // an asset no shift supervisor may see: nobody to tell, so no request
+  o.upsert({ id: "AST-30819", type: "Asset", minClearance: "engineer" });
+  assert.match(s.actions.invoke({ action: "request_permit", params: { assetId: "AST-30819" }, actor: as(s, "P-002") }).reason, /no shift supervisor can see RWP-A/);
+});
+
+const withServer = async (s, fn) => {
+  const { createServer } = await import("../src/server.mjs"), srv = createServer(s);
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  const call = async (path, { as = "P-028", method = "GET", body } = {}) => {
+    const res = await fetch(`http://127.0.0.1:${srv.address().port}${path}`, { method, headers: { "x-acting-user": as, "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+    return { status: res.status, json: await res.json() };
+  };
+  try { await fn(call); } finally { srv.close(); }
+};
+
+test("C4 (G6): a board raises an issue linked to a part and a work order, and requests a permit, both carded", async () => {
+  const s = createSystem({ seed: 7 }), o = s.ont;
+  const board = act(s, "P-028", "create_board", { originId: HLPB }).objects[0];
+  const part = o.list("Part", (p) => p.assetId === HLPB)[0].id;
+  await withServer(s, async (call) => {
+    const r = await call(`/api/boards/${board}/act`, { method: "POST", body: { action: "raise_issue", title: "sleeve scored", assetId: HLPB, partId: part, workOrderId: "WO-26043" } });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.deepEqual([o.get(r.json.made).partId, o.get(r.json.made).workOrderId], [part, "WO-26043"]);
+    assert.ok(r.json.cards.some((c) => c.id === r.json.cardId && c.ref.ids[0] === r.json.made));
+    const q = await call(`/api/boards/${board}/act`, { method: "POST", body: { action: "request_permit", title: "rings and sleeves", assetId: HLPB, workOrderId: "WO-26043" } });
+    assert.equal(q.status, 200, JSON.stringify(q.json));
+    assert.deepEqual([o.get(q.json.made).type, o.get(q.json.made).note], ["PermitRequest", "rings and sleeves"]);
+    // a part or work order of another asset is refused
+    const other = o.list("Part", (p) => p.assetId === "AST-30819")[0].id;
+    const bad = await call(`/api/boards/${board}/act`, { method: "POST", body: { action: "raise_issue", title: "x", assetId: HLPB, partId: other } });
+    assert.equal(bad.status, 400);
+    assert.match(bad.json.error, /is not on this asset/);
+    assert.equal((await call(`/api/boards/${board}/act`, { method: "POST", body: { action: "schedule_work", title: "x", assetId: HLPB } })).status, 400);
+  });
+});
+
+test("C4 (G6): the Raise dialog offers Request permit, a part and a work order; a work-order card offers Assign", async () => {
+  const { readFileSync } = await import("node:fs");
+  const board = readFileSync(new URL("../web/board.js", import.meta.url), "utf8");
+  const dlg = board.slice(board.indexOf('id="bact"'), board.indexOf('id="badd"'));
+  assert.match(dlg, /<option value="request_permit">Request permit<\/option>/);
+  assert.match(dlg, /name="part"/);
+  assert.match(dlg, /name="wo"/);
+  const act = board.slice(board.indexOf("async function openAct"), board.indexOf("function renderAssessment"));
+  assert.match(act, /\/context\?level=/);
+  assert.match(act, /partId: f\.part\.value \|\| null, workOrderId: f\.wo\.value \|\| null/);
+  const { canAssign } = await import("../web/board.js");
+  assert.equal(canAssign([{ object: { type: "WorkOrder", state: "open" } }]), true);
+  assert.equal(canAssign([{ object: { type: "WorkOrder", state: "closed" } }]), false);
+  assert.equal(canAssign([{ object: { type: "WorkOrder", state: "open" } }, { object: { type: "WorkOrder", state: "open" } }]), false);
+  assert.match(board, /\/api\/actions\/schedule_work/);
+});
