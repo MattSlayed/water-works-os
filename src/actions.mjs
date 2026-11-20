@@ -186,9 +186,33 @@ const SYSTEMS = { ODOO: "Odoo" }, SYSTEM_ACTIONS = ["update_work_order", "close_
 // shift supervisors who can see both are told to hand the permit back (Phase F re-run). Nothing is blocked. Returns the undo.
 // Only a permit that is this work order's (or no work order's), and never while another work order's job runs on the asset
 // under it (Phase G1b review 2, I-C).
+const LEFT_OPEN = /still open: hand back the permit/;
+// The open-permit alerts on a work order (or naming a permit) that no longer apply: resolved, not removed (G1b review 3).
+const resolveLeftOpen = (ont, pred, ctx) => {
+  const undo = ont.list("Alert", (x) => x.state === "active" && LEFT_OPEN.test(x.title) && pred(x)).map((a) => setProps(ont, a.id, { state: "resolved", resolvedAt: ctx.now() }));
+  return () => undo.forEach((f) => f());
+};
+// A system of record closing a permit (Odoo, G1b review 3): whoever works under it and its holder are told, and with
+// isolations still applied an alert goes on the permit and its shift supervisors are told. The job is not cancelled:
+// its intrusive steps lock, the safe direction.
+const permitClosedBySystem = (ont, pt, ctx) => {
+  const level = neededLevel(ont, pt.id), by = SYSTEMS[ctx.actor.id] ?? ctx.actor.id, tag = ont.get(pt.assetId)?.positionTag || pt.assetId;
+  const sees = (id) => { const x = ont.get(id); return x?.type === "Person" && !!ont.view({ id, clearance: x.clearance }).get(pt.id); };
+  const tell = (id, message) => create(ont, { id: nextId("NTF"), type: "Notification", to: [id], audience: [id], minClearance: level, message, aboutId: pt.id, at: ctx.now() });
+  const applied = (pt.isolations || []).filter((i) => i.state === "applied").length;
+  const workers = ont.list("Execution", (e) => e.assetId === pt.assetId && e.state === "running" && !woOver(ont, e)).map((e) => e.personId);
+  for (const id of new Set([...workers, pt.holderId].filter(sees))) tell(id, `${by} closed permit ${pt.id} (${tag}): intrusive steps are locked until a new permit is open${applied ? `; ${applied} isolation(s) still applied` : ""}`);
+  if (!applied) return;
+  const title = `${pt.id} closed in ${by} with isolations still applied: remove them, or open a new permit for the work under way`;
+  create(ont, { id: nextId("ALT"), type: "Alert", minClearance: level, targetId: pt.id, assetId: pt.assetId, zoneId: pt.zoneId ?? ont.get(pt.assetId)?.zoneId ?? null, title, severity: "high", evidence: [pt.id], score: null, state: "active", at: ctx.now() }, [["ON", pt.id]]);
+  for (const x of supervisorsFor(ont, ctx, pt.id)) tell(x.id, title);
+};
 const permitLeftOpen = (ont, woId, ctx) => {
   const wo = ont.get(woId), pt = ont.list("Permit", (x) => x.assetId === wo.assetId && x.state === "open" && (!x.workOrderId || x.workOrderId === wo.id) && (x.isolations || []).some((i) => i.state === "applied"))[0];
   if (!pt || ont.list("Execution", (e) => e.assetId === wo.assetId && e.state === "running" && e.workOrderId !== wo.id && !woOver(ont, e)).length) return () => {};
+  // one alert per work order and permit: a close after a reopen raises the resolved one again, telling no one twice (G1b review 3)
+  const had = ont.list("Alert", (a) => a.targetId === wo.id && (a.evidence || []).includes(pt.id) && LEFT_OPEN.test(a.title))[0];
+  if (had) return had.state === "active" ? () => {} : setProps(ont, had.id, { state: "active", resolvedAt: null });
   const title = `${wo.id} ${wo.state} with ${pt.id} still open: hand back the permit and remove the isolations, then close it (close_permit)`;
   const level = [neededLevel(ont, wo.id), neededLevel(ont, pt.id)].sort((x, y) => rank(y) - rank(x))[0];
   const ids = [create(ont, { id: nextId("ALT"), type: "Alert", minClearance: level, targetId: wo.id, assetId: wo.assetId, zoneId: ont.get(wo.assetId)?.zoneId ?? null, title, severity: "high", evidence: [wo.id, pt.id], score: null, state: "active", at: ctx.now() }, [["ON", wo.id]]).id,
@@ -523,8 +547,11 @@ export const ACTIONS = {
     // a system of record ending a job tells the job's person, who did not end it (Phase G1b review M2); a system's decision is final
     if (system) for (const e of jobs) create(ont, { id: nextId("NTF"), type: "Notification", to: [e.personId], audience: [e.personId], minClearance: neededLevel(ont, p.workOrderId),
       message: `${SYSTEMS[ctx.actor.id] ?? ctx.actor.id} ${p.patch.state} ${p.workOrderId}: your job ${e.id} on it has ended`, aboutId: p.workOrderId, at: ctx.now() });
-    // its reopen tells the assignee and whoever had a job on it; an ended job stays ended, a new one is started
-    if (reopens) for (const id of new Set([ont.get(p.workOrderId).assigneeId, ...ont.list("Execution", (e) => e.workOrderId === p.workOrderId).map((e) => e.personId)].filter((x) => ont.get(x)))) {
+    // its reopen resolves the open-permit alert its end raised, and tells the assignee and whoever had a job on it (who can
+    // see the work order); an ended job stays ended, a new one is started
+    if (reopens) resolveLeftOpen(ont, (a) => a.targetId === p.workOrderId, ctx);
+    const sees = (id) => { const x = ont.get(id); return x?.type === "Person" && !!ont.view({ id, clearance: x.clearance }).get(p.workOrderId); };
+    if (reopens) for (const id of new Set([ont.get(p.workOrderId).assigneeId, ...ont.list("Execution", (e) => e.workOrderId === p.workOrderId).map((e) => e.personId)].filter(sees))) {
       create(ont, { id: nextId("NTF"), type: "Notification", to: [id], audience: [id], minClearance: neededLevel(ont, p.workOrderId),
         message: `${SYSTEMS[ctx.actor.id] ?? ctx.actor.id} reopened ${p.workOrderId} (${String(p.patch.state).replace(/_/g, " ")}); start a new job to work it`, aboutId: p.workOrderId, at: ctx.now() });
     }
@@ -602,10 +629,14 @@ export const ACTIONS = {
   // a system of record closes a permit at its own close time (Phase G1b: Odoo's close wins)
   close_permit: def("act", "human", ["permitId"], (ont, p, ctx) => {
     const undo = setProps(ont, p.permitId, { state: "closed", closed: (ctx.actor.kind === "system" && typeof p.closed === "string" && p.closed) || ctx.now() });
+    // a handed-back permit settles the open-permit alerts naming it (G1b review 3); a system's close tells its people
+    const undoAlerts = resolveLeftOpen(ont, (a) => (a.evidence || []).includes(p.permitId), ctx);
+    if (ctx.actor.kind === "system") permitClosedBySystem(ont, ont.get(p.permitId), ctx);
     // a reopen never makes a second open permit on the asset (G2 review round 2)
     return { objects: [p.permitId], revert: () => {
       const pt = ont.get(p.permitId), other = pt.assetId && ont.list("Permit", (x) => x.assetId === pt.assetId && x.state === "open" && x.id !== pt.id)[0];
       if (other) throw new Error(`${ont.get(pt.assetId)?.positionTag || pt.assetId} has another open permit, ${other.id}; close it first`);
+      undoAlerts();
       return undo();
     } };
   }, "supervisor"),
