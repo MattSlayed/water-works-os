@@ -46,10 +46,11 @@ import { createMcpAuth, policyId } from "./mcp-auth.mjs";
 import { createPresence } from "./presence.mjs";
 import { connectOdoo } from "./connectors/odoo.mjs";
 import { syncFromOdoo, odooWriteBack } from "./odoo-sync.mjs";
+import { servedPack, packControls, draftView } from "./context-pack.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const WEB = path.resolve(here, "..", "web");
-const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".png": "image/png" };
+const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".png": "image/png", ".md": "text/markdown; charset=utf-8" };
 const SYSTEM_USER = { id: "SYSTEM", kind: "person", clearance: "manager", role: "system" };
 
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
@@ -681,6 +682,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       if (!Object.hasOwn(WINDOWS, window) || !SOURCES.includes(source)) throw new HttpError(400, "window is 4h, 24h or 7d; source is auto, historian or wateros");
       return { id, now: tel.now(), ...(await readHistory({ tel, ont, historian: sys.historian }, id, window, source)) };
     }],
+    ["GET", /^\/api\/context-pack$/, (v, m, url) => (url.searchParams.get("draft") ? draftView(ont, v, { persona: url.searchParams.get("persona") }) : { ...servedPack(ont, v, { persona: url.searchParams.get("persona") }), ...packControls(ont, v, tel.now()) })],
     ["GET", /^\/api\/agents$/, () => runtime.specs().map((s) => {
       const props = ont.list("Proposal", (p) => p.actorId === s.name);
       const decided = props.filter((p) => p.state !== "open");

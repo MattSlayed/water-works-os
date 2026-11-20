@@ -9,6 +9,7 @@ import { createCopilot } from "./copilot.mjs";
 import { createChannels, channelIds } from "./channels.mjs";
 import { seedPlant, createPlantService } from "./plant.mjs";
 import { seedKg } from "./kg/seed.mjs";
+import { seedContextPack } from "./context-pack.mjs";
 import { createTrackers } from "./trackers.mjs";
 import { createConnectors } from "./connectors/index.mjs";
 import { overlay, trackChanges } from "./state.mjs";
@@ -21,6 +22,7 @@ export function createSystem({ seed = 7, state = null } = {}) {
   seedKg(ont);
   const changes = trackChanges(ont);
   if (state) { overlay(ont, state.ont, changes); actionIds.reserve(state.ids.actions); channelIds.reserve(state.ids.channels); }
+  if (!ont.get("CTX-v1")) seedContextPack(ont); // tracked, so it is saved with the hash it was released with
   const tel = createTelemetry({ ont, seed, start: "2026-10-01T00:00:00Z", startCursorMin: state?.cursor });
   const trackers = createTrackers({ ont, seed, start: "2026-10-01T00:00:00Z", minutes: 14 * 24 * 60 });
   const audit = createAudit(state?.audit);

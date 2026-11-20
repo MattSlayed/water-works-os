@@ -9,7 +9,7 @@ export const HARD_CONSTRAINTS = [
   { id: "permit-holder", text: "It only proposes changes to an asset under an open permit, unless the person behind it holds the permit or is a supervisor or above." },
   { id: "reg3630-cover", text: "It keeps to the Reg. 3630 shift-cover rules." },
   { id: "money-propose", text: "It only proposes anything that moves money." },
-  { id: "human-only-releases", text: "It never confirms a geo detection, releases a plant model or releases a procedure." }
+  { id: "human-only-releases", text: "It never confirms a geo detection, releases a plant model, releases a procedure or releases a context pack." }
 ];
 const HARD_IDS = HARD_CONSTRAINTS.map((c) => c.id);
 
