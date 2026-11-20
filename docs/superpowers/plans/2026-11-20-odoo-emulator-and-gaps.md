@@ -283,13 +283,17 @@ Small edits:
    - Any failure logs one line (no key) and the server starts as today. With no URL, no code path changes.
    - The emulator import that derives a loopback key sits inside that guard: the image ships no `emulators/` folder, so
      there it fails in one line instead of crashing the boot (review round 1, I2).
-   - No log line carries a URL's user or password (review round 1).
+   - A URL's user and password are dropped before use: the URL is parsed with `new URL()` (a raw `@` or a space in
+     the password included) and used without them, since Odoo authenticates by key, so no message can echo them. A
+     URL that does not parse turns the sync off in one line (review round 1; round 2, M4).
    - The client authenticates once per connection; concurrent calls share the one `authenticate` (review round 1).
 3. **One way, and Odoo never overwrites WaterOS.**
    - An object WaterOS changed after the seed (an id in the change tracker) is never touched.
    - A seed object that Odoo also holds is only filled in: a field is added when WaterOS has none.
    - An object the sync made is updated field by field when Odoo's record changed.
    - The exception is a Competency expiry, where Odoo (HR) is the system of record.
+   - An object the sync made that WaterOS then removed stays removed: the sync does not make it again at the next
+     start (review round 2, M7).
 4. **Provenance.** `{ source: "ODOO", source_uri: "odoo://<model>/<id>", source_version }`.
    - `source_version` is `write_date` when the record has one. The emulator has none, so it falls back to the first 12
      hex characters of a sha256 of the record.
@@ -300,7 +304,8 @@ Small edits:
      WaterOS's, but the sync still lays its own links to it (review round 1, I1).
    - On a restart with saved state, a saved link whose far end the sync makes waits in the tracker (and is saved again
      meanwhile) until the sync has run, then is laid, tracked (review round 1, I1).
-   - The SOP suggestions (ruling 13) are real WaterOS objects people answer, so they are tracked.
+   - The SOP suggestions (ruling 13) are real WaterOS objects people answer, so they are tracked. They carry Odoo's
+     provenance (`odoo://documents.document/<id>`), as the integration made them (review round 2, M8).
 6. **Idempotent.** A second sync emits no ontology event and returns `changed: 0`. Records deleted in Odoo are not
    removed (the emulator has no unlink); that is left for a later phase.
 7. **Work orders.** `maintenance.request` maps to `WorkOrder`.
@@ -315,7 +320,8 @@ Small edits:
    - the KG scrub already withholds WaterOS people's names and ids from Claude;
    - the name of a person WaterOS does not hold (the retired millwright, A1 ruling 13) is replaced with `[withheld]` at
      import, in every free-text field the sync brings in: full name, first name or surname alone, and in the work
-     order title and the SOP steps too (review round 1). A WaterOS person sharing that surname is withheld there as well.
+     order title and the SOP steps too (review round 1), in any letter case (review round 2, M5). A WaterOS person
+     sharing that surname is withheld there as well.
 
    Mining the notes into Findings or KnowledgeNotes is phase E, not here.
 9. **As-found.** One unnamed **AsFound** per request with `x_as_found`, id `AF-<woId>`:
@@ -356,9 +362,22 @@ Small edits:
     - The holder adopts it by calling `propose_procedure_version` as themselves; in the Agent Studio's "Suggested for
       you", accepting it does that with the prefilled proposal. A manager releases it through the existing flow.
     - Idempotent: a suggestion is made once per person and document; none once a Procedure's reason names the document.
+    - The prefilled steps carry all of rev D that the Procedure step shape can (review round 2, M3):
+      - `requires` as rev D gives it: step 14 (isolations removed under the permit) is permit only, not
+        isolation-locked;
+      - the readings, with the part and measure of the Spec for that key (`de-bore-diameter`, `sleeve-od`,
+        `diametral-clearance`), and the running readings of steps 2 and 14 (`de-vibration`, no Spec) on the
+        Drive-end bearing as "DE vibration". A key with neither is logged and left out;
+      - the step's PPE and hold point (H1-H4, sign-off) in the step text, which is what the runner and the procedure
+        page show (the shape has no field for them), and the document's "PPE (all steps)" line ahead of step 1.
+    - The Agent Studio lists those steps (an expandable list) before the holder proposes. The button is disabled while
+      it runs, and a retry after a failed accept only accepts (review round 2, M1).
+    - When one holder accepts theirs, the other holders' open suggestions for that document are dismissed with the
+      reason "adopted by a colleague"; undoing the accept reopens them (review round 2, M2).
     - `propose_procedure_version` gains one thing: a new step may say `intrusive: false`, and may give its `hazard` and
       `expectedMinutes`. Without that, rev D's readings step (taken with the pump running) would be locked behind the
-      permit.
+      permit. A step may also give its `requires` (`permit`, `isolation`, `reading`) outright; a reading must name a
+      part of the procedure's machines, or the proposal is refused (review round 2, M3).
 14. **Isolation points.** One **IsolationPoint** per `x_points` entry of an ISOLATION document:
     `ISP-<tag>-<nn>` = `{ assetId, documentId, order, point, kind }`.
 15. **HSE.** `x_hse.event` → **HseEvent** (id = name), `minClearance: "supervisor"`:
@@ -393,6 +412,15 @@ Small edits:
     - A write lost while Odoo is down: after the sync at the next start, `catchUp()` sends again every create and
       reservation (or release) of what WaterOS made, each skipped when Odoo already has it. A lost stage change is only
       logged, since Odoo may have moved the request on since (review round 1).
+    - A work order already closed when its create is caught up is made at Done with its close date (review round 2,
+      M6). A lost cancel, like any lost stage change, is only logged: the request stays at its stage in Odoo until
+      someone moves it there.
+    - Ids (review round 2, C1). The action id counter restarts at 0 on a start without saved state, and a crash between
+      the 30 s saves loses its last count. So after the pull it goes past the highest `WO-N-<n>` request name and
+      `WWOS/RSV-<n>` move reference Odoo holds (the only WaterOS-minted ids written back): a new work order or
+      reservation never takes an id Odoo already has. A request WaterOS wrote back in an earlier boot whose state was
+      lost comes in as Odoo's (ruling 7). As defence in depth, an action whose new id is already in the ontology is
+      refused, never merged into the object there.
     - `pending()` lets a test wait for the writes.
 
 ### Tasks
@@ -462,6 +490,18 @@ in `test/odoo-sync.test.mjs` follow the revised ruling 13):
 - Minors: one `authenticate` per connection; title, SOP steps and a surname alone scrubbed (ruling 8); seed work
   orders not written back; lost creates caught up at the next start (ruling 19); URL userinfo out of the logs; the
   `connector:cmms` runtime path tested through a stub agent; the skip-if-exists create tested by sending twice.
+
+**Review round 2 (2026-11-20)**, all fixed test-first in `test/odoo-review-2.test.mjs` (12 tests; one assertion in
+`test/odoo-sync.test.mjs` narrowed, since the SOP suggestions are now saved with Odoo's provenance):
+- C1: a start without saved state reused ids Odoo held (`WO-N-00011` came in as Odoo's, the next work order upserted
+  over it, so a technician's RWP-A job carried a supervisor's CHL-A notes, and its write-back was skipped). The counter
+  now goes past the ids Odoo holds, and a taken id is refused (ruling 19). Two boots in separate processes now make
+  `WO-N-00011` and `WO-N-00012`, each its own request in Odoo.
+- Minors: adopt button disabled in flight, retry accepts only (M1); the other holder's suggestion closes (M2); v4
+  carries rev D's readings, permit-only step 14, PPE and hold points, and the studio lists the steps (M3); URL user and
+  password dropped via `new URL()` (M4); stranger names in any case (M5); a closed work order caught up at Done with its
+  close date, lost cancels logged only (M6); removed synced objects stay removed (M7); suggestions carry ODOO
+  provenance (M8).
 
 ## Phase D — UX and offline (G13–G16)
 
