@@ -14,13 +14,13 @@ class AuthError extends Error { constructor(status, msg, headers = {}) { super(m
 // ontology, a decision or the audit chain
 export const subjectHash = (s) => crypto.createHash("sha256").update(String(s).trim().toLowerCase()).digest("hex");
 export const policyId = (clientId) => `MCP-POL-${crypto.createHash("sha256").update(String(clientId)).digest("hex").slice(0, 16)}`;
-export const MCP_TYPES = new Set(["McpBinding", "McpClientPolicy"]);
 export const bindingFor = (ont, subject) => { const h = subjectHash(subject); return ont.list("McpBinding", (b) => b.subjectHash === h && b.state === "active")[0] || null; };
 
-// The issuer's keys: its metadata (RFC 8414 first, then OIDC) names jwks_uri; keys are cached an hour, and an unknown kid
-// refetches at most once a minute, so a stream of made-up kids cannot hammer the issuer.
-export function issuerKeys(issuer, fetchImpl = fetch) {
-  let jwksUri = null, keys = null, at = 0;
+// The issuer's keys: its metadata (RFC 8414 first, then OIDC) names jwks_uri; keys are cached an hour. One fetch is in
+// flight at a time, shared by every request waiting on it, and a new one starts at most once a minute (an unknown kid, or
+// a failed discovery or JWKS read), for all requests together: made-up kids cannot hammer the issuer (review 1, M1).
+export function issuerKeys(issuer, fetchImpl = fetch, now = Date.now) {
+  let jwksUri = null, keys = null, at = 0, tried = -Infinity, inflight = null;
   const get = async (u) => { const r = await fetchImpl(u, { redirect: "error" }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); };
   const discover = async () => {
     const u = new URL(issuer), p = u.pathname.replace(/\/$/, "");
@@ -29,18 +29,23 @@ export function issuerKeys(issuer, fetchImpl = fetch) {
     }
     throw new Error("issuer metadata not found");
   };
+  const load = async () => {
+    jwksUri ||= await discover();
+    keys = (await get(jwksUri)).keys || [];
+    at = now();
+  };
   return async (refresh) => {
-    if (!keys || Date.now() - at > 3600e3 || (refresh && Date.now() - at > 60e3)) {
-      jwksUri ||= await discover();
-      keys = (await get(jwksUri)).keys || [];
-      at = Date.now();
-    }
+    const due = now() - tried >= 60e3 && (!keys || refresh || now() - at > 3600e3);
+    if (due && !inflight) { tried = now(); inflight = load().finally(() => { inflight = null; }); }
+    if (inflight) await inflight.catch(() => {}); // a failed refresh keeps the keys we had
+    if (!keys) throw new Error("issuer keys unavailable");
     return keys;
   };
 }
 
 // The claims WaterOS uses, once the token is the issuer's, for this resource, and in date.
-export async function verifyAccessToken(token, { issuer, audience, keys, now = Math.floor(Date.now() / 1000) }) {
+// emailClaim (WWOS_MCP_EMAIL_CLAIM): the one claim that carries the user's email, "email" by default.
+export async function verifyAccessToken(token, { issuer, audience, keys, emailClaim = "email", now = Math.floor(Date.now() / 1000) }) {
   if (typeof token !== "string" || !token) throw new Error("no token");
   const [h, p, s, ...rest] = token.split(".");
   if (!h || !p || s === undefined || rest.length) throw new Error("malformed token");
@@ -60,17 +65,19 @@ export async function verifyAccessToken(token, { issuer, audience, keys, now = M
   if (claims.nbf != null && !(now >= claims.nbf - LEEWAY)) throw new Error("not yet valid");
   if (claims.iat != null && !(claims.iat <= now + LEEWAY)) throw new Error("not yet valid");
   if (typeof claims.sub !== "string" || !claims.sub) throw new Error("no subject");
-  // an email: the standard claim, or a namespaced one (an Auth0 Action adds https://<namespace>/email)
-  // (never one the issuer itself marks unverified)
-  const email = claims.email_verified === false ? null : [claims.email, ...Object.entries(claims).filter(([k]) => k.endsWith("/email")).map(([, v]) => v)].find((x) => typeof x === "string" && x.includes("@")) || null;
-  const scopes = [...String(claims.scope ?? "").split(" "), ...(Array.isArray(claims.scp) ? claims.scp : [])].filter(Boolean);
+  // the email from the one configured claim, never another namespace's; an email_verified that is there and not exactly
+  // true makes it unverified, so the subject falls back to sub (review 1, M2)
+  const e = claims[emailClaim], verified = !("email_verified" in claims) || claims.email_verified === true;
+  const email = verified && typeof e === "string" && /^[^@\s]+@[^@\s]+$/.test(e) ? e : null;
+  const scopes = [...(typeof claims.scope === "string" ? claims.scope.split(" ") : []), ...(Array.isArray(claims.scp) ? claims.scp.filter((x) => typeof x === "string") : [])].filter(Boolean);
   return { sub: claims.sub, email, subject: email ? email.toLowerCase() : claims.sub, scopes, clientId: String(claims.client_id ?? claims.azp ?? "unknown").slice(0, 512) };
 }
 
 // issuer: WWOS_MCP_ISSUER. resource: WWOS_MCP_RESOURCE, the canonical https URL of /mcp (tokens must name it).
 // rate: calls per minute per subject and client (WWOS_MCP_RATE, default 60). operators: when given (WWOS_OPERATORS), a
 // binding counts only for a persona the token's email may act as, so dropping an operator also cuts their assistants off.
-export function createMcpAuth({ issuer, resource, keys = issuerKeys(issuer), rate = 60, operators = null, now = Date.now }) {
+// emailClaim: WWOS_MCP_EMAIL_CLAIM, the claim holding the email (default "email").
+export function createMcpAuth({ issuer, resource, keys = issuerKeys(issuer), rate = 60, operators = null, emailClaim = "email", now = Date.now }) {
   if (!issuer || !resource) throw new Error("WWOS_MCP_ISSUER and WWOS_MCP_RESOURCE are both needed");
   const r = new URL(resource); // throws on a resource that is not an absolute URL
   if (r.hash || r.search) throw new Error("WWOS_MCP_RESOURCE has no query or fragment");
@@ -98,7 +105,7 @@ export function createMcpAuth({ issuer, resource, keys = issuerKeys(issuer), rat
       const m = /^Bearer +([A-Za-z0-9._~+/=-]+)$/i.exec(String(req.headers.authorization || "")); // the scheme name is case-blind (RFC 9110)
       if (!m) throw challenge(401, "sign in: this MCP server needs an OAuth bearer token");
       let t;
-      try { t = await verifyAccessToken(m[1], { issuer, audience: resource, keys }); } catch (e) { throw challenge(401, `invalid token: ${e.message}`, { error: "invalid_token" }); }
+      try { t = await verifyAccessToken(m[1], { issuer, audience: resource, keys, emailClaim }); } catch (e) { throw challenge(401, `invalid token: ${e.message}`, { error: "invalid_token" }); }
       const wait = take(`${t.subject}\n${t.clientId}`);
       if (wait) throw new AuthError(429, "too many requests", { "retry-after": String(wait) });
       if (!t.scopes.includes("wateros.read")) throw challenge(403, "the token lacks wateros.read", { error: "insufficient_scope" });

@@ -90,7 +90,10 @@ export async function handleMcp(req, res, { tools, viewer, resources = NO_RESOUR
     if (typeof params?.uri !== "string" || !params.uri) return fail(res, 200, id, -32602, "uri is required");
     onUse?.("resources/read", params.uri.slice(0, 200));
     const r = await resources.read(params.uri, viewer);
-    return r ? ok(cached(r)) : fail(res, 200, id, -32002, "Resource not found");
+    if (!r) return fail(res, 200, id, -32002, "Resource not found");
+    // an outside model reads a resource's text as data too
+    const marked = viewer?.outside ? { ...r, contents: (r.contents || []).map((c) => (typeof c.text === "string" ? { ...c, text: `${NOTICE}\n${c.text}` } : c)) } : r;
+    return ok(cached(marked));
   }
   return unknown();
 }

@@ -42,7 +42,7 @@ import { createAtlasSync, atlasWriteThrough } from "./timebase/atlas-sync.mjs";
 import { readHistory, WINDOWS, SOURCES } from "./history.mjs";
 import { applyTimeouts, matchShadow, specFor, statementSentences, shadowRecord, promotionGap, MODES } from "./harness.mjs";
 import { verifyIapJwt, googleIapKeys, parseOperators, mayActAs } from "./iap.mjs";
-import { createMcpAuth, policyId, MCP_TYPES } from "./mcp-auth.mjs";
+import { createMcpAuth, policyId } from "./mcp-auth.mjs";
 import { createPresence } from "./presence.mjs";
 import { connectOdoo } from "./connectors/odoo.mjs";
 import { syncFromOdoo, odooWriteBack } from "./odoo-sync.mjs";
@@ -1049,34 +1049,65 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
   return server;
 }
 
+// The carve-out (WWOS_MCP_ONLY=1) answers from the main service's latest save, whole: when the state file changes, a fresh
+// system is built from it (build(state) -> a createServer server) and swapped in for the next request, so grants,
+// audiences, clearances, deletions and bindings all follow the main service (review 1, I1). Checked at most every `every`
+// ms, on a request (Cloud Run gives CPU only then). Fails closed: if the file cannot be read, the last good snapshot
+// serves for at most `staleFor` ms after its last good check, then every request is 503 until a readable save appears.
+export function carveoutHandler({ file, build, every = 30e3, staleFor = 90e3, now = Date.now }) {
+  let current = null, seen = null, checked = -Infinity, good = -Infinity, pending = null;
+  const refresh = async () => {
+    try {
+      const st = fs.statSync(file), mark = `${st.mtimeMs}:${st.size}`;
+      if (mark !== seen || !current) { current = await build(loadState(file, 7)); seen = mark; }
+      good = now();
+    } catch (e) { console.error(`carve-out: state not refreshed (${String(e?.message).slice(0, 200)})`); }
+    checked = now();
+  };
+  const handler = async (req, res) => {
+    if (now() - checked >= every) await (pending ||= refresh().finally(() => { pending = null; }));
+    if (!current || now() - good > staleFor) {
+      res.writeHead(503, { "content-type": "application/json", "retry-after": "30" });
+      return res.end(JSON.stringify({ error: "plant state unavailable; try again shortly" }));
+    }
+    current.emit("request", req, res); // the snapshot's own handler; one being replaced finishes what it started
+  };
+  handler.refresh = () => (pending ||= refresh().finally(() => { pending = null; }));
+  return handler;
+}
+
 // Run directly: start the server and advance the plant clock one minute every two seconds.
 const SELF = fileURLToPath(import.meta.url);
 if (process.argv[1] && path.resolve(process.argv[1]).toLowerCase() === SELF.toLowerCase()) {
   const port = Number(process.argv[2]) || Number(process.env.PORT) || 8830;
   // WWOS_STATE_FILE: where changes are kept across restarts (docs/CLOUD-RUN.md); unset, every start is fresh as before.
   const stateFile = process.env.WWOS_STATE_FILE;
+  const operators = parseOperators(process.env.WWOS_OPERATORS || "");
+  // WWOS_MCP_ISSUER: /mcp becomes an OAuth resource server for outside assistants (docs/MCP-CONNECT.md)
+  const mcpAuth = process.env.WWOS_MCP_ISSUER ? createMcpAuth({ issuer: process.env.WWOS_MCP_ISSUER, resource: process.env.WWOS_MCP_RESOURCE, rate: Number(process.env.WWOS_MCP_RATE) || 60, operators, emailClaim: process.env.WWOS_MCP_EMAIL_CLAIM || "email" }) : null;
+  // WWOS_MCP_ONLY=1: the carve-out outside IAP (deploy/gcp/mcp-carveout.sh). It serves /mcp only from the main service's
+  // latest save, rebuilt whole when the save changes, and runs nothing: no Odoo sync, agents, plant clock or saves.
+  if (process.env.WWOS_MCP_ONLY === "1") {
+    if (!mcpAuth || !stateFile) throw new Error("WWOS_MCP_ONLY=1 needs WWOS_MCP_ISSUER, WWOS_MCP_RESOURCE and WWOS_STATE_FILE");
+    // one mcpAuth across rebuilds, so its key cache and rate buckets carry on
+    const handler = carveoutHandler({ file: stateFile, build: async (state) => { const s = createSystem({ seed: 7, state }); return createServer(s, { kgTools: await kgToolsFor(s, process.env), mcpAuth, mcpOnly: true }); } });
+    await handler.refresh();
+    http.createServer(handler).listen(port, process.env.WWOS_HOST || "127.0.0.1", () => console.log(`Water Works OS MCP carve-out on port ${port} (state from ${stateFile})`));
+  } else {
   const state = stateFile ? loadState(stateFile, 7) : null;
   const sys = createSystem({ seed: 7, state });
-  // WWOS_MCP_ONLY=1: the carve-out outside IAP (deploy/gcp/mcp-carveout.sh). It serves /mcp only, reads the state the main
-  // service writes, and runs nothing: no Odoo sync, no agents, no plant clock, no saves (the main service is the one writer).
-  const mcpOnly = process.env.WWOS_MCP_ONLY === "1";
-  if (!mcpOnly) await odooFor(sys, process.env); // before the agents' start-of-shift runs read the plant
-  const operators = parseOperators(process.env.WWOS_OPERATORS || "");
+  await odooFor(sys, process.env); // before the agents' start-of-shift runs read the plant
   const iap = process.env.WWOS_IAP_AUDIENCE ? { audience: process.env.WWOS_IAP_AUDIENCE, keys: googleIapKeys(), operators } : undefined;
-  // WWOS_MCP_ISSUER: /mcp becomes an OAuth resource server for outside assistants (docs/MCP-CONNECT.md)
-  const mcpAuth = process.env.WWOS_MCP_ISSUER ? createMcpAuth({ issuer: process.env.WWOS_MCP_ISSUER, resource: process.env.WWOS_MCP_RESOURCE, rate: Number(process.env.WWOS_MCP_RATE) || 60, operators }) : null;
-  if (mcpOnly && !mcpAuth) throw new Error("WWOS_MCP_ONLY=1 needs WWOS_MCP_ISSUER and WWOS_MCP_RESOURCE");
-  const server = createServer(sys, { kgTools: await kgToolsFor(sys, process.env, { writeThrough: !mcpOnly }), iap, mcpAuth, mcpOnly });
+  const server = createServer(sys, { kgTools: await kgToolsFor(sys, process.env, { writeThrough: true }), iap, mcpAuth });
   // a resumed shift has had its start-of-shift runs
-  if (!state && !mcpOnly) for (const a of ["Shift Handover", "Process Watch", "Asset Watch", "Permit Guard", "Shift Cover", "Drop Pack", "Project Watch", "Procedure Steward"]) sys.runtime.run(a, { actingUser: SYSTEM_USER, trigger: { kind: "startup" } });
-  if (!mcpOnly) setInterval(() => server.tick(1), 2000).unref();
-  // the carve-out picks up bindings, revocations and client policies from the main service's saves within a minute
-  if (stateFile && mcpOnly) setInterval(() => { try { for (const o of loadState(stateFile, 7)?.ont.objects || []) if (MCP_TYPES.has(o.type)) sys.ont.upsert(o); } catch (e) { console.error(`MCP bindings not refreshed: ${e.message}`); } }, 30000).unref();
-  if (stateFile && !mcpOnly) {
+  if (!state) for (const a of ["Shift Handover", "Process Watch", "Asset Watch", "Permit Guard", "Shift Cover", "Drop Pack", "Project Watch", "Procedure Steward"]) sys.runtime.run(a, { actingUser: SYSTEM_USER, trigger: { kind: "startup" } });
+  setInterval(() => server.tick(1), 2000).unref();
+  if (stateFile) {
     const save = () => { try { saveState(stateFile, sys); } catch (e) { console.error(`state not saved: ${e.message}`); } };
     setInterval(save, 30000).unref();
     // Cloud Run sends SIGTERM 10 s before it stops an instance
     for (const sig of ["SIGTERM", "SIGINT"]) process.once(sig, () => { save(); process.exit(0); });
   }
   server.listen(port, process.env.WWOS_HOST || "127.0.0.1", () => console.log(`Water Works OS on http://localhost:${port}  (plant clock ${sys.tel.now()}, Claude ${llmEnabled() ? "on" : "off: deterministic agents"}, state ${stateFile ? (state ? `resumed from ${state.savedAt}` : "new") : "not kept"})`));
+  }
 }

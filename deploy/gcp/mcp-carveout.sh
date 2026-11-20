@@ -9,7 +9,7 @@
 #   ISSUER        your identity provider's issuer URL, e.g. https://your-tenant.eu.auth0.com/ (with Auth0's trailing slash)
 #   OPERATORS     the main service's WWOS_OPERATORS, e.g. "a@x.co=*,b@x.co=P-028|P-002": a binding counts only for these
 # Optional env: MCP_SERVICE (default MAIN_SERVICE-mcp), WWOS_MCP_RATE (calls/min per user and client, default 60),
-#   STATE_BUCKET (default PROJECT-MAIN_SERVICE-state), PROJECT_NUMBER (skips the lookup), DRY_RUN=1 (print, run nothing).
+#   WWOS_MCP_EMAIL_CLAIM (the token's email claim, default email), STATE_BUCKET (default PROJECT-MAIN_SERVICE-state), PROJECT_NUMBER (skips the lookup), DRY_RUN=1 (print, run nothing).
 # Safe to re-run: every create step looks first, the rest are idempotent in gcloud.
 set -euo pipefail
 export MSYS2_ARG_CONV_EXCL=--  # Git for Windows' bash must not rewrite --flag=/path arguments (as in front-door.sh)
@@ -28,6 +28,9 @@ SA_EMAIL=$SA_NAME@$PROJECT.iam.gserviceaccount.com
 [[ $ISSUER =~ ^https:// ]] || { echo "mcp-carveout: ISSUER must be an https URL" >&2; exit 2; }
 [[ $OPERATORS == *=* ]] || { echo "mcp-carveout: OPERATORS is the main service's WWOS_OPERATORS (email=persona,...)" >&2; exit 2; }
 [[ $RATE =~ ^[0-9]+$ ]] || { echo "mcp-carveout: WWOS_MCP_RATE is a whole number of calls per minute" >&2; exit 2; }
+EMAIL_CLAIM=${WWOS_MCP_EMAIL_CLAIM:-email}  # the access-token claim holding the email (docs/MCP-CONNECT.md, Auth0 step 3)
+# '#' separates the env list below (operators hold ',' '|' '='), so no value may carry one
+[[ "$ISSUER$OPERATORS$EMAIL_CLAIM$MCP_SERVICE" != *'#'* ]] || { echo "mcp-carveout: no argument may contain '#'" >&2; exit 2; }
 [[ $DRY_RUN = 1 ]] || command -v gcloud >/dev/null || { echo "mcp-carveout: gcloud is not on PATH" >&2; exit 2; }
 
 say() { printf '+'; local a; for a; do [[ $a =~ ^[A-Za-z0-9_@%+=:,./-]+$ ]] && printf ' %s' "$a" || printf " '%s'" "${a//\'/\'\\\'\'}"; done; printf '\n'; }
@@ -54,8 +57,8 @@ get found '' gcloud iam service-accounts list --project "$PROJECT" "--filter=ema
 run_retry gcloud storage buckets add-iam-policy-binding "gs://$STATE_BUCKET" "--member=serviceAccount:$SA_EMAIL" --role=roles/storage.objectViewer --format=none
 
 echo "== 3. deploy $MCP_SERVICE: public, /mcp only, the state bucket mounted read-only" >&2
-# The main service stays the one writer of the state file: this one reads it at start and re-reads bindings every 30 s.
-ENV_VARS="^|^WWOS_HOST=0.0.0.0|WWOS_MCP_ONLY=1|WWOS_MCP_ISSUER=$ISSUER|WWOS_MCP_RESOURCE=$RESOURCE|WWOS_MCP_RATE=$RATE|WWOS_OPERATORS=$OPERATORS|WWOS_STATE_FILE=/state/wateros-state.json"
+# The main service stays the one writer of the state file: this one rebuilds from each new save (checked every 30 s).
+ENV_VARS="^#^WWOS_HOST=0.0.0.0#WWOS_MCP_ONLY=1#WWOS_MCP_ISSUER=$ISSUER#WWOS_MCP_RESOURCE=$RESOURCE#WWOS_MCP_RATE=$RATE#WWOS_MCP_EMAIL_CLAIM=$EMAIL_CLAIM#WWOS_OPERATORS=$OPERATORS#WWOS_STATE_FILE=/state/wateros-state.json"
 run gcloud run deploy "$MCP_SERVICE" --project "$PROJECT" --region "$REGION" --image "$IMAGE" --allow-unauthenticated --no-iap \
   --service-account "$SA_EMAIL" --memory 1Gi --cpu 1 --min-instances 0 --max-instances 1 --concurrency 20 "--set-env-vars=$ENV_VARS" --clear-secrets \
   --clear-volumes "--add-volume=name=state,type=cloud-storage,bucket=$STATE_BUCKET,readonly=true" \
