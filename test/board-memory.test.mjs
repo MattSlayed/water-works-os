@@ -89,3 +89,13 @@ test("withholdIds also hides a hidden object's tag and name, whole tokens only, 
   try { assert.equal(w(tech, "AB set the pH"), "AB set the pH"); } finally { ont.remove("AST-T-SHORT"); }
   assert.equal(w(tech, "ask Werner Jacobs"), "ask [withheld]");   // a person's name, as their id
 });
+
+test("get on a board gives its header only: its notes, chat turns and docs are passages, read by cite with documents and read", async () => {
+  const b = board("P-028", "AST-85704");
+  upd(b, { op: "add_card", card: { kind: "note", ref: { ids: [] }, opts: { text: "ZEBRA-HDR grease gun empty" } } });
+  const r = await tool("get").run({ id: b.id }, as("P-029"));
+  assert.deepEqual(Object.keys(r.item).sort(), ["aboutIds", "cite", "id", "level", "origin", "passages", "status", "title", "type"]);
+  assert.deepEqual([r.item.id, r.item.level, r.item.status, r.item.cite, r.item.aboutIds.includes("WO-26043")], [b.id, "technician", "open", b.id, true]);
+  assert.match(r.item.passages, /documents/);
+  assert.ok(!JSON.stringify(r).includes("ZEBRA-HDR"));
+});

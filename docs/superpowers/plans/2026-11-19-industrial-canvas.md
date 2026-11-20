@@ -2095,15 +2095,19 @@ Phase 5 (raise issue, draft work order) bounds what is left out here.
 9. **The context (preface)** is plain text of at most 12 000 characters, at the board's level. It holds:
    - the title, id, level and state;
    - the origin;
-   - the conclusion, if closed;
    - each live card on one line: `<cid> <kind>[ <sheet>][: <ids>]`. A note's text is included (≤ 500 characters). An
      answer card shows only its question, and a chat card only its last question;
    - the last 20 live comments, as `<member>: <text>`;
    - History: each archived card or arrow, and each archived comment, marked `archived`;
    - the chat being asked in, as its last 6 turns (ruling 31).
-   - People are never named: each author, asker or concluder is `Member <n>`, numbered by first appearance in that
+   - People are never named: each author or asker is `Member <n>`, numbered by first appearance in that
      preface, the same person always the same label within it (product owner, 2026-11-20). No person's name or id goes
      to Claude; the screen still shows names.
+   - In text (notes, comments, questions, titles) a full name or person id is `[withheld]` (the withholder), and so is
+     each person's bare first name and surname, as a whole token in any case (review round 2: "or Werner about it").
+     The same scrub covers the question (an `@Full Name` included; the turn stores it as typed) and every tool result
+     Claude reads on a board ask (`siteAgent.ask({ scrub })`).
+   - No conclusion line: a closed board can't be asked or drafted (review round 2 removed the dead line).
 
    *Why:* §6.7 lists these. Notes are what members wrote, so they are context too.
 10. **Claude off (deterministic):**
@@ -2124,7 +2128,12 @@ Phase 5 (raise issue, draft work order) bounds what is left out here.
     - `aboutId` matches the board itself, or any of its `aboutIds` (the object, or its position);
     - answer cards are not searched, so the agent never cites itself;
     - `read` returns any of them in full;
-    - deleted things are gone, because they are gone from the ontology.
+    - deleted things are gone, because they are gone from the ontology;
+    - `get` on a Board returns only its header (`id`, `title`, `level`, `status`, `origin`, `aboutIds`) and says to
+      use `documents`/`read` for passages (review round 2). So a note, conclusion or comment reaches Claude only as a
+      passage with its exact cite, which a note delete, raise or delete matches; chat turns and docs never reach it.
+      A bare `[BRD-x]` cite can then quote only the header, so a note delete need not remove turns citing bare
+      `BRD-x` (a raise or delete of the board still does).
 
     *Why:* §6.7 "Memory".
 12. **ABOUT links equal `aboutIds`:** the origin, plus every live and archived card ref.
@@ -2159,6 +2168,10 @@ Phase 5 (raise issue, draft work order) bounds what is left out here.
       is deleted, and from every board below the new level when it is raised (a board at or above it keeps it). The
       cited id also leaves the source line (`opts.agent.from`) of any card such a turn made. Each touched board takes a
       new version, so open tabs refetch.
+    - A removed turn takes the answer (doc) cards in its `made` with it, live or archived, whether or not the doc
+      cites anything: Claude may write a doc that restates the turn's quote without its cite (review round 2). The
+      turn's other cards (trend, spec, record…) stay unless they cite the target themselves.
+    - Cites are stored canonical (`BRD-x#c7` for `[brd-x@C7]`), so these exact matches see them.
     - Deleting a note for good (`delete_card`, live or archived) removes every Answer, ProjectSnapshot, chat turn and
       answer card whose citations include `<boardId>#<cardId>`, on any board, its own included.
     - Deleting a comment does the same for citations of that comment.
@@ -2213,6 +2226,11 @@ Phase 5 (raise issue, draft work order) bounds what is left out here.
       `level`, `by` and `at` from the board, the actor and the clock, and it adds the artifact cards.
     - One turn gives one Decision (`op: "agent_turn"`, no text, by `boardRedact`) and one version.
     - A client's `agent_turn` is refused with `"an agent turn is made by asking the agent"`.
+    - Just before the op (and before a draft is returned), every bracketed `BRD-…`/`BCM-…` cite in the raw reply and
+      the proposal texts is checked at the board's level. If one is gone or now hidden (a board, a note `#c<n>`, a
+      conclusion, a comment), the turn is refused with `409 "the board changed while I was answering; ask again"` and
+      the ask is given back to the cap. A card number past the board's `cardSeq` never existed and is no change.
+      (review round 2)
 
     *Why:* the turn is one audited edit by the asking person (ruling 1). It can never land half, without its reply or
     without its cards.
@@ -2248,9 +2266,11 @@ Phase 5 (raise issue, draft work order) bounds what is left out here.
     for everything the agent writes, not just the first answer.
 27. **Claude off, the request's words choose the artifacts** (`proposalsFor(question, text, view)`):
     - `/\b(trends?|charts?|graphs?|plots?|visuali[sz]e)\b/i` gives one `trend` of the reply's cited sensors that the
-      request names: a word of the request equals a word of the sensor's name, tag or key, or (4+ letters) starts one
-      (at most 4; none means no card, so "chart the turbidity" on a pump board charts nothing rather than vibration;
-      review round 1). The window is `7d` for `week`, `7d`, `7 days` or `seven days`. It is `4h` for `4h`,
+      request names: a word of the request equals a word of the sensor's name, tag or key, or (4+ letters) starts one.
+      A word is a hyphenated tag (`VT-602`) and each of its parts; request words under 3 letters and the stop words
+      `the last over hour hours day days week chart plot trend show` name nothing (review round 2).
+      At most 4; none means no card, so "chart the turbidity" on a pump board charts nothing rather than vibration
+      (review round 1). The window is `7d` for `week`, `7d`, `7 days` or `seven days`. It is `4h` for `4h`,
       `4 hours`, `four hours` or `hour`. Otherwise it is `24h`.
     - `/\b(docs?|documents?|reports?|write[- ]?up|summary|summari[sz]e)\b/i` gives a `doc` of the reply.
     - The trend comes first. Other words give no artifact.

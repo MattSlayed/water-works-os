@@ -169,3 +169,19 @@ test("a drafted conclusion by the model is scrubbed at the board's level and ask
   assert.deepEqual(d.citations.map((x) => x.id), ["SEN-HLP-B-vib_de"]);
   assert.ok(!c.calls[0].tools.some((t) => t.name === "put_on_board") && c.calls[0].messages[0].content.endsWith(`Question: ${DRAFT_QUESTION}`));
 });
+test("what Claude reads names no person: an @Full Name, an id, a bare first name or surname is withheld in the question and the board; the question is stored as typed", async () => {
+  const b = board("P-028", "AST-85704"), calls = [], p = ont.get("P-008"), [first, ...rest] = p.name.split(" "), last = rest.join(" ");
+  upd(b, { op: "add_card", card: { kind: "note", ref: { ids: [] }, opts: { text: `Ask ${first.toLowerCase()} or ${last} about it` } } });
+  const q = `@${p.name} (${p.id}) what did ${first} find?`;
+  const r = await agent(scripted([put([]), said("ok [SEN-HLP-B-vib_de]")], calls)).ask(as("P-028"), b.id, q);
+  const sent = calls[0].messages[0].content;
+  for (const x of [p.name, first, last, p.id]) assert.ok(!sent.toLowerCase().includes(x.toLowerCase()), x);
+  assert.match(sent, /\nc\d+ note: Ask \[withheld\] or \[withheld\] about it\n/);
+  assert.ok(sent.endsWith("Question: @[withheld] ([withheld]) what did [withheld] find?"), sent.slice(-120));
+  assert.equal(ont.get(b.id).cards.find((c) => c.id === r.chatId).opts.turns.at(-1).question, q);
+});
+test("Claude off, a chart request's short and stop words name no sensor", () => {
+  const v = ont.view(as("P-028"));
+  assert.deepEqual(proposalsFor("chart in the last hour", "x [SEN-CR1-in] [SEN-RAW-turb]", v), []);
+  assert.deepEqual(proposalsFor("chart the reservoir 1 inflow in the last hour", "x [SEN-CR1-in] [SEN-RAW-turb]", v), [{ kind: "trend", ids: ["SEN-CR1-in"], window: "4h" }]);
+});

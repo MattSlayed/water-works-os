@@ -100,3 +100,74 @@ test("deleting an @agent comment deletes the doc its turn made, so its words are
   assert.ok(!saved().includes("KUDU"));
   assert.ok(!ont.get(B.id).cards.some((c) => c.id === r.made[0]));
 });
+
+test("get gives Claude a board's header, never its notes or turns, so every quote of one is a cited passage", async () => {
+  const { ont, as, board, upd, agent } = works();
+  const X = board("P-028", "AST-85704");
+  upd(X, { op: "add_card", card: { kind: "note", ref: { ids: [] }, opts: { text: "GNU-NOTE grease gun empty" } } }, "P-028");
+  await agent(scripted([said("GNU-TURN the cage cracked [SEN-HLP-B-vib_de]")])).ask(as("P-028"), X.id, "GNU-Q what broke?");
+  const Y = board("P-030", "AST-85704"), calls = [];
+  await agent(scripted([{ stop_reason: "tool_use", content: [{ type: "tool_use", id: "g1", name: "get", input: { id: X.id } }] }, said("ok")], calls)).ask(as("P-030"), Y.id, "what do other boards say?");
+  const got = JSON.stringify(calls[1].messages.at(-1).content);
+  assert.ok(got.includes(X.id) && !got.includes("GNU-"), got);
+});
+
+test("a doc a turn made goes with that turn, though the doc cites nothing; the turn's other cards stay", async () => {
+  const { ont, as, act, board, upd, agent, saved } = works();
+  const X = board("P-028", "AST-85704");
+  upd(X, { op: "add_card", card: { kind: "note", ref: { ids: [] }, opts: { text: "ZEBRA-NOTE pump seal leaked at 3am" } } }, "P-028");
+  const cite = `${X.id}#c${ont.get(X.id).cardSeq}`, Y = board("P-030", "AST-85704");
+  const r = await agent(scripted([put([{ kind: "doc", text: "Write-up: the earlier board found ZEBRA-NOTE pump seal leaked at 3am." }, { kind: "trend", ids: ["SEN-RAW-turb"] }]),
+    said(`The earlier board found a seal leak [${cite}]; watch [SEN-RAW-turb].`)])).ask(as("P-030"), Y.id, "write up what the earlier board found");
+  assert.equal(r.made.length, 2);
+  assert.deepEqual(ont.get(Y.id).cards.find((c) => c.id === r.made[0]).opts.citations, []);
+  upd(Y, { op: "archive_card", id: r.made[0] }, "P-030"); // an archived doc goes too
+  assert.equal(upd(X, { op: "set_level", level: "supervisor" }, "P-008").status, "done");
+  assert.ok(!JSON.stringify(ont.view(as("P-030")).get(Y.id)).includes("ZEBRA"));
+  const y = ont.get(Y.id);
+  assert.deepEqual([y.archived.some((a) => a.item.id === r.made[0]), y.cards.find((c) => c.id === r.made[1])?.kind], [false, "trend"]);
+  act("delete_board", { boardId: X.id }, "P-008");
+  assert.ok(!saved().includes("ZEBRA"));
+});
+
+test("a cite written #C7, @c7 or in lower case is stored as BRD-x#c7, so deleting the note finds it", async () => {
+  const { ont, as, board, upd, agent, saved } = works();
+  const N = board("P-028", "AST-85704");
+  upd(N, { op: "add_card", card: { kind: "note", ref: { ids: [] }, opts: { text: "ORYX-NOTE" } } }, "P-028");
+  const n = ont.get(N.id).cardSeq, B = board("P-028", "AST-85704"), forms = [`${N.id}#C${n}`, `${N.id}@c${n}`, `${N.id.toLowerCase()}#c${n}`];
+  for (const [i, f] of forms.entries()) await agent(scripted([said(`ORYX-${i} [${f}]`)])).ask(as("P-028"), B.id, `q${i}?`);
+  assert.deepEqual(ont.get(B.id).cards.find((c) => c.kind === "chat").opts.turns.map((t) => t.citations.map((c) => c.id)), forms.map(() => [`${N.id}#c${n}`]));
+  upd(N, { op: "delete_card", id: `c${n}` }, "P-028");
+  assert.ok(!saved().includes("ORYX"));
+});
+
+test("a board that changes while the agent answers refuses the turn, uncounted; nothing it quoted lands", async () => {
+  for (const mode of ["raise", "delete", "note", "comment"]) {
+    const { ont, as, act, board, upd, agent, saved } = works();
+    const X = board("P-028", "AST-85704");
+    upd(X, { op: "add_card", card: { kind: "note", ref: { ids: [] }, opts: { text: `RACE-${mode} words` } } }, "P-028");
+    const xn = `c${ont.get(X.id).cardSeq}`, cid = act("comment_on_board", { boardId: X.id, text: "RACE-comment words" }, "P-028").decision.objects[0];
+    const Y = board("P-030", "AST-85704");
+    const g = agent({ beta: { messages: { create: async () => {
+      if (mode === "raise") upd(X, { op: "set_level", level: "supervisor" }, "P-008");
+      if (mode === "delete") act("delete_board", { boardId: X.id }, "P-008");
+      if (mode === "note") upd(X, { op: "delete_card", id: xn }, "P-028");
+      if (mode === "comment") act("delete_comment", { boardId: X.id, commentId: cid }, "P-028");
+      return said(`X says RACE-${mode} words [${mode === "comment" ? cid : `${X.id}#${xn}`}].`);
+    } } } });
+    const left = g.left(as("P-030"));
+    await assert.rejects(g.ask(as("P-030"), Y.id, "what does X say?"), { status: 409, message: "the board changed while I was answering; ask again" }, mode);
+    assert.equal(g.left(as("P-030")), left, `${mode}: the refused ask is not counted`);
+    assert.ok(!JSON.stringify(ont.get(Y.id)).includes("RACE-"), mode);
+    if (mode === "delete" || mode === "note") assert.ok(!saved().includes(`RACE-${mode}`), mode);
+  }
+  // a card number the board never reached quotes nothing, so it is no change
+  const { ont, as, board, upd, agent } = works(), X = board("P-028", "AST-85704"), Y = board("P-030", "AST-85704");
+  const r = await agent(scripted([said(`X says [${X.id}#c${ont.get(X.id).cardSeq + 60}]`)])).ask(as("P-030"), Y.id, "what does X say?");
+  assert.equal(ont.get(Y.id).cards.find((c) => c.id === r.chatId).opts.turns.length, 1);
+  // a draft is refused the same way: its text would reach the person to paste into a conclusion
+  upd(X, { op: "add_card", card: { kind: "note", ref: { ids: [] }, opts: { text: "RACE-draft" } } }, "P-028");
+  const xn = `c${ont.get(X.id).cardSeq}`;
+  const d = agent({ beta: { messages: { create: async () => { upd(X, { op: "delete_card", id: xn }, "P-028"); return said(`RACE-draft [${X.id}#${xn}]`); } } } });
+  await assert.rejects(d.draftConclusion(as("P-030"), Y.id), { status: 409 });
+});

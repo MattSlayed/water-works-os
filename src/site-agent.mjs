@@ -45,9 +45,11 @@ export function plantFocus(ont, viewer, ids = []) {
   return [...out];
 }
 
+// a board cite as stored, so a raise or delete matches it exactly: [brd-12@C7] is BRD-12#c7 (review round 2)
+export const canonCite = (c) => c.replace(/^(brd|bcm)-/i, (m) => m.toUpperCase()).replace(/^(BRD-\d+)[@#](c\d+|conclusion)$/i, (m, b, p) => `${b}#${p.toLowerCase()}`);
 // [cite] ids in the answer that resolve for the viewer, labelled for the UI; never a person (POPIA)
 export function citationsIn(view, text) {
-  const ids = [...new Set([...String(text).matchAll(/\[([^\]\s]+)\]/g)].map((x) => x[1]))];
+  const ids = [...new Set([...String(text).matchAll(/\[([^\]\s]+)\]/g)].map((x) => canonCite(x[1])))];
   return ids.filter((c) => { const o = view.get(c.split(/[@#]/)[0]); return o && !PEOPLE.has(o.type); }).map((c) => { const o = view.get(c.split(/[@#]/)[0]); return { id: c, label: o.title || o.name || o.heading || o.type }; });
 }
 
@@ -113,7 +115,7 @@ Cite every fact in square brackets with the cite field of the tool item it came 
 If a few searches find nothing, stop and say you cannot find it among what you can see; do not guess.
 Boards are where people worked a problem together: documents also finds a board's conclusion [<boardId>#conclusion], its notes [<boardId>#<cardId>] and its comments [<commentId>]; a conclusion is what the people on that board decided, and anything marked archived is history (tried or dropped), not the current state.${propose ? "\nOn this board you may also call put_on_board when the person asks for a document, a chart or evidence on the canvas; keep your reply short and say what you put there." : ""}`;
 
-  async function claudeBrief(question, viewer, preface, propose) {
+  async function claudeBrief(question, viewer, preface, propose, scrub) {
     // an injected client (tests) is first-party shaped; otherwise the configured provider's
     const c = client ? { client, model: llmModel(), provider: "anthropic" } : await claudeClient();
     if (!c) return null;
@@ -123,7 +125,7 @@ Boards are where people worked a problem together: documents also finds a board'
     const defs = [...mine.map(({ name, description, inputSchema }) => ({ name, description, input_schema: inputSchema })),
       { name: "show_on_map", description: "Fly the 3D view to these objects: ids of assets, positions, sensors, zones or plant items.", input_schema: { type: "object", properties: { ids: { type: "array", items: { type: "string" } } }, required: ["ids"], additionalProperties: false } },
       ...(propose ? [PUT_ON_BOARD] : [])];
-    const messages = [{ role: "user", content: preface ? `${preface}\n\nQuestion: ${question}` : question }];
+    const messages = [{ role: "user", content: scrub(preface ? `${preface}\n\nQuestion: ${question}` : question) }];
     for (let turn = 0; turn < MAX_TURNS; turn++) {
       // the last turn must answer with what it has, never end on a tool call
       const last = turn === MAX_TURNS - 1;
@@ -152,7 +154,7 @@ Boards are where people worked a problem together: documents also finds a board'
         try {
           const out = await t.run(b.input, viewer);
           if (b.name === "project_status" && out?.found) project = { id: out.id, title: out.title, header: out.header, areas: out.areas };
-          return { type: "tool_result", tool_use_id: b.id, content: JSON.stringify(out) };
+          return { type: "tool_result", tool_use_id: b.id, content: scrub(JSON.stringify(out)) };
         }
         catch (e) { return { type: "tool_result", tool_use_id: b.id, content: `${b.name} failed: ${String(e?.message).slice(0, 200)}`, is_error: true }; }
       }));
@@ -163,10 +165,11 @@ Boards are where people worked a problem together: documents also finds a board'
 
   // record: false (a board ask) writes no snapshot, Answer or evidence: the caller stores the answer itself
   // propose: true (a board ask) offers put_on_board and returns its proposals, an empty list when Claude didn't answer
-  async function ask({ question, viewer, preface = null, record = true, propose = false }) {
+  // scrub: applied to all Claude reads, the first message and each tool result (a board ask withholds bare person names)
+  async function ask({ question, viewer, preface = null, record = true, propose = false, scrub = (s) => s }) {
     let r = null;
     if (client || llmEnabled()) {
-      try { r = await claudeBrief(question, viewer, preface, propose); }
+      try { r = await claudeBrief(question, viewer, preface, propose, scrub); }
       catch (e) { console.warn(`[site-agent] ${e?.status ? `API error ${e.status}` : e?.message}; using the fallback brief`); }
     }
     r ??= projectBrief(ont, tel, viewer, question) || alertBrief(ont, tel, viewer, question);

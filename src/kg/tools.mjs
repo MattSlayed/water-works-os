@@ -40,6 +40,10 @@ function passagesOf(view, b) {
 }
 // a PlantModel's cells describe every zone, so like the generic routes the tools give its summary only
 const strip = ({ prov, ...o }) => (o.type === "PlantModel" ? (({ items, cells, sources, ...s }) => s)(o) : o);
+// a board's header only: its notes, comments and conclusion are passages, so a quote of one carries its exact cite and a
+// raise or delete finds it; its chat turns and docs are not handed out at all (plan phase 4, ruling 11)
+const boardHead = (b) => ({ id: b.id, type: "Board", title: b.title, level: b.minClearance, status: b.status, origin: b.origin, aboutIds: aboutIds(b), cite: b.id,
+  passages: "Its notes, comments and conclusion are passages: find them with documents (aboutId = this board) and read each by its cite." });
 const str = { type: "string" };
 const schema = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
 export const toolsFor = (tools, viewer) => tools.filter((t) => !t.minClearance || rank(viewer?.clearance) >= rank(t.minClearance));
@@ -144,7 +148,7 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
       inputSchema: schema({ id: str }, ["id"]),
       async run({ id }, viewer) {
         const view = ont.view(viewer), o = await backend.get(resolve(view, id) || id);
-        if (o && sees(view, o.id)) return { found: true, item: { ...strip(o), cite: o.id } };
+        if (o && sees(view, o.id)) return { found: true, item: o.type === "Board" ? scrub(view, boardHead(o)) : { ...strip(o), cite: o.id } };
         const ids = (crosswalk.retired || []).filter((r) => r === id || r === `POS-${id}`);
         if (!ids.length) return { found: false };
         const canonical = (crosswalk.assets || []).find((a) => a.canonical === id || a.old === id);
