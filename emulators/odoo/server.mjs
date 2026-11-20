@@ -27,11 +27,11 @@ export function createOdooServer(data) {
     checkDb(db);
     const u = user((x) => x.id === uid);
     if (!u || !sameKey(key, u.login)) throw new OdooError("AccessDenied", "Access Denied");
-    const as = { access: u.x_access };
+    const as = { access: u.x_access }, context = kwargs.context || {};
     switch (method) {
-      case "search_read": return store.searchRead(model, pick(args, 0, kwargs, "domain", []), { fields: pick(args, 1, kwargs, "fields"), offset: pick(args, 2, kwargs, "offset", 0), limit: pick(args, 3, kwargs, "limit"), order: pick(args, 4, kwargs, "order") }, as);
+      case "search_read": return store.searchRead(model, pick(args, 0, kwargs, "domain", []), { fields: pick(args, 1, kwargs, "fields"), offset: pick(args, 2, kwargs, "offset", 0), limit: pick(args, 3, kwargs, "limit"), order: pick(args, 4, kwargs, "order"), context }, as);
       case "read": return store.read(model, pick(args, 0, kwargs, "ids", []), pick(args, 1, kwargs, "fields"), as);
-      case "search_count": return store.searchCount(model, pick(args, 0, kwargs, "domain", []), as);
+      case "search_count": return store.searchCount(model, pick(args, 0, kwargs, "domain", []), as, context);
       case "fields_get": return store.fieldsGet(model, as, pick(args, 1, kwargs, "attributes"));
       case "create": return store.create(model, pick(args, 0, kwargs, "vals_list"), as);
       case "write": return store.write(model, pick(args, 0, kwargs, "ids", []), pick(args, 1, kwargs, "vals"), as);
@@ -46,7 +46,7 @@ export function createOdooServer(data) {
     object: { execute_kw: executeKw }
   };
   const call = ({ service, method, args = [] } = {}) => {
-    const fn = services[service]?.[method];
+    const fn = Object.hasOwn(services, service) && Object.hasOwn(services[service], method) ? services[service][method] : null;
     if (!fn) throw new OdooError("builtins.Exception", `No such service method: ${service}.${method}`);
     return fn(...args);
   };

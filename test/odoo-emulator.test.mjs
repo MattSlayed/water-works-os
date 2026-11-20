@@ -195,3 +195,158 @@ test("server: errors in Odoo's shape (bad key, unknown method, record rules for 
   assert.equal((await res.json()).error.code, 200);
   assert.equal((await fetch(`${url}/web`)).status, 404);
 }));
+
+// ---- review round 1 ----
+test("field names are own properties: prototype names are refused, and a __proto__ write cannot pollute a record", () => {
+  const s = createStore(fixture());
+  for (const f of ["toString", "constructor", "__proto__", "hasOwnProperty"]) {
+    assert.throws(() => s.searchCount("maintenance.request", [[f, "=", false]], ADMIN), /Invalid field/, f);
+    assert.throws(() => s.read("maintenance.request", [1], [f], ADMIN), /Invalid field/, f);
+  }
+  assert.throws(() => s.searchRead("maintenance.request", [], { order: "constructor" }, ADMIN), /Invalid field/);
+  assert.throws(() => s.write("maintenance.request", [1], JSON.parse("{\"__proto__\": {\"x_min_access\": \"manager\"}}"), ADMIN), /Invalid field/);
+  assert.deepEqual(s.read("maintenance.request", [1], ["name"], TECH), [{ id: 1, name: "WO-26042" }]);
+  assert.throws(() => s.searchRead("toString", [], {}, ADMIN), /doesn't exist/);
+});
+
+test("domains: Odoo's TRUE/FALSE leaves, not like/not ilike, =like/=ilike and % _ wildcards; a negative limit is refused", () => {
+  const s = createStore(fixture());
+  const q = (d) => names(s.searchRead("maintenance.request", d, {}, ADMIN));
+  assert.deepEqual(q([[1, "=", 1]]), ["WO-26042", "WO-26043", "MR/2026/0007"]);
+  assert.deepEqual(q([[0, "=", 1]]), []);
+  assert.deepEqual(q(["|", [0, "=", 1], ["name", "=", "WO-26043"]]), ["WO-26043"]);
+  assert.deepEqual(q([["name", "not ilike", "wo-"]]), ["MR/2026/0007"]);
+  assert.deepEqual(q([["name", "not like", "WO-"]]), ["MR/2026/0007"]);
+  assert.deepEqual(q([["name", "=like", "WO-%"]]), ["WO-26042", "WO-26043"]);
+  assert.deepEqual(q([["name", "=like", "WO-"]]), []); // =like is not wrapped in %
+  assert.deepEqual(q([["name", "=ilike", "wo-2604_"]]), ["WO-26042", "WO-26043"]);
+  assert.deepEqual(q([["name", "ilike", "26%2"]]), ["WO-26042"]);
+  assert.deepEqual(q([["name", "like", "MR_2026"]]), ["MR/2026/0007"]);
+  assert.deepEqual(q([["name", "ilike", "a.b"]]), []); // regex characters are literal
+  assert.throws(() => s.searchRead("maintenance.request", [], { limit: -1 }, ADMIN), /limit/i);
+  assert.throws(() => s.searchRead("maintenance.request", [], { offset: -1 }, ADMIN), /offset/i);
+});
+
+test("display_name reads, and is read-only like id, create_date, write_date and x_planted", () => {
+  const s = createStore(fixture());
+  assert.deepEqual(s.read("maintenance.request", [1], ["display_name"], ADMIN), [{ id: 1, display_name: "WO-26042" }]);
+  assert.equal(s.fieldsGet("maintenance.request", ADMIN).display_name.type, "char");
+  for (const f of ["display_name", "create_date", "write_date", "x_planted"]) assert.throws(() => s.write("maintenance.request", [1], { [f]: "x" }, ADMIN), /cannot be written/, f);
+});
+
+test("x2many writes take Odoo's commands (6, 4, 3, 5) as well as a plain id list", () => {
+  const s = createStore(fixture());
+  const ids = () => s.read("maintenance.equipment", [1], ["request_ids"], ADMIN)[0].request_ids;
+  s.write("maintenance.equipment", [1], { request_ids: [[6, 0, [2]]] }, ADMIN); assert.deepEqual(ids(), [2]);
+  s.write("maintenance.equipment", [1], { request_ids: [[4, 3], [4, 2]] }, ADMIN); assert.deepEqual(ids(), [2, 3]);
+  s.write("maintenance.equipment", [1], { request_ids: [[3, 2]] }, ADMIN); assert.deepEqual(ids(), [3]);
+  s.write("maintenance.equipment", [1], { request_ids: [[5]] }, ADMIN); assert.deepEqual(ids(), []);
+  s.write("maintenance.equipment", [1], { request_ids: [1, 2] }, ADMIN); assert.deepEqual(ids(), [1, 2]);
+  assert.throws(() => s.write("maintenance.equipment", [1], { request_ids: [[4, 99]] }, ADMIN), /does not exist/);
+  assert.throws(() => s.write("maintenance.equipment", [1], { request_ids: [[0, 0, { name: "x" }]] }, ADMIN), /command/i);
+  assert.equal(s.create("maintenance.equipment", { name: "x", request_ids: [[6, 0, [3]]] }, ADMIN), 3);
+  assert.deepEqual(s.read("maintenance.equipment", [3], ["request_ids"], ADMIN)[0].request_ids, [3]);
+});
+
+test("write access: a technician only writes a request's work fields, managers write the rest, nobody writes x_planted", () => {
+  const s = createStore(fixture());
+  assert.throws(() => s.write("res.users", [3], { x_access: "manager" }, TECH), /not allowed/);
+  assert.throws(() => s.write("res.users", [2], { active: false }, { access: "supervisor" }), /not allowed/);
+  assert.throws(() => s.write("hr.employee", [2], { private_phone: "x" }, TECH), /not allowed/);
+  assert.throws(() => s.create("hr.employee", { name: "x", birthday: "2000-01-01" }, TECH), /not allowed/);
+  assert.throws(() => s.write("hr.employee", [2], { private_phone: "x" }, { access: "operator" }), /not allowed/);
+  assert.throws(() => s.write("maintenance.request", [1], { user_id: 4 }, TECH), /not allowed/); // assignment is a planner's
+  assert.equal(s.write("maintenance.request", [1], { user_id: 4 }, { access: "supervisor" }), true);
+  assert.equal(s.write("res.users", [3], { name: "Nomsa D." }, ADMIN), true);
+  assert.equal(s.write("hr.employee", [2], { private_phone: "+27 82 000 0009" }, ADMIN), true);
+});
+
+test("create_date and write_date: set on create and write from a monotonic store clock", () => {
+  const data = fixture(); data.now = "2026-10-14 23:59:59";
+  const s = createStore(data);
+  const id = s.create("maintenance.request", { name: "MR/2026/0300" }, TECH);
+  const [a] = s.read("maintenance.request", [id], ["create_date", "write_date"], ADMIN);
+  assert.equal(a.create_date, "2026-10-15 00:00:00"); assert.equal(a.write_date, a.create_date);
+  s.write("maintenance.request", [id], { duration: 1 }, TECH);
+  const [b] = s.read("maintenance.request", [id], ["create_date", "write_date"], ADMIN);
+  assert.equal(b.create_date, a.create_date); assert.ok(b.write_date > a.write_date);
+  assert.equal(s.read("maintenance.request", [1], ["write_date"], ADMIN)[0].write_date, false); // the fixture has none
+});
+
+test("archived records: hidden from search unless active_test is false or the domain names active; read still works", () => {
+  const s = createStore(fixture());
+  const logins = (d, o) => s.searchRead("res.users", d, { fields: ["login"], ...o }, ADMIN).map((u) => u.login);
+  assert.deepEqual(logins([]), ["admin", "p-028", "p-008"]);
+  assert.equal(s.searchCount("res.users", [], ADMIN), 3);
+  assert.deepEqual(logins([], { context: { active_test: false } }), ["admin", "p-028", "p-008", "p-046"]);
+  assert.equal(s.searchCount("res.users", [], ADMIN, { active_test: false }), 4);
+  assert.deepEqual(logins([["active", "=", false]]), ["p-046"]);
+  assert.deepEqual(s.read("res.users", [5], ["login"], ADMIN), [{ id: 5, login: "p-046" }]);
+  assert.equal(s.searchCount("maintenance.request", [], ADMIN), 3); // no active field: nothing hidden
+});
+
+const stockFixture = () => ({
+  db: "riverbend", now: "2026-10-14 23:59:59",
+  models: {
+    "product.product": { rel: {}, records: [{ id: 1, name: "Wear ring", default_code: "STK-4112" }] },
+    "stock.location": { rel: {}, records: [{ id: 1, name: "A-03-1", usage: "internal" }, { id: 2, name: "Maintenance", usage: "production" }, { id: 3, name: "Vendors", usage: "supplier" }, { id: 4, name: "A-03-2", usage: "internal" }] },
+    "stock.quant": { rel: { product_id: ["many2one", "product.product"], location_id: ["many2one", "stock.location"] }, records: [{ id: 1, product_id: 1, location_id: 1, quantity: 4, reserved_quantity: 0 }] },
+    "stock.move": { rel: { product_id: ["many2one", "product.product"], location_id: ["many2one", "stock.location"], location_dest_id: ["many2one", "stock.location"] },
+      types: { state: "char", product_uom_qty: "float", quantity: "float", reference: "char" }, records: [] }
+  }
+});
+test("stock moves keep the quants: an assigned move reserves, a done move moves the quantity", () => {
+  const s = createStore(stockFixture());
+  const quant = (loc) => s.searchRead("stock.quant", [["location_id", "=", loc]], { fields: ["quantity", "reserved_quantity"] }, ADMIN)[0];
+  const id = s.create("stock.move", { product_id: 1, product_uom_qty: 2, quantity: 0, location_id: 1, location_dest_id: 2, state: "assigned", reference: "WWOS/RSV-1" }, TECH);
+  assert.deepEqual([quant(1).quantity, quant(1).reserved_quantity], [4, 2]);
+  s.write("stock.move", [id], { state: "done", quantity: 2 }, ADMIN);
+  assert.deepEqual([quant(1).quantity, quant(1).reserved_quantity], [2, 0]);
+  s.create("stock.move", { product_id: 1, product_uom_qty: 3, quantity: 3, location_id: 3, location_dest_id: 4, state: "done" }, ADMIN);
+  assert.deepEqual([quant(4).quantity, quant(4).reserved_quantity], [3, 0]); // a new quant for a new bin
+  s.write("stock.move", [id], { state: "cancel" }, ADMIN);
+  assert.equal(quant(1).quantity, 4);
+  // a technician issues goods; receiving into a bin is the storeman's
+  assert.throws(() => s.create("stock.move", { product_id: 1, product_uom_qty: 9, quantity: 9, location_id: 3, location_dest_id: 1, state: "done" }, TECH), /not allowed/);
+  assert.throws(() => s.write("stock.quant", [1], { quantity: 999 }, TECH), /not allowed/);
+});
+
+test("server: a technician key cannot escalate, deactivate admin, write private fields, SOPs, quants or x_planted", async () => {
+  const { generateOdoo } = await import("../emulators/odoo/generate.mjs");
+  const srv = createOdooServer(generateOdoo());
+  await new Promise((ok) => srv.listen(0, "127.0.0.1", ok));
+  try {
+    const url = `http://127.0.0.1:${srv.address().port}`;
+    const uid = (await rpc(url, "common", "authenticate", ["riverbend", "p-028", apiKey("p-028"), {}])).result;
+    const as = (login, id) => (model, method, args, kwargs = {}) => rpc(url, "object", "execute_kw", ["riverbend", id, apiKey(login), model, method, args, kwargs]);
+    const tech = as("p-028", uid), admin = as("admin", 2);
+    const refused = async (p, what) => { const r = await p; assert.equal(r.error?.data?.name, "odoo.exceptions.AccessError", `${what}: ${JSON.stringify(r).slice(0, 200)}`); };
+    await refused(tech("res.users", "write", [[uid], { x_access: "manager" }]), "escalate");
+    await refused(tech("x_hse.event", "search_count", [[]]), "still a technician");
+    await refused(tech("res.users", "write", [[2], { active: false }]), "deactivate admin");
+    assert.equal((await rpc(url, "common", "authenticate", ["riverbend", "admin", apiKey("admin"), {}])).result, 2);
+    const emp = (await admin("hr.employee", "search_read", [[["x_wwos_person", "=", "P-001"]]], { fields: ["id"] })).result[0].id;
+    await refused(tech("hr.employee", "write", [[emp], { private_phone: "x" }]), "private write");
+    await refused(tech("hr.employee", "create", [{ name: "x", birthday: "2000-01-01" }]), "employee create");
+    const sop = (await admin("documents.document", "search_read", [[["x_kind", "=", "SOP"], ["x_revision", "=", "D"]]], { fields: ["id"] })).result[0].id;
+    await refused(tech("documents.document", "write", [[sop], { x_body: "tampered" }]), "SOP body");
+    await refused(tech("stock.quant", "write", [[1], { quantity: 999 }]), "quant");
+    const wo = (await admin("maintenance.request", "search_read", [[["name", "=", "WO-26042"]]], { fields: ["id"] })).result[0].id;
+    const planted = await tech("maintenance.request", "write", [[wo], { x_planted: false }]);
+    assert.match(planted.error.data.message, /cannot be written/);
+    assert.match((await admin("maintenance.request", "write", [[wo], { x_planted: false }])).error.data.message, /cannot be written/);
+    assert.equal((await tech("maintenance.request", "write", [[wo], { x_tech_notes: "flush line rodded" }])).result, true);
+    // archived records follow context.active_test
+    const johan = { fields: ["name"] };
+    assert.equal((await admin("hr.employee", "search_read", [[["name", "=", "Johan Coetzee"]]], johan)).result.length, 0);
+    assert.equal((await admin("hr.employee", "search_read", [[["name", "=", "Johan Coetzee"]]], { ...johan, context: { active_test: false } })).result.length, 1);
+    assert.equal((await admin("hr.employee", "search_count", [[]], { context: { active_test: false } })).result, 46);
+  } finally { await new Promise((ok) => srv.close(ok)); }
+});
+
+test("server: service and method lookups are own properties", () => withServer(async (url) => {
+  for (const [service, method] of [["__proto__", "constructor"], ["common", "constructor"], ["common", "hasOwnProperty"], ["object", "toString"]]) {
+    const r = await rpc(url, service, method, []);
+    assert.match(r.error.data.message, /No such service method/, `${service}.${method}`);
+  }
+}));
