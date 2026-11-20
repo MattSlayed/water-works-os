@@ -61,3 +61,17 @@ test("review 4, C1: an isiZulu prefix or a CamelCase join hides no name, and a p
   for (const c of ["P 030", "P_030", "P.030", "P\u2013030", "P-0030"]) assert.equal(un(`ask ${c} first`), "ask [withheld] first", c);
   for (const keep of ["assetId", "workOrderId", "positionTag", "KnowledgeNote", "PRT-HLP-B-09", "priority P3", "P&ID"]) assert.equal(un(keep), keep);
 });
+
+test("review 5: a capitalised prefix, an inner-capital surname, a known-as name, an accent or a planted NUL hides no name", () => {
+  const s = createSystem({ seed: 7 }), o = s.ont;
+  o.upsert({ id: "P-901", type: "Person", name: "Pieter McDonald", clearance: "technician", aliases: ["Piet"] });
+  o.upsert({ id: "P-902", type: "Person", name: "Anri le Roux", clearance: "technician" });
+  const un = unnamer(o), first = o.get("P-028").name.split(" ")[0];
+  const accented = first.replace(/e/, "\u00e9");
+  for (const c of [`U${first} uthe sleeve`, `O${first} babekhona`, "ask McDonald", "ask Piet first", "LeRoux", "le  Roux", accented, `${first.slice(0, 3)}\u0000${first.slice(3)}`, `${first.slice(0, 3)}\u200b${first.slice(3)}`, "ask P30", "P#030", "P/030", "P\u2011030"]) {
+    const out = un(c);
+    assert.match(out, /\[withheld\]/, `${c} -> ${out}`);
+    assert.doesNotMatch(out, new RegExp(`${first}|McDonald|Piet|Roux|P.?0?30`, "i"), `${c} -> ${out}`);
+  }
+  for (const keep of ["assetId", "workOrderId", "Rotary piston pump", "priority P3", "PRT-HLP-B-09", "P&ID", "pH 7.2", "10PAC10AP001"]) assert.equal(un(keep), keep);
+});

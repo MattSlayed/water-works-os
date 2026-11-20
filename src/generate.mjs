@@ -170,6 +170,8 @@ const ASSETS = [
   ["GEN-1", null, "Z10", "30XKA10", null, false, "Standby generator"]
 ];
 
+// the names a person goes by on the floor, as HR records them (known-as); the unnamer keeps them from Claude too (Phase E review 5)
+const KNOWN_AS = { Pieter: ["Piet"], Refilwe: ["Refi"], Johan: ["Johnny"], Marelize: ["Mari"] };
 const FIRST = ["Thandi", "Sipho", "Lerato", "Johan", "Aisha", "Pieter", "Nomsa", "Kagiso", "Ruan", "Zanele", "Bongani", "Marelize", "Tshepo", "Ayanda", "Werner", "Palesa", "Musa", "Chantel", "Lwazi", "Refilwe", "Dineo", "Gift", "Yusuf", "Precious", "Andile", "Megan", "Themba", "Karabo", "Hendrik", "Naledi"];
 const LAST = ["Dlamini", "Nkosi", "Botha", "Mokoena", "Naidoo", "van Wyk", "Khumalo", "Pillay", "Molefe", "Smit", "Zulu", "Jacobs", "Mahlangu", "Pretorius", "Ndlovu", "Ismail", "Sithole", "Venter", "Mthembu", "Coetzee"];
 
@@ -340,7 +342,8 @@ export function generateWorks(seed = 7) {
       const id = `P-${String(pn++).padStart(3, "0")}`;
       const name = `${pick(FIRST)} ${pick(LAST)}`;
       const shift = shifts ? "ABCD"[i % 4] : "DAY";
-      const p = add({ id, type: "Person", name, role, clearance, trade: trade || null, shift, employer: role === "contractor" ? "Synthetic Contractor (Pty) Ltd" : "Riverbend Works" }, "SYNTH-HR");
+      const known = KNOWN_AS[name.split(" ")[0]]; // no draw, so the seed's ids and names stay as they were
+      const p = add({ id, type: "Person", name, role, clearance, trade: trade || null, shift, employer: role === "contractor" ? "Synthetic Contractor (Pty) Ltd" : "Riverbend Works", ...(known ? { aliases: known } : {}) }, "SYNTH-HR");
       people.push(p);
     }
   }

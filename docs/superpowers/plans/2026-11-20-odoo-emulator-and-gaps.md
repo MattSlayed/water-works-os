@@ -1175,3 +1175,19 @@ Steward suggestion that becomes the engineer's own `propose_procedure_version`. 
 - Known limits:
   - A tag "P-12" to "P-45" would be read as a person id. No such tag exists in the data.
   - Lowercase joins ("zanelezulu@…") and the Afrikaans diminutive ("Wernertjie") pass.
+- [x] **Review round 5** (Phase E): the reviewer judged the design rather than single forms. The unnamer is rebuilt:
+  - Matching is case-blind through per-letter classes, with no `i` flag, so case edges hold both ways: lower-to-upper
+    ("uZanele", "LeRoux", "ZaneleZulu") and an upper before upper-lower ("UZanele", "OZanele", the capitalised
+    isiZulu prefix).
+  - Matching runs on a same-length copy with accents folded, and invisible characters (NUL, zero-width, soft hyphen)
+    are dropped first, so they can't split a name.
+  - Person ids are caught with any dash, `_ . # / :`, or two digits with no separator ("P30").
+  - A `Person.aliases` list holds known-as names. The seed fills it with no random draw (Piet, Refi, Johnny, Mari), so
+    ids and names are unchanged.
+- Known limits:
+  - Initials ("HvW", "ZZ").
+  - All-caps joins ("ZANELEZULU", "ASK UZANELE").
+  - Nicknames not on the aliases list.
+  - Inflected forms ("Zaneles").
+  - Deliberate Unicode homoglyphs.
+  - Real staff data needs its known-as names entered.

@@ -36,24 +36,32 @@ export const withholdIds = (ont, view, text) => withholder(ont, view)(String(tex
 // What Claude reads also drops each person's bare first name and surname, whole tokens in any case ("ask Werner"); the
 // withholder already takes full names and ids. The screen and the stored question keep them.
 // shortcut: a name that is also a plant word goes too (none collide in the seed); check when the people are real
-// A name is a token between non-letters, so "Zanele-style", "ex-Botha" and "Zanele2" go; a surname with a particle goes
-// whole (any spacing) and by its last word; a person id goes in any spelling ("p-030", "P030", "P-030-approved"), but not
-// a priority (P1–P4) or a plant id (Phase E review 3, C1).
+// A name (each word, the surname with its particle in any spacing, and any known-as name in Person.aliases) goes wherever
+// it is a whole token. A token edge is a non-letter, a lower-to-upper change ("uZanele", "noSipho", "ZaneleZulu", "LeRoux")
+// or an upper before upper-lower ("UZanele", "OZanele": a capitalised isiZulu prefix). The match is case-blind by letter
+// classes (no i flag, so the case edges hold), on a copy with accents folded off, and invisible characters (NUL,
+// zero-width, soft hyphen) are dropped first, so they can't split a name. A person id goes in any spelling ("p-030",
+// "P30", "P#030", "P‑030"), never a priority (P1–P4) or a plant id (Phase E reviews 3–5).
+// shortcut: initials, all-caps joins ("ZANELEZULU") and unlisted nicknames pass; real staff data needs aliases filled in
 const PARTICLES = new Set(["van", "von", "de", "du", "da", "der", "den", "le", "la", "di"]);
+const INVISIBLE = /[\u0000­​-‍⁠﻿]/g;
+const fold = (s) => [...s].map((ch) => ch.normalize("NFD").match(/^./su)?.[0] ?? ch).join(""); // same length, accents off
+const LEFT = "(?:(?<!\\p{L})|(?<=\\p{Ll})(?=\\p{Lu})|(?<=\\p{Lu})(?=\\p{Lu}\\p{Ll}))", RIGHT = "(?:(?!\\p{L})|(?<=\\p{Ll})(?=\\p{Lu}))";
 export const unnamer = (ont) => {
   const people = ont.list("Person"), esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const t = [...new Set(people.flatMap((p) => { const w = String(p.name ?? "").split(/\s+/).filter(Boolean); return [w.join(" "), w.slice(1).join(" "), ...w]; }))]
-    .filter((x) => x.length >= 3 && !PARTICLES.has(x.toLowerCase())).sort((a, b) => b.length - a.length).map((x) => esc(x).replace(/ /g, "\\s+"));
-  const re = t.length ? new RegExp(`(?<!\\p{L})(?:${t.join("|")})(?!\\p{L})`, "giu") : null;
+  const blind = (w) => [...w].map((ch) => (ch === " " ? "\\s+" : /\p{L}/u.test(ch) && ch.toLowerCase().length === 1 && ch.toUpperCase().length === 1 ? `[${esc(ch.toLowerCase())}${esc(ch.toUpperCase())}]` : esc(ch))).join("");
+  const words = (n) => { const w = fold(String(n ?? "")).split(/\s+/).filter(Boolean); return [w.join(" "), w.slice(1).join(" "), ...w]; };
+  const t = [...new Set(people.flatMap((p) => [...words(p.name), ...(Array.isArray(p.aliases) ? p.aliases.flatMap(words) : [])]))]
+    .filter((x) => x.length >= 3 && !PARTICLES.has(x.toLowerCase())).sort((a, b) => b.length - a.length).map(blind);
+  const re = t.length ? new RegExp(`${LEFT}(?:${t.join("|")})${RIGHT}`, "gu") : null;
   const ids = new Set(people.map((p) => p.id.toUpperCase()));
   const pid = (m, d) => (ids.has(`P-${String(Number(d)).padStart(3, "0")}`) ? "[withheld]" : m);
-  // a lower-to-upper change is a token edge too, so an isiZulu prefix ("uZanele", "noSipho", "kaZulu") or a CamelCase join
-  // ("ZaneleZulu", "vanWyk") hides no name; a NUL marks the edge for the match and goes after (Phase E review 4, C1)
-  const EDGE = "\u0000";
-  return (s) => {
-    const marked = s.replace(/(\p{Ll})(?=\p{Lu})/gu, `$1${EDGE}`);
-    const u = (re ? marked.replace(re, "[withheld]") : marked).replaceAll(EDGE, "");
-    return u.replace(/(?<![\p{L}\d])p(?:[-_ .–](\d{2,4})|(\d{3,4}))(?!\d)/giu, (m, a, b) => pid(m, a ?? b));
+  return (s0) => {
+    const s = s0.replace(INVISIBLE, ""), f = fold(s);
+    let out = "", at = 0;
+    if (re) for (const m of f.matchAll(re)) { out += `${s.slice(at, m.index)}[withheld]`; at = m.index + m[0].length; }
+    out += s.slice(at);
+    return out.replace(/(?<![\p{L}\d])[pP](?:[\p{Pd}_ .#/:]\s*(\d{2,4})|(\d{2,4}))(?!\d)/gu, (m, a, b) => pid(m, a ?? b));
   };
 };
 // Free text as Claude may read it at this view: through the withholder, then the unnamer
