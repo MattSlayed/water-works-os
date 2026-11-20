@@ -1979,9 +1979,17 @@ added to the board. It also drafts a board's conclusion for people to edit and c
 memory: `documents` finds conclusions, notes and comments, and `neighbors` finds a board through its cards. Pre-fill
 gains the RCA draft and the project.
 
+**Amended 2026-11-20 (product owner direction):** "The notes kind of function like a chat box, when you speak and
+depending on the request it can generate artifacts like docs, visualisations etc on the canvas." So the Ask box becomes
+a **chat card** on the canvas: a thread of questions and the agent's replies (ruling 22). Depending on the request, a
+turn also puts **artifacts** on the board: a document (the `answer` card), a trend of the cited sensors, and the
+existing spec, 3D, record, sheet, CAD, figure and (non-RCA) assessment cards (rulings 24–33). Ruling 1 stands: the
+agent never acts on a board itself. A turn and its artifacts land as one server-made `update_board` of the asking
+person, at the board's level, and never above it.
+
 **Architecture:**
 - **Model.** `src/boards.mjs` gains the `answer` kind (server-made only, like `assessment`) and pre-fill from an RCA
-  draft and a project. It stays pure.
+  draft and a project. It also gains the `chat` kind and the server-made `agent_turn` op (Task 4.6a). It stays pure.
 - **Links.** `src/ontology.mjs` gains `unlink`. Every board action keeps `Board -ABOUT->` equal to `aboutIds(board)`,
   so `neighbors` finds boards by their cards and a deleted card leaves no link.
 - **Memory.** In `src/kg/tools.mjs`, `documents` and `read` also cover board conclusions, notes and comments, at the
@@ -1989,12 +1997,14 @@ gains the RCA draft and the project.
 - **The agent.** A new `src/board-agent.mjs` does the work. It:
   - builds the board's context;
   - enforces the ask cap;
-  - runs `siteAgent.ask` as an anonymous reader at the board's level, with no Answer record written;
-  - scrubs the answer;
-  - lands it through the asker's own server-made `update_board`, so it is audited, levelled and redacted like any card.
+  - runs `siteAgent.ask` as an anonymous reader at the board's level, with no Answer record written. On a board, the
+    Site Agent may also propose cards through a `put_on_board` tool (Task 4.6a);
+  - scrubs the reply, and turns the proposals (or, with Claude off, the request's keywords) into artifact cards;
+  - lands the turn and its artifacts as one `agent_turn` op through the asker's own server-made `update_board`, so it
+    is audited, levelled and redacted like any card.
 - **Routes.** `src/server.mjs` adds the routes, which are thin.
-- **The page.** `web/board.js` renders answer cards. A new `web/board-agent.js` holds the Ask box under the comments
-  panel and the conclusion draft.
+- **The page.** `web/board.js` renders chat and answer cards, and puts the agent's source line on every card it made.
+  A new `web/board-agent.js` holds the chat card's ask form and the conclusion draft.
 
 **Spec:**
 - §3 (POPIA notice).
@@ -2040,26 +2050,36 @@ Phase 5 (raise issue, draft work order) bounds what is left out here.
    - Only the server makes one (`"an answer card is made by asking the agent"`).
 
    *Why:* §6.7 says the answer "is stored only as an answer card holding its citations".
-4. **The answer's text is scrubbed** at the board's level before it is stored. Any id naming an object hidden at that
-   level, or a person, becomes `[withheld]`, by the same rule the KG tools use (`withholdIds`). The question is stored
-   as typed: it is member free text, like a note (§6.4). *Why:* machine output must meet "never reveal", even if the
-   model repeats an id from the question.
+
+   *Amended 2026-11-20:* the reply to an ask now lives in the chat card (ruling 22). The answer card becomes the
+   agent's **document** artifact, made only when a turn asks for one (rulings 24 and 27). Its fields are unchanged.
+   `agent_turn` adds `opts.agent` (ruling 28).
+4. **The reply's text is scrubbed** at the board's level before it is stored. This covers a chat turn's text and every
+   artifact's text and labels (ruling 26). The rule is `withholdIds`, the rule the KG tools use, as landed in 4.4
+   (bda4253):
+   - the id of an object hidden at the level, or of a person, becomes `[withheld]`;
+   - so does such an object's `tag`, `positionTag`, `name` or `title`. It matches case-insensitively, as a whole token,
+     for terms of 3 or more characters. A term that a visible object also carries is left alone.
+
+   The question is stored as typed: it is member free text, like a note (§6.4). *Why:* machine output must meet
+   "never reveal", even if the model repeats an id or a name from the question.
 5. **No asking on a closed board.** An ask or a draft on a closed board gets `409 "<id> is closed; reopen it to
    edit"`. *Why:* a closed board is read-only, and an answer is a card.
 6. **`@agent` in a comment:**
    - A comment whose text contains the word `@agent` (case-insensitive, at the start or after whitespace) is posted as
      usual.
-   - Then it asks with the comment's text, minus `@agent`, cut to its first 500 characters. The answer card carries
-     `commentId`.
+   - Then it asks with the comment's text, minus `@agent`, cut to its first 500 characters. That is one turn in the
+     board's newest live chat card, or in a new one (ruling 30). The turn carries `commentId`.
    - A refused ask (the cap) leaves the comment, and the reply carries `askError`.
    - Comment actions stay human-only.
 
-   *Why:* §6.6 offers both doors to one ask, and the agent answers with a card, not a comment.
+   *Why:* §6.6 offers both doors to one ask, and the agent answers on the canvas, not in a comment.
 7. **The cap:**
    - 30 asks per person per plant day (`tel.now()`'s date), held in memory in `src/board-agent.mjs`.
-   - An ask and a conclusion draft each count when they start. A refused one (hidden board, closed board, bad
-     question, cap) does not.
-   - Visibility, state and the question are checked before the cap.
+   - Each chat turn (from the chat card or from `@agent`) and each conclusion draft counts once, when it starts. The
+     artifacts and assessments a turn makes don't count again.
+   - A refused one doesn't count: a hidden board, a closed board, a bad question, no such chat, a full chat, or the cap.
+   - Visibility, state, the question and the chat are checked before the cap.
    - Over the cap: `429 "You have asked the agent 30 times on boards today; you can ask again from the next plant
      day."`
    - A restart resets the count.
@@ -2074,16 +2094,18 @@ Phase 5 (raise issue, draft work order) bounds what is left out here.
    - the title, id, level and state;
    - the origin;
    - the conclusion, if closed;
-   - each live card on one line: `<cid> <kind>[ <sheet>][: <ids>]`. A note's text is included (≤ 500 characters), and
-     an answer card shows only its question;
+   - each live card on one line: `<cid> <kind>[ <sheet>][: <ids>]`. A note's text is included (≤ 500 characters). An
+     answer card shows only its question, and a chat card only its last question;
    - the last 20 live comments, as `<author name>: <text>`;
-   - History: each archived card or arrow, and each archived comment, marked `archived`.
+   - History: each archived card or arrow, and each archived comment, marked `archived`;
+   - the chat being asked in, as its last 6 turns (ruling 31).
 
    *Why:* §6.7 lists these. Notes are what members wrote, so they are context too.
 10. **Claude off (deterministic):**
     - **An ask** is the Site Agent's existing deterministic brief, read at the board's level. Under it come at most two
       lines of memory: `Earlier board "<title>" concluded: <text ≤ 300> [<BRD>#conclusion]`. These are drawn from other
-      closed boards about any of this board's `aboutIds`, visible at the level, newest first.
+      closed boards about any of this board's `aboutIds`, visible at the level, newest first. The turn's artifacts come
+      from the request's words (ruling 27).
     - **A draft** is assembled from the board (Task 4.6).
 
     *Why:* tests and Claude-off sites must work end to end without the API.
@@ -2154,6 +2176,131 @@ Phase 5 (raise issue, draft work order) bounds what is left out here.
 
     *Why:* §3 asks for one line by the Ask box, and it must be true.
 
+**Rulings added 2026-11-20 (product owner direction: the agent chat and its artifacts):**
+
+22. **The thread lives in a `chat` card.**
+    - The card is `{ kind: "chat", ref: { ids: [] }, opts: { turns: [...] } }`, with `SIZE.chat = [380, 420]`.
+    - Each turn is `{ question, text, citations, model, level, by, at, commentId, made }`:
+      - `question` ≤ 500 characters, stored as typed;
+      - `text` ≤ 4000, scrubbed;
+      - `citations` follow the answer card's rules;
+      - `made` holds the card ids this turn added, at most 4.
+    - A chat card has no refs. It is levelled with its board like every card, so a raise lifts it, and it goes with
+      the board on delete.
+    - A client may add an empty chat card, as it adds a note, but its `opts` are always `{ turns: [] }`. Turns are
+      written only by `agent_turn` (ruling 23).
+
+    *Why:* the product owner asked for "notes [that] function like a chat box". A card on the canvas is that note.
+    Keeping the turns inside the card means no new record type, and no new levelling or delete path.
+23. **One turn is one `agent_turn` op, and only the server makes it.**
+    - The op is `{ op: "agent_turn", chatId: <cid> | null, turn: { question, text, citations, model, commentId },
+      cards: [card…] }`, applied inside one `update_board`.
+    - It appends the turn to the chat, or first adds a new chat card when `chatId` is `null`. It sets the turn's
+      `level`, `by` and `at` from the board, the actor and the clock, and it adds the artifact cards.
+    - One turn gives one Decision (`op: "agent_turn"`, no text, by `boardRedact`) and one version.
+    - A client's `agent_turn` is refused with `"an agent turn is made by asking the agent"`.
+
+    *Why:* the turn is one audited edit by the asking person (ruling 1). It can never land half, without its reply or
+    without its cards.
+24. **The artifacts a turn may make** (at most 4 per turn) are:
+    - `doc`, made as an `answer` card holding the turn's question;
+    - `trend` (1–4 sensors, window `4h`, `24h` or `7d`);
+    - `spec` or `figure` (one asset);
+    - `model3d` (plant ids);
+    - `record` (one id);
+    - `sheet` or `cad` (a sheet number);
+    - `assessment` (ruling 33).
+
+    `note` and `chat` are never artifacts. **No `chart` kind.** A trend card already draws several sensors, one row
+    each, with its window and source. *Why:* a new overlay chart would be new chart code, its own ref rules and
+    provenance, for little more than the trend card shows. Zero new deps.
+25. **Each artifact is checked exactly as a client's `add_card` at the board's level.**
+    - The same `cardFrom`, `fits` and `checkCard` apply, as the actor `{ ...asker, clearance: board.minClearance }`.
+    - A card that would be refused is dropped silently: hidden, private to named people, the wrong type, no such
+      sheet, or the 200/400 card cap.
+    - So is a copy of a live card (same kind and the same `ref`; `answer` and `assessment` are never copies).
+    - Dropped cards take no card id, and the chat reply never says what was dropped.
+    - Each kept card is placed by `freeSpot`, starting just right of the chat card, against every live card. The
+      helper is mirrored in `src/boards.mjs`, because `src/` isn't served to the browser (as `bandState`).
+
+    *Why:* the agent can never put on a board what a member couldn't, and a refusal reason would name what is
+    hidden.
+26. **Withholding covers every artifact.** These pass `withholdIds` at the board's level (ruling 4):
+    - the turn's text, and its citation labels;
+    - a doc's text, and its citation labels;
+    - every string leaf of an assessment result.
+
+    Card refs are never scrubbed: a ref the level can't see drops the card (ruling 25). *Why:* "never reveal" holds
+    for everything the agent writes, not just the first answer.
+27. **Claude off, the request's words choose the artifacts** (`proposalsFor(question, text, view)`):
+    - `/\b(trends?|charts?|graphs?|plots?|visuali[sz]e)\b/i` gives one `trend` of the reply's cited sensors (at most
+      4; none means no card). The window is `7d` for `week`, `7d`, `7 days` or `seven days`. It is `4h` for `4h`,
+      `4 hours`, `four hours` or `hour`. Otherwise it is `24h`.
+    - `/\b(docs?|documents?|reports?|write[- ]?up|summary|summari[sz]e)\b/i` gives a `doc` of the reply.
+    - The trend comes first. Other words give no artifact.
+
+    *Why:* Claude-off sites and tests must get artifacts too. A keyword rule is deterministic and testable.
+28. **Provenance.** Every card `agent_turn` adds carries `opts.agent = { model, from, chatId, by, at }`:
+    - `model` is the turn's model, or `null`;
+    - `from` is the turn's citation ids, at most 8.
+
+    A client can't forge it: `optsFor` drops it, and only `agent_turn` sets it. The page shows `agentSource(agent)`
+    above the card's own source line:
+    - `Site Agent · Claude <model> · from <ids, comma-separated>`;
+    - `Site Agent · deterministic brief (Claude off) · from …`;
+    - `· from the board` when there are no citations.
+
+    *Why:* §6.10, "provenance is on every card"; a reader must tell the agent's cards from people's.
+29. **Removal and undo.**
+    - The chat card and every artifact are archived (the default) or deleted like any card.
+    - Deleting the chat card removes every turn's question and reply. No text is left anywhere: the Decisions hold
+      none, and the saved state drops it. The cards it made are their own cards and stay until someone removes them.
+    - An agent turn is not on anyone's undo stack (like an assessment), because the client never sends it. A
+      person's later archive of an agent card is their own edit, and can be undone.
+
+    *Why:* §6.9 covers every card the same way. An undo of an agent turn would need an inverse for several cards at
+    once.
+30. **Which chat a turn goes to:**
+    - `chatId` given: that live chat card. If it isn't one, the reply is `400 "no chat <cid> on this board"`.
+    - `chatId` not given (always so for `@agent`): the newest live chat card (highest card number), or a new one.
+    - A chat holds 40 turns. The 41st gets `400 "this chat holds 40 turns; archive it and start a new one"`.
+    - An archived chat can be restored, and is then asked in again.
+
+    *Why:* one thread per board is the usual case, and a person who wants a fresh thread archives the old one. No
+    extra control is needed.
+31. **The thread in the context.** `boardPreface(ont, board, chatId)` ends with `This chat so far (oldest first):`,
+    then the last 6 turns of that chat. Each turn is two lines: `<name> asked: <question>` and `You answered: <text ≤
+    600>`. *Why:* a follow-up ("and over the week?") needs the earlier turns, and the 12 000 cut still holds.
+32. **Claude proposes artifacts through a `put_on_board` tool**, offered only by `ask({ …, propose: true })`.
+    - Its input is `{ cards: [{ kind, ids?, window?, sheet?, text?, assess? }] }`.
+    - The proposals of all its calls are kept, up to 4 per turn, as `r.proposals`.
+    - Its result says only `Noted <n> card(s); the board checks each at its level and places them after your
+      reply.`
+    - One system-prompt line explains it (Task 4.6a).
+
+    *Why:* the proposals arrive structured, like `show_on_map`. The tool tells the model nothing about whether an id
+    exists or is visible.
+33. **Assessment artifacts:**
+    - A turn may run at most one assessment: `failure_risk`, `anomaly`, `band_check`, `breakthrough_risk` or
+      `consequence`. It is never `rca`.
+    - It runs through `assess()` from `src/assess.mjs`, as the reader `{ id: null, clearance: board.minClearance }`.
+    - It runs only when its card would fit (ruling 25). A failed run is dropped.
+    - The card is `{ kind: "assessment", ref: { ids: [subject] }, opts: { result: { …, by: asker, at } } }`.
+
+    *Why:* the assess path already reads at the board's level. RCA writes a Draft as a person, which an agent turn
+    must not.
+34. **The page: the chat card is the Ask box.**
+    - The ask form, the asks-left count and the POPIA notice (ruling 21) sit at the foot of each chat card, under its
+      thread. There is no separate Ask box in the comments aside.
+    - The top bar gains *+ Chat* beside *+ Note*. It adds an empty chat card at the centre, as *+ Note* does, and
+      focuses its form.
+
+    *Why:* it is the product owner's "note that works like a chat box", and it keeps the UI lean (no new panel).
+35. **The eval does not cover artifacts.** B1 and B2 (Task 4.8) grade answers. Artifacts are proven by Tasks 4.6a and
+    4.6 with a fake model, and once by hand with a live key in Task 4.11 (with the product owner's yes). *Why:* the
+    eval harness grades answer text and citations. Placing cards would need a board agent inside it, and no grader
+    exists for that.
+
 ## Global Constraints (phase 4)
 
 - Zero new dependencies; tests run with `node --test`; vanilla ES modules, no build step; the 7-item menu is unchanged.
@@ -2163,6 +2310,7 @@ Phase 5 (raise issue, draft work order) bounds what is left out here.
 - **The agent answers only when asked, at the board's level, never above it.** Nothing above the board's level, and
   nothing audience-private to someone, reaches anyone by any path:
   - the answer, its citations, its card, a drafted conclusion;
+  - a chat turn, and every artifact card a turn makes (its ref, text, labels and result);
   - `documents`, `read` and `neighbors` over boards;
   - stored Answers and snapshots;
   - SSE, audit, decisions, saved state.
@@ -2170,11 +2318,14 @@ Phase 5 (raise issue, draft work order) bounds what is left out here.
   archived ones are included, deleted ones are not.
 - **Removal:** every removal offers Archive (default) and Delete for good.
   - Delete asks: "Delete for good? This can't be undone, and it won't be in the agent's memory."
-  - Delete leaves only who, when and which id. That covers answer cards and their links, and stored Answers and
-    snapshots quoting the board.
+  - Delete leaves only who, when and which id. That covers chat cards (every turn's question and reply), answer cards
+    and every other agent-made card, their links, and stored Answers and snapshots quoting the board.
 - The ask cap (30 per person per plant day) is enforced on the server.
 - **Refusal wording is pinned** (the server maps on it):
   - `"an answer card is made by asking the agent"`;
+  - `"an agent turn is made by asking the agent"`;
+  - `"no chat <cid> on this board"` → 400;
+  - `"this chat holds 40 turns; archive it and start a new one"` → 400;
   - `"a question is 1 to 500 characters"` → 400;
   - the cap sentence of ruling 7 → 429;
   - `"This board was deleted, or you can no longer see it."` → 404;
@@ -2191,8 +2342,9 @@ Phase 5 (raise issue, draft work order) bounds what is left out here.
 
 1. **A senior asker on a lower board.** P-008 (supervisor) asks on a technician HLP-B board. A fake model calls `get
    CHL-A`, searches for an Issue private to P-008, and cites `[AST-50676]` and that Issue. Expected:
-   - neither reaches a tool result, the card, its citations or its `ref.ids`;
-   - the stored text says `[withheld]` in their place.
+   - neither reaches a tool result, the chat turn, its citations, or any artifact card (ref, text, labels);
+   - the model's `put_on_board` asks for a record of CHL-A and of the Issue: both are dropped silently;
+   - the stored texts say `[withheld]` in their place.
 
    Test: Task 4.6.
 2. **An audience-private record naming the asker** is invisible to the run. That is the reason for ruling 2's `id:
@@ -2213,20 +2365,24 @@ Phase 5 (raise issue, draft work order) bounds what is left out here.
 5. **A raise after the fact.** After a board is raised to supervisor, a technician's `documents`, `read` and
    `neighbors` (from a card's asset) no longer find it or its comments. A stored Answer citing it is hidden from them.
    Tests: Tasks 4.3 and 4.4.
+6. **A forged turn.** A client can't send `agent_turn`, add a chat card with turns, or set `opts.agent` on any card.
+   Deleting a chat card leaves none of its questions or replies in `snapshotOf(sys)`. Tests: Tasks 4.6a and 4.6.
 
 **Parallel waves** (tasks on different files run together):
 
 | Wave | Tasks | Waits for |
 |---|---|---|
 | 1 | 4.1, 4.2 and 4.5, in parallel | — |
-| 2 | 4.3 and 4.4, in parallel | 4.2 |
-| 3 | 4.6 and 4.8, in parallel | 4.6: 4.1, 4.4 and 4.5. 4.8: 4.4 |
+| 2 | 4.3, 4.4 and 4.6a, in parallel | 4.3 and 4.4: 4.2. 4.6a: 4.1 and 4.5 |
+| 3 | 4.6 and 4.8, in parallel | 4.6: 4.4 and 4.6a. 4.8: 4.4 |
 | 4 | 4.7 | 4.3 and 4.6 |
 | 5 | 4.9, then 4.10 | 4.7 |
 | 6 | 4.11 | all |
 
 - 4.2 and 4.3 both edit `src/actions.mjs`, so 4.3 waits.
 - 4.4 and 4.8 both edit `src/kg/grade.mjs`, so 4.8 waits.
+- 4.6a edits only `src/boards.mjs`, `src/site-agent.mjs` and their tests. No other wave-2 task touches them, so it
+  can join 4.3 and 4.4 now.
 - 4.9 and 4.10 both edit `web/board.js`, so they run one at a time.
 
 **Browser checks:** run `node src/server.mjs 8841` and use Chrome (Browser 1 reaches localhost). Sign in as P-001, P-008
@@ -2533,66 +2689,209 @@ test("site agent on a board: the preface goes before the question, nothing is re
 
 **Commit:** `Boards 4.5: the Site Agent takes a board preface, can answer without recording, and knows boards are memory`
 
-### Task 4.6: The board agent — context, the cap, ask, conclusion draft
+### Task 4.6a: The chat card and the agent turn in the model; the Site Agent's `put_on_board`
+
+**Files:**
+- Modify: `src/boards.mjs`:
+  - `KINDS` gains `chat`, with `SIZE.chat = [380, 420]`;
+  - `cardFrom` gives a chat card `ref.ids: []`, as it does a note;
+  - `optsFor("chat", o)` is always `{ turns: [] }`;
+  - `ARTIFACT_KINDS` (exported) is every kind except `note` and `chat`;
+  - a mirrored `freeSpot`;
+  - the `agent_turn` op (rulings 22–25, 28 and 30).
+- Modify: `src/site-agent.mjs`:
+  - `ask({ …, propose = false })`;
+  - the `put_on_board` pseudo-tool and its prompt line (ruling 32).
+- Test: `test/boards.test.mjs` and `test/site-agent.test.mjs`
+
+**Interfaces:**
+- Produces: `applyOp(…, { op: "agent_turn", chatId, turn, cards }, { actor, at, version, serverMade: true })`. In order,
+  it:
+  1. Refuses unless `serverMade`: `"an agent turn is made by asking the agent"`.
+  2. Finds the chat:
+     - `chatId` given: the live card with that id and kind `chat`, else `"no chat <chatId> on this board"`. A chat
+       already holding 40 turns gives `"this chat holds 40 turns; archive it and start a new one"`.
+     - `chatId` `null`: a new chat card, with the usual card caps (which throw), placed at
+       `freeSpot(liveCards, { x: 40, y: 40, w: 380, h: 420 })`.
+  3. Builds each of `cards` (at most 4) with `cardFrom` and the next card id. It drops the card without throwing,
+     and without using the id, when:
+     - its kind is not in `ARTIFACT_KINDS`;
+     - `fits` refuses it;
+     - a card cap is reached;
+     - a live card has the same kind and the same `JSON.stringify(ref)` (`answer` and `assessment` are never copies).
+
+     A kept card:
+     - keeps the server-made opts it brought (`answer` through `answerOpts`, `assessment` through its `result`);
+     - gets `opts.agent = { model: turn.model, from: turn.citations ids (≤ 8), chatId, by: actor.id, at }`;
+     - is placed at `freeSpot(liveCards, { x: chat.x + chat.w + 40, y: chat.y, w, h })`.
+  4. Appends `{ question: str ≤ 500, text: str ≤ 4000, citations (answer rules), model, level: board.minClearance,
+     by: actor.id, at, commentId (answer rule), made: [kept ids] }` to the chat's `turns`.
+- Produces: `freeSpot(cards, { x, y, w, h })`, the same as `web/board.js`'s (one-line mirror comment).
+- Produces: `siteAgent.ask({ question, viewer, preface, record, propose })`.
+  - With `propose`, the tool list gains `put_on_board`, whose input schema is ruling 32's (`kind` an enum of `doc`
+    and the artifact kinds except `answer`; `window` `4h`/`24h`/`7d`; `assess` an enum of the non-RCA assessment
+    kinds; `additionalProperties: false`).
+  - Each call's cards are kept, cleaned to those six keys with string or string-array values (`ids` ≤ 20), until 4
+    are held.
+  - The tool result is ``Noted ${n} card${n === 1 ? "" : "s"}; the board checks each at its level and places them
+    after your reply.``, where `n` is the number held so far.
+  - The reply carries `proposals` (an array, possibly empty). Without `propose`, it has no `proposals`, and the tool
+    is not offered.
+  - With `propose`, the system prompt gains, exactly: `On this board you may also call put_on_board when the person
+    asks for a document, a chart or evidence on the canvas; keep your reply short and say what you put there.`
+
+**Tests first** (in `test/boards.test.mjs`; `B`, `op`, `rec`, `tech`, `sup` and `at` are the file's own):
+```js
+test("a chat card: a client adds an empty one; only an agent turn writes a turn, and adds its cards as a client's add would", () => {
+  const made = (b, o, actor = tech) => applyOp(ont, b, o, { actor, at, version: b.version, serverMade: true });
+  const b0 = op(B(), { op: "add_card", card: { kind: "chat", ref: { ids: ["AST-85704"] }, opts: { turns: [{ question: "forged" }] } } });
+  assert.deepEqual([b0.cards[0].kind, b0.cards[0].ref.ids, b0.cards[0].opts, b0.cards[0].w, b0.cards[0].h], ["chat", [], { turns: [] }, 380, 420]);
+  assert.throws(() => op(b0, { op: "agent_turn", chatId: "c1", turn: {}, cards: [] }), { message: "an agent turn is made by asking the agent" });
+  assert.deepEqual(op(B(), { op: "add_card", card: { kind: "trend", ref: { ids: ["SEN-RAW-turb"] }, opts: { agent: { model: "forged" } } } }).cards[0].opts, {});
+  const turn = { question: "Chart it", text: "Turbidity [SEN-RAW-turb]", citations: [{ id: "SEN-RAW-turb", label: "Raw-water turbidity" }], model: null, by: "P-999", level: "manager" };
+  const doc = { kind: "answer", ref: { ids: ["SEN-RAW-turb"] }, opts: { question: "Chart it", text: "Turbidity [SEN-RAW-turb]", citations: turn.citations, model: null, level: "technician", by: "P-028", at } };
+  const b1 = made(b0, { op: "agent_turn", chatId: "c1", turn, cards: [
+    { kind: "trend", ref: { ids: ["SEN-RAW-turb"], window: "7d" } },
+    doc,
+    { kind: "record", ref: { ids: ["AST-50676"] } },                  // above the board: dropped
+    { kind: "trend", ref: { ids: ["SEN-RAW-turb"], window: "7d" } },  // the same card again: dropped
+    { kind: "note", ref: { ids: [] }, opts: { text: "x" } }] });      // past 4, and not an artifact
+  const [chat, trend, answer] = b1.cards;
+  assert.deepEqual(b1.cards.map((c) => [c.id, c.kind, c.x, c.y]), [["c1", "chat", 40, 40], ["c2", "trend", 460, 40], ["c3", "answer", 840, 40]]);
+  assert.deepEqual(trend.ref, { ids: ["SEN-RAW-turb"], window: "7d" });
+  assert.deepEqual(trend.opts, { agent: { model: null, from: ["SEN-RAW-turb"], chatId: "c1", by: "P-028", at } });
+  assert.equal(answer.opts.agent.chatId, "c1");
+  assert.deepEqual(chat.opts.turns, [{ question: "Chart it", text: "Turbidity [SEN-RAW-turb]", citations: turn.citations, model: null, level: "technician", by: "P-028", at, commentId: null, made: ["c2", "c3"] }]);
+  assert.deepEqual([b1.cardSeq, b1.version], [3, 5]);
+});
+test("an agent turn with no chat starts one in a free spot; a missing or full chat is refused", () => {
+  const made = (b, o) => applyOp(ont, b, o, { actor: tech, at, version: b.version, serverMade: true }), t = { question: "q", text: "a", citations: [], model: null };
+  const b = made(B([rec("AST-85704", "c1")]), { op: "agent_turn", chatId: null, turn: t, cards: [] });
+  assert.deepEqual([b.cards[1].id, b.cards[1].kind, b.cards[1].x, b.cards[1].y, b.cards[1].opts.turns.length, b.cards[1].opts.turns[0].made], ["c2", "chat", 380, 40, 1, []]);
+  assert.throws(() => made(b, { op: "agent_turn", chatId: "c1", turn: t, cards: [] }), { message: "no chat c1 on this board" });
+  const full = B([{ id: "c1", kind: "chat", ref: { ids: [] }, x: 0, y: 0, w: 380, h: 420, opts: { turns: Array.from({ length: 40 }, () => ({ ...t, made: [] })) } }]);
+  assert.throws(() => made(full, { op: "agent_turn", chatId: "c1", turn: t, cards: [] }), { message: "this chat holds 40 turns; archive it and start a new one" });
+});
+```
+And in `test/site-agent.test.mjs`:
+```js
+test("on a board the Site Agent may put cards with its reply; the tool says only how many it noted", async () => {
+  const calls = [], replies = [
+    { stop_reason: "tool_use", content: [{ type: "tool_use", id: "p1", name: "put_on_board", input: { cards: [
+      { kind: "trend", ids: ["SEN-RAW-turb"], window: "7d", extra: 1 }, { kind: "record", ids: ["NOPE-1"] }, { kind: "doc", text: "x" }, { kind: "spec", ids: ["AST-85704"] }, { kind: "figure", ids: ["AST-85704"] }] } }] },
+    { stop_reason: "end_turn", content: [{ type: "text", text: "A week of turbidity is on the board [SEN-RAW-turb]." }] }];
+  const fake = (rs) => ({ beta: { messages: { create: async (req) => { calls.push(structuredClone(req)); return rs[Math.min(calls.length - 1, rs.length - 1)]; } } } });
+  const viewer = { id: null, clearance: "technician" };
+  const r = await createSiteAgent({ ont: sys.ont, tel: sys.tel, tools: [], client: fake(replies) }).ask({ question: "Chart turbidity", viewer, preface: "Board X", record: false, propose: true });
+  assert.ok(calls[0].tools.some((t) => t.name === "put_on_board"));
+  assert.match(calls[0].system, /you may also call put_on_board/);
+  assert.equal(calls[1].messages.at(-1).content[0].content, "Noted 4 cards; the board checks each at its level and places them after your reply.");
+  assert.deepEqual(r.proposals, [{ kind: "trend", ids: ["SEN-RAW-turb"], window: "7d" }, { kind: "record", ids: ["NOPE-1"] }, { kind: "doc", text: "x" }, { kind: "spec", ids: ["AST-85704"] }]);
+  calls.length = 0;
+  const plain = await createSiteAgent({ ont: sys.ont, tel: sys.tel, tools: [], client: fake([replies[1]]) }).ask({ question: "q", viewer, record: false });
+  assert.ok(!calls[0].tools.some((t) => t.name === "put_on_board") && !/put_on_board/.test(calls[0].system));
+  assert.equal(plain.proposals, undefined);
+});
+```
+
+**Implement:**
+- `agent_turn` builds every card before it touches `b`, then pushes the kept ones. A thrown refusal from step 1 or 2
+  leaves the board unchanged.
+- A card dropped in step 3 is not reported anywhere (ruling 25).
+- `web/board.js` keeps its own `freeSpot`. Both copies carry a one-line comment naming the other.
+
+**Run:** `node --test test/boards.test.mjs test/site-agent.test.mjs test/board-links.test.mjs`.
+
+**Browser check:** none (model only; Tasks 4.9 and 4.10 show it).
+
+**Commit:** `Boards 4.6a: the chat card and the server-made agent turn; the Site Agent can put cards on a board`
+
+### Task 4.6: The board agent — context, the cap, chat turns with artifacts, conclusion draft
 
 **Files:**
 - Create: `src/board-agent.mjs`
 - Test: `test/board-agent.test.mjs` (new; its own system. It deletes the API env vars at the top.)
 
-**Interfaces** (it consumes Tasks 4.1, 4.4 and 4.5):
+**Interfaces** (it consumes Tasks 4.1, 4.4, 4.5 and 4.6a):
 - Produces: `ASK_LIMIT = 30`.
 - Produces: `CAP_REFUSAL` = the sentence of ruling 7.
 - Produces: `DRAFT_QUESTION = "Draft this board's conclusion for the people on it to edit: what was decided, on what
   evidence, and what was tried and dropped. At most five sentences; cite every fact."`
-- Produces: `boardPreface(ont, board) → string`, as in ruling 9.
+- Produces: `boardPreface(ont, board, chatId = null) → string`, as in rulings 9 and 31.
   - **Header.** The first line is `Board "<title>" (<id>) at <level> level, <open|closed>. Everyone on it can read your
     answer, so use only what the tools return at this level.` The next line is `Origin: <type> <id>.` (or `Origin:
     none.`). A closed board adds `Conclusion (by <name>): <text>`.
-  - **Card lines.** These come under `Cards:`, one per card: `<cid> <kind>[ <sheet>][: <ids, comma-separated>]`. A
-    note is `<cid> note: <text>`. An answer card is `<cid> answer to "<question>"`.
+  - **Card lines.** These come under `Cards:`, one per card: `<cid> <kind>[ <sheet>][: <ids, comma-separated>]`.
+    - A note is `<cid> note: <text>`.
+    - An answer card is `<cid> answer to "<question>"`.
+    - A chat card is `<cid> chat, last asked "<question>"`, or `<cid> chat, empty`.
   - **Comments.** These come under `Comments (newest last):`, as `<name>: <text>`.
   - **History.** This comes under `History (archived: tried or dropped, not current):`:
     - `archived: <card line>[ (<reason>)]`;
     - `archived arrow <from> → <to>[: <label>]`;
     - `archived comment, <name>: <text>`.
+  - **The chat.** With a `chatId` whose chat has turns, the preface ends with `This chat so far (oldest first):` and its
+    last 6 turns. Each turn is `<name> asked: <question>` then `You answered: <text ≤ 600>`.
   - **Size.** Longer than 12 000 characters, it is cut there (shortcut: cut at the end; drop the oldest history first
     if long boards lose what matters).
 - Produces: `draftFrom(board) → string`. It is the deterministic draft:
   - `Notes on the board:` and one `- <text ≤ 300>` per live note (at most 5);
-  - `Agent answers:` and `- <question>: <text ≤ 200>` per live answer card (at most 3);
+  - `Agent answers:` and `- <question>: <text ≤ 200>` for the last 3 of the live chat turns and answer cards, in board
+    order;
   - `Tried and dropped: <card line without its id>, …` (archived cards, at most 5).
 
   Empty sections are left out. When there is nothing at all, it returns `Nothing on this board to conclude from yet:
   add notes or ask the agent, then draft again.`
-- Produces: `createBoardAgent({ ont, tel, actions, siteAgent, day = () => tel.now().slice(0, 10) })` → an object with:
+- Produces: `proposalsFor(question, text, view) → [proposal]` (ruling 27). The sensors are the `citationsIn(view,
+  text)` ids whose object is a `Sensor`.
+- Produces: `createBoardAgent({ ont, tel, actions, siteAgent, read = (id, w) => readHistory({ tel, ont, historian:
+  null }, id, w), day = () => tel.now().slice(0, 10) })` → an object with:
   - `left(viewer) → number`;
-  - `ask(viewer, boardId, question, { commentId = null } = {}) → Promise<{ cardId, board }>`;
+  - `ask(viewer, boardId, question, { chatId = null, commentId = null } = {}) → Promise<{ chatId, made, board }>`;
   - `draftConclusion(viewer, boardId) → Promise<{ text, citations, model }>`.
 
   Refusals throw an `Error` with `.status`:
   - 404, "This board was deleted, or you can no longer see it.";
   - 409, `"<id> is closed; reopen it to edit"`;
   - 400, `"a question is 1 to 500 characters"`;
+  - 400, `"no chat <cid> on this board"`, and `"this chat holds 40 turns; archive it and start a new one"`;
   - 429, `CAP_REFUSAL`.
 
   A refusal from `update_board` carries the server's mapping: 409 for "no longer" and "is closed", else 400.
 - **`ask`, in order:**
-  1. Check: the board is visible to `viewer`, it is open, the question (a string, trimmed) is 1–500 characters, and
-     the cap is not reached.
+  1. Check:
+     - the board is visible to `viewer`, and it is open;
+     - the question (a string, trimmed) is 1–500 characters;
+     - a given `chatId` is a live chat card with fewer than 40 turns (ruling 30);
+     - the cap is not reached.
   2. Count the ask.
-  3. Set `reader = { id: null, clearance: board.minClearance }`.
-  4. Run `siteAgent.ask({ question, viewer: reader, preface: boardPreface(ont, board), record: false })`.
+  3. Set `reader = { id: null, clearance: board.minClearance }`, and `view = ont.view(reader)`.
+  4. Run `siteAgent.ask({ question, viewer: reader, preface: boardPreface(ont, board, chatId ?? newest live chat id),
+     record: false, propose: true })`.
   5. If `!r.model`, append the memory lines (ruling 10).
-  6. Set `text = withholdIds(ont, ont.view(reader), answer).slice(0, 8000)`, and re-derive the citations with
-     `citationsIn(ont.view(reader), text)`.
-  7. Re-read the board as `viewer`: on a 404 or 409, refuse as in step 1.
-  8. `actions.invoke` `update_board` `add_card` with the answer card (ruling 3), as `{ ...viewer, clearance:
-     board.minClearance }`, with `serverMade: true`. The card's `opts` are `{ question, text, citations, model: r.model
-     ? llmModel() : null, level, by: viewer.id, at: tel.now(), commentId }`. It returns `{ cardId:
-     decision.params.id, board: ont.view(viewer).get(boardId) }`.
-- **`draftConclusion`:** the same checks and count. It asks `DRAFT_QUESTION` with the preface. A model answer is
-  scrubbed as above, cut to 4000 characters, and returned with its citations. Otherwise it returns `{ text:
-  draftFrom(board), citations: [], model: null }`. It writes nothing.
+  6. Scrub the reply: `text = withholdIds(ont, view, answer).slice(0, 4000)`. Re-derive the citations with
+     `citationsIn(view, text)`, and scrub each label too (ruling 26).
+  7. Choose the proposals: `r.model ? r.proposals : proposalsFor(question, text, view)`. Map each to a card:
+     - `doc` becomes an `answer` card. Its text is the proposal's `text`, or the reply's, scrubbed and cut to 8000. Its
+       citations come from its own text. Its `ref.ids` follow ruling 3. Its `opts` are `{ question, text, citations,
+       model, level, by: viewer.id, at, commentId }`.
+     - `trend` keeps at most 4 ids and a valid `window`.
+     - `sheet` and `cad` take `ref: { ids, sheet }`.
+     - The rest take `ref: { ids }`.
+     - `assessment` follows ruling 33. It runs only the first one that is not `rca` and whose
+       `checkCard(ont, board, …)` is `null`. It runs `assess(kind, { view, tel, read, runtime: null, actor: reader },
+       subject, window)`, scrubs the result's string leaves, and drops the card if the run throws.
+  8. Re-read the board as `viewer`: on a 404 or 409, refuse as in step 1.
+  9. `actions.invoke` `update_board` with `{ op: "agent_turn", chatId: chatId ?? newest live chat id ?? null, turn:
+     { question, text, citations, model: r.model ? llmModel() : null, commentId }, cards }`. It runs as `{ ...viewer,
+     clearance: board.minClearance }`, with `serverMade: true` and the re-read version.
+  10. Return:
+      - `chatId`: the given id, else the newest live chat card after the update;
+      - `made`: that chat's last turn's `made`;
+      - `board: ont.view(viewer).get(boardId)`.
+- **`draftConclusion`:** the same checks (without the chat) and count. It asks `DRAFT_QUESTION` with the preface,
+  without `propose`. A model answer is scrubbed as above, cut to 4000 characters, and returned with its citations.
+  Otherwise it returns `{ text: draftFrom(board), citations: [], model: null }`. It writes nothing.
 
 **Tests first** (`act`, `board` and `upd` as in Task 4.2):
 ```js
@@ -2601,6 +2900,9 @@ const tools = createKgTools({ backend: createMemoryBackend(sys), ont, tel: sys.t
 let day = "2026-10-14";
 const agent = (client = null) => createBoardAgent({ ont, tel: sys.tel, actions: sys.actions, siteAgent: createSiteAgent({ ont, tel: sys.tel, tools, client }), day: () => day });
 const scripted = (replies, calls = []) => ({ calls, beta: { messages: { create: async (req) => { calls.push(structuredClone(req)); return replies[calls.length - 1]; } } } });
+const put = (cards) => ({ stop_reason: "tool_use", content: [{ type: "tool_use", id: "p1", name: "put_on_board", input: { cards } }] });
+const said = (text) => ({ stop_reason: "end_turn", content: [{ type: "text", text }] });
+const overlap = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
 test("the preface holds the board at its level: cards, the last 20 live comments, and history marked archived", () => {
   const b = board("P-028", "AST-85704");
@@ -2618,35 +2920,73 @@ test("the preface holds the board at its level: cards, the last 20 live comments
   assert.ok(p.includes("Nomsa Dlamini: k20\n") && p.includes("Nomsa Dlamini: k1\n") && !p.includes("Nomsa Dlamini: k0\n"));
   assert.ok(p.length <= 12000);
 });
-test("a supervisor's ask on a technician board runs at its level, as nobody: nothing above it or private to them gets out", async () => {
+test("a supervisor's turn on a technician board runs at its level, as nobody: nothing above it or private to them gets out, in the reply or any card", async () => {
   const iss = act("raise_issue", { title: "ZEBRA-PRIV", assetId: "AST-85704", audience: ["P-008"] }, "P-008").decision.objects[0];
   const b = board("P-028", "AST-85704"), c = scripted([
     { stop_reason: "tool_use", content: [{ type: "tool_use", id: "t1", name: "get", input: { id: "CHL-A" } }, { type: "tool_use", id: "t2", name: "search", input: { q: "ZEBRA-PRIV" } }] },
-    { stop_reason: "end_turn", content: [{ type: "text", text: `Check DE [SEN-HLP-B-vib_de], not CHL-A [AST-50676] or [${iss}].` }] }]);
+    put([{ kind: "trend", ids: ["SEN-HLP-B-vib_de", "SEN-HLP-B-temp_de"], window: "7d" }, { kind: "record", ids: ["AST-50676"] }, { kind: "record", ids: [iss] },
+      { kind: "doc", text: "DE bearing [SEN-HLP-B-vib_de]; not CHL-A [AST-50676] or Chlorinator A." }]),
+    said(`Check DE [SEN-HLP-B-vib_de], not CHL-A [AST-50676] or [${iss}].`)]);
   const r = await agent(c).ask(as("P-008"), b.id, "What should we check?");
   const results = JSON.stringify(c.calls[1].messages.at(-1));
   assert.ok(results.includes('{\\"found\\":false}') && !results.includes(iss) && !results.includes("ZEBRA-PRIV"));
-  const card = ont.get(b.id).cards.find((x) => x.id === r.cardId);
-  assert.deepEqual([card.kind, card.ref.ids, card.opts.citations.map((x) => x.id), card.opts.level, card.opts.by], ["answer", ["SEN-HLP-B-vib_de"], ["SEN-HLP-B-vib_de"], "technician", "P-008"]);
-  assert.ok(!card.opts.text.includes("AST-50676") && !card.opts.text.includes(iss) && card.opts.text.includes("[withheld]"));
-  const dec = ont.list("Decision", (d) => d.action === "update_board" && d.params.id === r.cardId && d.params.boardId === b.id)[0];
-  assert.deepEqual([dec.params.op, dec.minClearance], ["add_card", "technician"]);
+  const now = ont.get(b.id), card = (id) => now.cards.find((x) => x.id === id), turn = card(r.chatId).opts.turns.at(-1);
+  assert.deepEqual([card(r.chatId).kind, turn.citations.map((x) => x.id), turn.level, turn.by, turn.made], ["chat", ["SEN-HLP-B-vib_de"], "technician", "P-008", r.made]);
+  assert.deepEqual(r.made.map((id) => [card(id).kind, card(id).ref.ids]), [["trend", ["SEN-HLP-B-vib_de", "SEN-HLP-B-temp_de"]], ["answer", ["SEN-HLP-B-vib_de"]]]);
+  assert.ok(turn.text.includes("[withheld]") && card(r.made[1]).opts.text.includes("[withheld]"));
+  const all = JSON.stringify(now);
+  for (const s of ["AST-50676", "CHL-A", "Chlorinator A", iss, "ZEBRA-PRIV"]) assert.ok(!all.includes(s), s);
+  const dec = ont.list("Decision", (d) => d.action === "update_board" && d.params.boardId === b.id).at(-1);
+  assert.deepEqual([dec.params.op, dec.minClearance], ["agent_turn", "technician"]);
 });
-test("Claude off: the brief, plus earlier boards' conclusions about the same things at the board's level", async () => {
+test("Claude off: the brief plus earlier conclusions; a chart or report request puts a trend or a doc beside the chat, once", async () => {
   const a = board("P-028", "AST-85704"); act("close_board", { boardId: a.id, conclusion: "ZEBRA-EARLIER replace the DE bearing" }, "P-028");
   const s = board("P-008", "AST-85704"); upd(s, { op: "set_level", level: "supervisor" }, "P-008"); act("close_board", { boardId: s.id, conclusion: "ZEBRA-HIGHER" }, "P-008");
-  const b = board("P-028", "AST-85704"), r = await agent().ask(as("P-028"), b.id, "What was decided before?");
-  const o = ont.get(b.id).cards.find((x) => x.id === r.cardId).opts;
-  assert.equal(o.model, null);
-  assert.ok(o.text.includes(`Earlier board "HLP-B" concluded: ZEBRA-EARLIER replace the DE bearing [${a.id}#conclusion]`), o.text);
-  assert.ok(!o.text.includes("ZEBRA-HIGHER") && o.citations.some((x) => x.id === `${a.id}#conclusion`));
+  const b = board("P-028", "AST-85704"), g = agent();
+  const r1 = await g.ask(as("P-028"), b.id, "What was decided before?");
+  const cards = () => ont.get(b.id).cards, card = (id) => cards().find((x) => x.id === id);
+  const t1 = card(r1.chatId).opts.turns[0];
+  assert.deepEqual([r1.chatId, r1.made, t1.model], ["c7", [], null]);
+  assert.ok(t1.text.includes(`Earlier board "HLP-B" concluded: ZEBRA-EARLIER replace the DE bearing [${a.id}#conclusion]`), t1.text);
+  assert.ok(!t1.text.includes("ZEBRA-HIGHER") && t1.citations.some((x) => x.id === `${a.id}#conclusion`));
+  const r2 = await g.ask(as("P-028"), b.id, "Chart the turbidity over the last week");
+  const r3 = await g.ask(as("P-028"), b.id, "Write a report on that", { chatId: r1.chatId });
+  assert.deepEqual([r2.chatId, r3.chatId, card(r1.chatId).opts.turns.length], ["c7", "c7", 3]);
+  const trend = card(r2.made[0]), doc = card(r3.made[0]);
+  assert.deepEqual([trend.kind, trend.ref, trend.opts.agent.model, trend.opts.agent.from.slice(0, 2)], ["trend", { ids: ["SEN-RAW-turb"], window: "7d" }, null, ["ALT-00005", "SEN-RAW-turb"]]);
+  assert.deepEqual([doc.kind, doc.ref.ids, doc.opts.question], ["answer", ["ALT-00005", "SEN-RAW-turb"], "Write a report on that"]);
+  for (const x of cards()) for (const y of cards()) assert.ok(x === y || !overlap(x, y), `${x.id} overlaps ${y.id}`);
+  assert.deepEqual((await g.ask(as("P-028"), b.id, "Chart the turbidity over the last week")).made, []);   // already on the board
+  assert.match(boardPreface(ont, ont.get(b.id), "c7"), /This chat so far \(oldest first\):\nNomsa Dlamini asked: What was decided before\?\nYou answered: /);
+  assert.deepEqual([proposalsFor("Plot it for the last 4 hours", "x [SEN-RAW-turb] [ALT-00005]", ont.view(as("P-028"))), proposalsFor("What next?", "x [SEN-RAW-turb]", ont.view(as("P-028")))],
+    [[{ kind: "trend", ids: ["SEN-RAW-turb"], window: "4h" }], []]);
 });
-test("30 asks per person per plant day, counted when an ask starts; refusals don't count; the next day starts again", async () => {
+test("a turn runs at most one assessment, never an RCA, at the board's level", async () => {
+  const b = board("P-028", "AST-85704"), drafts = ont.list("Draft").length;
+  const c = scripted([put([{ kind: "assessment", assess: "rca", ids: ["AST-85704"] }, { kind: "assessment", assess: "failure_risk", ids: ["AST-85704"] }, { kind: "assessment", assess: "anomaly", ids: ["SEN-HLP-B-vib_de"] }]),
+    said("Failure risk is on the board [AST-85704].")]);
+  const r = await agent(c).ask(as("P-028"), b.id, "How likely is HLP-B to fail?");
+  const made = r.made.map((id) => ont.get(b.id).cards.find((x) => x.id === id));
+  assert.deepEqual(made.map((x) => [x.kind, x.opts.result.kind, x.opts.result.by]), [["assessment", "failure_risk", "P-028"]]);
+  assert.match(made[0].opts.result.verdict, /^Failure risk 82% within 3\.9 days/);
+  assert.equal(ont.list("Draft").length, drafts);
+});
+test("the chat and its cards are archived and deleted like any card; a deleted chat leaves none of its words", async () => {
+  const b = board("P-028", "AST-85704"), g = agent();
+  const r = await g.ask(as("P-028"), b.id, "ZEBRA-CHAT write a report");
+  assert.equal(ont.get(b.id).cards.find((x) => x.id === r.made[0]).kind, "answer");
+  upd(b, { op: "archive_card", id: r.chatId }); upd(b, { op: "restore_card", id: r.chatId });
+  upd(b, { op: "delete_card", id: r.chatId }); upd(b, { op: "delete_card", id: r.made[0] });
+  assert.ok(!JSON.stringify(snapshotOf(sys)).includes("ZEBRA-CHAT"));
+  await assert.rejects(g.ask(as("P-028"), b.id, "more", { chatId: r.chatId }), { status: 400, message: `no chat ${r.chatId} on this board` });
+});
+test("30 turns per person per plant day, counted when a turn starts; refusals don't count; the next day starts again", async () => {
   const b = board("P-028", "AST-85704"), sup = board("P-008", "AST-50676"), g = agent();
   await assert.rejects(g.ask(as("P-028"), sup.id, "x"), { status: 404, message: "This board was deleted, or you can no longer see it." });
   for (let i = 0; i < 30; i++) await g.ask(as("P-028"), b.id, `q${i}`);
   await assert.rejects(g.ask(as("P-028"), b.id, "one more"), { status: 429, message: CAP_REFUSAL });
   await assert.rejects(g.ask(as("P-029"), b.id, " "), { status: 400, message: "a question is 1 to 500 characters" });
+  await assert.rejects(g.ask(as("P-029"), b.id, "x", { chatId: "c1" }), { status: 400, message: "no chat c1 on this board" });
   assert.deepEqual([g.left(as("P-028")), g.left(as("P-029"))], [0, 30]);
   day = "2026-10-15"; assert.equal(g.left(as("P-028")), 30); day = "2026-10-14";
 });
@@ -2663,54 +3003,68 @@ test("a conclusion draft writes nothing; Claude off it is built from the board",
   await assert.rejects(g.draftConclusion(as("P-028"), b.id), { status: 409, message: `${b.id} is closed; reopen it to edit` });
 });
 ```
+(Seed-checked on `createSystem({ seed: 7 })` at 2026-10-14T06:00Z, read at technician:
+- The deterministic brief cites `ALT-00005`, then `SEN-RAW-turb`, for any question that matches no alert title.
+- `failure_risk` on AST-85704 (7 d) is "Failure risk 82% within 3.9 days: …".
+- An HLP-B board's pre-fill is c1–c6, so its first chat is c7.)
 
 **Run:** `node --test test/board-agent.test.mjs`.
 
 **Browser check:** none.
 
-**Commit:** `Boards 4.6: the board agent: context at the board's level, the 30-a-day cap, answers and conclusion drafts`
+**Commit:** `Boards 4.6: the board agent: context at the board's level, the 30-a-day cap, chat turns with artifacts, conclusion drafts`
 
 ### Task 4.7: Routes — ask, conclusion draft, `@agent`, a raw raise tells the room, assess reads as nobody
 
 **Files:**
 - Modify: `src/server.mjs`:
   - the `siteAgentClient` option is passed to `createSiteAgent({ client })`;
-  - `const boardAgent = createBoardAgent({ ont, tel, actions, siteAgent })`;
+  - `const boardAgent = createBoardAgent({ ont, tel, actions, siteAgent, read: (id, w) => readHistory({ tel, ont,
+    historian: sys.historian }, id, w) })`, so an assessment artifact reads the board's own trend source;
   - the routes below, where an error with `.status` becomes `HttpError(e.status, e.message)`;
   - the comment POST runs `@agent` (ruling 6);
   - `POST /api/actions/:action` calls `tellRoom(params.boardId)` after a done `update_board` whose op is
     `set_level`;
   - the assess route's `view` is `ont.view({ id: null, clearance: board.minClearance })`, while `actor` (for the action
     and the RCA run) is unchanged (ruling 2).
-- Test: `test/board-agent-api.test.mjs` (new). It runs two servers: one Claude off, and one with a `siteAgentClient`
-  that always answers `ZEBRA-ANS check DE [SEN-HLP-B-vib_de]` (`stop_reason: "end_turn"`). Copy `call` and `post` from
-  `test/boards-api.test.mjs`. The file deletes the API env vars at its top.
+- Test: `test/board-agent-api.test.mjs` (new). It runs two servers:
+  - one Claude off;
+  - one with a stateless `siteAgentClient`. While the last message is the user's text, it calls `put_on_board` with
+    `[{ kind: "doc", text: "ZEBRA-DOC check DE [SEN-HLP-B-vib_de]" }]`. After that, it answers `ZEBRA-ANS check DE
+    [SEN-HLP-B-vib_de]` (`stop_reason: "end_turn"`).
+
+  Copy `call` and `post` from `test/boards-api.test.mjs`. The file deletes the API env vars at its top.
 
 **Interfaces** (each 404s for a viewer who can't see the board):
 - `GET /api/boards/:id/ask` → `{ left, limit: 30, llm }`. `llm` is `llmEnabled() || !!siteAgentClient`.
-- `POST /api/boards/:id/ask { question }` → `{ ...board, cardId, asksLeft }`.
+- `POST /api/boards/:id/ask { question, chatId? }` → `{ ...board, chatId, made, asksLeft }`. A `chatId` that isn't a
+  string matching `/^c\d{1,6}$/` is ignored.
 - `POST /api/boards/:id/conclusion-draft` → `{ text, citations, model, asksLeft }`.
-- `POST /api/boards/:id/comments` with `@agent` → the comment, plus `answer: { cardId }` or `askError: <message>`.
+- `POST /api/boards/:id/comments` with `@agent` → the comment, plus `answer: { chatId, made }` or `askError: <message>`.
 
 **Tests first:**
 ```js
-test("Claude off: an ask lands an answer card end to end and counts one; refusals map to 400, 404 and 409", async () => {
+test("Claude off: a turn lands in a chat card end to end and counts one; a chart request adds a trend; refusals map to 400, 404 and 409", async () => {
   const b = (await post("/api/boards", { originId: "AST-85704" }, "P-028")).json;
   const r = await post(`/api/boards/${b.id}/ask`, { question: "What should we check first?" }, "P-028");
-  const card = r.json.cards.find((c) => c.id === r.json.cardId);
-  assert.deepEqual([r.status, card.kind, card.opts.model, card.opts.level, r.json.asksLeft], [200, "answer", null, "technician", 29]);
-  assert.deepEqual((await call(`/api/boards/${b.id}/ask`, { as: "P-028" })).json, { left: 29, limit: 30, llm: false });
+  const chat = r.json.cards.find((c) => c.id === r.json.chatId);
+  assert.deepEqual([r.status, chat.kind, chat.opts.turns[0].model, chat.opts.turns[0].level, r.json.made, r.json.asksLeft], [200, "chat", null, "technician", [], 29]);
+  const t = (await post(`/api/boards/${b.id}/ask`, { question: "Chart the turbidity over the last week", chatId: r.json.chatId }, "P-028")).json;
+  assert.deepEqual([t.chatId, t.cards.find((c) => c.id === t.made[0]).ref, t.asksLeft], [r.json.chatId, { ids: ["SEN-RAW-turb"], window: "7d" }, 28]);
+  assert.deepEqual((await call(`/api/boards/${b.id}/ask`, { as: "P-028" })).json, { left: 28, limit: 30, llm: false });
   const s = (await post("/api/boards", { originId: "AST-50676" }, "P-008")).json;
   assert.deepEqual([(await post(`/api/boards/${s.id}/ask`, { question: "x" }, "P-028")).status, (await call(`/api/boards/${s.id}/ask`, { as: "P-028" })).status], [404, 404]);
   for (const q of ["", "x".repeat(501), 42]) assert.equal((await post(`/api/boards/${b.id}/ask`, { question: q }, "P-028")).status, 400);
+  const notChat = await post(`/api/boards/${b.id}/ask`, { question: "x", chatId: "c1" }, "P-028");
+  assert.deepEqual([notChat.status, notChat.json.error], [400, "no chat c1 on this board"]);
   await post(`/api/boards/${b.id}/close`, { conclusion: "done" }, "P-028");
   assert.equal((await post(`/api/boards/${b.id}/ask`, { question: "x" }, "P-028")).status, 409);
 });
-test("@agent in a comment asks with its words; past the cap the comment stands and says why", async () => {
+test("@agent in a comment is a turn in the board's chat; past the cap the comment stands and says why", async () => {
   const b = (await post("/api/boards", { originId: "AST-85704" }, "P-029")).json;
   const c = (await post(`/api/boards/${b.id}/comments`, { text: "@agent is the DE bearing the cause?" }, "P-029")).json;
-  const card = (await call(`/api/boards/${b.id}`, { as: "P-029" })).json.cards.find((x) => x.id === c.answer.cardId);
-  assert.deepEqual([card.opts.question, card.opts.commentId], ["is the DE bearing the cause?", c.id]);
+  const turn = (await call(`/api/boards/${b.id}`, { as: "P-029" })).json.cards.find((x) => x.id === c.answer.chatId).opts.turns[0];
+  assert.deepEqual([turn.question, turn.commentId, c.answer.made], ["is the DE bearing the cause?", c.id, []]);
   for (let i = 1; i < 30; i++) await post(`/api/boards/${b.id}/ask`, { question: `q${i}` }, "P-029");
   const over = await post(`/api/boards/${b.id}/comments`, { text: "and now @agent?" }, "P-029");
   assert.deepEqual([over.status, over.json.text, over.json.askError], [200, "and now @agent?", "You have asked the agent 30 times on boards today; you can ask again from the next plant day."]);
@@ -2724,14 +3078,15 @@ test("a conclusion draft stores nothing and counts one ask", async () => {
   assert.match(d.text, /ZEBRA-DRAFT/); assert.equal(d.model, null); assert.equal(d.asksLeft, 29);
   assert.equal((await call(`/api/boards/${b.id}`)).json.version, 2);
 });
-test("with Claude: a deleted board leaves nothing of its asks anywhere", async () => {
+test("with Claude: the turn and its doc carry the model; a deleted board leaves nothing of its turns anywhere", async () => {
   const b = (await post2("/api/boards", { originId: "AST-85704" }, "P-028")).json;
   const r = (await post2(`/api/boards/${b.id}/ask`, { question: "ZEBRA-Q what next?" }, "P-028")).json;
-  assert.equal(r.cards.find((c) => c.id === r.cardId).opts.model, MODEL);
+  const doc = r.cards.find((c) => c.id === r.made[0]);
+  assert.deepEqual([r.cards.find((c) => c.id === r.chatId).opts.turns[0].model, doc.kind, doc.opts.agent.model, doc.opts.agent.from], [MODEL, "answer", MODEL, ["SEN-HLP-B-vib_de"]]);
   assert.ok((await call2("/api/boards?about=SEN-HLP-B-vib_de", { as: "P-028" })).json.some((x) => x.id === b.id));
   await post2(`/api/boards/${b.id}/delete`, {}, "P-028");
   const snap = JSON.stringify(snapshotOf(sys2));
-  assert.ok(!snap.includes("ZEBRA-Q") && !snap.includes("ZEBRA-ANS"));
+  for (const s of ["ZEBRA-Q", "ZEBRA-ANS", "ZEBRA-DOC"]) assert.ok(!snap.includes(s), s);
   assert.ok(!(await call2("/api/boards?about=SEN-HLP-B-vib_de", { as: "P-028" })).json.some((x) => x.id === b.id));
 });
 test("a raise through /api/actions tells the room", async () => {
@@ -2749,7 +3104,7 @@ test("a raise through /api/actions tells the room", async () => {
 
 **Browser check:** none (the UI comes in Tasks 4.9 and 4.10).
 
-**Commit:** `Boards 4.7: ask, @agent and conclusion-draft routes; a raw raise tells the room; assessments read as nobody`
+**Commit:** `Boards 4.7: ask (chat turns), @agent and conclusion-draft routes; a raw raise tells the room; assessments read as nobody`
 
 ### Task 4.8: Eval — two board questions, with setup
 
@@ -2807,23 +3162,28 @@ test("board questions: the setup builds the boards; documents finds B1's conclus
 ```
 
 **Run:** `node --test test/kg-eval.test.mjs`. The paid run is not part of this task (ruling 18, Task 4.11).
+Artifacts are not in the eval (ruling 35); this task is unchanged by the 2026-11-20 amendment.
 
 **Browser check:** none.
 
 **Commit:** `Boards 4.8: two board questions in the eval bank, built by a setup the harness and the tests share`
 
-### Task 4.9: Answer cards on the surface, and *Add to board*
+### Task 4.9: Chat and answer cards on the surface, the agent's source line, and *Add to board*
 
 **Files:**
 - Modify: `web/board.js`:
-  - `BADGE.answer = "answer"`, and `labelOf` gives `Answer`;
+  - `BADGE.answer = "answer"` and `BADGE.chat = "chat"`. `labelOf` gives `Answer` and `Agent chat`;
   - `cardSource("answer", { model, level })`;
-  - exported pure `answerHtml(card, { esc, nameOf, cards })` and `citeAdd(cite, cards)`;
-  - `renderAnswer` in `RENDER`;
+  - exported pure `answerHtml(card, { esc, nameOf, cards })`, `chatHtml(card, { esc, nameOf, cards, archived })`,
+    `agentSource(agent)` and `citeAdd(cite, cards)`;
+  - `renderAnswer` and `renderChat` in `RENDER`;
+  - the shared card frame adds a `<p class="bprov">` with `agentSource(card.opts.agent)` above the body. It does this
+    once, for every kind, when `opts.agent` is set (ruling 28);
   - a click on `[data-addcite]` sends `add_card { kind: "record", ref: { ids: [id] } }`, placed with `freeSpot` beside
-    the answer card. A refusal toasts the server's reason.
-- Modify: `web/styles.css` (`.banswer`, `.bcite`). The text uses the board's ink tokens at ≥ 4.5:1 on white, and a
-  cite is underlined, not colour alone.
+    the answer or chat card. A refusal toasts the server's reason;
+  - a click on `[data-goto]` pans to that card and focuses it.
+- Modify: `web/styles.css` (`.banswer`, `.bchat`, `.bcite`). The text uses the board's ink tokens at ≥ 4.5:1 on white,
+  and a cite is underlined, not colour alone.
 - Test: `test/web.test.mjs`
 
 **Interfaces:**
@@ -2839,6 +3199,22 @@ test("board questions: the setup builds the boards; documents finds B1's conclus
   - a list of the citations. Each shows its label and id, then either *Add to board* (`<button class="btn"
     data-addcite="<base>">`) when `citeAdd` gives an id, or, for a board cite, a link `<a href="#/board/<boardId>">Open
     board</a>`.
+- Produces: `agentSource(agent)`:
+  - `""` when there is no `agent`;
+  - `"Site Agent · Claude <model> · from <from, joined with ", ">"`;
+  - `"Site Agent · deterministic brief (Claude off) · from …"` when `model` is `null`;
+  - `"… · from the board"` when `from` is empty.
+- Produces: `chatHtml(card, { esc, nameOf, cards, archived })`, where `archived` is the board's archived card ids. It renders the turns, oldest first, inside `<div class="bchat"
+  role="log">`. Each turn shows:
+  - `<name> asked: <question>`;
+  - the reply text, escaped, with cites wrapped as in `answerHtml`, and the same citation list with *Add to board*;
+  - a meta line: `<HH:MM> · <cardSource("answer", turn)>`, with `HH:MM` being `at.slice(11, 16)` (plant time, as
+    History);
+  - when `made` is not empty, `Put on the board:` and, per id:
+    - a live card: `<button class="btn" data-goto="<cid>"><badge> · <label></button>`;
+    - an archived card: `<cid> (archived)`;
+    - otherwise: `<cid> (removed)`.
+  - An empty chat shows `Ask the Site Agent about this board below.`
 
 **Tests first:**
 ```js
@@ -2856,109 +3232,167 @@ test("an answer card escapes its text, marks its citations, and offers Add to bo
   assert.equal(cardSource("answer", { model: null, level: "technician" }), "Site Agent · deterministic brief (Claude off) · answered at technician");
   assert.equal(cardSource("answer", { model: "claude-opus-5-5", level: "supervisor" }), "Site Agent · Claude claude-opus-5-5 · answered at supervisor");
 });
+test("a chat card shows its turns escaped, what each put on the board, and every agent card says where it came from", async () => {
+  const { chatHtml, agentSource } = await import("../web/board.js");
+  const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  const turn = { question: "Chart <i>it</i>", text: "Turbidity <img> [SEN-RAW-turb]", citations: [{ id: "SEN-RAW-turb", label: "Raw-water turbidity" }], model: null, level: "technician", by: "P-028", at: "2026-10-14T06:00:00.000Z", commentId: null, made: ["c8", "c9", "c10"] };
+  const chat = { id: "c7", kind: "chat", ref: { ids: [] }, opts: { turns: [turn] } };
+  const trend = { id: "c8", kind: "trend", ref: { ids: ["SEN-RAW-turb"], window: "7d" }, opts: { agent: { model: null, from: ["SEN-RAW-turb"], chatId: "c7" } } };
+  const h = chatHtml(chat, { esc, nameOf: () => "Nomsa Dlamini", cards: [chat, trend], archived: ["c9"] });
+  assert.ok(!h.includes("<img>") && !h.includes("<i>it") && h.includes("Nomsa Dlamini asked:"));
+  assert.match(h, /role="log"/);
+  assert.match(h, /data-goto="c8"/);
+  assert.ok(h.includes("c9 (archived)") && h.includes("c10 (removed)") && h.includes("06:00 · Site Agent · deterministic brief (Claude off) · answered at technician"));
+  assert.ok(!/data-addcite="SEN-RAW-turb"/.test(h));   // the trend it made already shows it
+  assert.match(chatHtml({ ...chat, opts: { turns: [] } }, { esc, nameOf: String, cards: [], archived: [] }), /Ask the Site Agent about this board below\./);
+  assert.deepEqual([agentSource(trend.opts.agent), agentSource({ model: "claude-opus-5-5", from: [] }), agentSource(undefined)],
+    ["Site Agent · deterministic brief (Claude off) · from SEN-RAW-turb", "Site Agent · Claude claude-opus-5-5 · from the board", ""]);
+});
 ```
 
 **Implement:**
-- The answer body scrolls inside the card, and the wheel follows `canScroll`, as the other scrollable cards do.
-- The card is `role="group"`, labelled `answer card: Answer`. Each *Add to board* is a real button, reachable by Tab.
+- The answer and chat bodies scroll inside the card, and the wheel follows `canScroll`, as the other scrollable cards
+  do. A chat opens scrolled to its newest turn.
+- The cards are `role="group"`, labelled `answer card: Answer` and `chat card: Agent chat`. Each *Add to board* and
+  each *Put on the board* entry is a real button, reachable by Tab.
+- A chat card's `sigOf` doesn't change when a turn is added (its ref is empty), so `update` re-renders its thread in
+  place. That keeps the ask form of Task 4.10, and any half-typed question in it.
 - `nameOf` comes from Task 4.10. Until then, pass `(id) => id`.
 
-**Browser check** (Claude off, as P-028 on an HLP-B board):
-- The answer card from `POST /ask` (sent from the console for now) shows the deterministic brief with its source line.
-- *Add to board* on `SEN-RAW-turb` adds a record card beside the answer card. Adding it again offers no button.
-- Archive the answer card, then restore it from History.
-- Tab through the citations' buttons.
+**Browser check** (Claude off, as P-028 on an HLP-B board; asks sent from the console with `POST /ask` for now):
+- "What should we check first?" adds a chat card holding the deterministic brief, its citations and its source line.
+- "Chart the turbidity over the last week" (same chat) adds a 7 d trend of `SEN-RAW-turb` to the right of the chat,
+  overlapping no card. The trend's frame shows "Site Agent · deterministic brief (Claude off) · from ALT-00005,
+  SEN-RAW-turb, …" above its own source line. The chat's *Put on the board* button goes to it.
+- "Write a report on that" adds an answer card (the doc) with the same source line.
+- *Add to board* on `ALT-00005` adds a record card beside the chat. Adding it again offers no button.
+- Archive the trend: the chat says `(archived)`. Restore it from History. Delete the chat card (Archive / Delete
+  dialog): the trend and the doc stay.
+- Tab through the chat's buttons.
 
-**Commit:** `Boards 4.9: answer cards with citations and Add to board`
+**Commit:** `Boards 4.9: chat and answer cards, the agent's source line on its cards, and Add to board`
 
-### Task 4.10: The Ask box, `@agent`, drafting the conclusion, names in History; *Open on canvas* from an RCA and a project
+### Task 4.10: The chat card's ask form, `@agent`, drafting the conclusion, names in History; *Open on canvas* from an RCA and a project
 
 **Files:**
 - Create: `web/board-agent.js`:
-  - `mountAsk(el, { board, api, esc, toast, onAnswer }) → { update(board), dispose() }`;
-  - pure `asksLeftText({ left, limit })` and `noticeFor(llm)`.
+  - `mountAsk(el, { board, chatId, api, esc, toast, onTurn }) → { update(board), dispose() }`, mounted at the foot of
+    each chat card (ruling 34);
+  - pure `asksLeftText({ left, limit })`, `noticeFor(llm)` and `madeText(made, cards)`.
 - Modify: `web/board-comments.js`:
   - `mountComments` also returns `nameOf(id)`, from its `names` map;
   - the hint adds "Type @agent to ask the Site Agent.";
-  - a posted comment's reply with `answer.cardId` calls a new `onAnswer(cardId)` option, and `askError` is toasted.
+  - a posted comment's reply with `answer` calls a new `onTurn(answer)` option, and `askError` is toasted.
 - Modify: `web/board.js`:
-  - the comments aside holds the comments panel, then the Ask box under it (`<div class="bask-box">`);
-  - `onAnswer(cardId)` refetches, places the new card with `freeSpot`, and focuses it;
+  - the top bar gains *+ Chat* (`data-b="chat"`) after *+ Note*. Like *+ Note*, it adds an empty chat card at the
+    centre (the `centre` sizes gain `chat: [380, 420]`), and it is disabled on a closed board. It then focuses the
+    new card's textarea. The add is an ordinary, undoable `add_card`;
+  - `renderChat` (Task 4.9) mounts `mountAsk` under the thread, and disposes it with the card;
+  - `onTurn({ chatId, made })` refetches, scrolls that chat to its newest turn, and keeps focus in its textarea.
+    `madeText` is announced in the form's `aria-live` line;
   - the close form gains *Draft with the agent* (`type="button"`), which fills the textarea from
     `/conclusion-draft` and toasts "Draft from the agent: edit it, then Close board.";
   - an exported pure `archivedMeta(a, nameOf)` used by `drawHistory`;
   - the "Closed by" line uses `nameOf`;
-  - `answerHtml` gets `nameOf`.
+  - `answerHtml` and `chatHtml` get `nameOf`.
 - Modify: `web/app.js`: *Open on canvas* (`data-canvas`) on the RCA page (`views.rca`, by the verdict) and the project
   page (`views.project`, under the title).
 - Modify: `web/styles.css`
 - Test: `test/web.test.mjs`
 
 **Interfaces:**
-- **The Ask box.**
-  - Markup: `<form class="bask-form"><label class="field" for="bask-ta">Ask the Site Agent about this board</label>
-    <textarea id="bask-ta" rows="2" maxlength="500">`.
+- **The ask form, in each chat card.**
+  - Markup: `<form class="bask-form"><label class="field" for="bask-<cid>">Ask the Site Agent about this board</label>
+    <textarea id="bask-<cid>" rows="2" maxlength="500">`.
   - It shows the left count (`aria-live="polite"`), the notice line, and an *Ask* button.
-  - It reads `GET /ask` at mount and after each ask.
+  - It posts `POST /api/boards/:id/ask { question, chatId }`. It reads `GET /ask` at mount and after each turn.
   - While asking, the button says "Asking…" and the form is disabled. A `role="status"` line says "The agent is
     reading the board at <level>…".
   - It is disabled on a closed board ("This board is closed; reopen it to ask.") and at 0 left.
+  - A 400 for a full chat toasts the server's sentence.
   - Ctrl+Enter sends.
+  - An agent turn is never put on the undo stack (ruling 29), because it isn't sent through `send`.
 - Produces: `asksLeftText`:
   - `asksLeftText({ left: 28, limit: 30 }) === "28 of 30 asks left today"`;
   - `asksLeftText({ left: 0, limit: 30 }) === "No asks left today; more from the next plant day."`.
 - Produces: `noticeFor(true)` and `noticeFor(false)` return the two sentences of ruling 21.
+- Produces: `madeText(made, cards)`:
+  - `""` for none;
+  - else `"Put on the board: " + made.map((id) => \`${BADGE[kind]} ${id}\`).join(", ")`, over the live cards found;
+  - for example `madeText(["c8"], [{ id: "c8", kind: "trend" }]) === "Put on the board: trend c8"`.
 - Produces: `archivedMeta(a, nameOf) → "archived by <name> · <YYYY-MM-DD HH:MM>[ · <reason>]"`.
 
 **Tests first:**
 ```js
-test("the ask box says how many asks are left and what leaves the site; History names people", async () => {
-  const { asksLeftText, noticeFor } = await import("../web/board-agent.js");
+test("the chat card's form says how many asks are left, what leaves the site, and what a turn put on the board; History names people", async () => {
+  const { asksLeftText, noticeFor, madeText } = await import("../web/board-agent.js");
   assert.equal(asksLeftText({ left: 28, limit: 30 }), "28 of 30 asks left today");
   assert.equal(asksLeftText({ left: 0, limit: 30 }), "No asks left today; more from the next plant day.");
   assert.equal(noticeFor(true), "Asking sends this board's text to Claude, outside South Africa (POPIA s72).");
   assert.equal(noticeFor(false), "Claude is off here: answers come from the works' own records, and nothing leaves the site.");
+  assert.deepEqual([madeText([], []), madeText(["c8", "c9"], [{ id: "c8", kind: "trend" }, { id: "c9", kind: "answer" }])], ["", "Put on the board: trend c8, answer c9"]);
   const { archivedMeta } = await import("../web/board.js");
   assert.equal(archivedMeta({ by: "P-028", at: "2026-10-14T06:00:00.000Z", reason: "done" }, (id) => ({ "P-028": "Nomsa Dlamini" })[id] ?? id), "archived by Nomsa Dlamini · 2026-10-14 06:00 · done");
-  const js = await (await fetch(base + "/app.js")).text();
-  assert.match(js, /async rca\(id\)[\s\S]*?data-canvas/);
-  assert.match(js, /async project\(id\)[\s\S]*?data-canvas/);
+  const js = await (await fetch(base + "/board.js")).text();
+  assert.match(js, /data-b="chat"/);
+  const app = await (await fetch(base + "/app.js")).text();
+  assert.match(app, /async rca\(id\)[\s\S]*?data-canvas/);
+  assert.match(app, /async project\(id\)[\s\S]*?data-canvas/);
 });
 ```
 
 **Browser check** (Claude off; then, only with the product owner's yes for a live key, once with Claude on):
-- **The Ask box.** As P-028 on an HLP-B board, ask "What should we check first?". An answer card lands beside the
-  others and takes focus, and the count reads "29 of 30 asks left today". The notice is the Claude-off line.
-- **`@agent`.** Comment "@agent is the DE bearing the cause?": an answer card with that question lands.
-- **Following live.** P-001's open tab shows the new card within 2 s.
+- **The chat.** As P-028 on an HLP-B board, press *+ Chat*. An empty chat card lands at the centre with
+  its textarea focused.
+  - Ask "What should we check first?". The reply appears in the thread, the count reads "29 of 30 asks left today",
+    and the notice is the Claude-off line.
+  - Ask "Chart the turbidity over the last week". A 7 d trend lands right of the chat. "Put on the board: trend c<n>"
+    is announced, and focus stays in the textarea.
+  - Ask "Write a report on that". An answer card (the doc) lands.
+  - Ctrl+Z undoes only P-028's own last edit (the chat card's add stays undoable; the turns are not on the stack).
+- **`@agent`.** Comment "@agent is the DE bearing the cause?": the turn lands in the same chat.
+- **Following live.** P-001's open tab shows the new turn and the trend within 2 s.
 - **The conclusion.** Open the board menu → *Close with conclusion* → *Draft with the agent*. The textarea fills with
-  the draft. Edit it and close: the "Closed by" line names Nomsa Dlamini, and the Ask box is disabled.
+  the draft. Edit it and close: the "Closed by" line names Nomsa Dlamini, and every chat's form is disabled.
 - **History.** It shows names, not P-ids.
 - **Open on canvas.** From `#/rca/<id>` (after *Find root cause* on F07), *Open on canvas* opens a board led by the RCA
   record, with DP-2 among the records. From `#/project/PRJ-CL4`, it opens a board with the project record and a 3D card
   of CL-4.
-- **Keyboard.** Tab to the Ask box, type, press Ctrl+Enter, then Tab to the new card's *Add to board*.
-- **Contrast.** The notice, the left count, the answer text and the cite underline are measured on white: text ≥ 4.5:1,
-  lines ≥ 3:1.
+- **Keyboard.** Tab to *+ Chat*, press Enter, type, press Ctrl+Enter, then Tab to the turn's *Put on the board* button and
+  its *Add to board*.
+- **Contrast.** The notice, the left count, the reply text, the agent source line and the cite underline are measured
+  on white: text ≥ 4.5:1, lines ≥ 3:1.
 
-**Commit:** `Boards 4.10: the Ask box and @agent, drafting the conclusion, names in History; Open on canvas from an RCA and a project`
+**Commit:** `Boards 4.10: the chat card's ask form and @agent, drafting the conclusion, names in History; Open on canvas from an RCA and a project`
 
 ### Task 4.11: Browser pass, the paid eval, and the review loop
 
 - **Browser pass.** Run every browser check above in Chrome as P-001, P-008 and P-028. Take screenshots of:
+  - a chat card with three turns, and its notice and asks-left line;
+  - the trend and the doc (answer card) a turn put on the board, each with its "Site Agent · …" source line;
   - an answer card with citations;
-  - the Ask box with its notice;
   - a drafted conclusion in the close form;
   - an RCA-led board;
   - a project-led board.
 - **Clearance probe.**
-  - As P-008, ask on a technician board for something only a supervisor sees (CHL-A dosing). The card holds nothing
-    about it.
+  - As P-008, ask on a technician board for something only a supervisor sees: "Chart the CHL-A dosing and put
+    chlorinator CHL-A on the board". The reply says `[withheld]` or that it can't find it. No card for CHL-A or its
+    sensors lands, and no card, label or text on the board names CHL-A.
   - As P-028, try `/ask`, `/conclusion-draft` and `GET /ask` on a supervisor board: each is a 404.
   - As P-028, read the SSE stream while P-008 asks on a supervisor board: no event carries that board's id.
-  - Raise a board with an answer card. P-028's open tab leaves it, and `documents` as P-028 no longer finds its notes.
-- **Delete probe.** Delete a board that has answers, an `@agent` comment and a conclusion. Then search the saved state
-  file for the question and answer text: none is found.
+  - Raise a board with a chat card and its artifacts. P-028's open tab leaves it, and `documents` as P-028 no longer
+    finds its notes.
+  - From the console, as P-028, try `POST /ops` with `{ op: "agent_turn", … }` and with an `add_card` whose `opts`
+    carry `turns` or `agent`. The first is refused with "an agent turn is made by asking the agent"; the others land
+    with neither.
+- **Delete probe.**
+  - Delete a chat card (Delete for good). Search the saved state file for its questions and replies: none is found.
+    The cards it made are still on the board.
+  - Delete a board that has chat turns, artifacts, an `@agent` comment and a conclusion. Search the saved state file
+    for every question, reply and doc text: none is found.
+- **One live artifact request** (only with the product owner's yes for a live key, in the same session as the paid
+  eval). Ask "Put a week of DE vibration and the spec of HLP-B on the board". A trend and a spec card land, each
+  saying "Site Agent · Claude <model> · from …". Record the result in the ledger.
 - **The paid eval (ruling 18).** Ask the product owner: "Run the Claude eval on B1 and B2? It calls the API and costs
   money." Only on an explicit yes, run `node scripts/kg/eval-claude.mjs --only B1,B2 --out
   .superpowers/sdd/2026-11-19-industrial-canvas/eval-b.json`. Record the totals in the ledger. A miss is fixed

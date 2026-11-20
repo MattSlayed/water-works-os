@@ -203,6 +203,25 @@ BoardComment { id: "BCM-00001", type: "BoardComment", boardId, cardId | null, au
   the graph from memory.
 - **Cost (my call):** at most 30 board asks per person per plant day, enforced on the server, with a clear refusal
   message. There is no model call on board edits.
+- **The chat and its artifacts (2026-11-20, product owner direction).** "The notes kind of function like a chat box,
+  when you speak and depending on the request it can generate artifacts like docs, visualisations etc on the canvas."
+  - **The chat card.** The Ask box is a `chat` card on the canvas. It holds a thread: each question, the agent's reply
+    with its citations, and the cards that reply made. A member adds one with *+ Chat*, or `@agent` starts one. The
+    turns live inside the card, so the card is levelled with its board, and deleting it leaves none of its text.
+  - **Artifacts.** Depending on the request, a turn also puts cards on the board:
+    - a document (an `answer` card);
+    - a trend of the cited sensors over a chosen window (several sensors make one trend card, so there is no separate
+      chart kind);
+    - spec, 3D, record, sheet, CAD and figure cards;
+    - a non-RCA assessment.
+
+    With Claude off, the request's words choose them (a chart, or a report).
+  - **The rules.** The agent never edits a board itself. A turn and its cards land as one server-made edit by the
+    asking person, at the board's level. Each card is checked exactly as a member's add would be. One that would be
+    refused (above the level, or private to named people) is dropped without a word, and nothing above the board's
+    level is ever written. Every turn counts toward the 30-a-day cap. Each card made says "Site Agent · <model or
+    deterministic> · from <sources>". It can be archived or deleted like any card. An agent turn is not undoable.
+    Details: plan phase 4, rulings 22–35.
 
 ### 6.9 Archive or delete (decided)
 - **Removing anything offers both, with Archive as the default button.** This applies to a card, an arrow, a comment
