@@ -168,7 +168,7 @@ Q1: "What has to happen before an intrusive step on HLP-B, and is HLP-B ready?" 
 
 ## Fixed after the run
 
-Commit: COMMIT_ID. Each fix is test-first; the suite is 1398/1398.
+Commit: 8696798. Each fix is test-first; the suite is 1398/1398.
 
 - **D1 (major), the board agent claimed a 3D card it never made.** `src/board-agent.mjs`: a 3D proposal that names a position together with parts of the asset installed there (`[POS-HLP-B, PRT-HLP-B-13]`) now becomes a figure card on that asset with the parts lit, like the asset-plus-parts case. `src/boards.mjs`: a turn's reply can no longer claim a card on its own. A card that was already on the board before the turn is listed under the reply as "Not put on the board: … (it is already on the board)". A reply that says it put something on the board when the turn made nothing and refused nothing gets "Not put on the board: card (no card was proposed)". These lines render under the reply in the chat, in the existing refused style. Tests: `test/phase-d.test.mjs` "Live run D1" (2).
 - **D2 (minor, a11y), search-row id contrast in the light theme.** `web/styles.css`: light-theme `--muted` is now #5e6b80 (was #64748b). That gives 4.93:1 on `--raise` #f1f5f9 and 5.40:1 on `--panel` #fff. The dark theme is unchanged (5.49:1 on `--raise`). Test: `test/web.test.mjs` computes WCAG contrast from the CSS tokens for both themes.
