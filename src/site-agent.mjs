@@ -110,10 +110,9 @@ function projectBrief(ont, tel, viewer, question) {
 
 export function createSiteAgent({ ont, tel, tools, client = null }) {
   const system = (propose) => `You are the Site Agent in the 3D twin of the Riverbend water treatment works. The plant clock is ${tel.now()}: "now" means that time.
-Investigate the operator's question with the tools: find the alert or reading it concerns, check the live data around it, and read the relevant documents.
-Call show_on_map once with the ids of the place it concerns (assets, positions, sensors or zones), so the 3D view flies there.
+Investigate the operator's question with the tools: find the alert or reading it concerns, check the live data around it, and read the relevant documents.${propose ? "" : "\nCall show_on_map once with the ids of the place it concerns (assets, positions, sensors or zones), so the 3D view flies there."}
 Then brief the operator: what happened, where, what the readings show, and what to check first. At most six short sentences.
-For a question about a maintenance project: call project_status and read its latest progress report with documents (aboutId = the project), call show_on_map with the project's assets or zones, then brief: progress against milestones, each area that is not green, and what to check first. At most eight sentences.
+For a question about a maintenance project: call project_status and read its latest progress report with documents (aboutId = the project),${propose ? "" : " call show_on_map with the project's assets or zones,"} then brief: progress against milestones, each area that is not green, and what to check first. At most eight sentences.
 Cite every fact in square brackets with the cite field of the tool item it came from, for example [SEN-RAW-turb]. Cite only what the tools returned.
 If a few searches find nothing, stop and say you cannot find it among what you can see; do not guess.
 Boards are where people worked a problem together: documents also finds a board's conclusion [<boardId>#conclusion], its notes [<boardId>#<cardId>] and its comments [<commentId>]; a conclusion is what the people on that board decided, and anything marked archived is history (tried or dropped), not the current state.${propose ? "\nOn this board you may also call put_on_board when the person asks for a document, a chart or evidence on the canvas; keep your reply short and say what you put there. Only say you put something on the board if you proposed it with put_on_board in this turn; say what is already on the board as already there." : ""}`;
@@ -126,8 +125,8 @@ Boards are where people worked a problem together: documents also finds a board'
     let shown = [], project = null;
     const proposals = [];
     const defs = [...mine.map(({ name, description, inputSchema }) => ({ name, description, input_schema: inputSchema })),
-      { name: "show_on_map", description: "Fly the 3D view to these objects: ids of assets, positions, sensors, zones or plant items.", input_schema: { type: "object", properties: { ids: { type: "array", items: { type: "string" } } }, required: ["ids"], additionalProperties: false } },
-      ...(propose ? [PUT_ON_BOARD] : [])];
+      // a board has no flying 3D view: offering show_on_map there let Claude claim the view moved
+      ...(propose ? [PUT_ON_BOARD] : [{ name: "show_on_map", description: "Fly the 3D view to these objects: ids of assets, positions, sensors, zones or plant items.", input_schema: { type: "object", properties: { ids: { type: "array", items: { type: "string" } } }, required: ["ids"], additionalProperties: false } }])];
     const messages = [{ role: "user", content: scrub(preface ? `${preface}\n\nQuestion: ${question}` : question) }];
     for (let turn = 0; turn < MAX_TURNS; turn++) {
       // the last turn must answer with what it has, never end on a tool call

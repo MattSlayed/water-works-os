@@ -99,3 +99,16 @@ test("the board ask's system prompt says to claim only what put_on_board made th
   await agent.ask(as("P-028"), Y.id, "q?");
   assert.ok(calls[0].system.includes("Only say you put something on the board if you proposed it with put_on_board in this turn; say what is already on the board as already there."));
 });
+
+// live retest: a board has no flying 3D view, so offering show_on_map there let Claude say "the 3D view is now on HLP-B"
+test("a board ask offers no show_on_map and never tells Claude a 3D view flies; the Ask page still does", async () => {
+  const Y = board("P-028");
+  calls.length = 0; script = [said("ok [SEN-RAW-turb]")];
+  await agent.ask(as("P-028"), Y.id, "q?");
+  assert.ok(!calls[0].tools.some((t) => t.name === "show_on_map"));
+  assert.ok(!calls[0].system.includes("show_on_map") && !/3D view flies/.test(calls[0].system));
+  calls.length = 0; script = [said("ok [SEN-RAW-turb]")];
+  await site.ask({ question: "q?", viewer: as("P-028"), record: false });
+  assert.ok(calls[0].tools.some((t) => t.name === "show_on_map"));
+  assert.match(calls[0].system, /Call show_on_map once/);
+});
