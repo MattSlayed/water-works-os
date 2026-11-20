@@ -426,7 +426,8 @@ export const ACTIONS = {
     const was = ont.get(p.workOrderId)?.state, ends = ["cancelled", "closed"].includes(p.patch.state);
     const ended = ends && ont.list("Execution", (e) => e.workOrderId === p.workOrderId && e.state === "running").length; // only a close or cancel ends a job (review 6)
     const undoJobs = ends ? cancelJobs(ont, p.workOrderId) : () => {};
-    const undo = setProps(ont, p.workOrderId, p.patch);
+    // a close sets its date when none is given, and the undo restores what was there (Phase C ruling 13)
+    const undo = setProps(ont, p.workOrderId, p.patch.state === "closed" && p.patch.closed === undefined ? { ...p.patch, closed: ctx.now().slice(0, 10) } : p.patch);
     return { objects: [p.workOrderId], revert: () => {
       // a job started since the reopen would be left running on a closed work order (review 5, I-2)
       if (p.patch.state && ["cancelled", "closed"].includes(was) && ont.list("Execution", (e) => e.workOrderId === p.workOrderId && e.state === "running").length) throw new Error(`a job is running on ${p.workOrderId}; end it first`);

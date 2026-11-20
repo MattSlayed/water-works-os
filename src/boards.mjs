@@ -13,7 +13,7 @@ export const ARTIFACT_KINDS = KINDS.filter((k) => k !== "note" && k !== "chat");
 // their level can rise after they land on a lower board, which would leave their id behind
 export const NOT_CARDS = ["Board", "Decision", "Proposal", "BoardComment"];
 const NOT_ORIGINS = ["Answer", "ProjectSnapshot"];
-const PLANT = ["Asset", "Position", "MachinePlacement", "Structure"];
+const PLANT = ["Asset", "Position", "MachinePlacement", "Structure", "Valve"];
 const VIEWS = ["physical", "blueprint"];
 
 export const refIds = (card) => (card.kind === "note" ? [] : card.ref?.ids || []);
@@ -266,6 +266,9 @@ export const aboutIds = (board) => [...new Set([board.origin?.id, ...board.cards
 export function sheetFor(ont, id) {
   const o = ont.get(id), m = currentPlantModel(ont);
   if (!o || !m) return null;
+  // a valve, or the asset on one (a synced valve, Phase C ruling 12), is drawn on its filter's sheet
+  const valve = o.type === "Valve" ? o : o.type === "Asset" && ont.get(o.positionId)?.type === "Valve" ? ont.get(o.positionId) : null;
+  if (valve) { const n = valve.filter && sheetOf(valve.filter); return n ? `RB-PID-${n}` : null; }
   const pos = o.type === "Position" ? o.id : ["Asset", "MachinePlacement"].includes(o.type) ? o.positionId : null;
   const host = o.type === "Structure" ? o : pos && ont.get(ont.list("MachinePlacement", (p) => p.modelId === m.id && p.positionId === pos)[0]?.structureId);
   const n = host && sheetOf(host.tag);
@@ -281,13 +284,18 @@ const lastClosed = (wos, n = Infinity) => wos.filter((w) => w.state === "closed"
 function plantCards(view, ont, tel, item, skip) {
   const focus = item.type === "Asset" || item.type === "MachinePlacement" ? item.positionId || item.id : item.id;
   if (!view.get(focus)) return [];
-  const asset = item.type === "Asset" ? item : item.positionId ? view.list("Asset", (a) => a.positionId === item.positionId)[0] : null;
+  const at = item.type === "Valve" ? item.id : item.positionId;
+  const asset = item.type === "Asset" ? item : at ? view.list("Asset", (a) => a.positionId === at)[0] : null;
   const sheet = sheetFor(ont, item.id);
+  // a valve has no sensors of its own: its filter chamber's stand in (Phase C ruling 12)
+  const valve = asset && view.get(asset.positionId)?.type === "Valve" ? view.get(asset.positionId) : null;
+  const chamber = valve && view.list("Structure", (x) => x.modelId === valve.modelId && x.tag === valve.filter && x.positionId)[0];
+  const sensors = !asset ? [] : tel.sensorsFor(asset.id).length || !chamber ? tel.sensorsFor(asset.id) : view.list("Asset", (a) => a.positionId === chamber.positionId).flatMap((a) => tel.sensorsFor(a.id));
   const history = asset ? lastClosed(view.list("WorkOrder", (w) => w.assetId === asset.id && w.id !== skip), 3).map((w) => w.id) : [];
   return [
     ...(sheet ? [{ kind: "sheet", ref: { ids: [focus], sheet } }] : []),
     { kind: "model3d", ref: { ids: [focus] } },
-    ...(asset ? tel.sensorsFor(asset.id).filter((s) => view.get(s.id)).slice(0, 3).map((s) => ({ kind: "trend", ref: { ids: [s.id], n: 240 } })) : []),
+    ...sensors.filter((s) => view.get(s.id)).slice(0, 3).map((s) => ({ kind: "trend", ref: { ids: [s.id], n: 240 } })),
     ...(asset ? view.list("WorkOrder", (w) => w.assetId === asset.id && isOpen(w) && w.id !== skip && !w.audience?.length).sort((a, b) => a.id.localeCompare(b.id)).slice(0, 3).map((w) => ({ kind: "record", ref: { ids: [w.id] } })) : []),
     ...(history.length ? [{ kind: "record", ref: { ids: history } }] : [])
   ];

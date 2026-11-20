@@ -38,7 +38,7 @@ export function avatarsHtml(people, presenter, esc, max = 6) {
 // The tags a sheet card selects: those whose 3D id (the server's tag -> id map) is one of the card's refs.
 export const tagsFor = (tags, ids) => Object.keys(tags).filter((t) => ids.includes(tags[t]));
 // What the add dialogs offer for each kind; a record private to named people never goes on a board.
-const PLANT = ["Asset", "Position", "MachinePlacement", "Structure"]; // PLANT in src/boards.mjs
+const PLANT = ["Asset", "Position", "MachinePlacement", "Structure", "Valve"]; // PLANT in src/boards.mjs
 // NOT_CARDS in src/boards.mjs, and PEOPLE in src/ontology.mjs (a person's data)
 export const NO_CARD = ["Board", "Decision", "Proposal", "BoardComment", "Person", "Competency", "Presence", "Participant", "Channel", "Message", "Execution", "Feedback"];
 // a stored Answer or Snapshot isn't offered either, as Add to board doesn't offer it (its level can rise with a board it quotes)
