@@ -9,6 +9,7 @@ import { jobBrief, readingNeed, pastJobs, noteScopeText } from "./brief.mjs";
 import { validateStatement, replay } from "./studio.mjs";
 import { TEMPLATES } from "./templates.mjs";
 import { applyOp, prefill, neededLevel, procedureLevel, refIds, aboutIds } from "./boards.mjs";
+import { packSources, renderPack, packHash, REF_VIEWER } from "./context-pack.mjs";
 
 export const LEVELS = ["read", "draft", "notify", "propose", "act"];
 const lv = (l) => LEVELS.indexOf(l);
@@ -1411,3 +1412,29 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
     decisions: () => ont.list("Decision")
   };
 }
+
+// ICM context packs (Phase H2) follow the procedure lifecycle: an engineer with c-author proposes the pack as the knowledge
+// graph holds it now (a snapshot of its sources, rendered per viewer when served); a manager releases it, by hand, and the
+// released one before it is superseded. The snapshot holds every zone, so the pack object is kept at engineer and above.
+export { VERIFIERS };
+Object.assign(ACTIONS, {
+  propose_context_pack: def("act", "human", ["reason"], (ont, p, ctx) => {
+    const today = ctx.now().slice(0, 10);
+    if (!ont.list("Competency", (c) => c.personId === ctx.actor.id && c.competency === "c-author" && c.validTo >= today).length) throw new Error("needs the c-author competence");
+    const packs = ont.list("ContextPack"), version = Math.max(0, ...packs.map((x) => x.version)) + 1, cur = packs.find((x) => x.state === "released");
+    const sources = packSources(ont), ref = ont.view(REF_VIEWER), files = renderPack(sources, (id) => !!ref.get(id));
+    const pk = create(ont, { id: `CTX-v${version}`, type: "ContextPack", version, hash: packHash(files), state: "draft", minClearance: "engineer", sources, basedOn: cur?.id ?? null, proposedBy: ctx.actor.id, releasedBy: null, reason: String(p.reason).slice(0, 500), created: ctx.now() }, [["REVISES", cur?.id]]);
+    const message = `${ont.get(ctx.actor.id)?.name || ctx.actor.id} proposed context pack v${version}: ${String(p.reason).slice(0, 300)}. Release it with release_context_pack.`;
+    const notes = ont.list("Person", (x) => x.role === "works_manager").map((x) => create(ont, { id: nextId("NTF"), type: "Notification", to: [x.id], audience: [x.id], minClearance: null, message, aboutId: pk.id, at: ctx.now() }).id);
+    return { objects: [pk.id, ...notes], revert: () => { setProps(ont, pk.id, { state: "withdrawn" }); for (const n of notes) if (ont.get(n)) ont.remove(n); } };
+  }, "engineer"),
+  release_context_pack: def("act", "human", ["packId"], (ont, p, ctx) => {
+    const next = typeof p.packId === "string" ? ont.get(p.packId) : null;
+    if (next?.type !== "ContextPack") throw new Error(`packId ${String(p.packId).slice(0, 40)} not found`);
+    if (next.state !== "draft") throw new Error(`${next.id} is ${next.state}, not a draft`);
+    const prev = ont.list("ContextPack", (x) => x.state === "released")[0];
+    const undo = [setProps(ont, next.id, { state: "released", releasedBy: ctx.actor.id, releasedAt: ctx.now() })];
+    if (prev) undo.push(setProps(ont, prev.id, { state: "superseded" }));
+    return { objects: [next.id, ...(prev ? [prev.id] : [])], revert: () => undo.forEach((f) => f()) };
+  }, "manager")
+});
