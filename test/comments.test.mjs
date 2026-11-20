@@ -27,13 +27,13 @@ test("comment refusals: empty, too long, unknown card, hidden board, an agent, a
   act("close_board", { boardId: b.id, conclusion: "done" }, "P-028");
   assert.match(say(b, "P-028", "x").reason, /is closed; reopen it to edit/);
 });
-test("a mention is told at the board's level, without the text; below the level nothing is written", () => {
+test("a mention is told at the board's level, with the text (Phase D ruling 1); below the level nothing is written", () => {
   const b = board("P-008", "AST-85704");                     // a technician board
   const r = say(b, "P-008", "ZEBRA-MENTION-1 have a look", { mentions: ["P-028", "P-028", "P-008"] });
   const n = ont.list("Notification", (x) => x.commentId === r.decision.objects[0]);
   assert.equal(n.length, 1);                                  // duplicates and the author dropped
-  assert.deepEqual([n[0].to, n[0].audience, n[0].minClearance, n[0].aboutId, n[0].message], [["P-028"], ["P-028"], "technician", b.id, 'Werner Jacobs mentioned you on the board "HLP-B"']);
-  assert.ok(!JSON.stringify(n[0]).includes("ZEBRA-MENTION-1") && ont.view(as("P-028")).get(n[0].id));
+  assert.deepEqual([n[0].to, n[0].audience, n[0].minClearance, n[0].aboutId, n[0].message], [["P-028"], ["P-028"], "technician", b.id, 'Werner Jacobs mentioned you on the board "HLP-B": "ZEBRA-MENTION-1 have a look"']);
+  assert.ok(ont.view(as("P-028")).get(n[0].id));
   const s = board("P-008", "AST-50676"), c0 = ont.list("BoardComment").length, n0 = ont.list("Notification").length;
   assert.match(say(s, "P-008", "x", { mentions: ["P-028"] }).reason, /Nomsa Dlamini can't see this board; it is supervisor/);
   assert.deepEqual([ont.list("BoardComment").length, ont.list("Notification").length], [c0, n0]);

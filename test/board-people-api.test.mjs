@@ -53,16 +53,17 @@ test("mention autocomplete offers only people at or above the board's level", as
   const r = await post("/api/actions/comment_on_board", { params: { boardId: s.id, text: "x", mentions: ["P-028"] } }, "P-008");
   assert.equal(r.status, 400); assert.match(r.json.error, /can't see this board; it is supervisor/);
 });
-test("my notifications: mentions to me, newest first, no comment text; a raise takes them away", async () => {
+test("my notifications: mentions to me, newest first, with the comment text and ids (Phase D); a raise takes them away", async () => {
   const b = (await post("/api/boards", { originId: "AST-85704" }, "P-001")).json;
   await post(`/api/boards/${b.id}/comments`, { text: "ZEBRA-NTF", mentions: ["P-028"] }, "P-001");
   const n = (await call("/api/me/notifications", { as: "P-028" })).json;
-  assert.deepEqual([n[0].aboutId, n[0].aboutType, n[0].message], [b.id, "Board", 'Precious Sithole mentioned you on the board "HLP-B"']);
-  assert.deepEqual(Object.keys(n[0]).sort(), ["aboutId", "aboutType", "at", "id", "message"]);
-  assert.ok(n.length <= 50 && !JSON.stringify(n).includes("ZEBRA-NTF"));
+  assert.deepEqual([n[0].aboutId, n[0].aboutType, n[0].message], [b.id, "Board", 'Precious Sithole mentioned you on the board "HLP-B": "ZEBRA-NTF"']);
+  assert.deepEqual(Object.keys(n[0]).sort(), ["aboutId", "aboutType", "at", "cardId", "commentId", "id", "message"]);
+  assert.ok(n.length <= 50);
   assert.ok(!(await call("/api/me/notifications", { as: "P-029" })).json.some((x) => x.aboutId === b.id));
   await post(`/api/boards/${b.id}/ops`, { op: "set_level", level: "supervisor", version: 1 }, "P-001");
   assert.ok(!(await call("/api/me/notifications", { as: "P-028" })).json.some((x) => x.aboutId === b.id));
+  assert.ok(!JSON.stringify((await call("/api/me/notifications", { as: "P-028" })).json).includes("ZEBRA-NTF"));
 });
 test("presence: a heartbeat lists who is here; a raise drops those below at once; expiry and leave remove", async () => {
   const b = (await post("/api/boards", { originId: "AST-85704" }, "P-008")).json;

@@ -903,8 +903,15 @@ export const ACTIONS = {
     // ids, never names parsed from the text; every check runs before anything is written
     const mentions = [...new Set((p.mentions || []).map(String))].filter((id) => id !== by);
     for (const id of mentions) mayHear(ont, b, id);
-    const c = create(ont, { id: nextId("BCM"), type: "BoardComment", boardId: b.id, cardId: p.cardId ?? null, authorId: by, text: p.text, mentions, at, minClearance: b.minClearance, archived: null }, [["ON", b.id]]);
-    const message = `${ont.get(by)?.name || by} mentioned you on the board "${b.title}"`;
+    // a reply joins its root's thread, on the root's card (Phase D ruling 3)
+    const parent = p.replyTo == null ? null : ont.get(String(p.replyTo));
+    if (p.replyTo != null && (parent?.type !== "BoardComment" || parent.boardId !== b.id || !parent.text)) throw new Error(`no comment ${p.replyTo} on this board`);
+    if (parent?.archived) throw new Error(`${parent.id} is archived; reply to a live comment`);
+    const root = parent ? (parent.replyTo && ont.get(parent.replyTo)) || parent : null;
+    const c = create(ont, { id: nextId("BCM"), type: "BoardComment", boardId: b.id, cardId: root ? root.cardId : p.cardId ?? null, replyTo: root ? root.id : null, authorId: by, text: p.text, mentions, at, minClearance: b.minClearance, archived: null }, [["ON", b.id]]);
+    // the words ride along at the board's level, and go with the comment (Phase D ruling 1)
+    const words = p.text.length > 200 ? `${p.text.slice(0, 200)}…` : p.text;
+    const message = `${ont.get(by)?.name || by} mentioned you on the board "${b.title}": "${words}"`;
     const notes = mentions.map((id) => create(ont, { id: nextId("NTF"), type: "Notification", to: [id], audience: [id], minClearance: b.minClearance, message, aboutId: b.id, commentId: c.id, cardId: c.cardId, at }).id);
     return { objects: [c.id, ...notes], commentId: c.id, minClearance: b.minClearance };
   }), redact: commentRedact },

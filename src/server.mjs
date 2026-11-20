@@ -460,7 +460,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     }],
     ["POST", /^\/api\/boards\/([^/]+)\/comments$/, async (v, m, url, req) => {
       const b = await body(req), boardId = decodeURIComponent(m[1]);
-      const c = ont.view(v).get(boardAct(v, "comment_on_board", { boardId, text: b.text, cardId: b.cardId, mentions: b.mentions }));
+      const c = ont.view(v).get(boardAct(v, "comment_on_board", { boardId, text: b.text, cardId: b.cardId, mentions: b.mentions, replyTo: b.replyTo }));
       if (!AT_AGENT.test(c.text)) return c;
       // @agent (ruling 6): the comment stands; then one turn in the board's newest chat, and a refusal only says why
       try {
@@ -494,7 +494,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     ["GET", /^\/api\/me\/notifications$/, (v) => {
       const view = ont.view(v);
       return view.list("Notification", (n) => [].concat(n.to || []).includes(v.id)).sort((x, y) => String(y.at).localeCompare(String(x.at)) || y.id.localeCompare(x.id)).slice(0, 50)
-        .map((n) => ({ id: n.id, message: n.message, aboutId: n.aboutId ?? null, aboutType: (n.aboutId && view.get(n.aboutId)?.type) || null, at: n.at }));
+        .map((n) => ({ id: n.id, message: n.message, aboutId: n.aboutId ?? null, aboutType: (n.aboutId && view.get(n.aboutId)?.type) || null, commentId: n.commentId ?? null, cardId: n.cardId ?? null, at: n.at }));
     }],
     // presence and the boardroom (rulings 15 and 16): in memory, not actions, never saved or audited
     ["GET", /^\/api\/boards\/([^/]+)\/presence$/, (v, m) => { const b = boardSeen(v, decodeURIComponent(m[1])); sweepRooms(); return room(b); }],
