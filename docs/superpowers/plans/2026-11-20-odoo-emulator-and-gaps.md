@@ -835,3 +835,92 @@ opens; arrows go through `menuMove`, focus back through `backTo`, and a slow add
 Every guard the reviewer's mutation scripts removed now fails a test. The press on the menu is cancelled at
 `mousedown`, not `pointerdown`: focus moves as `mousedown`'s default action, and a cancelled `pointerdown` doesn't
 stop it in every browser.
+
+### Mentions, 3D, navigation and offline (G13–G16)
+
+**Goal.** A mention says what was asked and opens on the comment; comments thread by reply; a bell holds my
+notifications. The board's 3D frames what it shows (a valve too), a part the agent points at lights on the figure, and
+a card the agent couldn't add is said. The Asset Workbench opens on the canvas, search rows read clearly and the top bar
+suggests as you type. A job can be taken offline: its board, SOP, safety pack, specs and spares read without a
+connection, and step ticks and field notes queue and sync as the person who made them. Tests in `test/phase-d.test.mjs`.
+
+**Rulings:**
+1. **A mention carries its words.** The mention's notification reads `<author> mentioned you on the board "<title>":
+   "<text>"`, the text cut to 200 characters with an ellipsis. It keeps the board's level and the one-person audience,
+   is re-levelled by a raise, and goes with a delete of the comment or the board, as before. This replaces the
+   Industrial Canvas constraint "never the comment's text" (product owner, G13). No Claude path gains anything: the same
+   words are the comment, at the same level, and every Claude path still runs the withholder.
+2. **Opening a mention.** `GET /api/me/notifications` adds `commentId` and `cardId` (null when none). A mention links to
+   `#/board/<board>/<comment>`: the board opens with its comments panel on the comment's card (or the whole board), the
+   comment scrolled into view, marked and focused. A comment that is gone says so in the panel.
+3. **Replies.** `comment_on_board` takes `replyTo`: a live (not archived) comment on the same board. A reply to a reply
+   joins its root's thread (one level), and sits on the root's card whatever `cardId` is sent. The panel shows each
+   root and then its replies, indented, each with Reply on an open board. A reply whose root is archived or gone shows
+   at the top level. The agent reads comments as before, oldest first. A reply tells no one by itself; mentions do.
+4. **The @agent answer under its comment.** A comment that a chat turn answered (the turn's `commentId`) shows "Agent
+   answered in the chat", which goes to that chat card as "Put on the board" does.
+5. **The bell.** A bell in the top bar's status group (no menu item) counts my notifications newer than when I last
+   opened it, per person, in this browser. It opens a panel with my notifications (as on My work), the writes that
+   didn't sync (ruling 16) and the offline controls (ruling 15). A new notification's toast is a link that opens it.
+   Switching person redraws the bell from the new person's notifications.
+6. **3D on a board frames.** "Show live" and a tag picked on a sheet call `frame()` (the item and its surroundings,
+   from above at the current bearing), not `flyTo`. A valve on a line is drawn where its line crosses its filter's
+   footprint, 1.5 m outside it (`valveSpot` in `web/terraces.js`), not under the filter's water, so framing
+   AST-VLV-15AA01-inlet shows the valve (Phase C carry-over).
+7. **Parts light on the figure.** The plant model has no parts, so a 3D card can't hold one. When the agent proposes a
+   3D card whose ids are parts of one asset with a figure, the turn makes a figure card of that asset with
+   `opts.parts` (those parts, at most 20; each must be a part of the asset visible at the board's level, or the card is
+   refused). A figure card lights its first part when it loads (the figure lights one part at a time). Clicking a part
+   on a board's figure names it under the figure with "Open isolated in the Workbench" (`#/asset/<asset>/<part>`): the
+   Workbench selects the part, shows the 3D model and isolates it. The Workbench's Isolate, pressed on the figure,
+   also switches to the 3D model and isolates.
+8. **A refused card is said.** The turn keeps `refused: [{ kind, why }]` for each proposed card it did not add, and the
+   chat shows "Not put on the board: <kind> (<why>)" under the turn. `why` is one of four fixed phrases and never names
+   an object (a refusal could name one above the board): "a 3D view shows plant items, and these parts have no
+   figure", "not on record at this board's level", "the board is full", "it can't sit on this board". A card skipped
+   because the same card is already there is not a refusal.
+9. **The figure picker** starts on the board's asset (`chipSubject`) when it has a figure, else the first in the list.
+10. **Open on canvas from the Workbench.** Checked: the Workbench has only "Object view". It gains "Open on canvas",
+    which runs the existing `openCanvas`.
+11. **Readable search rows.** The board's record picker and the top bar's suggestions show a row as the name, then the
+    id and type in the muted mono style, on a full-width button with a hover and focus fill (`searchRowHtml`).
+12. **Type-ahead.** The top bar's search box suggests up to 8 objects I may see as I type (2 characters or more; not a
+    question or `run …`), through `typeAhead`, the board's debounced search now shared: 250 ms, an answer to an older
+    query dropped. It is an ARIA combobox: arrows move, Enter opens the highlighted row (an asset opens its Workbench),
+    Escape closes; Enter with nothing highlighted searches as before.
+13. **The service worker holds only the app's files.** `web/sw.js` is network-first for same-origin GETs outside
+    `/api/` and `/mcp`, and keeps them in `wwos-shell-v1`, so the app loads offline. It never answers `/api/`, `/mcp`
+    or the event stream, so it holds no one's data. No build step.
+14. **The offline pack is the person's.** "Take offline" on a board stores, in Cache Storage under
+    `wwos-pack:<signed-in>:<person>`, what the job needs: the board and its comments, the board's asset's context at
+    the board's level (SOP card, safety pack, open work), its specs and its model (parts and stores: the spares), each
+    record card's records, my executions and my notifications; and, while the pack is on, every read the app makes for
+    that person, so the board's cards read offline as they did. Only `api()` (`createOfflineApi` in `web/offline.js`)
+    reads and writes the pack, always under the person (and signed-in email) the request is made as, so another person,
+    or a switch of person, never reads it. An answer refused online (401, 403, 404) is deleted from the pack, so a raise
+    or a delete takes it out at the next read. "Drop offline pack" deletes it. The pack holds only what the server sent
+    that person: nothing above their clearance or the board's level is ever in it.
+15. **Offline.** The app is offline when a request can't reach the server, or when "Work offline" (bell panel) is on;
+    that switch is also the devtools-free test. Offline, reads come from my pack ("You're offline, and this isn't in
+    your offline pack" on a miss), an "Offline" badge in the top bar counts my queued changes, and other writes are
+    refused with "You're offline: this needs a connection."
+16. **Queued writes.** Offline, a step tick (`complete_step`) and a field note (`add_knowledge_note`, a new "Field note"
+    box on the procedure card for my running job's next step) are queued in this browser with the person and
+    signed-in email that made them; the procedure card shows a queued tick as queued. When the app is back online
+    (a request reaches the server, the browser's online event, or switching back to that person) the queue replays in
+    order through `/api/actions`, as the person who made each write, so every role, lock and isolation check runs. A
+    refusal is kept and shown to that person (a toast, and "Not synced" in the bell panel until dismissed), never
+    dropped; a network failure leaves the rest queued. Only the current person's queue replays.
+
+**Tasks:**
+- [ ] **D1** G13 server (rulings 1–3): the text in the mention, `commentId`/`cardId` in my notifications, `replyTo`.
+  Two older tests change deliberately (`comments`, `board-people-api`: the text is now in the mention).
+- [ ] **D2** G13 client (rulings 2–5): the comment deep link and focus, threads and Reply, the agent-answer link, the
+  bell and the toast link. Pure helpers tested; wiring by source checks.
+- [ ] **D3** G14 server (rulings 7–8): parts to a figure card with `opts.parts`, `refused` on the turn.
+- [ ] **D4** G14 client (rulings 6–9): `frame()`, `valveSpot`, the figure's lit part and pick, the Workbench part link
+  and isolate, the refused footer, the picker default.
+- [ ] **D5** G15 (rulings 10–12): Open on canvas, `searchRowHtml`, `typeAhead` in the top bar.
+- [ ] **D6** G16 (rulings 13–16): `web/sw.js`, `web/offline.js`, Take offline, the queue and its replay, the badge,
+  the field note.
+- [ ] **D7** Full suite green (1167 before).
