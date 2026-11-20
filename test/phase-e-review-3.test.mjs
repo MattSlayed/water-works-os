@@ -1,0 +1,52 @@
+// Phase E review round 3: a bare name beside a hyphen, digit or underscore, a person id in any spelling, and a surname
+// with a particle never reach Claude (C1); a short note copied whole is refused (M2); a withdrawn note's notifications go (M3).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createSystem } from "../src/system.mjs";
+import { unnamer, forClaude } from "../src/kg/tools.mjs";
+
+for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WWOS_LLM", "WWOS_LLM_PROVIDER"]) delete process.env[k];
+
+test("review 3, C1: the unnamer takes a name beside a hyphen, digit or underscore, any spelling of a person id, and a particle surname", () => {
+  const s = createSystem({ seed: 7 }), o = s.ont, un = unnamer(o);
+  const p = (id) => o.get(id).name;
+  const [first, last] = [p("P-028").split(" ")[0], p("P-028").split(" ").at(-1)];
+  const vw = o.list("Person", (x) => / van /i.test(x.name))[0];
+  const cases = [`the ${first}-style wipe`, `ex-${last} gauge`, `${first}2 says`, `${first}_notes`, "ask p-030 first", "P-030-approved", "per P030", vw && `see ${vw.name.split(" ").at(-1)}`, vw && `see van  ${vw.name.split(" ").at(-1)}`].filter(Boolean);
+  for (const c of cases) {
+    const out = un(c);
+    assert.ok(out.includes("[withheld]"), `${c} -> ${out}`);
+    assert.doesNotMatch(out, new RegExp(`${first}|${last}|P-?030`, "i"), `${c} -> ${out}`);
+  }
+  // equipment words, priorities and plant ids are left alone
+  for (const keep of ["HLP-B", "priority P3", "PRT-HLP-B-09", "PTW-00068", "step 8 at 25 min", "pump P&ID"]) assert.equal(un(keep), keep);
+  // forClaude carries it to every string
+  assert.doesNotMatch(JSON.stringify(forClaude(o, o.view({ id: null, clearance: "manager" }))({ a: [`${first}-approved`] })), new RegExp(first, "i"));
+});
+
+test("review 3, M2: a short note above the procedure's level, copied whole, is refused", () => {
+  const s = createSystem({ seed: 7 }), o = s.ont;
+  const P = (id) => ({ kind: "person", id, clearance: o.get(id).clearance });
+  const chl = o.list("Asset", (a) => a.positionTag === "CHL-A")[0];
+  const proc = o.list("Procedure", (x) => x.state === "released" && x.template === chl.template)[0];
+  const n = s.actions.invoke({ action: "add_knowledge_note", params: { assetId: chl.id, text: "Bypass code is 4471", step: 1 }, actor: P("P-009") });
+  assert.equal(n.status, "done", n.reason);
+  const steps = proc.steps.map((st, i) => (i === 0 ? { ...st, text: `${st.text}. Bypass code is 4471.` } : st));
+  const r = s.actions.invoke({ action: "propose_procedure_version", params: { procedureId: proc.id, steps, reason: "tidy" }, actor: P("P-002") });
+  assert.equal(r.status, "refused");
+  assert.match(r.reason, /carries a note above/);
+});
+
+test("review 3, M3: withdrawing a verified note takes the notifications it sent", () => {
+  const s = createSystem({ seed: 7 }), o = s.ont;
+  const P = (id) => ({ kind: "person", id, clearance: o.get(id).clearance });
+  const act = (who, action, params) => { const r = s.actions.invoke({ action, params, actor: P(who) }); assert.equal(r.status, "done", `${action}: ${r.reason}`); return r.decision; };
+  const wo = act("P-009", "create_work_order", { assetId: "AST-92504", title: "HLP-D sleeve" }).objects[0];
+  act("P-009", "schedule_work", { workOrderId: wo, assigneeId: "P-029" });
+  const add = act("P-028", "add_knowledge_note", { assetId: "AST-85704", text: "sleeve oval, not undersize: measure the OD at three points", step: 8 });
+  const kn = add.objects[0];
+  act("P-002", "verify_knowledge_note", { noteId: kn, scope: "family" });
+  assert.ok(o.list("Notification", (x) => x.aboutId === kn).length, "Werner was told");
+  assert.equal(s.actions.reverse(add.id, P("P-028")).status, "done");
+  assert.equal(o.list("Notification", (x) => x.aboutId === kn).length, 0);
+});

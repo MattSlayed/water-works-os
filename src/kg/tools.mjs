@@ -36,11 +36,18 @@ export const withholdIds = (ont, view, text) => withholder(ont, view)(String(tex
 // What Claude reads also drops each person's bare first name and surname, whole tokens in any case ("ask Werner"); the
 // withholder already takes full names and ids. The screen and the stored question keep them.
 // shortcut: a name that is also a plant word goes too (none collide in the seed); check when the people are real
+// A name is a token between non-letters, so "Zanele-style", "ex-Botha" and "Zanele2" go; a surname with a particle goes
+// whole (any spacing) and by its last word; a person id goes in any spelling ("p-030", "P030", "P-030-approved"), but not
+// a priority (P1–P4) or a plant id (Phase E review 3, C1).
+const PARTICLES = new Set(["van", "von", "de", "du", "da", "der", "den", "le", "la", "di"]);
 export const unnamer = (ont) => {
-  const t = [...new Set(ont.list("Person").flatMap((p) => { const [f, ...s] = String(p.name ?? "").split(" "); return [f, s.join(" ")]; }))]
-    .filter((x) => x.length >= 3).sort((a, b) => b.length - a.length).map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  const re = t.length ? new RegExp(`(?<![\\w-])(?:${t.join("|")})(?![\\w-])`, "gi") : null;
-  return (s) => (re ? s.replace(re, "[withheld]") : s);
+  const people = ont.list("Person"), esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const t = [...new Set(people.flatMap((p) => { const w = String(p.name ?? "").split(/\s+/).filter(Boolean); return [w.join(" "), w.slice(1).join(" "), ...w]; }))]
+    .filter((x) => x.length >= 3 && !PARTICLES.has(x.toLowerCase())).sort((a, b) => b.length - a.length).map((x) => esc(x).replace(/ /g, "\\s+"));
+  const re = t.length ? new RegExp(`(?<!\\p{L})(?:${t.join("|")})(?!\\p{L})`, "giu") : null;
+  const ids = new Set(people.map((p) => p.id.toUpperCase()));
+  const pid = (m, d) => (ids.has(`P-${d.padStart(3, "0")}`) ? "[withheld]" : m);
+  return (s) => { const u = re ? s.replace(re, "[withheld]") : s; return u.replace(/(?<![\p{L}\d])p(?:-(\d{2,4})|(\d{3,4}))(?!\d)/giu, (m, a, b) => pid(m, a ?? b)); };
 };
 // Free text as Claude may read it at this view: through the withholder, then the unnamer
 const claudeText = (ont, view) => { const w = withholder(ont, view), un = unnamer(ont); return (s) => un(w(s)); };
@@ -364,7 +371,8 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
       // a row naming a WaterOS object the viewer may not see (or a person) is dropped whole, so columns stay aligned;
       // rows are tables, so the query is the citation
       const bad = (v) => (Array.isArray(v) ? v.some(bad) : hidden(view, v));
-      return { ok: true, columns: r.columns, rows: r.rows.filter((row) => !row.some(bad)), cite: `cypher:${query}` };
+      const t = claudeText(ont, view), cell = (v) => (typeof v === "string" ? t(v) : Array.isArray(v) ? v.map(cell) : v); // names out too (review 3, M1)
+      return { ok: true, columns: r.columns, rows: r.rows.filter((row) => !row.some(bad)).map((row) => row.map(cell)), cite: `cypher:${query}` };
     }
   });
   // The whole graph the backend holds, as the viewer may see it: for the console's graph view, not an agent tool (an

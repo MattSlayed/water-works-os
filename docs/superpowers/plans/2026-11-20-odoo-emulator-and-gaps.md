@@ -1152,3 +1152,17 @@ Steward suggestion that becomes the engineer's own `propose_procedure_version`. 
   - A note under 5 words and 25 characters can be copied into a procedure; the Steward's level check still guards its
     own suggestions.
   - The sync's lesson match is on exact text per family; an older note since edited by hand gets a new mined twin.
+- [x] **Review round 3** (Phase E), tested first in `test/phase-e-review-3.test.mjs`.
+  - C1: a bare name next to a hyphen, digit or underscore ("Zanele-style", "ex-Botha", "Zanele2") passed the unnamer on every
+    Claude path. The unnamer now treats a name as a token between non-letters, takes a particle surname whole (any
+    spacing) and by its last word, and withholds any spelling of a person id ("p-030", "P030", "P-030-approved").
+    Priorities (P1–P4) and plant ids are left alone.
+  - M1: cypher rows go through the unnamer too.
+  - M2: a note of 3+ words and 15+ characters, copied whole, is refused.
+  - M3: withdrawing a note removes the notifications its verify sent, and the undo restores them.
+- Known limits:
+  - The unnamer also takes a staff name that is a common word ("Zulu time", "a precious gift"). No equipment word collides.
+  - Deliberate Unicode obfuscation of a name or a copied note (zero-width spaces, homoglyphs) passes, the same class
+    as a paraphrase.
+  - The miner's role substitution keeps the old token rule, so a stored note can keep a hyphenated name. Members
+    may read it; Claude never sees it.

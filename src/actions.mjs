@@ -41,7 +41,10 @@ const setProps = (ont, id, patch) => {
 // the returned undo brings both back
 const withdrawNote = (ont, id) => {
   const undos = [setProps(ont, id, { state: "withdrawn", status: "deprecated" }), ...ont.list("Finding", (f) => f.fromNoteId === id).map((f) => setProps(ont, f.id, { verified: false, state: "withdrawn" }))];
-  return () => undos.forEach((u) => u());
+  // and the notifications its verify sent, which quote it (review 3, M3)
+  const told = ont.list("Notification", (n) => n.aboutId === id);
+  told.forEach((n) => ont.remove(n.id));
+  return () => { undos.forEach((u) => u()); told.forEach((n) => ont.upsert(n)); };
 };
 // a new id never lands on an object already there (an id Odoo holds from an earlier boot, A2 review 2): refuse, never merge
 const create = (ont, obj, linksTo = []) => {
@@ -592,7 +595,8 @@ export const ACTIONS = {
     // case, spacing or punctuation, in any string of a step or the reason (Phase E review 2, I-b)
     const words = (s) => String(s ?? "").toLowerCase().match(/[\p{L}\p{N}]+/gu) || [], readers = rank(procedureLevel(ont, cur)), mine = ont.view(ctx.actor);
     const held = ont.list("KnowledgeNote", (n) => n.state !== "withdrawn" && mine.get(n.id) && rank(neededLevel(ont, n.id)) > readers).map((n) => words(n.text));
-    const copies = (w, t) => { for (let i = 0; i < w.length; i++) for (let j = i + 1; j <= w.length; j++) { const run = w.slice(i, j).join(" "); if (j - i >= 5 || run.length >= 25) { if (t.includes(` ${run} `)) return true; break; } } return false; };
+    // a note of three words and 15 characters or more, copied whole, is a copy too ("check the pump" is not) (review 3, M2)
+    const copies = (w, t) => { if (w.length >= 3 && w.join(" ").length >= 15 && t.includes(` ${w.join(" ")} `)) return true; for (let i = 0; i < w.length; i++) for (let j = i + 1; j <= w.length; j++) { const run = w.slice(i, j).join(" "); if (j - i >= 5 || run.length >= 25) { if (t.includes(` ${run} `)) return true; break; } } return false; };
     const strings = (v) => (typeof v === "string" ? [v] : v && typeof v === "object" ? Object.values(v).flatMap(strings) : []);
     const above = (v) => strings(v).some((s) => { const t = ` ${words(s).join(" ")} `; return held.some((w) => copies(w, t)); });
     const carried = p.steps.findIndex(above);
