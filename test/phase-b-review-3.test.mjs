@@ -1,0 +1,64 @@
+// Plan Phase B, review round 3: an undone cancel or abandon never puts a second job on an asset (I-1); a job on a
+// closed work order is over (M-1); an abandon's reason is text (M-2).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createSystem } from "../src/system.mjs";
+import { runningJobOf, endStaleJobs } from "../src/actions.mjs";
+
+for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WWOS_LLM", "WWOS_LLM_PROVIDER"]) delete process.env[k];
+
+const HLPB = "AST-85704", mgr = "P-001";
+const as = (s, id) => ({ kind: "person", id, clearance: s.ont.get(id).clearance });
+const act = (s, action, params, who = mgr) => s.actions.invoke({ action, params, actor: as(s, who) });
+const running = (s) => s.ont.list("Execution", (e) => e.assetId === HLPB && e.state === "running");
+function second() {
+  const s = createSystem({ seed: 7 });
+  const w2 = act(s, "create_work_order", { assetId: HLPB, title: "second" }).decision.objects[0];
+  const a = act(s, "start_execution", { workOrderId: "WO-26043", personId: mgr }).decision.objects[0];
+  return { s, w2, a };
+}
+
+test("review 3, I-1: undoing a cancel is refused while another job holds the asset", () => {
+  const { s, w2, a } = second();
+  const c = act(s, "update_work_order", { workOrderId: "WO-26043", patch: { state: "cancelled" } });
+  assert.equal(act(s, "start_execution", { workOrderId: w2, personId: mgr }).status, "done");
+  const r = s.actions.reverse(c.decision.id, as(s, mgr));
+  assert.equal(r.status, "refused");
+  assert.match(r.reason, /HLP-B already has a running job/);
+  assert.equal(running(s).length, 1);
+  assert.equal(s.ont.get(a).state, "cancelled");
+  assert.equal(s.ont.get("WO-26043").state, "cancelled", "nothing half-undone");
+});
+
+test("review 3, I-1: undoing an abandon is refused while another job holds the asset", () => {
+  const { s, w2, a } = second();
+  const ab = act(s, "abandon_execution", { executionId: a, reason: "stale" });
+  assert.equal(act(s, "start_execution", { workOrderId: w2, personId: mgr }).status, "done");
+  assert.equal(s.actions.reverse(ab.decision.id, as(s, mgr)).status, "refused");
+  assert.equal(running(s).length, 1);
+});
+
+test("review 3, M-1: closing a work order ends its running job; steps on a closed work order are refused", () => {
+  const { s, a } = second();
+  assert.equal(act(s, "update_work_order", { workOrderId: "WO-26043", patch: { state: "closed" } }).status, "done");
+  assert.equal(s.ont.get(a).state, "cancelled");
+  assert.equal(runningJobOf(s.ont, mgr), null);
+});
+
+test("review 3, M-1: a work order closed outside WaterOS (an Odoo sync) has its stale job ended, and its steps refused", () => {
+  const { s, a } = second();
+  s.ont.upsert({ id: "WO-26043", type: "WorkOrder", state: "closed" });
+  assert.equal(runningJobOf(s.ont, mgr), null, "chat intake does not route to it");
+  const r = act(s, "complete_step", { executionId: a, step: 1, value: 1 });
+  assert.equal(r.status, "refused");
+  assert.match(r.reason, /WO-26043 was closed/);
+  assert.equal(endStaleJobs(s.ont), 1);
+  assert.equal(s.ont.get(a).state, "cancelled");
+  assert.equal(endStaleJobs(s.ont), 0);
+});
+
+test("review 3, M-2: an abandon's reason must be text", () => {
+  const { s, a } = second();
+  assert.equal(act(s, "abandon_execution", { executionId: a, reason: { a: 1 } }).status, "refused");
+  assert.equal(s.ont.get(a).state, "running");
+});

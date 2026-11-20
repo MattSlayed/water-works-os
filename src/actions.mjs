@@ -174,17 +174,26 @@ function canReadSource(ont, c, builderId, source, attachmentId) {
 const notFile = (d) => { if (d.verdict !== "file") throw new Error(d.verdict === "person" ? `${d.id} goes to a person` : `${d.id} needs review`); };
 
 // One job runs on an asset at a time (Phase B ruling 13); a job left running on a closed or cancelled work order holds nothing (review 2, I-1).
+const woOver = (src, e) => ["closed", "cancelled"].includes(src.get(e.workOrderId)?.state);
 function oneJob(ont, asset) {
-  const live = (e) => e.assetId === asset.id && e.state === "running" && !["closed", "cancelled"].includes(ont.get(e.workOrderId)?.state);
+  const live = (e) => e.assetId === asset.id && e.state === "running" && !woOver(ont, e);
   if (ont.list("Execution", live).length) throw new Error(`${asset.positionTag || asset.id} already has a running job; one job runs on an asset at a time`);
 }
-// Cancelling a work order cancels its running job, steps left as they are; returns the undo.
+// Cancelling or closing a work order cancels its running job, steps left as they are; returns the undo, which is refused
+// while another job holds the asset (review 3, I-1).
 function cancelJobs(ont, woId) {
-  const undo = ont.list("Execution", (e) => e.workOrderId === woId && e.state === "running").map((e) => setProps(ont, e.id, { state: "cancelled" }));
-  return () => undo.forEach((f) => f());
+  const exs = ont.list("Execution", (e) => e.workOrderId === woId && e.state === "running");
+  const undo = exs.map((e) => setProps(ont, e.id, { state: "cancelled" }));
+  return () => { exs.forEach((e) => oneJob(ont, ont.get(e.assetId) || { id: e.assetId })); undo.forEach((f) => f()); };
+}
+// A job left running on a work order closed outside WaterOS (an Odoo sync) is over; returns how many were ended (review 3, M-1).
+export function endStaleJobs(ont) {
+  const stale = ont.list("Execution", (e) => e.state === "running" && woOver(ont, e));
+  stale.forEach((e) => setProps(ont, e.id, { state: "cancelled" }));
+  return stale.length;
 }
 // The person's running job, the latest started first, so chat intake picks the same one every time (review 2, M-1).
-export const runningJobOf = (src, personId) => src.list("Execution", (e) => e.personId === personId && e.state === "running")
+export const runningJobOf = (src, personId) => src.list("Execution", (e) => e.personId === personId && e.state === "running" && !woOver(src, e))
   .sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)) || String(b.id).localeCompare(String(a.id)))[0] || null;
 // A job follows the procedure version released when it starts; shared by start_execution and the sampling round.
 function openExecution(ont, wo, personId, proc, at) {
@@ -420,7 +429,7 @@ export const ACTIONS = {
     const keys = Object.keys(p.patch || {});
     if (!keys.length || keys.some((k) => !PATCHABLE.includes(k))) throw new Error(`patch may only change: ${PATCHABLE.join(", ")}`);
     if (keys.some((k) => p.patch[k] !== null && !["string", "number"].includes(typeof p.patch[k]))) throw new Error("patch values must be text or numbers");
-    const undoJobs = p.patch.state === "cancelled" ? cancelJobs(ont, p.workOrderId) : () => {};
+    const undoJobs = ["cancelled", "closed"].includes(p.patch.state) ? cancelJobs(ont, p.workOrderId) : () => {};
     const undo = setProps(ont, p.workOrderId, p.patch);
     return { objects: [p.workOrderId], revert: () => { undoJobs(); return undo(); } }; // undo() reports the fields kept
   }),
@@ -563,14 +572,15 @@ export const ACTIONS = {
   abandon_execution: def("act", "human", ["executionId", "reason"], (ont, p) => {
     const ex = ont.get(p.executionId);
     if (ex.state !== "running") throw new Error(`${ex.id} is ${ex.state}`);
-    if (!String(p.reason).trim()) throw new Error("say why the job is abandoned");
-    return { objects: [ex.id], revert: setProps(ont, ex.id, { state: "cancelled" }) };
+    if (typeof p.reason !== "string" || !p.reason.trim()) throw new Error("say why the job is abandoned");
+    const undo = setProps(ont, ex.id, { state: "cancelled" });
+    return { objects: [ex.id], revert: () => { oneJob(ont, ont.get(ex.assetId) || { id: ex.assetId }); return undo(); } };
   }, "supervisor"),
   complete_step: def("act", "act", ["executionId", "step"], (ont, p, ctx) => {
     const ex = ont.get(p.executionId);
     if (actorId(ctx) !== ex.personId && !atLeast(ctx, "supervisor")) throw new Error("only the person on the job or a supervisor completes its steps");
     if (ex.state !== "running") throw new Error(`${ex.id} is ${ex.state}`);
-    if (ont.get(ex.workOrderId)?.state === "cancelled") throw new Error(`${ex.workOrderId} was cancelled`);
+    if (woOver(ont, ex)) throw new Error(`${ex.workOrderId} was ${ont.get(ex.workOrderId).state}`);
     const next = ex.steps.find((s) => s.state === "todo");
     if (Number(p.step) !== next.step) throw new Error(`the next step is ${next.step}`);
     const spec = ont.get(ex.procedureId).steps.find((s) => s.step === next.step);

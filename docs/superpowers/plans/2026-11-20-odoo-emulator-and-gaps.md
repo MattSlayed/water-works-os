@@ -604,6 +604,11 @@ instead of printed chat text. Everything works on the seed alone and gets richer
   M-3, a known limit: the card renders the current release's steps even when my running job follows a superseded
   version, so the step list and the job's step states can disagree until the job ends. A work order cancelled in Odoo
   and synced in leaves its Execution running, but it no longer holds the asset and its steps are refused.
+- [x] **Review round 3** (ruling 13), test-first in `test/phase-b-review-3.test.mjs`. I-1: undoing a cancel or an
+  abandon is refused while another job holds the asset, so an undo never puts a second running job on it. M-1: closing a
+  work order cancels its running job like a cancel; a step on a closed work order is refused; `runningJobOf` skips jobs
+  on closed or cancelled work orders; the Odoo sync ends a job left running on a work order Odoo closed (`endStaleJobs`),
+  which closes the round-2 known limit. M-2: an abandon's reason must be text.
 
 ## Phase D — UX and offline (G13–G16)
 
