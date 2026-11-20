@@ -1126,5 +1126,29 @@ Steward suggestion that becomes the engineer's own `propose_procedure_version`. 
   - The procedure check matches a note's words as written; a paraphrase passes it, so the Steward's level check is the
     guard for the Steward's own wording.
   - The miner replaces full names only; a bare first name or surname in a mined line stays in the stored text (members
-    see it) and is withheld on every Claude path by the unnamer.
+    see it). Corrected in round 2: until then only the Copilot and the board agent ran the unnamer; since round 2 every
+    Claude path does (see below).
   - Only the closer and the assignee see a Debrief (and managers); another supervisor can't answer it.
+- [x] **Review round 2: FAIL, fixed.** Tests first, in `test/phase-e-review-2.test.mjs` (10). Revised rulings:
+  - **K1 (rulings 6, 7).** Every KG tool result but `people` goes through the withholder and the unnamer, in the one
+    place the tools wrap results (`scrub` in `src/kg/tools.mjs`), so the Site Agent, MCP, the board agent and the
+    `/api/assets/:id/context` chips all drop a bare first name or surname. The Site Agent's own text to Claude (the
+    question, its preface, `show_on_map` replies) goes through `forClaude` at the asker's view unless a board passes its
+    own reader. Members' own screens (the Knowledge Hub, notes, boards) keep names. `people` stays the one door to people
+    data, by name, as before; the Site Agent never offers it.
+  - **I-a (rulings 5, 11).** Withdrawing a note, by an undo of `add_knowledge_note` or of `answer_debrief`, also
+    withdraws and unverifies the Finding its verify made (`withdrawNote` in `src/actions.mjs`); its undo brings both
+    back. Every Finding read that passes text on filters `verified` (asset context, Copilot, RCA); the Knowledge Hub and
+    the object page leave out a withdrawn Finding.
+  - **I-b (ruling 9).** `propose_procedure_version` checks only live notes above the procedure's level that the
+    proposer can see: a note they can't see they can't have copied, and the refusal no longer tells them it exists. A
+    copy is a run of the note's whole words, at least 5 words or 25 characters, in any case, spacing or punctuation,
+    in any string of any step (text, hazard, a reading's part name) or the reason. A note shorter than that blocks
+    nothing.
+  - Minors: an agent naming a draft's level must name an `aboutId` that resolves (and an `assetId`, if given, must
+    resolve). The sync mines no candidate when a note with the same lesson (family and text) is already held under
+    another id, so state saved before the first-job ids keeps KN-ODOO-136-1 and gets no KN-ODOO-1-1.
+- Known limits (round 2):
+  - A note under 5 words and 25 characters can be copied into a procedure; the Steward's level check still guards its
+    own suggestions.
+  - The sync's lesson match is on exact text per family; an older note since edited by hand gets a new mined twin.
