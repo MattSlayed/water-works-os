@@ -48,6 +48,12 @@ export const AGENT_SPECS = [
 const HAZARD_COMPETENCE = { chlorine: "gas-safety:chlorine" };
 const TRADE_FOR = { centrifugal_pump: "millwright", blower: "millwright", clarifier_drive: "millwright", dosing_pump: "fitter" };
 
+// A verified note appended to its step as a sentence of its own: one full stop between, whatever either ends with (Phase F re-run)
+export const stepWithNote = (text, note) => {
+  const said = note.trim().replace(/\.+$/, "");
+  return `${text.trim().replace(/\.+$/, "")}. ${said[0].toUpperCase()}${said.slice(1)}.`;
+};
+
 // Situational insight for an asset or part, shared by the Copilot agent and src/copilot.mjs.
 export function assetInsight(ctx, assetId, partId) {
   const asset = ctx.get(assetId);
@@ -714,8 +720,8 @@ const LOGIC = {
         // a note above the level the procedure is read at never goes into it, nor to an author below it (review 1, C1)
         const level = clearanceRank(ctx.levelOf(n.id));
         if (level > clearanceRank(ctx.levelOf(pr.id))) continue;
-        const next = Math.max(...all.procedures.filter((x) => x.template === pr.template).map((x) => x.version)) + 1, said = n.text.trim().replace(/\.$/, "");
-        const steps = pr.steps.map((s) => ({ text: s.step === n.step ? `${s.text}. ${said[0].toUpperCase()}${said.slice(1)}.` : s.text, intrusive: s.intrusive, hazard: s.hazard, expectedMinutes: s.expectedMinutes, requires: s.requires }));
+        const next = Math.max(...all.procedures.filter((x) => x.template === pr.template).map((x) => x.version)) + 1;
+        const steps = pr.steps.map((s) => ({ text: s.step === n.step ? stepWithNote(s.text, n.text) : s.text, intrusive: s.intrusive, hazard: s.hazard, expectedMinutes: s.expectedMinutes, requires: s.requires }));
         for (const personId of authors.filter((pid) => clearanceRank(ctx.get(pid)?.clearance) >= level && !ctx.list("Suggestion", (x) => x.signal === "verified-note" && x.key === n.id && x.personId === pid).length)) {
           ctx.act("record_suggestion", { personId, signal: "verified-note", key: n.id, title: `Verified note ${n.id} changes step ${n.step} of ${pr.title}: review it and propose v${next}`, evidence: [n.id, pr.id], basis: n.text,
             proposal: { procedureId: pr.id, steps, reason: `Verified field note ${n.id}: ${n.text}` } });

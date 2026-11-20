@@ -152,6 +152,23 @@ const tellReach = (ont, n, ctx) => {
 };
 // every point on the asset's isolation list, hidden or not, counts (Phase C ruling 5)
 const isolatedPermit = (ont, assetId) => isolationOf(ont.list("Permit", (x) => x.assetId === assetId && x.state === "open")[0], ont.list("IsolationPoint", (x) => x.assetId === assetId));
+// the shift supervisor(s) to tell about an object: the actor's own, if a shift supervisor who can see it, else every one who can
+// (Phase C ruling 7)
+const supervisorsFor = (ont, ctx, ...ids) => {
+  const sees = (x) => { const v = ont.view({ id: x.id, clearance: x.clearance }); return ids.every((id) => v.get(id)); }, own = ont.get(ont.get(actorId(ctx))?.supervisorId ?? "");
+  return own?.role === "shift_supervisor" && sees(own) ? [own] : ont.list("Person", (x) => x.role === "shift_supervisor" && sees(x));
+};
+// A work order closed while an open permit on its asset still has isolations applied: an Alert on the work order, and its
+// shift supervisors who can see both are told to hand the permit back (Phase F re-run). Nothing is blocked. Returns the undo.
+const permitLeftOpen = (ont, woId, ctx) => {
+  const wo = ont.get(woId), pt = ont.list("Permit", (x) => x.assetId === wo.assetId && x.state === "open" && (x.isolations || []).some((i) => i.state === "applied"))[0];
+  if (!pt) return () => {};
+  const title = `${wo.id} closed with ${pt.id} still open: hand back the permit and remove the isolations, then close it (close_permit)`;
+  const level = [neededLevel(ont, wo.id), neededLevel(ont, pt.id)].sort((x, y) => rank(y) - rank(x))[0];
+  const ids = [create(ont, { id: nextId("ALT"), type: "Alert", minClearance: level, targetId: wo.id, assetId: wo.assetId, zoneId: ont.get(wo.assetId)?.zoneId ?? null, title, severity: "high", evidence: [wo.id, pt.id], score: null, state: "active", at: ctx.now() }, [["ON", wo.id]]).id,
+    ...supervisorsFor(ont, ctx, wo.id, pt.id).map((x) => create(ont, { id: nextId("NTF"), type: "Notification", to: [x.id], audience: [x.id], minClearance: level, message: title, aboutId: wo.id, at: ctx.now() }).id)];
+  return () => { for (const id of ids) if (ont.get(id)) ont.remove(id); };
+};
 
 const agentSpec = (ont, name) => { const s = specFor(ont, name); if (!s) throw new Error(`unknown agent ${name}`); return s; };
 // Withdraw an agent's open proposals (all of them, or one tool's); returns the undos.
@@ -468,6 +485,7 @@ export const ACTIONS = {
     const undoJobs = ends ? cancelJobs(ont, p.workOrderId) : () => {};
     // a close sets its date when none is given, and the undo restores what was there (Phase C ruling 13)
     const undo = setProps(ont, p.workOrderId, p.patch.state === "closed" && p.patch.closed === undefined && was !== "closed" ? { ...p.patch, closed: ctx.now().slice(0, 10) } : p.patch);
+    const undoLeft = p.patch.state === "closed" && was !== "closed" ? permitLeftOpen(ont, p.workOrderId, ctx) : () => {};
     return { objects: [p.workOrderId], revert: () => {
       // a job started since the reopen would be left running on a closed work order (review 5, I-2)
       if (p.patch.state && ["cancelled", "closed"].includes(was) && ont.list("Execution", (e) => e.workOrderId === p.workOrderId && e.state === "running").length) throw new Error(`a job is running on ${p.workOrderId}; end it first`);
@@ -476,6 +494,7 @@ export const ACTIONS = {
       undoJobs();
       // the close's unanswered Debrief goes with it; the next close drafts a new one (Phase E review 1)
       if (p.patch.state === "closed" && was !== "closed") for (const d of ont.list("Draft", (x) => x.kind === "debrief" && x.aboutId === p.workOrderId && x.state === "draft")) setProps(ont, d.id, { state: "withdrawn" });
+      undoLeft();
       return undo(); // undo() reports the fields kept
     } };
   }),
@@ -500,9 +519,13 @@ export const ACTIONS = {
     return { objects: [pr.id], revert: () => setProps(ont, pr.id, { state: "cancelled" }) };
   }),
   schedule_work: def("act", "propose", ["workOrderId", "assigneeId"], (ont, p, ctx) => {
-    const revert = setProps(ont, p.workOrderId, { assigneeId: p.assigneeId, planned: p.window || null, state: "scheduled" });
+    const undo = setProps(ont, p.workOrderId, { assigneeId: p.assigneeId, planned: p.window || null, state: "scheduled" });
     ont.link(p.workOrderId, "ASSIGNED_TO", p.assigneeId);
-    return { objects: [p.workOrderId], revert };
+    // the assignee is told, only if their own view holds the work order; the tag only if it holds the asset (Phase F re-run)
+    const wo = ont.get(p.workOrderId), who = ont.get(p.assigneeId), v = who?.type === "Person" ? ont.view({ id: who.id, clearance: who.clearance }) : null;
+    const tag = v?.get(wo.assetId) ? ont.get(wo.assetId).positionTag || wo.assetId : null, by = ont.get(actorId(ctx))?.name || actorId(ctx);
+    const note = v?.get(wo.id) ? create(ont, { id: nextId("NTF"), type: "Notification", to: [who.id], audience: [who.id], minClearance: neededLevel(ont, wo.id), message: `${by} scheduled you on ${wo.id}: ${wo.title}${tag ? ` (${tag})` : ""}${p.window ? `, ${p.window}` : ""}`, aboutId: wo.id, at: ctx.now() }).id : null;
+    return { objects: [p.workOrderId], revert: () => { if (note && ont.get(note)) ont.remove(note); return undo(); } };
   }),
   // A technician asks for a permit (Phase C ruling 7): a request, and the shift supervisor who can see the asset is told
   request_permit: def("act", "propose", ["assetId"], (ont, p, ctx) => {
@@ -510,8 +533,7 @@ export const ACTIONS = {
     if (!PERMIT_KINDS.includes(kind)) throw new Error(`kind is one of ${PERMIT_KINDS.join(", ")}`);
     if (p.workOrderId != null && ont.get(p.workOrderId).assetId !== a.id) throw new Error(`${p.workOrderId} is not on ${tag}`);
     if (ont.list("PermitRequest", (r) => r.assetId === a.id && r.state === "requested" && (r.workOrderId ?? null) === (p.workOrderId ?? null)).length) throw new Error(`${tag} already has an open permit request${p.workOrderId ? ` for ${p.workOrderId}` : ""}`);
-    const sees = (x) => !!ont.view({ id: x.id, clearance: x.clearance }).get(a.id), own = ont.get(ont.get(by)?.supervisorId ?? "");
-    const to = own?.role === "shift_supervisor" && sees(own) ? [own] : ont.list("Person", (x) => x.role === "shift_supervisor" && sees(x));
+    const to = supervisorsFor(ont, ctx, a.id);
     if (!to.length) throw new Error(`no shift supervisor can see ${tag}`);
     const rq = create(ont, { id: nextId("PRQ"), type: "PermitRequest", assetId: a.id, zoneId: a.zoneId || null, workOrderId: p.workOrderId || null, kind, note: p.note ? (String(p.note).length > 500 ? (() => { throw new Error("a note is at most 500 characters"); })() : String(p.note)) : null, requestedBy: by, state: "requested", at: ctx.now() }, [["COVERS", a.id], ["FOR", p.workOrderId]]);
     const message = `${ont.get(by)?.name || by} requests a permit to work on ${tag}${rq.workOrderId ? ` for ${rq.workOrderId}` : ""}${rq.note ? `: ${rq.note}` : ""}`;
@@ -700,6 +722,7 @@ export const ACTIONS = {
     const specNotice = moved ? { specId: moved.pin.specId, measure: moved.pin.measure, from: moved.pin.version, to: moved.cur.version, atStep: next.step } : ex.specNotice || null;
     ont.upsert({ id: ex.id, type: "Execution", steps, specNotice, ...(last ? { state: "done", finishedAt: ctx.now() } : {}) });
     const undoWo = last ? setProps(ont, ex.workOrderId, { state: "closed", closed: ctx.now().slice(0, 10) }) : null;
+    const undoLeft = last ? permitLeftOpen(ont, ex.workOrderId, ctx) : null;
     const revert = () => {
       const now = ont.get(ex.id), doneSteps = now.steps.filter((s) => s.state === "done");
       if (doneSteps[doneSteps.length - 1].step !== next.step) throw new Error(`reverse the later steps of ${ex.id} first`);
@@ -714,7 +737,7 @@ export const ACTIONS = {
         setProps(ont, sampleId, { state: "withdrawn" });
         undoDet();
       }
-      if (undoWo) undoWo();
+      if (undoWo) { undoWo(); undoLeft(); }
     };
     return { objects: [ex.id, ...(readingId ? [readingId] : []), ...(sampleId ? [sampleId] : []), ...(last ? [ex.workOrderId] : [])], revert };
   }),

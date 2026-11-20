@@ -1234,3 +1234,24 @@ Steward suggestion that becomes the engineer's own `propose_procedure_version`. 
   after the withholder only. Once the draft was confirmed, it was stored cut and Claude read the fragment ("Zanel")
   through the KG `read` tool. Fixed at the root: the board agent's `cut` never ends inside a word, so no cut leaves a
   fragment, whichever scrubs ran first.
+
+### Phase F re-run
+
+Report: `docs/superpowers/reports/2026-11-20-rerun.md`. Tests: `test/phase-f-rerun.test.mjs`.
+
+- [x] **Work order closed under an open permit.** WO-26043 closed while PTW-00081 stayed open with 8 isolations
+  applied, and nothing said so. Closing is not blocked. When the last `complete_step` or `update_work_order` closes a
+  work order and an open permit on its asset has isolations applied, an Alert goes on the work order: "<WO> closed
+  with <PTW> still open: hand back the permit and remove the isolations, then close it (close_permit)". The shift
+  supervisor(s) who can see both are told, chosen as `request_permit` chooses (the actor's own supervisor, else every
+  one who can see). The alert and notifications sit at the higher level of the work order and the permit. The close's
+  undo removes them.
+- [x] **`schedule_work` told no one.** The assignee is now told "<scheduler> scheduled you on <WO>: <title> (<tag>),
+  <window>", only if their own view holds the work order (the tag only if it holds the asset). The undo removes it.
+- [x] **Double full stop in the Steward's step text.** `stepWithNote` joins a verified note to its step with one full
+  stop.
+- Known limits, recorded and not fixed:
+  - Isolations have no verifier sign-off: `record_isolation` (API and UI button) sets only `appliedBy`.
+  - The board procedure card keeps showing the version it was added with (c10 stayed on v4 after v5 was released).
+  - The board agent cites the asset (`[AST-85704]`), not the note id (KN-00114), so the note can't be traced from
+    the answer.
