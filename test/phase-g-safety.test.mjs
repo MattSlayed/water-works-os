@@ -585,3 +585,69 @@ test("G2 review 5 minors: the replaced assignee hears no link event; the Brief e
   overlay(o, { objects: [{ ...o.get(CHLA), grants: [{ to: "P-033", wo }] }], removed: [], links: [] });
   assert.equal("grants" in o.get(CHLA), false);
 });
+
+// ---- review round 6: only a supervisor's assignment grants; the undos of an end restore sight through the gate ----
+test("G2 review 6, I-1: a person seeing a job only by a grant can't assign it to themselves", () => {
+  const s = createSystem({ seed: 7 });
+  const wo = act(s, "P-009", "create_work_order", { assetId: CHLA, title: "self" }).objects[0];
+  act(s, "P-009", "schedule_work", { workOrderId: wo, assigneeId: "P-033" });
+  const ex = act(s, "P-009", "start_execution", { workOrderId: wo, personId: "P-034" }).objects[0];
+  assert.match(refused(s, "P-034", "schedule_work", { workOrderId: wo, assigneeId: "P-034" }), new RegExp(`the assignee can't see ${wo}`));
+  assert.deepEqual([s.ont.get(wo).assigneeId, sees(s, "P-033", wo)], ["P-033", true]);
+  act(s, "P-008", "abandon_execution", { executionId: ex, reason: "x" });
+  assert.equal(sees(s, "P-034", wo), false);
+  // the assignee holding a supervisor's grant still starts their own job
+  act(s, "P-033", "start_execution", { workOrderId: wo, personId: "P-033" });
+});
+
+// a CHL-A job assigned to P-033, its permit and isolation in place, run to its last step
+const runToEnd = (s) => {
+  const wo = act(s, "P-009", "create_work_order", { assetId: CHLA, title: "end" }).objects[0];
+  act(s, "P-009", "schedule_work", { workOrderId: wo, assigneeId: "P-033" });
+  const pt = act(s, "P-009", "open_permit", { assetId: CHLA, kind: "chemical", holderId: "P-033" }).objects[0];
+  act(s, "P-009", "record_isolation", { permitId: pt, point: "chlorinator valve" });
+  act(s, "P-008", "verify_isolation", { permitId: pt, point: "chlorinator valve" });
+  const ex = act(s, "P-033", "start_execution", { workOrderId: wo, personId: "P-033" }).objects[0];
+  let last;
+  for (const st of s.ont.get(ex).steps) {
+    let r = s.actions.invoke({ action: "complete_step", params: { executionId: ex, step: st.step }, actor: as(s, "P-033") });
+    if (/needs a reading/.test(r.reason || "")) r = s.actions.invoke({ action: "complete_step", params: { executionId: ex, step: st.step, value: 1 }, actor: as(s, "P-033") });
+    assert.equal(r.status, "done", r.reason);
+    last = r.decision;
+  }
+  return { wo, ex, last };
+};
+
+test("G2 review 6, M-1: undoing a close, a cancel or the last step brings the assignee's sight back through the gate, refused on a lapse", () => {
+  for (const state of ["closed", "cancelled"]) {
+    const s = createSystem({ seed: 7 });
+    const wo = act(s, "P-009", "create_work_order", { assetId: CHLA, title: state }).objects[0];
+    act(s, "P-009", "schedule_work", { workOrderId: wo, assigneeId: "P-033" });
+    const end = act(s, "P-009", "update_work_order", { workOrderId: wo, patch: { state } });
+    assert.equal(sees(s, "P-033", wo), false);
+    lapse(s, "P-033");
+    const r = s.actions.reverse(end.id, as(s, "P-009"));
+    assert.equal(r.status, "refused", state);
+    assert.match(r.reason, /the assignee needs trade:fitter: trade:fitter lapsed on 2020-01-01/);
+    assert.equal(s.ont.get(wo).state, state, "nothing half-undone");
+    const t = createSystem({ seed: 7 });
+    const w2 = act(t, "P-009", "create_work_order", { assetId: CHLA, title: state }).objects[0];
+    act(t, "P-009", "schedule_work", { workOrderId: w2, assigneeId: "P-033" });
+    const e2 = act(t, "P-009", "update_work_order", { workOrderId: w2, patch: { state } });
+    assert.equal(t.actions.reverse(e2.id, as(t, "P-009")).status, "done");
+    assert.equal(sees(t, "P-033", w2), true, `${state} undone`);
+    assert.ok(t.ont.get(`GRT-${w2}-P-033`).by.some((x) => !x.dec && x.by === "P-009"), "granted by the reverser");
+  }
+  // the last step closes the work order; its undo runs the job again
+  const s = createSystem({ seed: 7 }), a = runToEnd(s);
+  assert.deepEqual([s.ont.get(a.wo).state, sees(s, "P-033", a.wo), sees(s, "P-033", a.ex)], ["closed", false, true]);
+  lapse(s, "P-033");
+  // the job's decision is the fitter's and their own shift supervisor's to see (its audience), so P-008 reverses it
+  const r = s.actions.reverse(a.last.id, as(s, "P-008"));
+  assert.equal(r.status, "refused");
+  assert.match(r.reason, /needs trade:fitter/);
+  assert.equal(s.ont.get(a.wo).state, "closed");
+  const t = createSystem({ seed: 7 }), b = runToEnd(t);
+  assert.equal(t.actions.reverse(b.last.id, as(t, "P-008")).status, "done");
+  assert.deepEqual([t.ont.get(b.wo).state, t.ont.get(b.ex).state, sees(t, "P-033", b.wo)], ["in_progress", "running", true]);
+});

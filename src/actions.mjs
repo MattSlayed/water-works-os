@@ -162,10 +162,12 @@ const isolatedPermit = (ont, assetId) => assetIsolation(ont, assetId);
 // grant on it (a supervisor assigned them) needs no new human to start their own job. Returns whether the person needs a
 // grant (they don't see the work order by right); the caller adds its reason.
 const byRight = (ont, wo, pid) => { const x = ont.get(pid); return x?.type === "Person" && !!ont.view({ id: x.id, clearance: x.clearance }, { grants: false }).get(wo.id); };
-const competent = (ont, wo, personId, ctx, who) => {
+// selfStart: the person starting their own job; only then does a grant they already hold stand in for a supervisor. A
+// grant-holder never authorises sight for an assignment, theirs or anyone's (G2 review round 6).
+const competent = (ont, wo, personId, ctx, who, { selfStart = false } = {}) => {
   const person = ont.get(personId);
   if (person?.type !== "Person") throw new Error(`${who} can't see ${wo.id}`);
-  const right = byRight(ont, wo, person.id), held = !ctx.reverser && !!ont.get(`GRT-${wo.id}-${person.id}`);
+  const right = byRight(ont, wo, person.id), held = selfStart && !ctx.reverser && actorId(ctx) === person.id && !!ont.get(`GRT-${wo.id}-${person.id}`);
   const human = ont.get(ctx.reverser ? ctx.reverser.id : ctx.actor.kind === "person" ? actorId(ctx) : ctx.approvedBy ?? "");
   if (!right && !(grantable(person, wo) && (held || (human?.type === "Person" && rank(human.clearance) >= rank("supervisor"))))) throw new Error(`${who} can't see ${wo.id}`);
   const asset = ont.get(wo.assetId), q = qualifies(person, ont.list("Competency"), { asset, zone: ont.get(asset?.zoneId ?? ""), wo }, ctx.now().slice(0, 10));
@@ -859,7 +861,7 @@ export const ACTIONS = {
     if (wo.assigneeId && wo.assigneeId !== p.personId && !atLeast(ctx, "supervisor")) throw new Error(`${wo.id} is assigned to ${wo.assigneeId}`);
     // whoever starts it, the one doing it holds the job's competence (Phase G2 review), and a supervisor starting it for
     // them grants sight as an assignment does (review round 3)
-    const grant = competent(ont, wo, p.personId, ctx, "the person");
+    const grant = competent(ont, wo, p.personId, ctx, "the person", { selfStart: true });
     // one job runs on an asset at a time, whichever work order it is on: a pump is not overhauled twice at once (Phase B review 1)
     oneJob(ont, asset || { id: wo.assetId });
     const proc = currentProcedure(ont.list("Procedure"), asset && asset.template);

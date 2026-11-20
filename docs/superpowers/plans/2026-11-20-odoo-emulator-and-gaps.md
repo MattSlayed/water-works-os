@@ -1838,3 +1838,19 @@ intended behaviour.
   - An undo's gate skips a person who sees the work order by right, as before: their competence is checked where it
     always was, except on an abandon's undo, which checks it for everyone.
   - Reasons from undos carry no decision, so only a change of assignee or the job's end removes them.
+
+#### G2 review round 6
+
+The round-6 reviewer failed a843485 on one Important finding and one Minor. Tests: the "G2 review 6" tests in
+`test/phase-g-safety.test.mjs`, the first seen failing before its fix.
+- [x] **I-1: a grant-holder can't authorise sight.** In round 5 a grant the person already held stood in for a
+  supervisor for every caller of `competent()`. So a technician seeing a job only through a supervisor-started job
+  could `schedule_work` it to themselves. That made a self-authorised assignment reason, displaced the supervisor's
+  assignee and outlasted the abandon. Now that shortcut applies only to `start_execution` when the person starts their
+  own job (`competent(..., { selfStart: true })`, with the actor being that person). For an assignment, someone who
+  does not see the work order by right needs a supervisor-or-above human: the actor, or the approver of an agent's
+  proposal. Test: the reviewer's repro is refused ("the assignee can't see WO-…"); the supervisor's assignee keeps
+  sight and still starts their own job; after the abandon the job-only person sees nothing.
+- [x] **M-1: the undos of an end are tested.** Undoing a close, a cancel or the last `complete_step` brings the
+  assignee's sight back through the gate, granted by the reverser, and is refused on a lapse with nothing half-undone.
+  With `regate` made a no-op, this test fails (checked).
