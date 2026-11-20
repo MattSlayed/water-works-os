@@ -64,13 +64,17 @@ export const unnamer = (ont) => {
     .filter((x) => x.length >= 3 && !PARTICLES.has(x.toLowerCase())).sort((a, b) => b.length - a.length).map(blind);
   const re = t.length ? new RegExp(`${LEFT}(?:${t.join("|")})${RIGHT}`, "gu") : null;
   const ids = new Set(people.map((p) => p.id.toUpperCase()));
-  const pid = (m, d) => (ids.has(`P-${String(Number(d)).padStart(3, "0")}`) ? "[withheld]" : m);
+  // a decimal digit of any script as its value: digit runs sit in aligned blocks of ten ("０" to "９" too)
+  const digit = (ch) => { const c = ch.codePointAt(0); let z = c; while (/\p{Nd}/u.test(String.fromCodePoint(z - 1))) z--; return (c - z) % 10; };
+  const pid = (m, d) => (ids.has(`P-${String(Number([...d].map(digit).join(""))).padStart(3, "0")}`) ? "[withheld]" : m);
   return (s0) => {
     const s = s0.replace(INVISIBLE, ""), f = fold(s);
     let out = "", at = 0;
     if (re) for (const m of f.matchAll(re)) { out += `${s.slice(at, m.index)}[withheld]`; at = m.index + m[0].length; }
     out += s.slice(at);
-    return out.replace(/(?<![\p{L}\d])[pP](?:[\p{Pd}_ .#/:]\s*(\d{2,4})|(\d{2,4}))(?!\d)/gu, (m, a, b) => pid(m, a ?? b));
+    // P (or fullwidth Ｐ), up to three non-alphanumerics of any kind ("P - 031", "P(031)", "P\n031", "P−031"), then 2–4
+    // digits in any script; a P after a letter or digit (10PAC10AP001) or with one digit (P1–P4) is not a person (review I1)
+    return out.replace(/(?<![\p{L}\p{N}])[pPＰｐ][^\p{L}\p{N}]{0,3}(\p{Nd}{2,4})(?!\p{N})/gu, (m, d) => pid(m, d));
   };
 };
 // Free text as Claude may read it at this view: through the withholder, then the unnamer
@@ -101,8 +105,10 @@ const boardHead = (b) => ({ id: b.id, type: "Board", title: b.title, level: b.mi
   passages: "Its notes, comments and conclusion are passages: find them with documents (aboutId = this board) and read each by its cite." });
 // On a board ask (read as nobody), a stored Answer or Snapshot that quotes a board, a comment or another such one gives
 // no text: a quote of a quote is the hardest to follow on a raise or delete, and the passages are there to cite instead
-const QUOTES_BOARD = "Its text quotes a board: read and cite the board's passages instead (documents).";
-const quotesBoard = (viewer, o) => viewer?.id == null && ["Answer", "ProjectSnapshot"].includes(o.type) && (o.citations || []).some((c) => /^(BRD|BCM|PSN|ANS)-/i.test(String(c?.id)));
+// It gives none either when it cites a record with an audience (a chat, a job, an Issue): one stored before G1a's
+// review, with no audience of its own, would otherwise hand a nobody reader that record's words (review C2)
+const QUOTES_BOARD = "Its text quotes a board or a private record: read and cite the board's passages instead (documents).";
+const quotesBoard = (ont, viewer, o) => viewer?.id == null && ["Answer", "ProjectSnapshot"].includes(o.type) && (o.citations || []).some((c) => /^(BRD|BCM|PSN|ANS)-/i.test(String(c?.id)) || !!ont.get(String(c?.id).split(/[@#]/)[0])?.audience);
 const str = { type: "string" };
 const schema = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
 export const toolsFor = (tools, viewer) => tools.filter((t) => !t.minClearance || rank(viewer?.clearance) >= rank(t.minClearance));
@@ -147,6 +153,9 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
   };
   // the person in a private record as a label: their role, never a name or id (Phase E ruling 6); the works number is "works"
   const who = (id) => { const p = ont.get(id); return id === "WORKS" ? "works" : ["Person", "Participant"].includes(p?.type) ? String(p.role || p.label || p.type).replace(/_/g, " ") : null; };
+  // a phone number in chat text or a step note (+27 60 000 1031, 060 000 1031) goes; readings and dates have no leading 0 or + (review M1)
+  // shortcut: SA-shaped numbers only (a leading + or 0, 9 to 13 digits); widen if foreign numbers show up in chats
+  const unphone = (s) => String(s).replace(/(?<![\p{L}\p{N}])(?:\+\d{1,3}|0)[\s-]?\(?\d{2,3}\)?(?:[\s-]?\d){6,8}(?!\p{N})/gu, "[withheld]");
   const inBand = (v, n) => (v == null || n?.lo == null || n?.hi == null ? null : v >= n.lo && v <= n.hi);
   // a job as its step records, a message as its text, a chat as its kind and members' roles: never an address, a person id
   // or the audience (G1a); scrub still runs over all of it
@@ -156,9 +165,9 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
       const proc = view.get(o.procedureId);
       return { ...base, workOrderId: o.workOrderId ?? null, assetId: o.assetId ?? null, procedureId: o.procedureId ?? null, procedureVersion: o.procedureVersion ?? null, state: o.state, startedAt: o.startedAt ?? null, finishedAt: o.finishedAt ?? null, by: who(o.personId),
         steps: (o.steps || []).map((s) => { const st = (proc?.steps || []).find((x) => x.step === s.step), need = st && readingNeed(view, o, st);
-          return { step: s.step, state: s.state ?? null, value: s.value ?? null, inBand: s.inBand ?? inBand(s.value, need), minutes: s.minutes ?? null, note: s.note ?? null }; }), cite: o.id };
+          return { step: s.step, state: s.state ?? null, value: s.value ?? null, inBand: s.inBand ?? inBand(s.value, need), minutes: s.minutes ?? null, note: s.note == null ? null : unphone(s.note) }; }), cite: o.id };
     }
-    if (o.type === "Message") return { ...base, channelId: o.channelId, direction: o.direction ?? null, at: o.at ?? null, from: who(o.from), text: String(o.text ?? ""), inReplyTo: o.inReplyTo ?? null, cite: o.id };
+    if (o.type === "Message") return { ...base, channelId: o.channelId, direction: o.direction ?? null, at: o.at ?? null, from: who(o.from), text: unphone(o.text ?? ""), inReplyTo: o.inReplyTo ?? null, cite: o.id };
     return { ...base, kind: o.kind ?? null, group: o.groupName ?? null, projectId: o.projectId ?? null, with: (o.members || []).map(who).filter(Boolean), cite: o.id };
   };
   // an asset, its position, or a tag naming either: the Asset installed there (plan Phase B, ruling 1)
@@ -235,7 +244,7 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
         // a private record is WaterOS-only (never sent to Atlas): read through the view whichever backend answers
         if (mine && READABLE.has(mine.type)) return { found: true, item: record(view, mine) };
         const o = await backend.get(rid || id);
-        if (o && sees(view, o.id)) return { found: true, item: o.type === "Board" ? scrub(view, boardHead(o)) : quotesBoard(viewer, o) ? (({ brief, answer, ...s }) => ({ ...s, cite: o.id, text: QUOTES_BOARD }))(strip(o)) : { ...strip(o), cite: o.id } };
+        if (o && sees(view, o.id)) return { found: true, item: o.type === "Board" ? scrub(view, boardHead(o)) : quotesBoard(ont, viewer, o) ? (({ brief, answer, ...s }) => ({ ...s, cite: o.id, text: QUOTES_BOARD }))(strip(o)) : { ...strip(o), cite: o.id } };
         const ids = (crosswalk.retired || []).filter((r) => r === id || r === `POS-${id}`);
         if (!ids.length) return { found: false };
         const canonical = (crosswalk.assets || []).find((a) => a.canonical === id || a.old === id);
@@ -398,10 +407,14 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
       }
     }
   ];
-  // every tool but people (the one door to people data) is scrubbed; cypher drops whole rows instead, below
+  // every tool but people (the one door to people data) is scrubbed; cypher drops whole rows instead, below.
+  // `read` (a Set, optional) collects each record with an audience the result handed over (a chat, a job, an Issue, a
+  // stored answer), by the ids in the result before the scrub, whether or not Claude cites it: what the caller stores
+  // from this turn keeps their audience (G1a review, C1 and C2)
+  const audienced = (view, v, into) => { if (typeof v === "string") { const id = v.split(/[@#]/)[0]; if (view.get(id)?.audience) into.add(id); } else if (v && typeof v === "object") for (const x of Object.values(v)) audienced(view, x, into); };
   for (const t of tools) if (t.name !== "people") {
     const run = t.run;
-    t.run = async (input = {}, viewer) => scrub(ont.view(viewer), await run(input, viewer));
+    t.run = async (input = {}, viewer, read) => { const view = ont.view(viewer), out = await run(input, viewer); if (read) audienced(view, out, read); return scrub(view, out); };
   }
 
   if (env.WWOS_KG_CYPHER === "1") tools.push({

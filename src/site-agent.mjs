@@ -8,7 +8,7 @@ import { currentPlantModel } from "./plant.mjs";
 import { projectIndicators } from "./project-indicators.mjs";
 import { projectsAsked } from "./agents.mjs";
 import { writeSnapshot } from "./project-snapshot.mjs";
-import { answerEvidence, writeAnswer } from "./answer-evidence.mjs";
+import { answerEvidence, writeAnswer, audienceOf } from "./answer-evidence.mjs";
 import { ARTIFACT_KINDS } from "./boards.mjs";
 import { ASSESS_KINDS } from "./assess.mjs";
 
@@ -124,7 +124,9 @@ Boards are where people worked a problem together: documents also finds a board'
     const c = client ? { client, model: llmModel(), provider: "anthropic" } : await claudeClient();
     if (!c) return null;
     const mine = toolsFor(tools, viewer).filter((t) => t.name !== "people" && t.name !== "cypher");
+    // read: every record with an audience a tool handed Claude this turn, cited or not (G1a review, C1 and C2)
     let shown = [], project = null;
+    const read = new Set();
     const proposals = [];
     const defs = [...mine.map(({ name, description, inputSchema }) => ({ name, description, input_schema: inputSchema })),
       // a board has no flying 3D view: offering show_on_map there let Claude claim the view moved
@@ -140,7 +142,7 @@ Boards are where people worked a problem together: documents also finds a board'
       if (r.stop_reason !== "tool_use") {
         const answer = r.content.filter((b) => b.type === "text").map((b) => b.text).join("\n").trim();
         if (!answer) return null;
-        return { answer, citations: citationsIn(ont.view(viewer), answer), focus: shown.length || !project ? shown : projectFocus(ont, viewer, project), model: true, ...(project && { project }), ...(propose && { proposals }) };
+        return { answer, citations: citationsIn(ont.view(viewer), answer), focus: shown.length || !project ? shown : projectFocus(ont, viewer, project), model: true, read: [...read], ...(project && { project }), ...(propose && { proposals }) };
       }
       const results = await Promise.all(r.content.filter((b) => b.type === "tool_use").map(async (b) => {
         if (b.name === "show_on_map") {
@@ -156,7 +158,7 @@ Boards are where people worked a problem together: documents also finds a board'
         const t = mine.find((x) => x.name === b.name);
         if (!t) return { type: "tool_result", tool_use_id: b.id, content: `Unknown tool: ${b.name}`, is_error: true };
         try {
-          const out = await t.run(b.input, viewer);
+          const out = await t.run(b.input, viewer, read);
           if (b.name === "project_status" && out?.found) project = { id: out.id, title: out.title, header: out.header, areas: out.areas };
           return { type: "tool_result", tool_use_id: b.id, content: scrub(JSON.stringify(out)) };
         }
@@ -179,9 +181,13 @@ Boards are where people worked a problem together: documents also finds a board'
     }
     r ??= projectBrief(ont, tel, viewer, question) || alertBrief(ont, tel, viewer, question);
     if (propose) r.proposals ??= [];
+    // what Claude read stays server-side: it sets the stored outputs' audience, never goes back to the asker
+    const read = r.read ?? [];
+    delete r.read;
     if (!record) return r;
-    if (r.project) r.changed = writeSnapshot(ont, viewer, r.project, { brief: r.answer, citations: r.citations, model: r.model ? llmModel() : null, at: tel.now() }).changed;
-    r.answerId = writeAnswer(ont, viewer, { answer: r.answer, citations: r.citations, model: r.model ? llmModel() : null }, tel.now()).id;
+    const audience = audienceOf(ont, [...read, ...r.citations.map((c) => c.id)]);
+    if (r.project) r.changed = writeSnapshot(ont, viewer, r.project, { brief: r.answer, citations: r.citations, model: r.model ? llmModel() : null, at: tel.now(), audience }).changed;
+    r.answerId = writeAnswer(ont, viewer, { answer: r.answer, citations: r.citations, model: r.model ? llmModel() : null, audience }, tel.now()).id;
     r.sources = answerEvidence(ont, tel, viewer, r.citations);
     return r;
   }

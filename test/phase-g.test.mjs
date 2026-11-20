@@ -115,3 +115,92 @@ describe("G1a", () => {
     });
   });
 });
+
+// G1a review: what Claude stores after reading a private record keeps that record's audience; person ids in any spelling
+describe("G1a review", () => {
+  const setup = () => {
+    const sys = createSystem({ seed: 7 }), ont = sys.ont;
+    const tools = createKgTools({ backend: createMemoryBackend(sys), ont, tel: sys.tel, crosswalk: {} });
+    const run = (name, input, viewer) => tools.find((t) => t.name === name).run(input, viewer);
+    // a stubbed Claude that makes these tool calls, then answers
+    const ask = (viewer, calls, text) => {
+      let n = 0;
+      const client = { beta: { messages: { create: async () => { const c = calls[n++]; return c ? { stop_reason: "tool_use", content: [{ type: "tool_use", id: `t${n}`, name: c[0], input: c[1] }] } : { stop_reason: "end_turn", content: [{ type: "text", text }] }; } } } };
+      return createSiteAgent({ ont, tel: sys.tel, tools, client }).ask({ question: "how is it going?", viewer });
+    };
+    return { sys, ont, run, ask };
+  };
+  const who = (ont, id) => ({ id, kind: "person", clearance: ont.get(id).clearance });
+  const gone = async (run, id, viewers) => { for (const v of viewers) assert.deepEqual(await run("get", { id }, v), { found: false }, `${v.id} reads ${id}`); };
+
+  test("C1: a project snapshot built from a group chat keeps the chat's audience", async () => {
+    const { ont, run, ask } = setup();
+    // the planner is in the CL-4 group chat; the answer paraphrases the message and cites only the project
+    const r = await ask(who(ont, "P-004"), [["project_status", { projectId: "PRJ-CL4" }], ["get", { id: "MSG-H04" }]], "CL-4: the gearbox oil seal leaked on removal [PRJ-CL4].");
+    const psn = ont.list("ProjectSnapshot").at(-1);
+    assert.deepEqual(psn.audience, ont.get("CHN-GRP-CL4").audience);
+    assert.deepEqual(ont.get(r.answerId).audience, ont.get("CHN-GRP-CL4").audience);
+    const outsider = who(ont, "P-008"), boardSup = { id: null, clearance: "supervisor" }, boardMgr = { id: null, clearance: "manager" };
+    for (const id of [psn.id, r.answerId]) await gone(run, id, [outsider, boardSup, boardMgr]);
+    assert.ok(!(await run("neighbors", { id: "PRJ-CL4" }, outsider)).items.some((i) => i.id === psn.id));
+    assert.equal((await run("get", { id: psn.id }, who(ont, "P-009"))).found, true, "another member of the chat reads it");
+  });
+
+  test("C1: a technician's snapshot built from their own job reaches no other technician", async () => {
+    const { ont, run, ask } = setup();
+    await ask(who(ont, "P-028"), [["project_status", { projectId: "PRJ-CL4" }], ["get", { id: "EXE-PRJ-1" }]], "Your CL-4 job is at step 2 [PRJ-CL4].");
+    const psn = ont.list("ProjectSnapshot").at(-1);
+    assert.deepEqual(psn.audience, ont.get("EXE-PRJ-1").audience);
+    await gone(run, psn.id, [who(ont, "P-031"), { id: null, clearance: "technician" }]);
+    assert.equal((await run("get", { id: psn.id }, who(ont, "P-028"))).found, true);
+  });
+
+  test("C2: an answer built from a private chat, citing only the asset, stays with the chat's people", async () => {
+    const { ont, run, ask } = setup();
+    const hlpb = ont.list("Asset", (a) => a.positionTag === "HLP-B")[0].id;
+    const r = await ask(who(ont, "P-028"), [["get", { id: "MSG-H11" }]], `You said the DE bearing sounds worn and the housing is warm [${hlpb}].`);
+    assert.deepEqual(ont.get(r.answerId).audience, ["P-028"]);
+    await gone(run, r.answerId, [{ id: null, clearance: "manager" }, who(ont, "P-009"), who(ont, "P-029")]);
+    assert.ok(!(await run("neighbors", { id: hlpb }, { id: null, clearance: "manager" })).items.some((i) => i.id === r.answerId));
+    assert.equal((await run("get", { id: r.answerId }, who(ont, "P-001"))).found, true, "a manager with an id reads it");
+    // two chats with no one in common: only a manager with an id
+    const r2 = await ask(who(ont, "P-001"), [["get", { id: "MSG-H11" }], ["events", { kinds: ["Message"] }]], "Two chats.");
+    assert.deepEqual(ont.get(r2.answerId).audience, []);
+    await gone(run, r2.answerId, [who(ont, "P-028"), { id: null, clearance: "manager" }]);
+    // an answer that read nothing private is stored as before
+    const r3 = await ask(who(ont, "P-028"), [["get", { id: "HLP-B" }]], `HLP-B [${hlpb}].`);
+    assert.equal(ont.get(r3.answerId).audience ?? null, null);
+  });
+
+  test("C2: an older stored answer citing a chat or job gives a board reader no text", async () => {
+    const { ont, run } = setup();
+    ont.upsert({ id: "ANS-OLD", type: "Answer", at: "2026-10-14T06:00:00Z", minClearance: "manager", by: "Site Agent", model: "m", answer: "the housing is warm", citations: [{ id: "MSG-H11", label: "Message" }] });
+    const got = await run("get", { id: "ANS-OLD" }, { id: null, clearance: "manager" });
+    assert.ok(!JSON.stringify(got).includes("housing is warm"));
+    assert.equal((await run("get", { id: "ANS-OLD" }, who(ont, "P-001"))).item.answer, "the housing is warm");
+  });
+
+  test("I1: a person id in any spelling reaches Claude withheld; plant ids and priorities stay", async () => {
+    const { ont, run } = setup();
+    const mgr = who(ont, "P-001");
+    const spellings = ["P - 031", "P -031", "P--031", "P #031", "P(031)", "P,031", "P=031", "P+031", "P|031", "P\t031", "P\n031", "P−031", "P 031", "Ｐ-031", "P-０３１", "p031", "P 031", "P31"];
+    let i = 0;
+    for (const s of spellings) {
+      const id = `MSG-I1-${++i}`;
+      ont.upsert({ id, type: "Message", channelId: "CHN-P-030", direction: "in", from: "P-030", at: "2026-10-14T06:00:00Z", text: `ask ${s} now`, media: [], audience: ["P-030"] });
+      assert.match((await run("get", { id }, mgr)).item.text, /^ask \[withheld\]\)? now$/, JSON.stringify(s)); // "P(031)" keeps its ")"
+    }
+    ont.upsert({ id: "EXE-H04", type: "Execution", steps: ont.get("EXE-H04").steps.map((s, k) => (k === 0 ? { ...s, note: "call P - 034" } : s)) });
+    assert.equal((await run("get", { id: "EXE-H04" }, mgr)).item.steps[0].note, "call [withheld]");
+    const keep = "priority P3, pump P1 and P2, HLP-B, PRT-HLP-B-09, 10PAC10AP001, P&ID, pH 7.2, step 8 at 25 min";
+    ont.upsert({ id: "MSG-I1-KEEP", type: "Message", channelId: "CHN-P-030", direction: "in", from: "P-030", at: "2026-10-14T06:00:00Z", text: keep, media: [], audience: ["P-030"] });
+    assert.equal((await run("get", { id: "MSG-I1-KEEP" }, mgr)).item.text, keep);
+  });
+
+  test("M1: a phone number in a message or step note reaches Claude withheld", async () => {
+    const { ont, run } = setup();
+    const mgr = who(ont, "P-001");
+    ont.upsert({ id: "MSG-M1", type: "Message", channelId: "CHN-P-030", direction: "in", from: "P-030", at: "2026-10-14T06:00:00Z", text: `the crew lead is on ${ont.get("CHN-P-031").address} or 060 000 1031; reading 110.01 on 2026-10-14`, media: [], audience: ["P-030"] });
+    assert.equal((await run("get", { id: "MSG-M1" }, mgr)).item.text, "the crew lead is on [withheld] or [withheld]; reading 110.01 on 2026-10-14");
+  });
+});

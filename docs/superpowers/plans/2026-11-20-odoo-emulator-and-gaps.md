@@ -1334,6 +1334,40 @@ whichever backend is configured.
   Phase E ruling 6.
 - An engineer's Claude reads every job's step records, because the Execution audience names every engineer.
 
+**Review round 1 (clearance reviewer, 2026-11-20).** Failed on two criticals, one important and two minors; fixed
+test-first in `test/phase-g.test.mjs` ("G1a review"), each test seen failing first.
+- **C1, C2: a stored Claude output kept the words of a private record without its audience.** A ProjectSnapshot was
+  stored at the asker's clearance with no audience, so a peer outside the chat (or another technician) and the board
+  agent read it; an Answer was raised to manager but the board agent, reading as nobody at manager, still got it.
+  - The tool layer now records what was read. Each scrubbed tool's `run(input, viewer, read)` adds to `read` every
+    record with an audience that its result holds (by the ids in the result before the scrub, only those the viewer's
+    view holds). This covers chats, jobs, Issues, Drafts, Suggestions and earlier stored answers, whether Claude cites
+    them or not. The Site Agent passes one `read` set per turn and keeps it server-side; it is never returned.
+  - `audienceOf` (`src/answer-evidence.mjs`) is the intersection of the audiences of everything the turn read or
+    cites. `writeAnswer` and `writeSnapshot` store it as the output's `audience`, so only people in every source
+    audience read it. An empty intersection leaves only a manager with an id. A nobody reader (the board agent) never
+    reads an audience record, by the ontology rule. An output that read nothing private is stored as before.
+  - `quotesBoard` also blanks, for a nobody reader, a stored Answer or Snapshot citing any record with an audience:
+    one stored before this fix has no audience of its own.
+  - The other stored Claude outputs were checked. The Copilot stores nothing. The board agent asks as nobody, so it
+    reads no audience record and its board chat and conclusion drafts can't carry one. Board passages are written by
+    people.
+- **I1: person ids in other spellings.** The unnamer's id match takes P or fullwidth Ｐ, then up to three
+  non-alphanumerics of any kind (spaces, tabs, newlines, NBSP, U+2212, `(`, `=`, `+`, `|`, `#`, `,`), then 2–4
+  digits in any script, read by value (`０３１` is 031). A P after a letter or digit (`10PAC10AP001`), or with one
+  digit (P1–P4), is untouched; the Phase E keep-lists still pass.
+- **M1: phone numbers.** A Message's text and an Execution step's note lose SA-shaped numbers (`+27 60 000 1031`,
+  `060 000 1031`); readings and dates are untouched.
+- **Limits recorded, not fixed:**
+  - M2: a personal chat's id carries its person's id (`CHN-P-028`), so Claude reads it as `CHN-[withheld]` and can't
+    cite the chat; it cites the message ids instead.
+  - M3: initials ("ZZ"), a three-letter prefix ("Zan"), digit-for-letter spellings ("N0msa"), "person 31" and a split
+    id ("P-0 31") still pass the unnamer.
+  - M4: a ProgressClaim copies a chat message's text with no audience (the seed in `src/generate.mjs` and the claim action in `src/actions.mjs`),
+    so the claim's text is readable outside the group chat. That predates G1a.
+  - `audience` lists person ids, so a stored output now names the people it is for. It is the same field every Issue
+    and Draft carries, and no tool hands it to Claude (the scrub drops person ids).
+
 **Tests.** `test/phase-g.test.mjs` ("G1a"): a technician reads only their own chats and jobs (get, events, search); a
 manager reads another person's message text with every seed name and `P-0xx` id withheld; a planner (supervisor)
 does not see the crew's jobs or anyone's chat, and a shift supervisor sees his crew's jobs but not their chats; the

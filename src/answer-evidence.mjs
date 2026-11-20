@@ -68,13 +68,20 @@ export function answerEvidence(ont, tel, viewer, citations = []) {
 // (a question can name a person): ont.view then hides it from anyone below. Records with an audience (an Issue, a Draft)
 // are hidden from peers below manager, so an answer that may quote one (any Claude answer, which reads through the
 // asker's tools, or one citing such a record) is kept at manager or above.
-export function writeAnswer(ont, viewer, { answer, citations, model }, at) {
+// The audience a stored Claude output keeps: everyone in every audience of the records it read or cites (a chat, a
+// job, an Issue, an earlier answer), so no one outside any of them reads it, nor a nobody (board) reader; [] leaves a
+// manager with an id only; null when it read nothing private (G1a review, C1 and C2)
+export const audienceOf = (ont, ids) => {
+  const all = [...new Set(ids.map((id) => String(id).split(/[@#]/)[0]))].map((id) => ont.get(id)?.audience).filter(Array.isArray);
+  return all.length ? all.reduce((a, b) => a.filter((x) => b.includes(x))) : null;
+};
+export function writeAnswer(ont, viewer, { answer, citations, model, audience = null }, at) {
   const ids = [...new Set(citations.map((c) => String(c.id).split(/[@#]/)[0]))].filter((id) => ont.get(id));
   const quotesPrivate = !!model || ids.some((id) => ont.get(id).audience);
   const minClearance = quotesPrivate && rank(viewer.clearance) < rank("manager") ? "manager" : viewer.clearance;
   // the next number after the highest kept: a removed newest answer's number is used again (an older removed one's never)
   const n = Math.max(0, ...ont.list("Answer").map((x) => Number(x.id.slice(4)) || 0)) + 1;
-  const a = ont.upsert({ id: `ANS-${n}`, type: "Answer", at, minClearance, by: "Site Agent", model, answer, citations });
+  const a = ont.upsert({ id: `ANS-${n}`, type: "Answer", at, minClearance, by: "Site Agent", model, answer, citations, ...(audience ? { audience } : {}) });
   for (const id of ids) ont.link(a.id, "CITES", id);
   return a;
 }
