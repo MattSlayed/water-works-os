@@ -1793,3 +1793,43 @@ Tests: the "G2 review 4" tests in `test/phase-g-safety.test.mjs`, each seen fail
   - M-3: `schedule_work` refuses a closed or cancelled work order, so also one Odoo ended. That was repro B's path.
 - Limits: a grant made while the work order was live is not brought back by an Odoo reopen (as before). Reconcile
   scans every Grant on each action; grants are few.
+
+#### G2 review round 5
+
+The round-5 reviewer failed 5ded57c: an undo could restore an assignment and its grant without the gate and without a
+live decision (I-1), and undoing a schedule removed a grant a running job still needed (I-2). Tests: the "G2 review 5"
+tests in `test/phase-g-safety.test.mjs`, each seen failing first. The reviewer's probes p1, p6 and p7 now show the
+intended behaviour.
+- [x] **A grant stands on its reasons.** A job Grant's `by` lists them:
+  - an assignment (`assign`), which stands while the person is the assignee;
+  - a job (`job`, with its Execution), which stands while that Execution runs.
+
+  A reason made by an action names its Decision (`dec`, filled in by `apply` once the Decision exists) and falls when
+  that decision is reversed. A reason made by an undo has no `dec`; it names the reverser who passed the gate (`by`).
+  `reconcileGrants(ont, reversing)` keeps only standing reasons and drops a grant with none or on an ended work order.
+  It runs after every action, inside every undo (with the decision being undone counted as reversed), before
+  `schedule_work` links the new assignee, and after an Odoo sync. It never adds a grant.
+- [x] **I-1: an undo runs the gate.** The undos no longer restore grants as they were. An undo that makes someone need
+  sight again runs `competent()` for them, with the reverser as the human, before it changes anything (`regate`):
+  - the earlier assignee coming back (`schedule_work`);
+  - the assignee and the jobs coming back with a reopened work order (`update_work_order`'s close or cancel, and the
+    last `complete_step`);
+  - the abandoned job running again (`abandon_execution`).
+
+  A person who is not qualified makes the undo refuse, naming the competence and not the person: repro (a). One who is
+  qualified gets a reason by the reverser: in repro (b), P-034 comes back granted by the reverser, not by the reversed D2.
+  `reverse` passes the reverser to the revert.
+- [x] **I-2: the running job is its own reason.** `start_execution` adds a `job` reason, also when the person already
+  held a grant from the assignment. The undos of `schedule_work` and `start_execution` never delete a grant; the
+  reconcile decides. Undoing the schedule under a running job leaves its sight, and its step completes.
+  `competent()` lets a person who already holds a grant on the work order start their own job without a new human.
+- [x] **Minors.**
+  - M-a: the replaced assignee's grant is dropped before the `ASSIGNED_TO` link is made, so the link event never
+    reaches them.
+  - M-b (lead's decision): the own grant keeps only the person's Execution. The Brief joins the job grant's objects and
+    ends with it.
+  - M-c: `overlay` drops a legacy `grants` field from saved objects.
+- Limits:
+  - An undo's gate skips a person who sees the work order by right, as before: their competence is checked where it
+    always was, except on an abandon's undo, which checks it for everyone.
+  - Reasons from undos carry no decision, so only a change of assignee or the job's end removes them.

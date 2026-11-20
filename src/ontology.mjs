@@ -115,13 +115,14 @@ export function createOntology({ objects = [], links = [] } = {}) {
     return !!mine && (mine.has(o.id) || ((o.type === "IsolationPoint" || (o.type === "Permit" && o.state === "open")) && mine.has(o.assetId)));
   };
   // A viewer sees an object unless it sits in a zone above the viewer's clearance, or names an audience the viewer is not in.
-  const view = (viewer) => {
+  // { grants: false }: what the viewer sees by right alone, for the gate that decides whether a grant is needed
+  const view = (viewer, { grants = true } = {}) => {
     const r = rank(viewer && viewer.clearance);
     const visible = (o) => {
       if (o.minClearance && rank(o.minClearance) > r) return false;
       // a manager sees every audience; nobody (no id, as the board agent reads) is in none (Phase D review 1)
       if (o.audience && (r < rank("manager") || !viewer?.id) && !o.audience.includes(viewer && viewer.id)) return false;
-      if (viewer?.id && granted(o, viewer.id)) return true;
+      if (grants && viewer?.id && granted(o, viewer.id)) return true;
       // An object spanning several zones (a plant Line) is hidden if any of them is above the viewer.
       if (o.zones && o.zones.some((zid) => byId.has(zid) && rank(byId.get(zid).clearance) > r)) return false;
       const z = zoneOf(o);

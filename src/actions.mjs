@@ -158,34 +158,54 @@ const isolatedPermit = (ont, assetId) => assetIsolation(ont, assetId);
 // the competence or the work order, never the person.
 // Assignment grants sight (product owner ruling, G2 review round 3): a person who can't see the work order only because
 // of its zone may still be given it, by a human at supervisor clearance or above (the actor, or the approver of an
-// agent's proposal). Returns whether the caller must grant sight.
+// agent's proposal), or by the reverser of an undo that brings them back (review round 5). A person already holding a
+// grant on it (a supervisor assigned them) needs no new human to start their own job. Returns whether the person needs a
+// grant (they don't see the work order by right); the caller adds its reason.
+const byRight = (ont, wo, pid) => { const x = ont.get(pid); return x?.type === "Person" && !!ont.view({ id: x.id, clearance: x.clearance }, { grants: false }).get(wo.id); };
 const competent = (ont, wo, personId, ctx, who) => {
   const person = ont.get(personId);
   if (person?.type !== "Person") throw new Error(`${who} can't see ${wo.id}`);
-  const sees = !!ont.view({ id: person.id, clearance: person.clearance }).get(wo.id);
-  const human = ont.get(ctx.actor.kind === "person" ? actorId(ctx) : ctx.approvedBy ?? "");
-  if (!sees && !(grantable(person, wo) && human?.type === "Person" && rank(human.clearance) >= rank("supervisor"))) throw new Error(`${who} can't see ${wo.id}`);
+  const right = byRight(ont, wo, person.id), held = !ctx.reverser && !!ont.get(`GRT-${wo.id}-${person.id}`);
+  const human = ont.get(ctx.reverser ? ctx.reverser.id : ctx.actor.kind === "person" ? actorId(ctx) : ctx.approvedBy ?? "");
+  if (!right && !(grantable(person, wo) && (held || (human?.type === "Person" && rank(human.clearance) >= rank("supervisor"))))) throw new Error(`${who} can't see ${wo.id}`);
   const asset = ont.get(wo.assetId), q = qualifies(person, ont.list("Competency"), { asset, zone: ont.get(asset?.zoneId ?? ""), wo }, ctx.now().slice(0, 10));
   if (!q.ok) throw new Error(`${who} needs ${q.need.type}: ${q.reasons.join("; ")}`);
-  return !sees;
+  return !right;
 };
 // Grants are private Grant records (people data, audience: the grantee), never fields on plant objects (G2 review round
-// 4). A job grant gives the person a work order, its asset and the asset's zone (for its hazard); the view derives the
-// asset's open permits and isolation points from it. An own grant keeps their Execution and Brief theirs after the job.
-const grantJob = (ont, wo, pid, ctx) => {
-  const id = `GRT-${wo.id}-${pid}`;
-  if (ont.get(id)) return { id, undo: () => {} };
-  create(ont, { id, type: "Grant", kind: "job", to: pid, wo: wo.id, objects: [wo.id, wo.assetId, ont.get(wo.assetId)?.zoneId].filter((x) => x && ont.get(x)), audience: [pid], minClearance: null, at: ctx.now() });
-  return { id, undo: () => { if (ont.get(id)) ont.remove(id); } };
+// 4). A job grant gives the person a work order, its asset, the asset's zone (for its hazard) and their Briefs on it; the
+// view derives the asset's open permits and isolation points from it. An own grant keeps only their Execution (round 5).
+// A job grant stands on its reasons (round 5): an assignment ("assign") while the person is the assignee, a job ("job")
+// while that Execution runs. A reason made by an action names its Decision (`dec`, filled in by apply) and falls when that
+// decision is reversed; one an undo made names the reverser who passed the gate (`by`, no `dec`). Made only through the gate.
+const PENDING = "PENDING";
+const addReason = (ont, wo, pid, reason, ctx, extra = []) => {
+  const id = `GRT-${wo.id}-${pid}`, cur = ont.get(id);
+  const human = ctx.reverser ? ctx.reverser.id : ctx.actor.kind === "person" ? actorId(ctx) : ctx.approvedBy ?? null;
+  const objects = [...new Set([...(cur?.objects || [wo.id, wo.assetId, ont.get(wo.assetId)?.zoneId].filter((x) => x && ont.get(x))), ...extra])];
+  ont.upsert({ ...(cur || { id, type: "Grant", kind: "job", to: pid, wo: wo.id, audience: [pid], minClearance: null, at: ctx.now() }), objects,
+    by: [...(cur?.by || []), { kind: reason.kind, ...(reason.ex ? { ex: reason.ex } : {}), dec: ctx.reverser ? null : PENDING, by: human, at: ctx.now() }] });
+  return id;
 };
-// A job grant stands only while its work order is live and the person is its assignee or runs a job on it. Run after every
-// action and every undo (apply wraps both), and after an Odoo sync; removes the rest. Returns the undo, which puts them back
-// (the decision's undo then reconciles again, so only what the restored state justifies stays).
-export const reconcileGrants = (ont) => {
-  const live = (g) => { const wo = ont.get(g.wo); return !!wo && !["closed", "cancelled"].includes(wo.state) && (wo.assigneeId === g.to || ont.list("Execution", (e) => e.workOrderId === wo.id && e.personId === g.to && e.state === "running").length > 0); };
-  const gone = ont.list("Grant", (g) => g.kind === "job" && !live(g)).map((g) => ({ ...g }));
-  gone.forEach((g) => ont.remove(g.id));
-  return () => gone.forEach((g) => { if (!ont.get(g.id)) ont.upsert(g); });
+// Keep each job grant's standing reasons, and drop a grant with none or on an ended work order. Run after every action and
+// inside every undo (apply wraps both; reversing: the decision being undone), and after an Odoo sync. Never adds a grant.
+export const reconcileGrants = (ont, reversing = null) => {
+  for (const g of ont.list("Grant", (x) => x.kind === "job")) {
+    const wo = ont.get(g.wo), live = !!wo && !["closed", "cancelled"].includes(wo.state);
+    const decided = (r) => !r.dec || r.dec === PENDING || (r.dec !== reversing && ont.get(r.dec)?.type === "Decision" && !ont.get(r.dec).reversed);
+    const stands = (r) => decided(r) && (r.kind === "assign" ? wo.assigneeId === g.to : ont.get(r.ex)?.state === "running");
+    const keep = live ? (g.by || []).filter(stands) : [];
+    if (!keep.length) ont.remove(g.id);
+    else if (keep.length < (g.by || []).length) ont.upsert({ id: g.id, type: "Grant", by: keep });
+  }
+};
+// An undo that makes people need sight again (an assignee back, a job running again) runs the gate for each, with the
+// reverser as the human, before it changes anything (it throws to refuse); returns what adds their reasons afterwards.
+const regate = (ont, wo, needs, ctx, by) => {
+  if (!by) return () => {}; // no reverser named: nothing is granted (the safe direction)
+  const rc ={ ...ctx, actor: by, approvedBy: null, reverser: by };
+  const ok = needs.filter((n, i) => n.pid && !byRight(ont, wo, n.pid) && needs.findIndex((m) => m.pid === n.pid && m.kind === n.kind && m.ex === n.ex) === i && competent(ont, wo, n.pid, rc, n.kind === "assign" ? "the assignee" : "the person"));
+  return () => ok.forEach((n) => addReason(ont, ont.get(wo.id), n.pid, n, rc));
 };
 // a notice to one person about a work order they see (by right or a grant), at no level above their own: the audience limits it
 const noticeLevel = (ont, woId, person) => (rank(neededLevel(ont, woId)) > rank(person.clearance) ? person.clearance : neededLevel(ont, woId));
@@ -584,16 +604,21 @@ export const ACTIONS = {
       create(ont, { id: nextId("NTF"), type: "Notification", to: [id], audience: [id], minClearance: neededLevel(ont, p.workOrderId),
         message: `${SYSTEMS[ctx.actor.id] ?? ctx.actor.id} reopened ${p.workOrderId} (${String(p.patch.state).replace(/_/g, " ")}); start a new job to work it`, aboutId: p.workOrderId, at: ctx.now() });
     }
-    return { objects: [p.workOrderId], revert: () => {
+    return { objects: [p.workOrderId], revert: (rev) => {
       // a job started since the reopen would be left running on a closed work order (review 5, I-2)
       if (p.patch.state && ["cancelled", "closed"].includes(was) && ont.list("Execution", (e) => e.workOrderId === p.workOrderId && e.state === "running").length) throw new Error(`a job is running on ${p.workOrderId}; end it first`);
       // the jobs the close or cancel ended come back only with the work order's old state (setProps keeps a state changed since)
       if (ended && ont.get(p.workOrderId)?.state !== p.patch.state) throw new Error(`${p.workOrderId} has changed since; its job stays ended`);
+      // the work order lives again: its assignee and the people of the jobs that come back need sight, through the gate (G2 round 5)
+      const regrant = ends && !["closed", "cancelled"].includes(was) && ont.get(p.workOrderId)?.state === p.patch.state
+        ? regate(ont, ont.get(p.workOrderId), [{ pid: ont.get(p.workOrderId).assigneeId, kind: "assign" }, ...jobs.map((e) => ({ pid: e.personId, kind: "job", ex: e.id }))], ctx, rev) : () => {};
       undoJobs();
       // the close's unanswered Debrief goes with it; the next close drafts a new one (Phase E review 1)
       if (p.patch.state === "closed" && was !== "closed") for (const d of ont.list("Draft", (x) => x.kind === "debrief" && x.aboutId === p.workOrderId && x.state === "draft")) setProps(ont, d.id, { state: "withdrawn" });
       undoLeft();
-      return undo(); // undo() reports the fields kept
+      const out = undo(); // undo() reports the fields kept
+      regrant();
+      return out;
     } };
   }),
   draft_document: def("draft", "act", ["kind", "title", "body"], (ont, p, ctx) => {
@@ -621,17 +646,27 @@ export const ACTIONS = {
     const before = ont.get(p.workOrderId);
     // an ended work order (closed, cancelled, or ended by Odoo) is not scheduled: that reopened it (G2 review round 4, M-3)
     if (["closed", "cancelled"].includes(before.state)) throw new Error(`${before.id} is ${before.state}`);
-    // assignment grants sight (review round 3); the previous assignee's grant goes in apply's reconcileGrants
-    const grant = competent(ont, before, p.assigneeId, ctx, "the assignee"), g = grant ? grantJob(ont, before, p.assigneeId, ctx) : null;
+    // assignment grants sight (review round 3), with the assignment as its reason (round 5)
+    const gid = competent(ont, before, p.assigneeId, ctx, "the assignee") ? addReason(ont, before, p.assigneeId, { kind: "assign" }, ctx) : null;
     const undo = setProps(ont, p.workOrderId, { assigneeId: p.assigneeId, planned: p.window || null, state: "scheduled" });
+    // the replaced assignee's grant goes before the link to the new one is made, so its event never reaches them (round 5, M-a)
+    reconcileGrants(ont);
     ont.link(p.workOrderId, "ASSIGNED_TO", p.assigneeId);
     // the assignee is told, only if their own view holds the work order; the tag only if it holds the asset (Phase F re-run)
     const wo = ont.get(p.workOrderId), who = ont.get(p.assigneeId), v = who?.type === "Person" ? ont.view({ id: who.id, clearance: who.clearance }) : null;
     const tag = v?.get(wo.assetId) ? ont.get(wo.assetId).positionTag || wo.assetId : null, by = ont.get(actorId(ctx))?.name || actorId(ctx);
     // levelled at no more than the assignee's own clearance, so a grantee reads it (review round 4, M-1)
     const note = v?.get(wo.id) ? create(ont, { id: nextId("NTF"), type: "Notification", to: [who.id], audience: [who.id], minClearance: noticeLevel(ont, wo.id, who), message: `${by} scheduled you on ${wo.id}: ${wo.title}${tag ? ` (${tag})` : ""}${p.window ? `, ${p.window}` : ""}`, aboutId: wo.id, at: ctx.now() }).id : null;
-    // the decision records the grant; its undo takes it back (and apply's wrapper gives the previous assignee theirs again)
-    return { objects: [p.workOrderId], ...(g ? { params: { ...p, grantedSight: ont.get(g.id).objects } } : {}), revert: () => { if (note && ont.get(note)) ont.remove(note); g?.undo(); return undo(); } };
+    // the decision records the grant. Its undo never deletes a grant (apply's wrapper drops what no reason holds); an undo
+    // that brings the earlier assignee back runs the gate for them first, with the reverser as the human (round 5, I-1)
+    return { objects: [p.workOrderId], ...(gid ? { params: { ...p, grantedSight: ont.get(gid).objects } } : {}), revert: (rev) => {
+      const back = before.assigneeId && ont.get(p.workOrderId).assigneeId === p.assigneeId ? before.assigneeId : null;
+      const regrant = back ? regate(ont, ont.get(p.workOrderId), [{ pid: back, kind: "assign" }], ctx, rev) : () => {};
+      if (note && ont.get(note)) ont.remove(note);
+      const out = undo();
+      regrant();
+      return out;
+    } };
   }),
   // A technician asks for a permit (Phase C ruling 7): a request, and the shift supervisor who can see the asset is told
   request_permit: def("act", "propose", ["assetId"], (ont, p, ctx) => {
@@ -829,10 +864,9 @@ export const ACTIONS = {
     oneJob(ont, asset || { id: wo.assetId });
     const proc = currentProcedure(ont.list("Procedure"), asset && asset.template);
     if (!proc) throw new Error(`no released procedure for ${wo.id}`);
-    const g = grant ? grantJob(ont, wo, p.personId, ctx) : null;
     const { ex, revert } = openExecution(ont, wo, p.personId, proc, ctx.now());
-    // a person who sees the job by a grant keeps their own Execution and Brief after it ends (an own grant, below)
-    const held = !!ont.get(`GRT-${wo.id}-${p.personId}`);
+    // the running job is its own reason for the grant (round 5, I-2): an undo of the schedule leaves it while the job runs
+    const gid = grant ? addReason(ont, wo, p.personId, { kind: "job", ex: ex.id }, ctx) : null;
     // the job is held to the specs confirmed when it starts; a later change never moves it (job brief design §6)
     // a new version may reword the step (rev D did): then the step that takes this part's measure holds the spec (A2 review round 3)
     const byReading = (x) => proc.steps.find((st) => st.requires?.reading?.partName === x.partName && st.requires.reading.measure === x.measure);
@@ -845,8 +879,12 @@ export const ACTIONS = {
     const pv = ont.view({ id: person.id, clearance: person.clearance }), b = jobBrief(pv, wo.id, { now: ctx.now(), jobs: pastJobs(ont, pv, wo.assetId) });
     const br = b && create(ont, { id: nextId("BRF"), type: "Brief", executionId: ex.id, workOrderId: wo.id, assetId: wo.assetId, personId: person.id, at: ctx.now(),
       specVersions: b.specVersions, correctionIds: b.correctionIds, lines: b.lines, audience: [...new Set([person.id, person.supervisorId, sm && sm.id].filter(Boolean))] }, [["FOR", ex.id]]);
-    const own = held ? create(ont, { id: `GRT-${ex.id}`, type: "Grant", kind: "own", to: person.id, wo: wo.id, objects: [ex.id, br?.id].filter(Boolean), audience: [person.id], minClearance: null, at: ctx.now() }).id : null;
-    return { objects: [ex.id, wo.id, ...(br ? [br.id] : [])], ...(g ? { params: { ...p, grantedSight: ont.get(g.id).objects } } : {}), revert: () => { revert(); if (br) ont.remove(br.id); if (own && ont.get(own)) ont.remove(own); g?.undo(); } };
+    // the Brief carries the asset's content, so it follows the job grant and ends with it; the person keeps only their own
+    // Execution, by an own grant (round 5, M-b product decision)
+    if (gid && br) ont.upsert({ id: gid, type: "Grant", objects: [...new Set([...ont.get(gid).objects, br.id])] });
+    const own = gid ? create(ont, { id: `GRT-${ex.id}`, type: "Grant", kind: "own", to: person.id, wo: wo.id, objects: [ex.id], audience: [person.id], minClearance: null, at: ctx.now() }).id : null;
+    // the undo never deletes the job grant: apply's wrapper drops it when no reason holds it any more
+    return { objects: [ex.id, wo.id, ...(br ? [br.id] : [])], ...(gid ? { params: { ...p, grantedSight: ont.get(gid).objects } } : {}), revert: () => { revert(); if (br) ont.remove(br.id); if (own && ont.get(own)) ont.remove(own); } };
   }),
   // a job left running (after a restart its start can no longer be undone) is cancelled by a supervisor, with a reason (review 2, I-1)
   abandon_execution: def("act", "human", ["executionId", "reason"], (ont, p, ctx) => {
@@ -855,11 +893,14 @@ export const ACTIONS = {
     if (typeof p.reason !== "string" || !p.reason.trim()) throw new Error("say why the job is abandoned");
     const undo = setProps(ont, ex.id, { state: "cancelled" });
     // the job comes back only to someone still competent for it (G2 review round 2)
-    return { objects: [ex.id], revert: () => { if (woOver(ont, ex)) throw new Error(`${ex.workOrderId} is ${ont.get(ex.workOrderId).state}`); oneJob(ont, ont.get(ex.assetId) || { id: ex.assetId });
-      // the job runs again, so its person must see it again: a grant as at the start, or refused (review round 4, M-2)
+    return { objects: [ex.id], revert: (rev) => { if (woOver(ont, ex)) throw new Error(`${ex.workOrderId} is ${ont.get(ex.workOrderId).state}`); oneJob(ont, ont.get(ex.assetId) || { id: ex.assetId });
+      // the job runs again, so its person must see it again: through the gate with the reverser, or refused (review rounds 4-5)
       const wo = ont.get(ex.workOrderId);
-      if (wo && competent(ont, wo, ex.personId, ctx, "the person")) grantJob(ont, wo, ex.personId, ctx);
-      return undo(); } };
+      const regrant = wo ? regate(ont, wo, [{ pid: ex.personId, kind: "job", ex: ex.id }], ctx, rev) : () => {};
+      if (wo && byRight(ont, wo, ex.personId)) competent(ont, wo, ex.personId, ctx, "the person");
+      const out = undo();
+      regrant();
+      return out; } };
   }, "supervisor"),
   complete_step: def("act", "act", ["executionId", "step"], (ont, p, ctx) => {
     const ex = ont.get(p.executionId);
@@ -895,7 +936,7 @@ export const ACTIONS = {
     ont.upsert({ id: ex.id, type: "Execution", steps, specNotice, ...(last ? { state: "done", finishedAt: ctx.now() } : {}) });
     const undoWo = last ? setProps(ont, ex.workOrderId, { state: "closed", closed: ctx.now().slice(0, 10) }) : null;
     const undoLeft = last ? permitLeftOpen(ont, ex.workOrderId, ctx) : null;
-    const revert = () => {
+    const revert = (rev) => {
       const now = ont.get(ex.id), doneSteps = now.steps.filter((s) => s.state === "done");
       if (doneSteps[doneSteps.length - 1].step !== next.step) throw new Error(`reverse the later steps of ${ex.id} first`);
       if (!["running", "done"].includes(now.state)) throw new Error(`${ex.id} is ${now.state}`);
@@ -903,13 +944,16 @@ export const ACTIONS = {
       if (last && ont.get(ex.workOrderId)?.state === "cancelled") throw new Error(`${ex.workOrderId} is cancelled`);
       if (sampleId && ont.get(det.id).status !== "suggested") throw new Error(`${det.id} has been reviewed with this sample; reverse the review first`);
       if (last) oneJob(ont, ont.get(ex.assetId) || { id: ex.assetId }); // the job runs again (review 4, I-1)
+      // the job runs again on a live work order: its person and the assignee need sight, through the gate (G2 round 5)
+      const wo = ont.get(ex.workOrderId), regrant = last && wo ? regate(ont, wo, [{ pid: ex.personId, kind: "job", ex: ex.id }, { pid: wo.assigneeId, kind: "assign" }], ctx, rev) : () => {};
       ont.upsert({ id: ex.id, type: "Execution", state: "running", finishedAt: null, steps: now.steps.map((s) => (s.step === next.step ? { ...s, state: "todo", at: null, minutes: null, value: null, inBand: null, readingId: null, specId: null, specVersion: null, note: null } : s)), specNotice: moved ? null : now.specNotice || null });
       if (readingId) setProps(ont, readingId, { state: "withdrawn" });
       if (sampleId) {
         setProps(ont, sampleId, { state: "withdrawn" });
         undoDet();
       }
-      if (undoWo) { undoWo(); undoLeft(); } // the close's end of grants is undone by apply's wrapper
+      if (undoWo) { undoWo(); undoLeft(); }
+      regrant();
     };
     return { objects: [ex.id, ...(readingId ? [readingId] : []), ...(sampleId ? [sampleId] : []), ...(last ? [ex.workOrderId] : [])], revert };
   }),
@@ -1274,16 +1318,22 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
 
   function apply(action, params, actor, extra = {}) {
     const res = ACTIONS[action].apply(ont, params, { actor, now, connectors, tel, approvedBy: extra.approvedBy || null, serverMade: extra.serverMade === true });
-    // a grant stands only with a live assignment or a running job, after every action and every undo (G2 review round 4):
-    // the undo puts back what this action's reconcile removed, then reconciles the restored state again
-    const unreconcile = reconcileGrants(ont), revert = res.revert;
-    if (revert) res.revert = () => { const out = revert(); unreconcile(); reconcileGrants(ont); return out; };
+    // a grant stands only on a standing reason, after every action and inside every undo (G2 review rounds 4-5). The undo
+    // restores no grant itself: an undo that brings someone back runs the gate (regate); this drops what no reason holds,
+    // the decision being undone counting as reversed. rev: the person reversing, passed on to the action's revert.
+    reconcileGrants(ont);
+    let decId = null;
+    const revert = res.revert;
+    if (revert) res.revert = (rev) => { const out = revert(rev); reconcileGrants(ont, decId); return out; };
     const dec = ont.upsert({ zoneId: zoneFor(params), audience: audienceFor(params),
       minClearance: res.minClearance ?? null, id: nextId("DEC"), type: "Decision", action, params: ACTIONS[action].redact ? ACTIONS[action].redact(params, res) : res.params ?? params, actorId: actor.id, actorKind: actor.kind, onBehalfOf: actor.onBehalfOf || null, autonomy: extra.autonomy || null,
       approvedBy: extra.approvedBy || null, proposalId: extra.proposalId || null, runId: extra.runId || null,
       constraintsChecked: extra.constraintsChecked || null, evidenceAges: extra.evidenceAges || null,
       assetId: params.assetId || null, objects: res.objects, reversible: !!res.revert && !extra.final, reversed: false, at: now()
     });
+    decId = dec.id;
+    // each grant reason this action made names its decision
+    for (const g of ont.list("Grant", (x) => (x.by || []).some((r) => r.dec === PENDING))) ont.upsert({ id: g.id, type: "Grant", by: g.by.map((r) => (r.dec === PENDING ? { ...r, dec: dec.id } : r)) });
     if (res.revert && !extra.final) reverts.set(dec.id, res.revert);
     for (const id of res.objects) if (ont.get(id)) ont.link(dec.id, "PRODUCED", id);
     log({ actor: actor.id, actorKind: actor.kind, signedIn: actor.signedIn ?? extra.signedIn ?? null, action, outcome: "done", ref: dec.id, objects: res.objects, approvedBy: extra.approvedBy || null });
@@ -1401,7 +1451,7 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
     const f = reverts.get(decisionId);
     if (!f) return refuse("reverse", by, "not reversible");
     let kept = [];
-    try { kept = (f() || {}).kept || []; } catch (e) { return refuse("reverse", by, e.message); }
+    try { kept = (f(by) || {}).kept || []; } catch (e) { return refuse("reverse", by, e.message); }
     reverts.delete(decisionId);
     ont.upsert({ id: decisionId, type: "Decision", reversed: true, reversedBy: by && by.id, reversedAt: now(), ...(kept.length ? { kept } : {}) });
     log({ actor: by && by.id, actorKind: by && by.kind, signedIn: by?.signedIn ?? null, action: "reverse", outcome: "done", ref: decisionId, ...(kept.length ? { kept } : {}) });

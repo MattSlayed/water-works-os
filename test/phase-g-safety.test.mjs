@@ -512,3 +512,76 @@ test("G2 review 4, I-3: grants are private records, never on the plant objects o
     }
   } finally { srv.close(); }
 });
+
+// ---- review round 5: a grant is made only through the gate, and stands only on a live, unreversed reason ----
+const lapse = (s, pid) => { for (const c of s.ont.list("Competency", (c) => c.personId === pid)) s.ont.upsert({ id: c.id, type: "Competency", validTo: "2020-01-01" }); };
+
+test("G2 review 5, I-1: an undo that brings an assignee back runs the gate with the reverser, and records why the grant stands", () => {
+  // (a) the earlier assignee has lapsed: the undo is refused, naming the competence, not the person
+  let s = createSystem({ seed: 7 });
+  let wo = act(s, "P-009", "create_work_order", { assetId: CHLA, title: "lapse" }).objects[0];
+  const d1 = act(s, "P-009", "schedule_work", { workOrderId: wo, assigneeId: "P-034" });
+  assert.deepEqual(s.ont.get(`GRT-${wo}-P-034`).by.map((e) => e.dec), [d1.id], "the grant names the decision that made it");
+  const d2 = act(s, "P-009", "schedule_work", { workOrderId: wo, assigneeId: "P-033" });
+  lapse(s, "P-034");
+  const r = s.actions.reverse(d2.id, as(s, "P-009"));
+  assert.equal(r.status, "refused");
+  assert.match(r.reason, /the assignee needs trade:fitter: trade:fitter lapsed on 2020-01-01/);
+  noName(s, r.reason.replace(/^.*?: /, ""));
+  assert.deepEqual([s.ont.get(wo).assigneeId, sees(s, "P-034", wo)], ["P-033", false]);
+  // (b) a reversed decision is no reason: undoing D2 then D3 brings P-034 back through the gate, granted by the reverser
+  s = createSystem({ seed: 7 });
+  wo = act(s, "P-009", "create_work_order", { assetId: CHLA, title: "chain" }).objects[0];
+  act(s, "P-009", "schedule_work", { workOrderId: wo, assigneeId: "P-033" });
+  const b2 = act(s, "P-009", "schedule_work", { workOrderId: wo, assigneeId: "P-034" });
+  const b3 = act(s, "P-009", "schedule_work", { workOrderId: wo, assigneeId: "P-033" });
+  assert.equal(s.actions.reverse(b2.id, as(s, "P-009")).status, "done");
+  assert.equal(sees(s, "P-034", wo), false);
+  assert.equal(s.actions.reverse(b3.id, as(s, "P-008")).status, "done");
+  assert.deepEqual([s.ont.get(wo).assigneeId, sees(s, "P-034", wo)], ["P-034", true]);
+  const why = s.ont.get(`GRT-${wo}-P-034`).by;
+  assert.ok(why.some((e) => !e.dec && e.by === "P-008" && e.kind === "assign"), JSON.stringify(why));
+  assert.ok(!why.some((e) => e.dec === b2.id), "the reversed decision is not kept as a reason");
+  // and with P-034 lapsed, that undo is refused too
+  const s3 = createSystem({ seed: 7 });
+  const w3 = act(s3, "P-009", "create_work_order", { assetId: CHLA, title: "chain" }).objects[0];
+  act(s3, "P-009", "schedule_work", { workOrderId: w3, assigneeId: "P-033" });
+  act(s3, "P-009", "schedule_work", { workOrderId: w3, assigneeId: "P-034" });
+  const c3 = act(s3, "P-009", "schedule_work", { workOrderId: w3, assigneeId: "P-033" });
+  lapse(s3, "P-034");
+  assert.equal(s3.actions.reverse(c3.id, as(s3, "P-009")).status, "refused");
+});
+
+test("G2 review 5, I-2: undoing the schedule leaves a running job's sight; the job's own reason holds it", () => {
+  const s = createSystem({ seed: 7 });
+  const wo = act(s, "P-009", "create_work_order", { assetId: CHLA, title: "s2b" }).objects[0];
+  const d1 = act(s, "P-009", "schedule_work", { workOrderId: wo, assigneeId: "P-034" });
+  const pt = act(s, "P-009", "open_permit", { assetId: CHLA, kind: "general", holderId: "P-034" }).objects[0];
+  act(s, "P-009", "record_isolation", { permitId: pt, point: "chlorine supply valve" });
+  act(s, "P-008", "verify_isolation", { permitId: pt, point: "chlorine supply valve" });
+  const ex = act(s, "P-034", "start_execution", { workOrderId: wo, personId: "P-034" }).objects[0];
+  assert.equal(s.actions.reverse(d1.id, as(s, "P-009")).status, "done");
+  for (const id of [wo, CHLA, pt]) assert.equal(sees(s, "P-034", id), true, `${id} while the job runs`);
+  assert.equal(s.actions.invoke({ action: "complete_step", params: { executionId: ex, step: 1 }, actor: as(s, "P-034") }).status, "done");
+});
+
+test("G2 review 5 minors: the replaced assignee hears no link event; the Brief ends with the job; a saved legacy grants field is dropped", async () => {
+  const s = createSystem({ seed: 7 }), o = s.ont;
+  const wo = act(s, "P-009", "create_work_order", { assetId: CHLA, title: "events" }).objects[0];
+  act(s, "P-009", "schedule_work", { workOrderId: wo, assigneeId: "P-033" });
+  // M-a: when the link to the new assignee is made, the old one no longer sees the work order
+  let oldSaw = null;
+  o.on((e) => { if (e.kind === "link" && e.rel === "ASSIGNED_TO" && e.id === wo) oldSaw = sees(s, "P-033", wo); });
+  act(s, "P-009", "schedule_work", { workOrderId: wo, assigneeId: "P-034" });
+  assert.equal(oldSaw, false);
+  // M-b: after an abandon the person keeps their Execution, not the Brief (it carries the asset's content)
+  const d = act(s, "P-009", "start_execution", { workOrderId: wo, personId: "P-032" });
+  const ex = d.objects[0], br = d.objects.find((x) => x.startsWith("BRF"));
+  assert.ok(br && sees(s, "P-032", br), "the Brief while the job runs");
+  act(s, "P-008", "abandon_execution", { executionId: ex, reason: "x" });
+  assert.deepEqual([sees(s, "P-032", ex), sees(s, "P-032", br)], [true, false]);
+  // M-c: a saved state from before round 4 carries grants on plant objects; the restore drops them
+  const { overlay } = await import("../src/state.mjs");
+  overlay(o, { objects: [{ ...o.get(CHLA), grants: [{ to: "P-033", wo }] }], removed: [], links: [] });
+  assert.equal("grants" in o.get(CHLA), false);
+});

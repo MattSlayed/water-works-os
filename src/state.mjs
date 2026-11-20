@@ -45,7 +45,9 @@ export const snapshotOf = (sys) => ({
 // Saved objects win over the fresh seed; a saved link is added once, and only while both ends exist. A link to an object
 // not there yet (one the Odoo sync makes after this) waits in changes for changes.relink(), and is saved meanwhile.
 export function overlay(ont, saved, changes = null) {
-  for (const o of saved.objects) ont.upsert(o);
+  // a state saved before G2 review round 4 kept grants on plant objects; they are Grant records now, so the field goes
+  // (the seed never has one, so dropping it from the saved copy is enough)
+  for (const o of saved.objects) ont.upsert("grants" in o ? (({ grants, ...rest }) => rest)(o) : o);
   for (const id of saved.removed) ont.remove(id);
   const left = lay(ont, saved.links);
   if (changes) changes.wait(left);
