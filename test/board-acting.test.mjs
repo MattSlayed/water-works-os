@@ -127,3 +127,12 @@ test("work-order fields the route doesn't list are dropped: kind, source, by, ac
   const o = sys.ont.get(r.json.made);
   assert.notEqual(o.kind, "PM"); assert.notEqual(o.source, "forged");
 });
+
+// Phase 5 review round 2 (minor, same class): a notify's aboutId as a list skipped the board-level rule and stored an unlevelled notice
+test("a notify whose aboutId is a list is refused", async () => {
+  const b = (await post("/api/boards", { originId: "AST-85704" }, "P-008")).json;
+  const n = count("Notification");
+  const r = await post("/api/actions/notify", { params: { to: [], message: "hi", aboutId: [b.id] } }, "P-008");
+  assert.notEqual(r.json?.status, "done");
+  assert.equal(count("Notification"), n);
+});

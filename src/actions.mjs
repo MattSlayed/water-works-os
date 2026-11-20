@@ -882,7 +882,9 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
         if (types && !types.includes(o.type)) return `${key} ${id} is a ${o.type}, not a ${types.join(" or ")}`;
       }
     }
-    // a notify about a board needs its actor to see the board (ruling 8), on every path: act, propose or approve
+    // a notify about a board needs its actor to see the board (ruling 8), on every path: act, propose or approve;
+    // aboutId is one id, or a list would skip that rule and store an unlevelled notice (phase 5 review round 2)
+    if (params.aboutId != null && typeof params.aboutId !== "string") return "aboutId must be one id";
     if (boardAbout(ont, params.aboutId) && !view.get(params.aboutId)) return `aboutId ${params.aboutId} not found`;
     return null;
   }
