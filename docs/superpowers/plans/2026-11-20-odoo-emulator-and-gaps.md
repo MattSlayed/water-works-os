@@ -96,10 +96,17 @@ Everything lives under `emulators/odoo/`. Nothing in `src/`, `web/`, the seed or
     - `over_band_ring_left`
     - `valve_actuator_no_spare`
     - `competency_lapse_late`
+17. **Simplifications from stock Odoo**, each documented here so the sync doesn't expect more.
+    - A product has one supplier (`seller_id`), not a `product.supplierinfo` list.
+    - A document's text is `x_body`, not an attachment.
+    - Isolation lists are `x_points` (json) on an `ISOLATION` document per equipment.
+    - SOP rev D also carries `x_steps` (json) in the WaterOS Procedure step shape, so phase A2 can propose it as
+      Procedure v4.
+    - Investigation reports are an extra `x_kind` (`INVESTIGATION`), held at supervisor level with `x_min_access`.
 
 ### Tasks
 
-- [ ] **A1.1 Store** (`emulators/odoo/store.mjs`). `createStore(data)` provides `searchRead`, `read`, `searchCount`,
+- [x] **A1.1 Store** (`emulators/odoo/store.mjs`). `createStore(data)` provides `searchRead`, `read`, `searchCount`,
   `fieldsGet`, `create` and `write`, with the domain evaluator and record rules.
   Tests (`test/odoo-emulator.test.mjs`):
   - every operator, including Polish `&`, `|` and `!` and the implicit `&`;
@@ -109,7 +116,7 @@ Everything lives under `emulators/odoo/`. Nothing in `src/`, `web/`, the seed or
   - create/write round trip;
   - `x_min_access` hiding a record;
   - private fields: omitted, or an AccessError.
-- [ ] **A1.2 Server** (`emulators/odoo/server.mjs`). `createOdooServer(data)`, `POST /jsonrpc`, `common.version` and
+- [x] **A1.2 Server** (`emulators/odoo/server.mjs`). `createOdooServer(data)`, `POST /jsonrpc`, `common.version` and
   `authenticate`, and `object.execute_kw`. Errors use Odoo's shape. It also provides `--keys` and a port argument.
   Tests, over HTTP on port 0:
   - authenticate;
@@ -119,7 +126,7 @@ Everything lives under `emulators/odoo/`. Nothing in `src/`, `web/`, the seed or
   - a technician can't read `x_hse.event` or private fields;
   - create/write;
   - an unknown method.
-- [ ] **A1.3 Generator** (`emulators/odoo/generate.mjs`). `generateOdoo(seed = 11)` builds every model listed in the
+- [x] **A1.3 Generator** (`emulators/odoo/generate.mjs`). `generateOdoo(seed = 11)` builds every model listed in the
   approved plan. Tests (`test/odoo-generate.test.mjs`):
   - same seed, same hash;
   - the 18-month span;
@@ -132,5 +139,17 @@ Everything lives under `emulators/odoo/`. Nothing in `src/`, `web/`, the seed or
   - every planted key;
   - SOP rev D content (readings before isolation, "upper casing") and the BOM's 2 wear rings;
   - size and time bounds.
-- [ ] **A1.4 Full suite** green (983 tests before this phase plus the new ones), with no change outside
+- [x] **A1.4 Full suite** green (983 tests before this phase plus the new ones), with no change outside
   `emulators/odoo/`, `test/odoo-*.test.mjs` and this plan.
+
+**Outcome (2026-11-20):**
+- Suite: 1006 tests, all passing (983 before plus 23 new).
+- Dataset at seed 11: 0.94 MB of JSON, built in about 50 ms. Main counts:
+  - 325 maintenance requests;
+  - 375 stock moves;
+  - 82 purchase orders;
+  - 185 permits;
+  - 13 HSE events;
+  - 112 documents;
+  - 46 employees;
+  - 81 equipment.
