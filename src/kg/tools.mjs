@@ -5,14 +5,39 @@ import { rank } from "../ontology.mjs";
 import { graphFrom, upstreamOf, downstreamOf, processPaths, travelWindow } from "../functions.mjs";
 import { currentPlantModel } from "../plant.mjs";
 import { lintCypher } from "./cypher-lint.mjs";
-import { labelOf } from "./backend-memory.mjs";
+import { labelOf, sameRel } from "./backend-memory.mjs";
 import { projectIndicators } from "../project-indicators.mjs";
+import { aboutIds } from "../boards.mjs";
 
 const EVENT_KINDS = ["Alert", "WorkOrder", "Sample"];
 // POPIA: people data is reachable only through the people tool; no other tool returns these types or names their ids
 export const PEOPLE = new Set(["Person", "Competency", "Presence", "Participant", "Channel", "Message", "Execution", "Feedback"]);
 const sees = (view, id) => { const o = typeof id === "string" && view.get(id); return !!o && !PEOPLE.has(o.type); };
 const kept = (view, items) => items.filter((i) => sees(view, i.id));
+const ID = /\b[A-Z][A-Z0-9]*(?:-[A-Za-z0-9]+)+\b/g;
+const names = (o) => [o.tag, o.positionTag, o.name, o.title].filter((x) => typeof x === "string" && x.length >= 3).map((x) => x.toLowerCase());
+const escape = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+// Free text as the view may read it: each id naming an object the view can't see, or a person, becomes [withheld], and so
+// does such an object's tag, position tag, name or title, as a whole token in any case (so "Chlorinator A" goes, not
+// "Chlorinators"). A term under 3 characters, or one an object the view sees also carries, is left alone: it tells nothing.
+function withholder(ont, view) {
+  const all = ont.list(null), shown = new Set(all.filter((o) => sees(view, o.id)).flatMap(names));
+  const terms = [...new Set(all.filter((o) => !sees(view, o.id)).flatMap(names))].filter((t) => !shown.has(t)).sort((a, b) => b.length - a.length);
+  const named = terms.length ? new RegExp(`(?<![\\w-])(?:${terms.map(escape).join("|")})(?![\\w-])`, "gi") : null;
+  return (s) => { const t = s.replace(ID, (id) => (ont.get(id) && !sees(view, id) ? "[withheld]" : id)); return named ? t.replace(named, "[withheld]") : t; };
+}
+export const withholdIds = (ont, view, text) => withholder(ont, view)(String(text));
+// A board's passages the view may read (spec §6.7 "Memory"): a closed board's conclusion, its notes live or archived, and
+// its comments live or archived. Answer cards are not passages, so the agent never cites itself.
+function passagesOf(view, b) {
+  const head = { boardId: b.id, heading: b.title };
+  const notes = [...b.cards.map((c) => [c, false, b.updatedAt]), ...b.archived.map((a) => [a.item, true, a.at])].filter(([c]) => c.kind === "note");
+  return [
+    ...(b.status === "archived" && b.conclusion?.text ? [{ id: b.id, type: "BoardConclusion", ...head, text: b.conclusion.text, archived: false, at: b.conclusion.at, cite: `${b.id}#conclusion` }] : []),
+    ...notes.map(([c, archived, at]) => ({ id: b.id, type: "BoardNote", ...head, text: String(c.opts?.text ?? ""), archived, at, cite: `${b.id}#${c.id}` })),
+    ...view.list("BoardComment", (c) => c.boardId === b.id).map((c) => ({ id: c.id, type: "BoardComment", ...head, text: c.text, archived: !!c.archived, at: c.at, cite: c.id }))
+  ];
+}
 // a PlantModel's cells describe every zone, so like the generic routes the tools give its summary only
 const strip = ({ prov, ...o }) => (o.type === "PlantModel" ? (({ items, cells, sources, ...s }) => s)(o) : o);
 const str = { type: "string" };
@@ -59,11 +84,10 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
   };
   // a string naming an ontology object the viewer may not see, or a person, is dropped at any depth (array entries too)
   const hidden = (view, v) => typeof v === "string" && !!ont.get(v) && !sees(view, v);
-  // and inside free text (an alert title naming a person, say), each such id is replaced, not the whole string dropped
-  const redact = (view, s) => s.replace(/\b[A-Z][A-Z0-9]*(?:-[A-Za-z0-9]+)+\b/g, (t) => (hidden(view, t) ? "[withheld]" : t));
-  const scrub = (view, v) => Array.isArray(v) ? v.filter((x) => !hidden(view, x)).map((x) => scrub(view, x))
-    : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).filter(([, x]) => !hidden(view, x)).map(([k, x]) => [k, scrub(view, x)]))
-    : typeof v === "string" ? redact(view, v) : v;
+  // and inside free text (an alert title naming a person, say), each such id or name is withheld, not the whole string dropped
+  const scrub = (view, v, w = withholder(ont, view)) => Array.isArray(v) ? v.filter((x) => !hidden(view, x)).map((x) => scrub(view, x, w))
+    : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).filter(([, x]) => !hidden(view, x)).map(([k, x]) => [k, scrub(view, x, w)]))
+    : typeof v === "string" ? w(v) : v;
 
   // nodes, aliases and machine-in-structure edges from the viewer's released model, process edges from the backend:
   // pruned before the walk, so a hidden node is never walked through (the same graph as /api/plant/graph for that viewer)
@@ -134,8 +158,11 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
       async run({ id, rel }, viewer) {
         const view = ont.view(viewer), rid = resolve(view, id);
         if (!rid) return { found: false, items: [] };
+        // boards stay out of Atlas (spec §6.7), so a board's ABOUT links come from WaterOS whichever backend answers
+        const boards = rel && !sameRel("ABOUT", rel) ? [] : ont.links(rid, { rel: "ABOUT", dir: "in" }).filter((l) => ont.get(l.from)?.type === "Board").map((l) => ({ rel: l.rel, dir: "in", id: l.from }));
+        const items = [...(await backend.neighbors(rid, rel)).filter((n) => ont.get(n.id)?.type !== "Board"), ...boards];
         // type and label from WaterOS, so a reader can draw the hop without a get per neighbour
-        return { items: kept(view, await backend.neighbors(rid, rel)).map((n) => { const o = view.get(n.id); return { ...n, type: o.type, label: labelOf(o), cite: n.id }; }) };
+        return { items: kept(view, items).map((n) => { const o = view.get(n.id); return { ...n, type: o.type, label: labelOf(o), cite: n.id }; }) };
       }
     },
     walkTool("upstream", upstreamOf),
@@ -183,7 +210,7 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
     },
     {
       name: "documents",
-      description: "Document passages about an object and/or matching text, each cited by chunk id. Documents without chunks are searched through their procedure steps, cited <procedureId>#<stepId>.",
+      description: "Document passages about an object and/or matching text, each cited by chunk id. Documents without chunks are searched through their procedure steps, cited <procedureId>#<stepId>. Boards are searched too: a closed board's conclusion (<boardId>#conclusion), its notes (<boardId>#<cardId>) and comments (<commentId>), each marked archived when it is history, not current.",
       inputSchema: schema({ aboutId: str, q: str }),
       async run({ aboutId, q }, viewer) {
         const view = ont.view(viewer), about = aboutId ? resolve(view, aboutId) : null, s = String(q ?? "").toLowerCase();
@@ -203,7 +230,12 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
         const steps = view.list("Procedure", (p) => !chunked.has(p.documentId) && (!about || about === p.id || about === p.documentId)).flatMap((p) =>
           (p.steps || []).filter((st) => !s || has(`${p.title}\n${st.text}`))
             .map((st) => ({ id: p.id, type: "ProcedureStep", documentId: p.documentId, step: st.step, snippet: st.text, cite: `${p.id}#${st.id}` })));
-        return { items: kept(view, [...chunks, ...steps]) };
+        // a board is about itself and its aboutIds; conclusions first, then notes and comments, each newest first
+        const boards = view.list("Board", (b) => !about || about === b.id || aboutIds(b).some((x) => near.has(x))).flatMap((b) => passagesOf(view, b))
+          .filter((p) => has(`${p.heading}\n${p.text}`))
+          .sort((a, b) => (b.type === "BoardConclusion") - (a.type === "BoardConclusion") || String(b.at ?? "").localeCompare(String(a.at ?? "")))
+          .map(({ text, at, ...p }) => ({ ...p, snippet: text.slice(0, 240), ...(p.type === "BoardNote" ? {} : { at }) }));
+        return { items: kept(view, [...chunks, ...steps, ...boards]) };
       }
     },
     {
@@ -219,12 +251,14 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
     },
     {
       name: "read",
-      description: "One passage in full: a chunk id, or a <procedureId>#<stepId> citation.",
+      description: "One passage in full: a chunk id, a <procedureId>#<stepId> citation, or a board's <boardId>#conclusion, <boardId>#<cardId> (a note) or <commentId>.",
       inputSchema: schema({ chunkId: str }, ["chunkId"]),
       async run({ chunkId }, viewer) {
         const view = ont.view(viewer), c = view.get(chunkId);
         if (c?.type === "Chunk") return { found: true, id: c.id, documentId: c.documentId, heading: c.heading, text: c.text, cite: c.id };
         const [pid, sid] = String(chunkId).split("#"), p = view.get(pid), st = p?.type === "Procedure" && (p.steps || []).find((x) => x.id === sid);
+        const b = c?.type === "BoardComment" ? view.get(c.boardId) : p?.type === "Board" ? p : null, bp = b && passagesOf(view, b).find((x) => x.cite === chunkId);
+        if (bp) return { found: true, id: bp.id, boardId: bp.boardId, heading: bp.heading, text: bp.text, archived: bp.archived, cite: bp.cite };
         return st ? { found: true, id: p.id, documentId: p.documentId, step: st.step, text: st.text, cite: chunkId } : { found: false };
       }
     },

@@ -100,12 +100,15 @@ export function grade(text, q, { exists, visible, tags }) {
 
 export const viewerOf = (ont, personId) => ({ id: personId, clearance: ont.get(personId)?.clearance });
 
-// a cite resolves when it is an object id (a chunk id included), <sensorId>@<from>..<to>, or <procedureId>#<stepId>
+// a cite resolves when it is an object id (a chunk id or a board comment included), <sensorId>@<from>..<to>,
+// <procedureId>#<stepId>, a closed board's <boardId>#conclusion, or <boardId>#<cardId> for a note, live or archived
 const resolves = (get, c) => {
   if (get(c)) return true;
   if (c.includes("@")) return get(c.split("@")[0])?.type === "Sensor";
-  const [pid, sid] = c.split("#");
-  return !!sid && !!get(pid)?.steps?.some((x) => x.id === sid);
+  const [pid, sid] = c.split("#"), p = sid ? get(pid) : null;
+  if (p?.type === "Board") return sid === "conclusion" ? p.status === "archived" && !!p.conclusion?.text
+    : [...p.cards, ...p.archived.map((a) => a.item)].some((x) => x.id === sid && x.kind === "note");
+  return !!p?.steps?.some((x) => x.id === sid);
 };
 export function citeContext(ont, crosswalk) {
   const views = new Map();
