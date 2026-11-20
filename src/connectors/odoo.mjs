@@ -7,7 +7,7 @@ export class OdooError extends Error {
 export function connectOdoo({ url, db, login, key, timeoutMs = 10000, fetch: f = fetch }) {
   const endpoint = `${String(url).replace(/\/+$/, "")}/jsonrpc`;
   const hide = (s) => (key ? String(s).split(key).join("[key]") : String(s));
-  let seq = 0, uid = null;
+  let seq = 0, uid = null; // uid: the authenticate promise, shared by concurrent calls
   const rpc = async (service, method, args) => {
     let res;
     try {
@@ -21,11 +21,11 @@ export function connectOdoo({ url, db, login, key, timeoutMs = 10000, fetch: f =
     if (body.error) throw new OdooError(`Odoo: ${hide(body.error.data?.message || body.error.message)}`, body.error.data?.name || null);
     return body.result;
   };
-  const auth = async () => {
-    uid ??= await rpc("common", "authenticate", [db, login, key, {}]);
-    if (!uid) { uid = null; throw new OdooError(`Odoo: authentication failed for login "${login}" on db "${db}"`, "AccessDenied"); }
-    return uid;
-  };
+  // a failed authenticate is not cached, so the next call tries again
+  const auth = () => (uid ??= rpc("common", "authenticate", [db, login, key, {}]).then((id) => {
+    if (!id) throw new OdooError(`Odoo: authentication failed for login "${login}" on db "${db}"`, "AccessDenied");
+    return id;
+  }).catch((e) => { uid = null; throw e; }));
   const call = async (model, method, args = [], kwargs = {}) => rpc("object", "execute_kw", [db, await auth(), key, model, method, args, kwargs]);
   // every page names its fields (a default read would fetch, say, an employee's private fields) and is ordered by id
   // context: Odoo's, e.g. { active_test: false } to include archived records

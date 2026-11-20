@@ -127,22 +127,26 @@ export async function kgToolsFor(sys, env = process.env, { fallback = true, writ
 
 // Odoo (plan phase A2, ruling 2): with WWOS_ODOO_URL set, pull the CMMS/ERP into the ontology once at start and write back
 // what WaterOS makes. Any failure logs one line (never the key) and the server runs as without it. Unset, nothing here runs.
-export async function odooFor(sys, env = process.env, { log = console.log } = {}) {
+// emulator: how the key is derived for a loopback URL; the image ships no emulators/ folder, so that import can fail.
+export async function odooFor(sys, env = process.env, { log: log0 = console.log, emulator = () => import("../emulators/odoo/server.mjs") } = {}) {
   const url = env.WWOS_ODOO_URL;
   if (!url) return null;
+  const log = (l) => log0(String(l).replace(/\/\/[^/\s@]*@/g, "//")); // a URL's user and password are never logged
   const login = env.WWOS_ODOO_LOGIN || "admin";
   let key = env.WWOS_ODOO_KEY;
   if (!key) {
     let host = "";
     try { host = new URL(url).hostname; } catch { /* reported below as no key */ }
     if (!["localhost", "127.0.0.1", "[::1]"].includes(host)) { log("Odoo sync off: WWOS_ODOO_KEY is not set (a key is derived only for an emulator on a loopback URL)"); return null; }
-    key = (await import("../emulators/odoo/server.mjs")).apiKey(login); // the emulator's documented scheme (plan A1, ruling 4)
   }
   try {
+    key ||= (await emulator()).apiKey(login); // the emulator's documented scheme (plan A1, ruling 4)
     const odoo = connectOdoo({ url, db: env.WWOS_ODOO_DB || "riverbend", login, key });
     const r = await syncFromOdoo(sys, odoo, { log });
     log(`Odoo sync from ${url}: ${r.changed} changed in ${r.ms} ms`);
-    return { odoo, result: r, writeBack: odooWriteBack(sys, odoo, { log }) };
+    const writeBack = odooWriteBack(sys, odoo, { log });
+    writeBack.catchUp(); // what a failed write-back left behind (ruling 19)
+    return { odoo, result: r, writeBack };
   } catch (e) {
     log(`Odoo sync failed, running without it: ${String(e?.message).slice(0, 200)}`);
     return null;

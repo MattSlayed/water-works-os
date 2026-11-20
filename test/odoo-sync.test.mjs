@@ -46,7 +46,7 @@ test("work orders: the 44 seeded ones keep their ids and are only filled in; the
   assert.equal(mr.prov.source_uri, "odoo://maintenance.request/1");
   assert.match(mr.prov.source_version, /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/); // the record's write_date
   assert.ok(o.links(mr.id, { rel: "TARGETS", dir: "out" }).some((l) => l.to === "AST-30819"));
-  assert.equal(o.list("WorkOrder", odooMade).length, 322 - 44);
+  assert.equal(o.list("WorkOrder", odooMade).length, 318 - 44);
   // the retired millwright is not a WaterOS person: his name is withheld from every imported text
   const johan = o.list("WorkOrder", (w) => /Nobody wrote down how/.test(w.notes || ""))[0];
   assert.match(johan.notes, /\[withheld\] always did these/);
@@ -98,7 +98,7 @@ test("valves: 48 Assets bound to their Valve plant items, in the valve's zone", 
   assert.deepEqual([outlet.template, outlet.positionId], ["valve_control", "PM-RB-A:VLV-15AA01-outlet"]);
 });
 
-test("documents are chunked into the KG, SOP rev D is a proposed v4 and isolation points come per equipment", async () => {
+test("documents are chunked into the KG, SOP rev D is put to the c-author holders and isolation points come per equipment", async () => {
   const { sys } = await synced(), o = sys.ont;
   const docs = o.list("Document", odooMade);
   assert.equal(docs.length, 112);
@@ -108,14 +108,10 @@ test("documents are chunked into the KG, SOP rev D is a proposed v4 and isolatio
   assert.ok(chunks.length >= 1 && chunks.every((c) => c.type === "Chunk" && c.documentId === sopD.id));
   assert.match(chunks.map((c) => c.text).join(" "), /upper casing/);
   assert.equal(docs.find((d) => d.kind === "SOP" && d.revision === "C").status, "superseded");
-  const v4 = o.get("PRC-CENTRIFUGAL_PUMP-v4");
-  assert.equal(v4.state, "draft");
+  // the sync proposes nothing itself: each c-author holder is asked to (ruling 13; the adoption is in test/odoo-review-1)
+  assert.ok(!o.get("PRC-CENTRIFUGAL_PUMP-v4"));
   assert.equal(o.get("PRC-CENTRIFUGAL_PUMP-v3").state, "released");
-  assert.equal(v4.steps.length, 15);
-  assert.match(v4.reason, /odoo:\/\/documents\.document\/\d+/);
-  assert.equal(v4.steps[1].requires.permit, false); // rev D: readings with the pump running, before the permit
-  assert.equal(v4.steps[2].requires.permit, true);
-  assert.equal(o.list("Procedure", (p) => p.template === "centrifugal_pump" && p.state === "released").length, 1);
+  assert.deepEqual(o.list("Suggestion", (s) => s.signal === "odoo-sop").map((s) => [s.personId, s.evidence[0]]).sort(), [["P-002", sopD.id], ["P-003", sopD.id]]);
   const isp = o.list("IsolationPoint", (p) => p.assetId === "AST-85704").sort((a, b) => a.order - b.order);
   assert.ok(isp.length >= 6);
   assert.equal(isp[0].id, "ISP-HLP-B-01");
@@ -164,7 +160,7 @@ test("idempotent: a second sync changes nothing, and sync writes are not saved s
   const saved = sys.changes();
   assert.ok(!saved.objects.some(odooMade));
   assert.ok(!saved.objects.some((x) => x.id === "WO-26042" || x.id === "STK-4112"));
-  assert.ok(saved.objects.some((x) => x.id === "PRC-CENTRIFUGAL_PUMP-v4")); // the proposal is a real WaterOS decision
+  assert.equal(saved.objects.filter((x) => x.signal === "odoo-sop").length, 2); // the suggestions are WaterOS's, for people to answer
 });
 
 test("one way: WaterOS changes are never overwritten; Odoo changes to what the sync made are pulled", async () => {

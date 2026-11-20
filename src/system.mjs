@@ -20,7 +20,7 @@ export function createSystem({ seed = 7, state = null } = {}) {
   seedPlant(ont);
   seedKg(ont);
   const changes = trackChanges(ont);
-  if (state) { overlay(ont, state.ont); actionIds.reserve(state.ids.actions); channelIds.reserve(state.ids.channels); }
+  if (state) { overlay(ont, state.ont, changes); actionIds.reserve(state.ids.actions); channelIds.reserve(state.ids.channels); }
   const tel = createTelemetry({ ont, seed, start: "2026-10-01T00:00:00Z", startCursorMin: state?.cursor });
   const trackers = createTrackers({ ont, seed, start: "2026-10-01T00:00:00Z", minutes: 14 * 24 * 60 });
   const audit = createAudit(state?.audit);

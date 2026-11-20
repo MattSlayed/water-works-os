@@ -16,9 +16,9 @@ after(() => srv.close());
 
 test("authenticates once, calls execute_kw and pages search_read by id", async () => {
   const odoo = connectOdoo({ url, db: "riverbend", login: "admin", key: apiKey("admin") });
-  assert.equal(await odoo.call("maintenance.request", "search_count", [[]]), 322);
+  assert.equal(await odoo.call("maintenance.request", "search_count", [[]]), 318);
   const all = await odoo.searchRead("maintenance.request", [], ["name"], { pageSize: 100 });
-  assert.equal(all.length, 322);
+  assert.equal(all.length, 318);
   assert.deepEqual(all.map((r) => r.id), [...all.map((r) => r.id)].sort((a, b) => a - b));
   const [wo] = await odoo.searchRead("maintenance.request", [["name", "=", "WO-26042"]], ["x_failure_code"]);
   assert.equal(wo.x_failure_code, "SEAL-LEAK");

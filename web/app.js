@@ -1325,9 +1325,9 @@ const views = {
       <p class="sub">Describe something you do by hand. The studio says whether it is a rule, an agent or a person's job, builds a statement only from what IT lets your role use, replays it on your last 14 days, and starts it in shadow, where it changes nothing until someone else promotes it.</p>
       ${state.llm ? "" : `<p class="meta" id="claude-off">Claude is off: the keyword planner builds a document digester, a watch, a weekly report, a chaser or a supplier tidy-up.</p>`}
       <section class="panel" id="suggested"><h2>Suggested for you</h2><p class="meta">Only you see these. Each comes from your own work in the last 30 days; nothing you view or search is recorded.</p>
-        <ul class="list">${sugs.map((s) => `<li data-sug="${esc(s.id)}"><b>${esc(s.title)}</b><div class="meta">${esc(s.basis)} About ${esc(s.savedMinPerWeek)} min a week.</div>
+        <ul class="list">${sugs.map((s) => `<li data-sug="${esc(s.id)}"><b>${esc(s.title)}</b><div class="meta">${esc(s.basis)}${s.savedMinPerWeek ? ` About ${esc(s.savedMinPerWeek)} min a week.` : ""}</div>
           <details><summary class="meta">Evidence (${s.evidence.length})</summary><p class="meta">${s.evidence.slice(0, 40).map(ev).join(" · ")}</p></details>
-          <div class="btns"><button class="btn primary" data-accept-sug="${esc(s.id)}">${s.statement ? "Accept: open in the studio" : "Accept"}</button><input aria-label="Reason (optional)" placeholder="Reason (optional)" data-dismiss-reason="${esc(s.id)}"><button class="btn" data-dismiss-sug="${esc(s.id)}">Dismiss</button></div></li>`).join("") || `<li class="empty">Nothing to suggest yet.</li>`}</ul></section>
+          <div class="btns"><button class="btn primary" data-accept-sug="${esc(s.id)}">${s.proposal ? "Propose it as the next version" : s.statement ? "Accept: open in the studio" : "Accept"}</button><input aria-label="Reason (optional)" placeholder="Reason (optional)" data-dismiss-reason="${esc(s.id)}"><button class="btn" data-dismiss-sug="${esc(s.id)}">Dismiss</button></div></li>`).join("") || `<li class="empty">Nothing to suggest yet.</li>`}</ul></section>
       <section class="panel" id="studio" style="margin-top:14px">
         <h2>1 · Describe it</h2>
         <label class="field">What do you do by hand?<textarea id="st-text" rows="3" placeholder="When a supplier invoice comes into the accounts inbox, read it, check it against the PO and file it in the right supplier folder."></textarea></label>
@@ -1402,7 +1402,10 @@ const views = {
           toast("Dismissed. It will not come back for 30 days.");
           return views.studio();
         }
+        // a CMMS SOP to review (plan A2, ruling 13): accepting it is the person's own proposal of the next version
+        const made = s.proposal && await api("/api/actions/propose_procedure_version", { method: "POST", body: { params: s.proposal } });
         await api("/api/actions/accept_suggestion", { method: "POST", body: { params: { suggestionId: id } } });
+        if (made) { toast("Draft proposed. The works manager releases it."); location.hash = `#/procedure/${encodeURIComponent(made.decision.objects[0])}`; return; }
         $("#suggested").querySelector(`[data-sug="${CSS.escape(id)}"]`).remove();
         if (!s.statement) return toast("Noted.");
         const r = await api("/api/studio/sentences", { method: "POST", body: { spec: s.statement, sentences: [] } });
