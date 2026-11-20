@@ -503,6 +503,69 @@ in `test/odoo-sync.test.mjs` follow the revised ruling 13):
   close date, lost cancels logged only (M6); removed synced objects stay removed (M7); suggestions carry ODOO
   provenance (M8).
 
+## Phase B — the agents see the whole job (G2, G3, G4, G10, G11, G12)
+
+**Goal.** The board agent and the Technician Copilot read the same picture of an asset (specs, stock, history, safety,
+the procedure), the Brief tells the truth about the last job, and the SOP is a button that opens a procedure card
+instead of printed chat text. Everything works on the seed alone and gets richer with the Odoo sync.
+
+### Rulings
+1. **One shared tool, `asset_context({ asset })`** in `src/kg/tools.mjs`, built from `assetInsight`, `specsPayload`'s
+   logic, `jobBrief` and `performanceFor`. `asset` is an Asset id, a Position id or a tag ("HLP-B"); a Position or tag
+   resolves to the Asset installed on it. It reads at the caller's view and goes through the same scrub wrapper as
+   every tool but `people`. Unknown or unseen: `{ found: false }`.
+2. **What it returns:** specs (band, version, latest reading); parts with stock (StockItem on hand, bin, lead time and
+   reservations when synced, else `Part.stock` marked as such); open issues; knowledge notes and verified findings from
+   this asset and its make-and-model sisters, each with its **source asset tag**; as-found summaries; permit and
+   isolation state, the zone hazard and the asset's IsolationPoints; the job brief lines for the asset's open work order;
+   the released procedure's steps with hazard, `requires` and expected minutes; and step medians per procedure.
+3. **Executions never leave as themselves** (they are people data, `src/ontology.mjs:8`). A done Execution becomes a
+   summary like a synced AsFound: date, work order, and each reading's step, measure, value, unit and in-band, with no
+   person, no execution id and no free text. The same summary feeds the Brief and the spec card.
+4. **Tags work everywhere an asset does.** `events(scope: "HLP-B")` and `documents(aboutId: "HLP-B" | asset id)` resolve
+   the tag as in ruling 1; `documents` also follows `GOVERNS` from the asset to its SOP and OEM documents. A procedure
+   read through `documents` or `read` carries each step's hazard, `requires` and expected minutes.
+5. **Both agents use it.** The site-agent prompt says to call `asset_context` first for any maintenance question about
+   an asset. The Copilot's Claude context gains the procedure steps, specs and stock from the same builder (G11).
+6. **Brief "last time" (G3)** is the newest *closed* job on this asset by date, a closed work order, a synced AsFound or
+   a done Execution, whichever is newest. Its finding is attached only when the finding's `workOrderId` is that job's
+   work order; an unlinked finding is not attached to any job. The readings count comes from the person-free summary,
+   so the line names no person. The work order's title is quoted whole (no `split(":")`).
+7. **Watch-outs name their source.** A note from a sister asset reads "On HLP-C, step 8: …"; a note on this asset keeps
+   "Step 8: …".
+8. **Chips, not printed answers (G10).** The board chat card and the Asset Workbench Copilot show five chips:
+   "What is the SOP for this?", "Create a list of instructions", "Safety pack", "Past jobs", "Spares". None of them
+   calls Claude.
+   - SOP and instructions: on a board, add a **procedure** card; in the Copilot, show the same step list inline.
+   - Past jobs: on a board, add one record card holding the asset's last three closed work orders; in the Copilot,
+     list them.
+   - Spares: on a board, add one record card holding the asset's stock items (synced) or parts (seed); in the Copilot,
+     list part, on hand, bin and lead time from `asset_context`.
+   - Safety pack is Phase C: shown disabled with "coming" so the set is stable.
+   The app's seven-item main menu is unchanged.
+9. **The procedure card** is a new kind `procedure` (`src/boards.mjs` KINDS/SIZE/checkCard/optsFor; `web/board.js`
+   BADGE/RENDER/canPick, the add path and the context menu's `menuItems`). Its ref is the released Procedure for the
+   board asset's make and model; like every card it can't sit above the board's level. It shows the steps with hazard,
+   PERMIT and ISOLATION flags, expected minutes, and the spec band and latest reading for the step's measure.
+10. **"Start job" runs as the person.** The card's Start job button calls `start_execution` for the asset's open work
+    order as the signed-in person; step ticks go through `complete_step` as that person. Neither the execution nor the
+    ticks are stored on the board, and the board agent never sees them.
+11. **History on boards (G12).** + Record gains a "Past jobs" filter listing the asset's closed work orders newest
+    first. A new asset board keeps its open work orders and adds one History record card with the last three closed
+    work orders. A record card shows the assignee's name to a viewer whose view holds that person; the board agent
+    still gets labels only (canvas ruling 31).
+
+### Tasks
+- **B1** `asset_context` and tag resolution (rulings 1–5). Tests: `test/asset-context.test.mjs` (seed alone and synced
+  fake: stock from StockItem vs `Part.stock`; source tags; no Execution id, person id or name in the output; caller
+  view hides above-level items; "HLP-B" resolves; events and documents by tag; GOVERNS docs; step hazard and minutes);
+  `mcp-server.test.mjs` tool count; `site-agent.test.mjs` tool names; Copilot context carries the steps.
+- **B2** Brief fixes (rulings 6–7). Tests: `brief.test.mjs` and review-fixes-6 expectations updated deliberately (last
+  job WO-26042 not WO-26005, readings counted, title whole, "On HLP-C").
+- **B3** Procedure card, chips and Start job (rulings 8–10). Tests: `boards.test.mjs` (kind, size, level check);
+  pure web helpers (chip actions, procedure rows).
+- **B4** History (ruling 11). Tests: pre-fill History card; Past jobs filter order; assignee shown only when seen.
+
 ## Phase D — UX and offline (G13–G16)
 
 ### Board context menu (product owner request, 2026-11-20)
