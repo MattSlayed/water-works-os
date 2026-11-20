@@ -191,8 +191,8 @@ test("tags are keyboard-focusable buttons with labels, and the sheet styles sel/
     ontology `unlink`, so `neighbors` finds boards by their cards.
   - The phase-2/3 ledger items: board actions human-only (no agent board proposals), runs read as nobody at the board's
     level, History names, and a raw raise telling the room.
-- **Phase 5, acting (§2):** *Raise issue* and *Draft work order* on a card, via `raise_issue` / `create_work_order`,
-  with the result added as a `record` card.
+- **Phase 5, acting (§2):** detailed below, in "Phase 5 — detailed tasks" (Tasks 5.1–5.3). *Raise issue* and *Draft
+  work order* on a card, via `raise_issue` / `create_work_order`, with the result added as a `record` card.
 
 ---
 
@@ -3441,3 +3441,173 @@ test("the chat card's form says how many asks are left, what leaves the site, an
 - **Full suite:** `node --test`, run with the API env vars unset. All pass, with no network call to Anthropic.
 - **The phase review loop.** A fresh reviewer each round. Fix Critical and Important findings test-first. Record minors
   in the ledger (`.superpowers/sdd/2026-11-19-industrial-canvas/progress.md`). Repeat until PASS.
+
+---
+
+## Phase 5 — detailed tasks
+
+**Goal:** From a card on a board, a member can *Raise issue* or *Draft work order* about what the card shows: on a
+sheet or CAD card, the tag selected on it. Both go through the existing `raise_issue` and `create_work_order` actions,
+as the person. The result is added to the board as a `record` card when everyone on the board may see it. Nothing else
+acts from the board (§2 non-goals): no setpoints, permits, dose changes or anything else.
+
+**Architecture:**
+- **Route.** `src/server.mjs` adds `POST /api/boards/:id/act`, a thin route on the assess route's pattern. It runs the
+  action through `actions.invoke` as the person. Then, in the same request, it adds the record card through the
+  person's own `update_board` `add_card`.
+- **Model.** No change to `src/boards.mjs` or `src/actions.mjs`. A `record` card is one a member may add from *+ Record*,
+  and `checkCard` already refuses a ref above the board's level, a private one, or a person's data.
+- **Page.** `web/board.js` gains a *Raise…* button on each card that refers to objects. It opens one small dialog
+  (`#bact`), filled in by a pure helper `actDraft(p)`.
+
+**Spec:** §2 (the goal; the non-goal "acting from the board beyond raise issue and draft work order"; the anti-goal of
+a side door around approvals), §5 item 3, §6.4, §6.6 (tag selection's *Raise issue* and *Draft work order*), §6.9,
+§7 item 5.
+
+**Rulings (where the spec is silent):**
+1. **Who may act.** Any member who can see the board, and who could run the action outside the board. Anyone else gets
+   the board routes' 404, `"This board was deleted, or you can no longer see it."`. The action's own rules apply
+   unchanged: its `minClearance`, `validate` (every named object visible to the person, of the right type) and its
+   required params. The route never widens them. Only `raise_issue` and `create_work_order` are accepted; any other
+   `action` is `400 "a board raises an issue or drafts a work order, nothing else"`.
+2. **It runs as the person, with their real clearance**, through `actions.invoke({ action, params, actor: v })`. So the
+   Decision, the audit line and any refusal are exactly as from `/api/actions`. It is never capped at the board's
+   level: the level limits only what goes on the board (ruling 3). For a person, the action service applies both
+   actions at once (`invoke` makes a Proposal only for an agent), so there is no Proposal to put on a board. The route
+   always acts as a person (`v`), and agent board actions stay out (phase 4, ruling 1).
+3. **The record card.** Once the action is done, the server adds `{ kind: "record", ref: { ids: [<new id>] } }` in the
+   same request. It is the person's own `update_board` `add_card`: the op *+ Record* sends, with the same `checkCard`
+   at the board's level. It is placed by `freeSpot` just right of the card it was raised from (`from`, a card id), or
+   at the board's corner.
+   - If the new Issue or WorkOrder is not visible at the board's level (`neededLevel` above `minClearance`: say, a
+     manager drafting on CHL-A from a technician board), it is **still made but not put on the board**. The update is
+     not even tried, so no refused line is written either. The reply's `note` says so in plain words:
+     `"<id> is made, but it needs <level> clearance and this board is <level>, so it is not on the board."`
+   - Any other refused add (the 200-card cap) is also made and not carded:
+     `"<id> is made, but it is not on the board: <reason>"`.
+   - Nothing about an uncarded result reaches the board: no card, no new version, no SSE event for the board, and
+     nothing in History. The Issue or WorkOrder's own upsert event, Decision and audit line are pruned by the ordinary
+     per-viewer rules, as from any screen.
+4. **The new record never names the board.** No `source`, evidence or link on the Issue or WorkOrder points at the
+   board. A board can later be raised or deleted, and its id must not outlive it in a record below it (the phase-2
+   lesson). The link runs the other way: the card's `Board -ABOUT->` link (phase 4, ruling 12) lets "Boards about this"
+   find the board from the record, at the reader's level.
+5. **Only these fields are read from the request:** `action`, `title`, `assetId`, `priority` (work order only) and
+   `from`.
+   - `title` is text of 1 to 200 characters after trimming, else `400 "a title is 1 to 200 characters"`.
+   - `priority` is `P1`–`P4` (the action's own default `P3`), else `400 "priority is P1, P2, P3 or P4"`.
+   - `assetId` is optional for an issue and required for a work order, as the action already says
+     (`missing params: assetId`, 400). An asset the person can't see is the action's own `assetId <id> not found`
+     (404).
+   - `audience`, `evidence`, `kind`, `source` and the rest are never passed, so a board can't make a record private to
+     named people or point it at anything.
+6. **Pre-fill, and no agent.** `actDraft(p)` fills the dialog from the card, using the object reply
+   (`/api/objects/:id?level=<board>`):
+   - the asset is the object itself (an Asset); the asset installed at it (a Position, via `subjectId`, and a
+     placement via its position, as Assess does); or the object's `assetId` (a Sensor, Alert, WorkOrder, Issue or RCA
+     draft);
+   - the title is the object's own `title` (an alert, a work order), else `<tag or name>: `.
+   - The choices are the card's refs. On a sheet or CAD card, the tag selected on it comes first.
+   - The person picks *Raise issue* or *Draft work order*, the object (when the card shows several), the title and,
+     for a work order, the priority. Then they submit.
+   - No agent drafts it: agent board actions stay out (phase 4, ruling 1).
+7. **A closed board refuses**, as every board edit does: `409 "<id> is closed; reopen it to edit"`. This is checked
+   before the action runs, so nothing is made. The *Raise…* buttons are disabled on a closed board.
+8. **Undo.** The card is server-made, so it is not on the undo stack, like an assessment or an agent turn. Undo never
+   cancels the Issue or WorkOrder. Nor does archiving or deleting its card, which removes only the card: the record
+   stays, and is closed where issues and work orders are worked. The dialog says so in one line.
+9. **The reply** is the board as the person sees it, plus `made` (the new id), `cardId` (or `null`) and `note` (or
+   `null`). The page shows `note`, or else `"<id> raised and added to the board"` or `"<id> drafted and added to the
+   board"`, and focuses the new card.
+10. **The board has no tag side panel.** On a board, `selectTag` highlights the tag on every drawing card and in the
+    live 3D view. So the tag's *Raise issue* and *Draft work order* (§6.6) are on the drawing card's *Raise…* button,
+    whose first choice is the selected tag. No new panel is added, and the 7-item menu is untouched.
+
+## Global Constraints (phase 5)
+
+- Zero new dependencies; `node --test`; vanilla ES modules, no build; the 7-item menu is unchanged.
+- Every new or touched test file deletes `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `WWOS_LLM` and
+  `WWOS_LLM_PROVIDER` at its top. No test calls the API.
+- **Never widen clearance.** The action runs at the person's own clearance, under its own rules. The card lands only
+  when the board's level sees the record. Nothing above the board's level reaches the board, its reply to other
+  members, its History or SSE.
+- **Removal** of the record card is the ordinary card removal: Archive (the default) or Delete for good.
+- **Refusal wording is pinned:**
+  - `"a board raises an issue or drafts a work order, nothing else"` → 400;
+  - `"a title is 1 to 200 characters"` → 400;
+  - `"priority is P1, P2, P3 or P4"` → 400;
+  - `"This board was deleted, or you can no longer see it."` → 404;
+  - `"<id> is closed; reopen it to edit"` → 409.
+- **Look and access:** the dialog uses `.board-dlg` and its fields. Every control is keyboard-usable. Text reaches the
+  DOM only through `esc()` or `textContent`.
+
+## Review Focus (phase 5)
+
+1. **A manager on a technician board** drafts a work order on CHL-A (`assetId: "AST-50676"`). Expected:
+   - the WorkOrder is made;
+   - the board's version is unchanged, and no card names the WorkOrder;
+   - P-028's view of the board, its History and its SSE stream carry nothing of it.
+2. **A technician below a supervisor board** gets a 404 from `/act`, and no Issue is made.
+3. **A forged request** with `action: "request_setpoint_change"` or `"update_board"`, or with `audience` or `source` in
+   the body, makes nothing beyond what rulings 1 and 5 allow.
+
+### Task 5.1: The route — `POST /api/boards/:id/act`
+
+**Files:**
+- Modify: `src/server.mjs`: the route, beside `/assess`. It imports `freeSpot` and `neededLevel` from `./boards.mjs`.
+- Test: `test/board-acting.test.mjs` (new). It deletes the API env vars at its top and copies `call` and `post` from
+  `test/boards-api.test.mjs`.
+
+**Interface:** `POST /api/boards/:id/act { action, title, assetId?, priority?, from? }` →
+`{ ...board, made, cardId, note }`.
+
+**Tests first:**
+```js
+test("a technician raises an issue on an asset card of a technician board: made as them, carded beside it", async () => {
+  const b = (await post("/api/boards", { originId: "AST-85704" }, "P-028")).json, from = b.cards[1];
+  const r = await post(`/api/boards/${b.id}/act`, { action: "raise_issue", title: "HLP-B: DE bearing noisy", assetId: "AST-85704", from: from.id }, "P-028");
+  const iss = sys.ont.get(r.json.made), card = r.json.cards.find((c) => c.id === r.json.cardId);
+  assert.deepEqual([r.status, iss.type, iss.raisedBy, iss.assetId, iss.audience, card.kind, card.ref.ids, r.json.note, r.json.version], [200, "Issue", "P-028", "AST-85704", null, "record", [iss.id], null, 2]);
+  assert.ok(card.x >= from.x + from.w);
+});
+test("a work order drafted with a priority; a closed board refuses and makes nothing", async () => { /* P1 kept; close; 409; WorkOrder count unchanged */ });
+test("a result above the board's level is made but not carded, and the person is told", async () => {
+  /* P-001 on a technician board: create_work_order on AST-50676. The WorkOrder exists; board version 1, and no card
+     names it; note = "<id> is made, but it needs supervisor clearance and this board is technician, so it is not on
+     the board."; P-028's GET of the board holds nothing of it; no update_board audit line for the board. */
+});
+test("a viewer below the board's level gets 404 and nothing is made", async () => { /* P-008's supervisor board; P-028 */ });
+test("only the two actions, only the listed fields", async () => { /* 400 for another action; audience and source ignored */ });
+```
+
+**Run:** `node --test test/board-acting.test.mjs test/boards-api.test.mjs`.
+
+**Commit:** `Boards 5.1: raise an issue or draft a work order from a board, as the person; carded only at the board's level`
+
+### Task 5.2: The page — *Raise…* on a card, the dialog, `actDraft`
+
+**Files:**
+- Modify: `web/board.js`:
+  - `export const actDraft = (p) => …` (ruling 6);
+  - a *Raise…* button on `record`, `spec`, `model3d`, `trend`, `sheet`, `cad`, `figure` and `assessment` cards,
+    disabled on a closed board;
+  - the `#bact` dialog: What (Raise issue / Draft work order), About, Title, Priority (work order only), the undo line,
+    and the buttons Submit and Cancel. Escape cancels: `returnValue` is reset and `onclose` runs once, as in `#brm`.
+- Test: `test/board-acting.test.mjs` gains the pure-helper test:
+```js
+test("actDraft: an asset is itself; an alert or sensor its assetId; a position its installed asset; the title is the record's own", () => {
+  assert.deepEqual(actDraft({ object: { id: "AST-1", type: "Asset", positionTag: "HLP-B" }, links: [] }), { assetId: "AST-1", title: "HLP-B: ", label: "HLP-B" });
+  /* Alert { assetId, title } -> that asset and title; Sensor -> its assetId; Position with INSTALLED_AT in -> that asset; Structure -> null */
+});
+```
+
+**Commit:** `Boards 5.2: Raise… on a card opens the issue / work-order dialog, pre-filled from the card`
+
+### Task 5.3: Browser pass and review
+
+- **As P-028 on an HLP-B board:** *Raise…* on the 3D card, then *Raise issue*: the record card lands beside it. On the
+  sheet card, select a tag, then *Raise…*: the tag is the first choice.
+- **As P-001 on the same board:** a CHL-A tag isn't offered, because the sheet is drawn at the board's level. From the
+  console, an `/act` on AST-50676 returns the note and lands no card.
+- **Then:** the full suite (`node --test`, API env vars unset), and a fresh reviewer each round until PASS. Minors go
+  in the ledger.
