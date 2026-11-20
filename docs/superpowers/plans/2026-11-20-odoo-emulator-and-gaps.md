@@ -977,3 +977,101 @@ connection, and step ticks and field notes queue and sync as the person who made
   refused-card regex fix from round 1 now really landed, and a record with an empty audience counts at manager level.
 - Open question for the product owner: Claude acting for a manager can still read other people's private Issues,
   Drafts and Suggestions, because a manager sees every audience. Messages, Executions and Notifications are excluded.
+
+## Phase E — tribal knowledge, captured once and used site-wide
+
+**Goal.** What a technician learns on one pump reaches everyone who works on its family, once an engineer has checked
+it. Capture: a field note at the step, Chat Intake's "what would you tell the next person", a Debrief run when a work
+order closes, and the 18 months of Odoo technician notes mined as candidates. Verify: an engineer's Verify, with a
+scope (this asset, its family, the whole site). Distribute: the people with open work in scope, the next Shift
+Handover, the brief's watch-outs, `asset_context` (so both agents), the Copilot, the Knowledge Hub, and a Procedure
+Steward suggestion that becomes the engineer's own `propose_procedure_version`. Tests in `test/phase-e.test.mjs`.
+
+**Checked in the seed and in Odoo.**
+- The family is the asset template. `centrifugal_pump` is the Hydrava HSC 350-500 in both: `src/generate.mjs` (make
+  Hydrava, model HSC 350-500) and the Odoo category "Split-case pump HSC 350-500" (`x_template` centrifugal_pump), whose
+  SOP rev D says it applies to RWP-A/B/C, BWP-A/B, HLP-A to E and SLP-A. That is 11 pumps, all in technician zones, so
+  the RWP pumps share HLP-B's family.
+- Megan is P-002 Megan Ismail, a reliability engineer (engineer) holding c-author. Nomsa is P-028 (millwright,
+  technician). There is no Thabo in the seed, the Odoo data or the docs: the worked example uses P-029 Werner
+  Pretorius, a millwright (technician), on a new HLP-D (AST-92504) work order. HLP-D has no open work order in the seed.
+- There is no upload path anywhere (no multipart, no file input). A photo on a field note is not built (limit).
+- Chat Intake already asks "What would you tell the next person who does this job?" at the end of a chat job and files
+  the reply with `add_knowledge_note` (test `channels`): kept as it is.
+
+**Rulings:**
+1. **A note's status.** `draft`: typed by a person (field note, chat reply), as today. `candidate`: extracted by
+   WaterOS (a Debrief answer, an Odoo technician note); it reaches no brief, agent or Copilot until verified, and is
+   listed in the Knowledge Hub to verify. `stable`: verified. A withdrawn note reaches nothing.
+2. **Verify takes a scope.** `verify_knowledge_note { noteId, scope }`, scope `asset` | `family` | `site`, default
+   `family`. Engineers only, human-only (unchanged). The note stores `scope` and `reach`, the asset ids it reaches,
+   worked out at verification:
+   - `asset`: its own asset;
+   - `family`: every asset of its asset's template;
+   - `site`: every asset at or below the note's level (the whole site, as far as the note's level goes).
+   A note with no asset can only be verified for `site`.
+3. **Never above the note's level.** The note's level is `neededLevel` of the note (its own `minClearance` and its
+   asset's zone). A `family` scope with any asset above that level is refused, naming no asset ("the <template> family
+   has assets above this note's level"): a DP-1 note can't go to the dosing-pump family, which holds CHL-A/B in the
+   supervisor-only chlorine zone. A `site` scope leaves such assets out rather than refusing. So `reach` names only
+   assets anyone who can read the note may see, and the decision's objects are the note and its Finding only.
+4. **Who is told.** Verification tells each assignee of a work order that is not closed or cancelled on an asset in
+   `reach` (open or upcoming), once per person, only when that person's own view holds the note and the work order:
+   `<verifier> verified a field note for <scope>: "<text>" (<note>, from <source tag>). It applies to your <WO> on <tag>…`.
+   The notification is the person's (`to`, `audience`), at the note's level, `aboutId` the note. Its undo takes the
+   notifications with it. `<scope>` reads "HLP-B only", "the Hydrava HSC 350-500 family" or "the whole site".
+5. **Re-verification.** A verified note past its review date can be verified again (the Phase 3 shortcut is lifted):
+   a new review event, a new review date, the scope may change, no second Finding. A verified note not yet due is
+   refused as before.
+6. **Where a note reaches.** One rule, `notesReaching(view, asset)` in `src/brief.mjs`, read at the viewer's view:
+   not withdrawn, not a candidate, and its own asset, or in its `reach` when verified, or (unverified) on an asset of
+   the same template, as Phase B ruling 7 did. Used by:
+   - the brief's watch-outs (verified ones first after this asset's own; a sister's named by its tag; ", verified" in
+     the bracket; a note with no step reads "On <tag>: …"; a site note from another template needs no matching
+     procedure);
+   - `asset_context` notes (so the board agent and the Site Agent), each with `verified`, `scope` and `by`, the
+     author's role as a label (never a name or id);
+   - the Copilot's insight notes (its "what happened before" lines say "from <tag>" for a sister's).
+7. **Odoo technician notes are mined into candidates.** The sync reads each `x_tech_notes` line (already cleaned: a
+   person WaterOS does not hold is `[withheld]`, A2 ruling 8) and keeps a line holding advice: a sentence or clause
+   that starts with measure, rig, rod, break, torque, check (not "check valve"), order or clear, or that says always or
+   never. Lines with the same words on one template are one candidate, on the newest job's asset, with every job as a
+   source. The candidate: id `KN-ODOO-<request id>-<line>`, `status: "candidate"`, the current procedure of the
+   template and the step whose parts the line names (else no step), `at` the job's done date, Odoo provenance. Its
+   author is the work order's assignee, a person; a job by someone WaterOS does not hold (Johan Coetzee, retired) has no
+   author id and `authorLabel: "former staff, from Odoo"`. It is redone at each start like the rest of the sync, and a
+   verified one is WaterOS's (A2 ruling 3) and kept.
+8. **Debrief runs when a work order closes.** Once per work order, as the person whose action closed it: a job's last
+   step on chat or over HTTP, or `update_work_order` to closed (`runtime.debriefClosed`). It drafts its questions as
+   before. `answer_debrief { documentId, answers }` (human-only; the work order's assignee or a supervisor) stores the
+   answers and parses each real answer ("no", "none", "n/a" and blanks are skipped) into a candidate note authored by
+   the answerer, at the step it names ("step 8") or the step of the part it names. My work lists my open debriefs with
+   a box per question.
+9. **Procedure Steward turns verified notes into a suggestion.** For a verified `family` or `site` note on a step of a
+   released procedure, the Steward records one Suggestion (`signal: "verified-note"`, key the note id) for each
+   current c-author holder, carrying a `proposal`: the procedure's steps with that step's text followed by the note's
+   (each step keeps its permit, isolation, reading and minutes), reason `Verified field note <id>: <text>`. Accepting
+   it in Studio runs the holder's own `propose_procedure_version`, as the Odoo SOP suggestions do (A2 ruling 13): the
+   agent never proposes a version (human-only stays). `record_suggestion` allows the Steward this one signal for a
+   c-author holder; every other suggestion is still only for the person whose work it reads. Once per note and person.
+10. **Stale notes come up.** The Steward's weekly flag names a procedure's verified notes past their review date; the
+    Knowledge Hub lists them under "Due for re-verification" with Verify.
+11. **The next Shift Handover** lists the notes verified since the last handover draft (else the last 24 hours) that
+    its view holds: `Verified note <id> for <scope>, from <tag>: <text>`.
+12. **The Knowledge Hub** (Records, Knowledge; no new menu item) lists notes in four groups (to verify: candidates and
+    drafts; due for re-verification; verified; with source tag, step, status, author name for members, the scope and
+    how many assets it reaches), corrections and open issues, beside findings and feedback. Engineers get a scope
+    choice and Verify on each note to verify or re-verify. `GET /api/knowledge` reads at the viewer's view; an
+    author's name is a member's UI only (no Claude path reads it).
+13. **The field note at the step** on the procedure card gets a step choice, defaulting to the next step, so a note
+    can be filed on any step of the running job.
+
+**Tasks:**
+- [ ] **E1** Verify with scope, reach, level refusal, notifications, re-verify (rulings 2–5).
+- [ ] **E2** `notesReaching` in the brief, `asset_context` and the Copilot (ruling 6).
+- [ ] **E3** Odoo technician notes mined into candidates (ruling 7).
+- [ ] **E4** Debrief at close and `answer_debrief` (ruling 8).
+- [ ] **E5** Procedure Steward suggestion and stale flag; Shift Handover lines (rulings 9–11).
+- [ ] **E6** `/api/knowledge`, the Hub's lists and Verify, My work's debriefs, the field note's step (rulings 12–13).
+- [ ] **E7** The worked example end to end (Nomsa, Megan, P-029 on HLP-D, the RWP pumps, the step 8 proposal), and
+  the full suite green (1189 before).
