@@ -18,14 +18,18 @@ const READABLE = new Set(["Channel", "Message", "Execution"]);
 // POPIA: the other people data is reachable only through the people tool; no other tool returns these types or names their ids
 export { PEOPLE };
 // a notification is one person's mail (a mention carries the comment's words): no Claude path reads it (Phase D review 1);
-// a Migration is the sync's own bookkeeping (G1b review 4), never a record
-export const PRIVATE = new Set([...PEOPLE, "Notification", "Migration"].filter((t) => !READABLE.has(t)));
+// a Migration is the sync's own bookkeeping (G1b review 4), never a record;
+// an outside assistant's binding and its client's policy are WaterOS's own access records (Phase H1): no tool reads them
+export const PRIVATE = new Set([...PEOPLE, "Notification", "Migration", "McpBinding", "McpClientPolicy"].filter((t) => !READABLE.has(t)));
 // A chat, message or job with no audience array fails closed: it reads as audience [], a manager with an id only
 // (review 2, M-c). The viewer comes from the view, registered by viewFor; any other view counts as no manager.
 const viewers = new WeakMap();
 const viewFor = (ont, viewer) => { const v = ont.view(viewer); viewers.set(v, viewer); return v; };
 const allAudiences = (view) => { const v = viewers.get(view); return v?.id != null && rank(v.clearance) >= rank("manager"); };
-const sees = (view, id) => { const o = typeof id === "string" && view.get(id); return !!o && !PRIVATE.has(o.type) && (!READABLE.has(o.type) || Array.isArray(o.audience) || allAudiences(view)); };
+// An outside assistant (a token-authenticated MCP client, Phase H1) reads chats and jobs only when its client's policy and
+// its token's scope both allow them (viewer.outside.private, set by the server)
+const shut = (view) => { const v = viewers.get(view); return !!v?.outside && !v.outside.private; };
+const sees = (view, id) => { const o = typeof id === "string" && view.get(id); return !!o && !PRIVATE.has(o.type) && (!READABLE.has(o.type) || !shut(view) && (Array.isArray(o.audience) || allAudiences(view))); };
 const kept = (view, items) => items.filter((i) => sees(view, i.id));
 const ID = /\b[A-Z][A-Z0-9]*(?:-[A-Za-z0-9]+)+\b/g;
 const names = (o) => [o.tag, o.positionTag, o.name, o.title].filter((x) => typeof x === "string" && x.length >= 3).map((x) => x.toLowerCase());
@@ -144,7 +148,9 @@ const QUOTES_BOARD = "Its text quotes a board or a private record: read and cite
 const quotesBoard = (ont, viewer, o) => viewer?.id == null && ["Answer", "ProjectSnapshot"].includes(o.type) && (!!o.model && !("audience" in o) || (o.citations || []).some((c) => /^(BRD|BCM|PSN|ANS)-/i.test(String(c?.id)) || !!ont.get(String(c?.id).split(/[@#]/)[0])?.audience));
 const str = { type: "string" };
 const schema = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
-export const toolsFor = (tools, viewer) => tools.filter((t) => !t.minClearance || rank(viewer?.clearance) >= rank(t.minClearance));
+// an outside assistant never gets the people door or raw cypher (Phase H1)
+const OUTSIDE_OFF = new Set(["people", "cypher"]);
+export const toolsFor = (tools, viewer) => tools.filter((t) => (!t.minClearance || rank(viewer?.clearance) >= rank(t.minClearance)) && !(viewer?.outside && OUTSIDE_OFF.has(t.name)));
 
 const MIN = 60e3, RAW_CAP = 500;
 // shortcut: a value unchanged for more than a day before `from` reads as no data until its next change; widen if that bites
@@ -331,6 +337,8 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
       description: `Alerts, work orders and samples, optionally for one object or zone and a time window. kinds: ${EVENT_KINDS.join(", ")} (the default), and ${RECORD_KINDS.join(" and ")}: the jobs (step records) and chat messages you are part of, people as role labels.`,
       inputSchema: schema({ scope: str, from: str, to: str, kinds: { type: "array", items: { enum: [...EVENT_KINDS, ...RECORD_KINDS] } } }),
       async run({ scope, from, to, kinds = EVENT_KINDS }, viewer) {
+        // the client's policy would let it read chats and jobs, but its token lacks the scope: the client must step up
+        if (viewer?.outside?.stepUp && [].concat(kinds).some((k) => RECORD_KINDS.includes(k))) throw Object.assign(new Error("insufficient_scope"), { scope: "wateros.read wateros.private" });
         const view = viewFor(ont, viewer), sid = scope ? resolve(view, scope) : null, a = scope ? assetFor(view, scope) : null;
         if (scope && !sid) return { found: false, items: [] };
         const ids = new Set([sid, a?.id, a?.positionId].filter(Boolean));

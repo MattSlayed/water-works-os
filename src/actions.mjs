@@ -9,6 +9,7 @@ import { jobBrief, readingNeed, pastJobs, noteScopeText } from "./brief.mjs";
 import { validateStatement, replay } from "./studio.mjs";
 import { TEMPLATES } from "./templates.mjs";
 import { applyOp, prefill, neededLevel, procedureLevel, refIds, aboutIds } from "./boards.mjs";
+import { subjectHash, policyId } from "./mcp-auth.mjs";
 
 export const LEVELS = ["read", "draft", "notify", "propose", "act"];
 const lv = (l) => LEVELS.indexOf(l);
@@ -1260,7 +1261,39 @@ export const ACTIONS = {
     for (const o of quotes) ont.remove(o.id); // a stored answer quoting it would outlive it
     ont.remove(c.id);
     return { objects: [c.id], minClearance: b.minClearance };
-  }), redact: commentRedact }
+  }), redact: commentRedact },
+  // Phase H1: outside assistants over MCP (src/mcp-auth.mjs). "My outside assistants act as me": the persona is the person
+  // acting now, so behind IAP mayActAs has already held for it, and there the outside identity is the signed-in email
+  // itself; locally (header mode) any subject may be named. Only its hash is stored, and the decision keeps only the
+  // binding's id, so no email lands in the ontology or the audit chain. One identity has one persona: a new binding
+  // revokes the old. Seen by its own person and managers (audience); no KG tool reads it (kg/tools.mjs PRIVATE).
+  bind_mcp_persona: { ...def("act", "human", [], (ont, p, ctx) => {
+    const signed = ctx.actor.signedIn, who = signed ?? p.subject;
+    if (typeof who !== "string" || !who.trim() || who.length > 320) throw new Error("subject is the outside identity to bind: an email, or the identity provider's sub");
+    if (signed && p.subject != null && String(p.subject).trim().toLowerCase() !== signed.toLowerCase()) throw new Error("signed in, you bind your own email only");
+    const h = subjectHash(who), me = actorId(ctx), at = ctx.now();
+    const old = ont.list("McpBinding", (b) => b.subjectHash === h && b.state === "active");
+    for (const b of old) ont.upsert({ id: b.id, type: "McpBinding", state: "revoked", revokedAt: at, revokedBy: me });
+    const b = create(ont, { id: nextId("MCB"), type: "McpBinding", subjectHash: h, personId: me, by: me, at, state: "active", audience: [me] });
+    return { objects: [b.id, ...old.map((x) => x.id)], bindingId: b.id };
+  }), redact: (p, res) => ({ bindingId: res?.bindingId ?? null }) },
+  // its own person, or a manager, cuts an outside identity off at once (the carve-out within a minute)
+  revoke_mcp_binding: { ...def("act", "human", ["bindingId"], (ont, p, ctx) => {
+    const b = typeof p.bindingId === "string" ? ont.get(p.bindingId) : null;
+    if (b?.type !== "McpBinding" || (b.personId !== actorId(ctx) && !atLeast(ctx, "manager"))) throw new Error("bindingId not found");
+    if (b.state !== "active") throw new Error(`${b.id} is already revoked`);
+    ont.upsert({ id: b.id, type: "McpBinding", state: "revoked", revokedAt: ctx.now(), revokedBy: actorId(ctx) });
+    return { objects: [b.id] };
+  }), redact: (p) => ({ bindingId: typeof p.bindingId === "string" ? p.bindingId.slice(0, 40) : null }) },
+  // Whether one outside client (its token's azp or client_id) may read chats and jobs, for tokens that also carry
+  // wateros.private. A manager's call, never an agent's.
+  set_mcp_client_policy: def("act", "human", ["clientId", "privateRecords"], (ont, p, ctx) => {
+    if (typeof p.clientId !== "string" || !p.clientId || p.clientId.length > 512) throw new Error("clientId is the outside client's id (its token's azp or client_id)");
+    if (typeof p.privateRecords !== "boolean") throw new Error("privateRecords is true or false");
+    const id = policyId(p.clientId);
+    ont.upsert({ id, type: "McpClientPolicy", clientId: p.clientId, privateRecords: p.privateRecords, by: actorId(ctx), at: ctx.now() });
+    return { objects: [id] };
+  }, "manager")
 };
 
 export function createActionService({ ont, audit, clock = wallClock, tel = null, connectors = null }) {
