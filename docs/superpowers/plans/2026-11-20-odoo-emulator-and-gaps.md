@@ -705,20 +705,39 @@ boards pre-fill like pump boards. Everything works on the seed alone and gets ri
     restores what was there.
 
 ### Tasks
-- **C1** G9 valve boards and the close date (rulings 12–13). Tests in `test/phase-c.test.mjs`: a synced valve's board
+- [x] **C1** G9 valve boards and the close date (rulings 12–13). Tests in `test/phase-c.test.mjs`: a synced valve's board
   pre-fills its sheet, 3D, chamber trends and history, and every card passes `checkCard`; a close sets the date and its
   undo restores it.
-- **C2** The isolation gate and the pack builder (rulings 1–3, 5–6). Tests: after a sync the whole list is needed, the
+- [x] **C2** The isolation gate and the pack builder (rulings 1–3, 5–6). Tests: after a sync the whole list is needed, the
   seed rule is unchanged, `isolationPointId`; the pack's contents and gaps for HLP-B and a valve; no person in it; a
   hidden point stays hidden; Permit Guard alerts once; the Work Pack's data. `odoo-review-3` applies the whole list
   (changed deliberately).
-- **C3** The safety card and chip (ruling 4). Tests: kind, size and level check; the chip enabled; the chip's card; the
+- [x] **C3** The safety card and chip (ruling 4). Tests: kind, size and level check; the chip enabled; the chip's card; the
   pack's HTML.
-- **C4** Permits and linking (rulings 7–9). Tests: request, notify, refusals, undo, issued on open; `/act` with a part
+- [x] **C4** Permits and linking (rulings 7–9). Tests: request, notify, refusals, undo, issued on open; `/act` with a part
   and a work order; the Assign wiring.
-- **C5** OEM chapters (ruling 11). Tests: documents by tag, the label, `manual`, the Copilot's torque answer.
-- **C6** SOP v4 over HTTP (ruling 10). Test: accept, propose, notify, release; the context and the card show v4.
-- **C7** Full suite green (1149 before).
+- [x] **C5** OEM chapters (ruling 11). Tests: documents by tag, the label, `manual`, the Copilot's torque answer.
+- [x] **C6** SOP v4 over HTTP (ruling 10). Test: accept, propose, notify, release; the context and the card show v4.
+- [x] **C7** Full suite green (1149 before).
+
+**Outcome (2026-11-20):**
+- Suite: 1165 tests, all passing (1149 before plus 16 new in `test/phase-c.test.mjs`). Five older tests changed
+  deliberately: `odoo-review-3` applies RWP-A's whole isolation list (ruling 5); `procedure-card` expects the chip
+  enabled and its safety card (ruling 4); `board-acting` expects the third action and refuses a work order not on the
+  asset (ruling 8); `web` links an asset notification to its page (ruling 10).
+- After a sync, HLP-B's pack has 8 isolation points, 5 JSA hazards and the PPE line, the step hazards, the masses and
+  the beam SWL (cited to chapter 3 and SOP rev D) and 4 MSDS; with no permit its one gap is "no open permit". A valve's
+  pack lists its filter's other valves from the P&ID and the 28 kg actuator lift.
+- Known limits:
+  - The gate and Permit Guard count every point on the list, hidden or not, so a refusal or an alert can say "8 of 8"
+    to someone who sees 7. Only the count is said, never a hidden point's text.
+  - The data has no lifting-equipment register and no link from a compound to a job: the certificate is "not on
+    record" and the pack lists every MSDS on file. Masses and the SWL are the documents' own sentences, not parsed.
+  - A permit opened on an asset issues every open request on it, whichever work order each names.
+  - The shift supervisor told is the requester's own (when a shift supervisor), else all of them; the roster's current
+    shift is not read.
+  - "Assign…" is offered to everyone on the board; `schedule_work` keeps its technician minimum (unchanged).
+  - The Copilot's OEM matching is lexical, like the documents tool.
 
 ## Phase D — UX and offline (G13–G16)
 
