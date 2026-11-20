@@ -530,3 +530,10 @@ test("the chat card's form says how many asks are left, what leaves the site, an
   assert.match(app, /async project\(id\)[\s\S]*?data-canvas/);
   assert.equal((await fetch(base + "/board-agent.js")).status, 200);
 });
+
+test("on a board, a primary button (Ask, Post) is white on blue, and a click on the empty surface leaves the text field", async () => {
+  const css = await (await fetch(base + "/styles.css")).text();
+  assert.match(css, /:is\(\.board-main, \.board-dlg\) \.btn\.primary \{ color: #ffffff; \}/); // #0f172a on #1d4ed8 was 2.7:1
+  const js = await (await fetch(base + "/board.js")).text();
+  assert.match(js, /if \(bg && typing\(document\.activeElement\)\) document\.activeElement\.blur\(\);/); // else Ctrl+Z after + Chat undoes typing, not the add
+});

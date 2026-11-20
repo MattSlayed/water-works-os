@@ -428,7 +428,7 @@ button.srcn:hover { border-color: var(--teal); }
    Only the surface and its dialogs switch; the top bar stays on the app's own theme. Colours meet 4.5:1 on white. */
 .board-main, .board-dlg { --bg2: #ffffff; --panel: #ffffff; --raise: #f3f4f6; --line: #cbd2db; --ink: #0f172a; --text: #1f2937; --muted: #4b5563; --dim: #4b5563; --teal: #1d4ed8; --teal-d: #1d4ed8; --amber: #b45309; --red: #b91c1c; --green: #15803d; color: var(--text); }
 .board-dlg :is(input, textarea, select) { border-color: #6b7280; } /* 4.8:1 on white: the field's only edge */
-.board-dlg .btn.primary { color: #ffffff; } /* white on #1d4ed8 is 6.7:1 */
+:is(.board-main, .board-dlg) .btn.primary { color: #ffffff; } /* white on #1d4ed8 is 6.7:1 (the chat's Ask, the comments' Post) */
 :is(.board-main, .board-dlg) .btn:not(.primary) { background: #ffffff; color: #1f2937; border-color: #9aa3af; }
 .board-main .btn[aria-pressed="true"] { color: #1d4ed8; border-color: #1d4ed8; }
 .board-vp { background-color: #ffffff; background-image: radial-gradient(#cfd5dd 1.1px, transparent 1.1px); }

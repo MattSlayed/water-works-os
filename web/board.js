@@ -912,6 +912,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     if (e.button !== 0) return;
     const a = e.target.closest(".bcard"), x = a && cards.get(a.dataset.id);
     const bg = e.target === vp || e.target === layer;
+    if (bg && typing(document.activeElement)) document.activeElement.blur(); // a click on the paper leaves the field, so Ctrl+Z is the board's again
     if (bg || tool === "pan" || space) drag = { mode: "pan", sx: e.clientX, sy: e.clientY, v0: { ...v } };
     else if (tool === "arrow" || tool === "comment") return; // a click picks the card
     else if (x && open() && e.target.closest(".bcard-rz")) drag = { mode: "size", x, sx: e.clientX, sy: e.clientY, c0: { ...x.card } };
