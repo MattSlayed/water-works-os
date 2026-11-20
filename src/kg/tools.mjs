@@ -13,7 +13,9 @@ import { assetContext } from "../agents.mjs";
 const EVENT_KINDS = ["Alert", "WorkOrder", "Sample"];
 // POPIA: people data is reachable only through the people tool; no other tool returns these types or names their ids
 export { PEOPLE };
-const sees = (view, id) => { const o = typeof id === "string" && view.get(id); return !!o && !PEOPLE.has(o.type); };
+// a notification is one person's mail (a mention carries the comment's words): no Claude path reads it (Phase D review 1)
+const PRIVATE = new Set([...PEOPLE, "Notification"]);
+const sees = (view, id) => { const o = typeof id === "string" && view.get(id); return !!o && !PRIVATE.has(o.type); };
 const kept = (view, items) => items.filter((i) => sees(view, i.id));
 const ID = /\b[A-Z][A-Z0-9]*(?:-[A-Za-z0-9]+)+\b/g;
 const names = (o) => [o.tag, o.positionTag, o.name, o.title].filter((x) => typeof x === "string" && x.length >= 3).map((x) => x.toLowerCase());

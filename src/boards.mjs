@@ -17,7 +17,8 @@ const PLANT = ["Asset", "Position", "MachinePlacement", "Structure", "Valve"];
 const VIEWS = ["physical", "blueprint"];
 
 export const refIds = (card) => (card.kind === "note" ? [] : card.ref?.ids || []);
-export const neededLevel = (ont, id) => CLEARANCES.find((clearance) => ont.view({ id: null, clearance }).get(id)) ?? null;
+// a record limited to named people is in no one's view without an id; it counts at the manager's level, as before (Phase D review 1)
+export const neededLevel = (ont, id) => CLEARANCES.find((clearance) => ont.view({ id: null, clearance }).get(id)) ?? (ont.get(id)?.audience?.length ? "manager" : null);
 const labelOf = (o) => o.positionTag || o.tag || o.title || o.id;
 const sheets = (ont) => (currentPlantModel(ont)?.sources || []).filter((s) => s.kind === "pid").map((s) => s.number);
 const dxfs = (ont) => (currentPlantModel(ont)?.sources || []).filter((s) => /\.dxf$/i.test(s.file)).map((s) => s.number);

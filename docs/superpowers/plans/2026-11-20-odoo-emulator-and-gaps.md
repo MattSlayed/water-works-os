@@ -947,3 +947,28 @@ connection, and step ticks and field notes queue and sync as the person who made
   - A figure lights one part at a time (the first of `opts.parts`); the twin isolates one part.
   - The valve sits 1.5 m outside its bed on its line; a valve with no line (drains) keeps its old place beside the bed.
   - The Agent's turns read comments flat; a reply tells no one unless it mentions them.
+
+### Phase D review
+
+- [ ] **Review round 1: FAIL.** I-1: Claude paths could read another person's mention words. A Notification was not people
+  data to the KG tools, and a manager-rank viewer with no id (the board agent on a manager board) passed every audience.
+  Fixed, test first (`D review 1, I-1`):
+  - the KG tools never return a Notification;
+  - nobody (no id) is in no audience;
+  - `neededLevel` still counts a record limited to named people at the manager's level, so the board refusals and
+    audit levels are unchanged.
+  Minor: the refused-card regex `needs w+` is fixed.
+- Known limits:
+  - The bell's seen-time can lag after a person switch mid-fetch; this affects the count only.
+  - Booting offline with no `/api/me` in the pack leaves IAP-queued items unmatched. Take offline always packs `/api/me`.
+  - A raised board's comments stay in Cache Storage until read again online.
+- Browser check: PASS.
+  - Mention toast, bell, deep-link focus and indented reply.
+  - Agent-answered link.
+  - Figure picker defaults to the board's asset.
+  - Figure part to Workbench isolated, with Open on canvas.
+  - Valve 3D opens the filter building with the valve labelled. It is framed at building scale, so the valve is small.
+  - Type-ahead.
+  - Offline pack: badge, another person sees nothing, a queued tick is refused on replay and shown under Not synced,
+    and a queued field note synced as KN-00081.
+  - A figure part is picked only after E explodes the figure. The assembled figure ignores clicks, as its hint says.

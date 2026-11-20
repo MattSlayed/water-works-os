@@ -370,3 +370,20 @@ test("D6 (G16): the app uses the offline api, registers the worker, shows the ba
   assert.match(app, /data-drop/);
   assert.match(app, /Not synced/);
 });
+
+// ---- review round 1 (Phase D) ----
+test("D review 1, I-1: no Claude path reads a mention's words: the KG tools never return a Notification, nor does nobody see an audience", async () => {
+  const { createSystem } = await import("../src/system.mjs");
+  const { createKgTools } = await import("../src/kg/tools.mjs");
+  const { createMemoryBackend } = await import("../src/kg/backend-memory.mjs");
+  const s = createSystem({ seed: 7 }), o = s.ont;
+  const as = (id) => ({ kind: "person", id, clearance: o.get(id).clearance });
+  const act = (who, action, params) => s.actions.invoke({ action, params, actor: as(who) });
+  const b = act("P-008", "create_board", { originId: "AST-85704" }).decision.objects[0];
+  const nid = act("P-008", "comment_on_board", { boardId: b, text: "SECRETWORD-ZZ pump note", mentions: ["P-028"] }).decision.objects[1];
+  assert.equal(o.get(nid).type, "Notification");
+  const get = createKgTools({ backend: createMemoryBackend(s), ont: o, tel: s.tel, crosswalk: {} }).find((x) => x.name === "get");
+  for (const v of [as("P-001"), { id: null, clearance: "manager" }, as("P-028")]) assert.doesNotMatch(JSON.stringify(await get.run({ id: nid }, v)), /SECRETWORD/);
+  assert.ok(!o.view({ id: null, clearance: "manager" }).get(nid), "nobody is in no audience");
+  assert.ok(o.view(as("P-001")).get(nid), "a manager still sees it in the app");
+});
