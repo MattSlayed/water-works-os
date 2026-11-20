@@ -870,3 +870,11 @@ test("G1b review 6: when an Odoo edit clears WaterOS verifies, the permit's shif
   await wb.poll();
   assert.equal(s.ont.list("Notification", (n) => /changed in Odoo/.test(n.message)).length, 0);
 });
+
+test("G1b review 7: a permit Odoo closed while WaterOS was down is closed at the sync, with no verify-again notice", async () => {
+  const { emu, s, write } = await verified5();
+  await write({ state: "closed", closed_at: "2026-10-15 10:00:00" });
+  const s2 = await restart(s, emu);
+  assert.equal(s2.ont.get("PTW-1180").state, "closed");
+  assert.equal(s2.ont.list("Notification", (n) => /changed in Odoo/.test(n.message)).length, 0);
+});

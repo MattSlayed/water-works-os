@@ -283,7 +283,8 @@ function apply(ont, changes, items, ends, cleared = []) {
     if (ending) ends.push(obj);
     // a permit's isolations are Odoo's even on a permit WaterOS changed (a verify): what Odoo lifts or un-verifies goes
     if (cur && changes.has(obj.id) && obj.type === "Permit" && Array.isArray(obj.isolations)) {
-      const isolations = odooIsolations(cur, obj), n = cur.state === "open" ? clearedVerifies(cur, isolations) : 0;
+      // only a permit staying open asks for a verify again; one Odoo closes is closed (review 7)
+      const isolations = odooIsolations(cur, obj), n = cur.state === "open" && !ending ? clearedVerifies(cur, isolations) : 0;
       if (n) cleared.push({ id: obj.id, at: obj.odooIsoAt, n });
       if (!same(isolations, cur.isolations) || cur.odooIsoAt !== obj.odooIsoAt) { ont.upsert({ id: obj.id, type: "Permit", isolations, odooIsoAt: obj.odooIsoAt }); bump("Permit (isolations from Odoo)"); }
     }

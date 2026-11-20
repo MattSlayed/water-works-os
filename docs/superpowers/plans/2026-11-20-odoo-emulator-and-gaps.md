@@ -1469,6 +1469,11 @@ Tests: `test/phase-g-odoo.test.mjs` (the emulator on port 0).
   N isolation verification(s) cleared; verify again before intrusive steps". No person is named.
   - The notice id includes the permit and its `write_date`, so it isn't repeated. It comes from the poll or the sync,
     whichever reads the edit first.
+
+**Review round 7** (passed 2cf72bc; one Minor fixed):
+- [x] The sync no longer sends "verify again" notices for a permit Odoo has closed. Before, a permit closed in Odoo
+  while WaterOS was down sent them at restart. Now the cleared-verify count is taken only for a permit that stays open.
+  Tested.
 - Known limits (earlier rounds), recorded:
   - M3 remains for an ended work order WaterOS never changed (not saved state; it is followed at the next start's
     sync) and for one closed more than 90 days ago (its reopen waits for the next start's sync).
