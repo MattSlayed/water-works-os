@@ -913,14 +913,37 @@ connection, and step ticks and field notes queue and sync as the person who made
     dropped; a network failure leaves the rest queued. Only the current person's queue replays.
 
 **Tasks:**
-- [ ] **D1** G13 server (rulings 1–3): the text in the mention, `commentId`/`cardId` in my notifications, `replyTo`.
+- [x] **D1** G13 server (rulings 1–3): the text in the mention, `commentId`/`cardId` in my notifications, `replyTo`.
   Two older tests change deliberately (`comments`, `board-people-api`: the text is now in the mention).
-- [ ] **D2** G13 client (rulings 2–5): the comment deep link and focus, threads and Reply, the agent-answer link, the
+- [x] **D2** G13 client (rulings 2–5): the comment deep link and focus, threads and Reply, the agent-answer link, the
   bell and the toast link. Pure helpers tested; wiring by source checks.
-- [ ] **D3** G14 server (rulings 7–8): parts to a figure card with `opts.parts`, `refused` on the turn.
-- [ ] **D4** G14 client (rulings 6–9): `frame()`, `valveSpot`, the figure's lit part and pick, the Workbench part link
+- [x] **D3** G14 server (rulings 7–8): parts to a figure card with `opts.parts`, `refused` on the turn.
+- [x] **D4** G14 client (rulings 6–9): `frame()`, `valveSpot`, the figure's lit part and pick, the Workbench part link
   and isolate, the refused footer, the picker default.
-- [ ] **D5** G15 (rulings 10–12): Open on canvas, `searchRowHtml`, `typeAhead` in the top bar.
-- [ ] **D6** G16 (rulings 13–16): `web/sw.js`, `web/offline.js`, Take offline, the queue and its replay, the badge,
+- [x] **D5** G15 (rulings 10–12): Open on canvas, `searchRowHtml`, `typeAhead` in the top bar.
+- [x] **D6** G16 (rulings 13–16): `web/sw.js`, `web/offline.js`, Take offline, the queue and its replay, the badge,
   the field note.
-- [ ] **D7** Full suite green (1167 before).
+- [x] **D7** Full suite green (1167 before).
+
+**Outcome (2026-11-20):**
+- Suite: 1187 tests, all passing (1167 before plus 20 in `test/phase-d.test.mjs`). Four older tests changed
+  deliberately: `comments` and `board-people-api` expect the mention's words and its ids (ruling 1); `boards` expects
+  the turn's `refused` line for a card above the board (ruling 8); `web` reads the Workbench's `asset(arg)` (ruling 7).
+- Browser pass on a local server: a mention toasts with its words and opens on its comment, focused, with the reply
+  under it; Show live opens the pump house with HLP-B framed; Take offline kept 31 reads; under Work offline the board
+  drew from the pack, a switch to P-029 read nothing ("Offline"), a queued tick and field note showed as queued, and on
+  reconnect the note landed as P-028 while the tick (no permit) was refused and kept in the bell's "Not synced".
+- Fixed during the pass: an empty sync ended before its guard was set, so no later sync ran (tested).
+- Known limits:
+  - A pack holds what the server sent that person when it was read. Offline it is shown as it was; a raise or a delete
+    reaches it only at the next online read (the read is then refused and leaves the pack).
+  - The pack and the queue live in this browser's storage, keyed by person and signed-in email. Offline the app can't
+    check a sign-in, so whoever holds the browser offline reads the last person's pack; anyone with devtools on it can
+    read Cache Storage. Drop offline pack clears it.
+  - Only the current person's queue replays; another person's waits until they are selected again. A field note
+    queued after a queued tick is filed against the step after it.
+  - The live 3D works offline only if the plant model was read while the pack was on (it is, once a 3D card shows its
+    source line); the figure pages are static files, kept by the service worker once opened.
+  - A figure lights one part at a time (the first of `opts.parts`); the twin isolates one part.
+  - The valve sits 1.5 m outside its bed on its line; a valve with no line (drains) keeps its old place beside the bed.
+  - The Agent's turns read comments flat; a reply tells no one unless it mentions them.
