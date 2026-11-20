@@ -3,7 +3,7 @@
 // reaches the DOM through textContent.
 const enc = encodeURIComponent;
 
-export const asksLeftText = ({ left, limit }) => (left > 0 ? `${left} of ${limit} asks left today` : "No asks left today; more from the next plant day.");
+export const asksLeftText = ({ left, limit }) => (left > 0 ? `${left} of ${limit} asks left today` : "No asks left today; more tomorrow.");
 // ruling 21: one line by the form, and it must be true
 export const noticeFor = (llm) => (llm ? "Asking sends this board's text to Claude, outside South Africa (POPIA s72)."
   : "Claude is off here: answers come from the works' own records, and nothing leaves the site.");

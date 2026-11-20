@@ -9,7 +9,9 @@ import { readHistory, WINDOWS } from "./history.mjs";
 import { llmModel } from "./llm.mjs";
 
 export const ASK_LIMIT = 30;
-export const CAP_REFUSAL = `You have asked the agent ${ASK_LIMIT} times on boards today; you can ask again from the next plant day.`;
+export const CAP_REFUSAL = `You have asked the agent ${ASK_LIMIT} times on boards today; you can ask again tomorrow.`;
+// the cap's day is the real calendar day in South Africa, so advancing the plant clock never resets it (ruling 7)
+export const saToday = () => new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Johannesburg" });
 export const DRAFT_QUESTION = "Draft this board's conclusion for the people on it to edit: what was decided, on what evidence, and what was tried and dropped. At most five sentences; cite every fact.";
 const GONE = "This board was deleted, or you can no longer see it.";
 const NOTHING = "Nothing on this board to conclude from yet: add notes or ask the agent, then draft again.";
@@ -78,13 +80,13 @@ export function proposalsFor(question, text, view) {
   return out;
 }
 
-export function createBoardAgent({ ont, tel, actions, siteAgent, read = (id, w) => readHistory({ tel, ont, historian: null }, id, w), day = () => tel.now().slice(0, 10) }) {
+export function createBoardAgent({ ont, tel, actions, siteAgent, read = (id, w) => readHistory({ tel, ont, historian: null }, id, w), today = saToday }) {
   // shortcut: the cap lives in memory, so a restart resets it (ruling 7: a cost guard, not a safety rule)
-  const counts = new Map(), key = (viewer, d = day()) => `${viewer.id}|${d}`;
+  const counts = new Map(), key = (viewer, d = today()) => `${viewer.id}|${d}`;
   const left = (viewer) => Math.max(0, ASK_LIMIT - (counts.get(key(viewer)) || 0));
   // counted when a turn starts, so parallel asks can't overshoot; other days' counts are dropped
   function count(viewer) {
-    const d = day(), k = key(viewer, d), n = counts.get(k) || 0;
+    const d = today(), k = key(viewer, d), n = counts.get(k) || 0;
     if (n >= ASK_LIMIT) throw fail(429, CAP_REFUSAL);
     for (const x of counts.keys()) if (!x.endsWith(`|${d}`)) counts.delete(x);
     counts.set(k, n + 1);

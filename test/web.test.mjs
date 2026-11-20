@@ -510,7 +510,7 @@ test("a chat card shows its turns escaped, what each put on the board, and every
 test("the chat card's form says how many asks are left, what leaves the site, and what a turn put on the board; History names people", async () => {
   const { asksLeftText, noticeFor, madeText } = await import("../web/board-agent.js");
   assert.equal(asksLeftText({ left: 28, limit: 30 }), "28 of 30 asks left today");
-  assert.equal(asksLeftText({ left: 0, limit: 30 }), "No asks left today; more from the next plant day.");
+  assert.equal(asksLeftText({ left: 0, limit: 30 }), "No asks left today; more tomorrow.");
   assert.equal(noticeFor(true), "Asking sends this board's text to Claude, outside South Africa (POPIA s72).");
   assert.equal(noticeFor(false), "Claude is off here: answers come from the works' own records, and nothing leaves the site.");
   assert.deepEqual([madeText([], []), madeText(["c8", "c9"], [{ id: "c8", kind: "trend" }, { id: "c9", kind: "answer" }])], ["", "Put on the board: trend c8, answer c9"]);

@@ -17,7 +17,7 @@ const board = (who, originId) => ont.get(act("create_board", originId ? { origin
 const upd = (b, op, who = "P-028") => act("update_board", { boardId: b.id, version: ont.get(b.id).version, op }, who);
 const tools = createKgTools({ backend: createMemoryBackend(sys), ont, tel: sys.tel, crosswalk: {} });
 let day = "2026-10-14";
-const agent = (client = null) => createBoardAgent({ ont, tel: sys.tel, actions: sys.actions, siteAgent: createSiteAgent({ ont, tel: sys.tel, tools, client }), day: () => day });
+const agent = (client = null) => createBoardAgent({ ont, tel: sys.tel, actions: sys.actions, siteAgent: createSiteAgent({ ont, tel: sys.tel, tools, client }), today: () => day });
 const scripted = (replies, calls = []) => ({ calls, beta: { messages: { create: async (req) => { calls.push(structuredClone(req)); return replies[calls.length - 1]; } } } });
 const put = (cards) => ({ stop_reason: "tool_use", content: [{ type: "tool_use", id: "p1", name: "put_on_board", input: { cards } }] });
 const said = (text) => ({ stop_reason: "end_turn", content: [{ type: "text", text }] });
@@ -25,7 +25,7 @@ const overlap = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h 
 
 test("the constants the routes use", () => {
   assert.equal(ASK_LIMIT, 30);
-  assert.equal(CAP_REFUSAL, "You have asked the agent 30 times on boards today; you can ask again from the next plant day.");
+  assert.equal(CAP_REFUSAL, "You have asked the agent 30 times on boards today; you can ask again tomorrow.");
   assert.match(DRAFT_QUESTION, /^Draft this board's conclusion for the people on it to edit/);
   assert.equal(draftFrom({ cards: [], archived: [] }), "Nothing on this board to conclude from yet: add notes or ask the agent, then draft again.");
 });
@@ -125,7 +125,7 @@ test("the chat and its cards are archived and deleted like any card; a deleted c
   assert.ok(!JSON.stringify(snapshotOf(sys)).includes("ZEBRA-CHAT"));
   await assert.rejects(g.ask(as("P-028"), b.id, "more", { chatId: r.chatId }), { status: 400, message: `no chat ${r.chatId} on this board` });
 });
-test("30 turns per person per plant day, counted when a turn starts; refusals don't count; the next day starts again", async () => {
+test("30 turns per person per calendar day in South Africa, counted when a turn starts; refusals don't count; the plant clock doesn't reset it; the next day starts again", async () => {
   const b = board("P-028", "AST-85704"), sup = board("P-008", "AST-50676"), g = agent();
   await assert.rejects(g.ask(as("P-028"), sup.id, "x"), { status: 404, message: "This board was deleted, or you can no longer see it." });
   for (let i = 0; i < 30; i++) await g.ask(as("P-028"), b.id, `q${i}`);
@@ -133,6 +133,8 @@ test("30 turns per person per plant day, counted when a turn starts; refusals do
   await assert.rejects(g.ask(as("P-029"), b.id, " "), { status: 400, message: "a question is 1 to 500 characters" });
   await assert.rejects(g.ask(as("P-029"), b.id, "x", { chatId: "c1" }), { status: 400, message: "no chat c1 on this board" });
   assert.deepEqual([g.left(as("P-028")), g.left(as("P-029"))], [0, 30]);
+  sys.tel.tick(1440); // a plant day later, the same real day
+  await assert.rejects(g.ask(as("P-028"), b.id, "one more"), { status: 429, message: CAP_REFUSAL });
   day = "2026-10-15"; assert.equal(g.left(as("P-028")), 30); day = "2026-10-14";
 });
 test("a conclusion draft writes nothing; Claude off it is built from the board", async () => {

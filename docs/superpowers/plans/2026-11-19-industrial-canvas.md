@@ -2075,13 +2075,15 @@ Phase 5 (raise issue, draft work order) bounds what is left out here.
 
    *Why:* §6.6 offers both doors to one ask, and the agent answers on the canvas, not in a comment.
 7. **The cap:**
-   - 30 asks per person per plant day (`tel.now()`'s date), held in memory in `src/board-agent.mjs`.
+   - 30 asks per person per real calendar day in South Africa (the wall-clock date in `Africa/Johannesburg`, from
+     `createBoardAgent({ today })`, default `saToday()`), held in memory in `src/board-agent.mjs`. Advancing the plant
+     clock (`/api/clock/tick`) never resets it (product owner, 2026-11-20; it was the plant day, which a tick could
+     roll over in minutes).
    - Each chat turn (from the chat card or from `@agent`) and each conclusion draft counts once, when it starts. The
      artifacts and assessments a turn makes don't count again.
    - A refused one doesn't count: a hidden board, a closed board, a bad question, no such chat, a full chat, or the cap.
    - Visibility, state, the question and the chat are checked before the cap.
-   - Over the cap: `429 "You have asked the agent 30 times on boards today; you can ask again from the next plant
-     day."`
+   - Over the cap: `429 "You have asked the agent 30 times on boards today; you can ask again tomorrow."`
    - A restart resets the count.
 
    *Why:* §6.7 calls it a cost guard, not a safety rule. A count at start stops parallel asks overshooting.
@@ -2333,7 +2335,7 @@ Phase 5 (raise issue, draft work order) bounds what is left out here.
   - Delete asks: "Delete for good? This can't be undone, and it won't be in the agent's memory."
   - Delete leaves only who, when and which id. That covers chat cards (every turn's question and reply), answer cards
     and every other agent-made card, their links, and stored Answers and snapshots quoting the board.
-- The ask cap (30 per person per plant day) is enforced on the server.
+- The ask cap (30 per person per South African calendar day) is enforced on the server.
 - **Refusal wording is pinned** (the server maps on it):
   - `"an answer card is made by asking the agent"`;
   - `"an agent turn is made by asking the agent"`;
@@ -2372,7 +2374,7 @@ Phase 5 (raise issue, draft work order) bounds what is left out here.
    - the 31st ask gets 429;
    - an `@agent` comment counts;
    - refused asks do not count;
-   - another person, or the next plant day, starts fresh.
+   - another person, or the next calendar day, starts fresh; a plant-clock tick does not.
 
    Tests: Tasks 4.6 and 4.7.
 5. **A raise after the fact.** After a board is raised to supervisor, a technician's `documents`, `read` and
@@ -3080,7 +3082,7 @@ test("@agent in a comment is a turn in the board's chat; past the cap the commen
   assert.deepEqual([turn.question, turn.commentId, c.answer.made], ["is the DE bearing the cause?", c.id, []]);
   for (let i = 1; i < 30; i++) await post(`/api/boards/${b.id}/ask`, { question: `q${i}` }, "P-029");
   const over = await post(`/api/boards/${b.id}/comments`, { text: "and now @agent?" }, "P-029");
-  assert.deepEqual([over.status, over.json.text, over.json.askError], [200, "and now @agent?", "You have asked the agent 30 times on boards today; you can ask again from the next plant day."]);
+  assert.deepEqual([over.status, over.json.text, over.json.askError], [200, "and now @agent?", "You have asked the agent 30 times on boards today; you can ask again tomorrow."]);
   const r = await post(`/api/boards/${b.id}/ask`, { question: "one more" }, "P-029");
   assert.deepEqual([r.status, r.json.error], [429, over.json.askError]);
 });
@@ -3327,7 +3329,7 @@ test("a chat card shows its turns escaped, what each put on the board, and every
   - An agent turn is never put on the undo stack (ruling 29), because it isn't sent through `send`.
 - Produces: `asksLeftText`:
   - `asksLeftText({ left: 28, limit: 30 }) === "28 of 30 asks left today"`;
-  - `asksLeftText({ left: 0, limit: 30 }) === "No asks left today; more from the next plant day."`.
+  - `asksLeftText({ left: 0, limit: 30 }) === "No asks left today; more tomorrow."`.
 - Produces: `noticeFor(true)` and `noticeFor(false)` return the two sentences of ruling 21.
 - Produces: `madeText(made, cards)`:
   - `""` for none;
@@ -3340,7 +3342,7 @@ test("a chat card shows its turns escaped, what each put on the board, and every
 test("the chat card's form says how many asks are left, what leaves the site, and what a turn put on the board; History names people", async () => {
   const { asksLeftText, noticeFor, madeText } = await import("../web/board-agent.js");
   assert.equal(asksLeftText({ left: 28, limit: 30 }), "28 of 30 asks left today");
-  assert.equal(asksLeftText({ left: 0, limit: 30 }), "No asks left today; more from the next plant day.");
+  assert.equal(asksLeftText({ left: 0, limit: 30 }), "No asks left today; more tomorrow.");
   assert.equal(noticeFor(true), "Asking sends this board's text to Claude, outside South Africa (POPIA s72).");
   assert.equal(noticeFor(false), "Claude is off here: answers come from the works' own records, and nothing leaves the site.");
   assert.deepEqual([madeText([], []), madeText(["c8", "c9"], [{ id: "c8", kind: "trend" }, { id: "c9", kind: "answer" }])], ["", "Put on the board: trend c8, answer c9"]);

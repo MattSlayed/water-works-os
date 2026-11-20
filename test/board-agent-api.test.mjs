@@ -70,10 +70,12 @@ test("@agent in a comment is a turn in the board's chat; past the cap the commen
   assert.deepEqual([turn.question, turn.commentId, c.answer.made], ["is the DE bearing the cause?", c.id, []]);
   for (let i = 1; i < 30; i++) await post(`/api/boards/${b.id}/ask`, { question: `q${i}` }, "P-029");
   const over = await post(`/api/boards/${b.id}/comments`, { text: "and now @agent?" }, "P-029");
-  assert.deepEqual([over.status, over.json.text, over.json.askError], [200, "and now @agent?", "You have asked the agent 30 times on boards today; you can ask again from the next plant day."]);
+  assert.deepEqual([over.status, over.json.text, over.json.askError], [200, "and now @agent?", "You have asked the agent 30 times on boards today; you can ask again tomorrow."]);
   const r = await post(`/api/boards/${b.id}/ask`, { question: "one more" }, "P-029");
   assert.deepEqual([r.status, r.json.error], [429, over.json.askError]);
   assert.equal((await post(`/api/boards/${b.id}/conclusion-draft`, {}, "P-029")).status, 429);
+  await post("/api/clock/tick", { minutes: 1440 }, "P-001");
+  assert.equal((await post(`/api/boards/${b.id}/ask`, { question: "a plant day later" }, "P-029")).status, 429, "the plant clock doesn't reset the cap");
   assert.equal((await call(`/api/boards/${b.id}/ask`, { as: "P-001" })).json.left, 30, "another person starts fresh"); // P-001 has not asked yet
 });
 test("deleting an @agent comment takes its turn out of the chat and the doc it made off the board; other turns stay", async () => {
