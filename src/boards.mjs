@@ -6,8 +6,10 @@ import { sheetOf } from "./drawings/make.mjs";
 import { WINDOWS } from "./history.mjs";
 import { figureFor } from "./figures.mjs";
 
-export const KINDS = ["sheet", "model3d", "trend", "record", "note", "spec", "cad", "assessment", "figure", "answer"];
-export const SIZE = { sheet: [660, 440], model3d: [660, 440], trend: [340, 200], record: [340, 220], note: [260, 180], spec: [340, 320], cad: [660, 440], assessment: [340, 260], figure: [480, 380], answer: [380, 300] };
+export const KINDS = ["sheet", "model3d", "trend", "record", "note", "spec", "cad", "assessment", "figure", "answer", "chat"];
+export const SIZE = { sheet: [660, 440], model3d: [660, 440], trend: [340, 200], record: [340, 220], note: [260, 180], spec: [340, 320], cad: [660, 440], assessment: [340, 260], figure: [480, 380], answer: [380, 300], chat: [380, 420] };
+// what an agent turn may put on a board (plan phase 4, ruling 24)
+export const ARTIFACT_KINDS = KINDS.filter((k) => k !== "note" && k !== "chat");
 // their level can rise after they land on a lower board, which would leave their id behind
 export const NOT_CARDS = ["Board", "Decision", "Proposal", "BoardComment"];
 const PLANT = ["Asset", "Position", "MachinePlacement", "Structure"];
@@ -46,14 +48,15 @@ function cardFrom(c, id) {
   const kind = String(c?.kind), ref = c?.ref || {}, [w, h] = (KINDS.includes(kind) && SIZE[kind]) || [340, 220];
   if (!Array.isArray(ref.ids ?? [])) throw new Error("a card's ref.ids is a list");
   if ((ref.ids || []).length > 20) throw new Error("a card holds at most 20 records");
-  return { id, kind, ref: { ids: kind === "note" ? [] : [...(ref.ids || [])], ...((kind === "sheet" || kind === "cad") && ref.sheet != null ? { sheet: String(ref.sheet).slice(0, 40) } : {}), ...(Number.isFinite(ref.n) ? { n: Math.min(20160, Math.max(1, Math.round(ref.n))) } : {}), ...(kind === "trend" && Object.hasOwn(WINDOWS, ref.window) ? { window: ref.window } : {}) },
+  return { id, kind, ref: { ids: kind === "note" || kind === "chat" ? [] : [...(ref.ids || [])], ...((kind === "sheet" || kind === "cad") && ref.sheet != null ? { sheet: String(ref.sheet).slice(0, 40) } : {}), ...(Number.isFinite(ref.n) ? { n: Math.min(20160, Math.max(1, Math.round(ref.n))) } : {}), ...(kind === "trend" && Object.hasOwn(WINDOWS, ref.window) ? { window: ref.window } : {}) },
     x: Number.isFinite(c.x) ? pos(c.x) : 40, y: Number.isFinite(c.y) ? pos(c.y) : 40, w: Number.isFinite(c.w) ? clamp(c.w) : w, h: Number.isFinite(c.h) ? clamp(c.h) : h,
     opts: optsFor(kind, c.opts) };
 }
 const optsFor = (kind, o) => kind === "note" ? { text: noteText(o?.text ?? "") }
   : kind === "model3d" && VIEWS.includes(o?.view) ? { view: o.view }
   : kind === "assessment" && o?.result ? { result: o.result }
-  : kind === "answer" ? answerOpts(o) : {};
+  : kind === "answer" ? answerOpts(o)
+  : kind === "chat" ? { turns: [] } : {}; // a chat's turns are written only by agent_turn
 const str = (v, n) => (typeof v === "string" ? v.slice(0, n) : null);
 // the agent's answer (plan phase 4, ruling 3): only its own fields, each bounded; a missing or ill-typed one is null
 const answerOpts = (o) => ({ question: str(o?.question, 500), text: str(o?.text, 8000),
@@ -61,10 +64,16 @@ const answerOpts = (o) => ({ question: str(o?.question, 500), text: str(o?.text,
   model: str(o?.model, 80), level: CLEARANCES.includes(o?.level) ? o.level : null, by: str(o?.by, 80), at: str(o?.at, 40),
   commentId: typeof o?.commentId === "string" && /^BCM-\d+$/.test(o.commentId) ? o.commentId : null });
 const clamp = (n) => Math.min(2400, Math.max(120, n)), pos = (n) => Math.min(1e6, Math.max(-1e6, n));
+// The first spot at or right of the wanted one that overlaps no card. Mirrors freeSpot in web/board.js (src/ isn't served).
+export function freeSpot(cards, { x, y, w, h }) {
+  const hit = (px) => cards.find((c) => px < c.x + c.w && c.x < px + w && y < c.y + c.h && c.y < y + h);
+  for (let i = 0, c; i <= cards.length && (c = hit(x)); i++) x = c.x + c.w + 40;
+  return { x, y };
+}
 const noteText = (t) => { if (typeof t !== "string" || t.length > 4000) throw new Error("a note is text of at most 4000 characters"); return t; };
 
 // Applies one operation to a copy of the board. Edits to the same card are last-write-wins; an edit to a card that
-// went away after the client's version is stale (409). serverMade: only the assess route sets it.
+// went away after the client's version is stale (409). serverMade: only the assess route and the board agent set it.
 export function applyOp(ont, board, op, { actor, at, version, serverMade = false }) {
   if (board.status !== "open") throw new Error(`${board.id} is closed; reopen it to edit`);
   const b = structuredClone(board), o = op || {};
@@ -88,11 +97,13 @@ export function applyOp(ont, board, op, { actor, at, version, serverMade = false
     const why = hidden !== undefined ? `no object ${hidden}` : checkCard(ont, b, card);
     if (why) throw new Error(why);
   };
+  // why one more card (or n more) can't land, or null
+  const full = (n = 0) => (b.cards.length + n >= 200 ? "a board holds at most 200 cards"
+    : b.cards.length + n + archivedCards().length >= 400 ? "this board holds 400 cards with its archive; delete some archived cards for good first" : null);
   b.arrows ||= [];
   switch (o.op) {
     case "add_card": {
-      if (b.cards.length >= 200) throw new Error("a board holds at most 200 cards");
-      if (b.cards.length + archivedCards().length >= 400) throw new Error("this board holds 400 cards with its archive; delete some archived cards for good first");
+      if (full()) throw new Error(full());
       const card = cardFrom(o.card, `c${(b.cardSeq || 0) + 1}`);
       // a client can't forge a result; restore still brings an archived one back
       if (card.kind === "assessment" && !serverMade) throw new Error("an assessment card is made by running an assessment");
@@ -194,6 +205,37 @@ export function applyOp(ont, board, op, { actor, at, version, serverMade = false
       if (c.kind !== "trend") throw new Error(`${o.id} is not a trend card`);
       if (!Object.hasOwn(WINDOWS, o.window)) throw new Error("a window is 4h, 24h or 7d");
       c.ref = { ...c.ref, window: o.window };
+      break;
+    }
+    // One chat turn and its artifacts, as one edit by the asking person (plan phase 4, rulings 22–25, 28 and 30).
+    // An artifact that a client's add_card would refuse, or a copy of a live card, is dropped silently: a reason
+    // would name what is hidden.
+    case "agent_turn": {
+      if (!serverMade) throw new Error("an agent turn is made by asking the agent");
+      let chat = o.chatId == null ? null : b.cards.find((x) => x.id === o.chatId && x.kind === "chat");
+      if (o.chatId != null && !chat) throw new Error(`no chat ${o.chatId} on this board`);
+      if (chat && chat.opts.turns.length >= 40) throw new Error("this chat holds 40 turns; archive it and start a new one");
+      const fresh = [], t = o.turn || {}, a = answerOpts(t);
+      let seq = b.cardSeq || 0;
+      if (!chat) {
+        if (full()) throw new Error(full());
+        chat = { ...cardFrom({ kind: "chat" }, `c${++seq}`), ...freeSpot(b.cards, { x: 40, y: 40, w: 380, h: 420 }) };
+        fresh.push(chat);
+      }
+      for (const c of (Array.isArray(o.cards) ? o.cards : []).slice(0, 4)) {
+        if (!ARTIFACT_KINDS.includes(c?.kind) || full(fresh.length)) continue;
+        let card;
+        try { card = cardFrom(c, `c${seq + 1}`); fits(card); } catch { continue; }
+        const live = [...b.cards, ...fresh];
+        if (!["answer", "assessment"].includes(card.kind) && live.some((x) => x.kind === card.kind && JSON.stringify(x.ref) === JSON.stringify(card.ref))) continue;
+        seq++;
+        fresh.push({ ...card, ...freeSpot(live, { x: chat.x + chat.w + 40, y: chat.y, w: card.w, h: card.h }),
+          opts: { ...card.opts, agent: { model: a.model, from: a.citations.slice(0, 8).map((x) => x.id), chatId: chat.id, by: actor.id, at } } });
+      }
+      b.cards.push(...fresh);
+      b.cardSeq = seq;
+      chat.opts = { turns: [...chat.opts.turns, { question: a.question, text: str(t.text, 4000), citations: a.citations, model: a.model, level: b.minClearance,
+        by: actor.id, at, commentId: a.commentId, made: fresh.filter((x) => x !== chat).map((x) => x.id) }] };
       break;
     }
     default:

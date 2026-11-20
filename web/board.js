@@ -111,7 +111,7 @@ export function bandState(s, value) {
 }
 const labelOf = (c) => (c.kind === "note" ? "Note" : c.kind === "sheet" || c.kind === "cad" ? c.ref.sheet
   : c.kind === "assessment" ? `${KIND_LABEL[c.opts?.result?.kind] || "Assessment"} · ${c.ref.ids.join(", ")}` : c.ref.ids.join(", "));
-// The first spot at or right of the wanted one that overlaps no card: a new card never hides another.
+// The first spot at or right of the wanted one that overlaps no card: a new card never hides another. Mirrored by freeSpot in src/boards.mjs.
 export function freeSpot(cards, { x, y, w, h }) {
   const hit = (px) => cards.find((c) => px < c.x + c.w && c.x < px + w && y < c.y + c.h && c.y < y + h);
   for (let i = 0, c; i <= cards.length && (c = hit(x)); i++) x = c.x + c.w + 40;

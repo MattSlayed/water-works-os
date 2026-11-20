@@ -319,6 +319,49 @@ test("an answer card's fields are bounded and typed; a board comment can't be ci
   const cm = sysC.actions.invoke({ action: "comment_on_board", params: { boardId: bid, text: "hello" }, actor: me }).decision.objects[0];
   assert.throws(() => applyOp(sysC.ont, B(), { op: "add_card", card: { kind: "record", ref: { ids: [cm] } } }, { actor: me, at, version: 3 }), /a BoardComment can't sit on a board/);
 });
+// phase 4 (4.6a): the chat card and the server-made agent turn
+test("a chat card: a client adds an empty one; only an agent turn writes a turn, and adds its cards as a client's add would", () => {
+  const made = (b, o, actor = tech) => applyOp(ont, b, o, { actor, at, version: b.version, serverMade: true });
+  const b0 = op(B(), { op: "add_card", card: { kind: "chat", ref: { ids: ["AST-85704"] }, opts: { turns: [{ question: "forged" }] } } });
+  assert.deepEqual([b0.cards[0].kind, b0.cards[0].ref.ids, b0.cards[0].opts, b0.cards[0].w, b0.cards[0].h], ["chat", [], { turns: [] }, 380, 420]);
+  assert.throws(() => op(b0, { op: "agent_turn", chatId: "c1", turn: {}, cards: [] }), { message: "an agent turn is made by asking the agent" });
+  assert.deepEqual(op(B(), { op: "add_card", card: { kind: "trend", ref: { ids: ["SEN-RAW-turb"] }, opts: { agent: { model: "forged" } } } }).cards[0].opts, {});
+  const turn = { question: "Chart it", text: "Turbidity [SEN-RAW-turb]", citations: [{ id: "SEN-RAW-turb", label: "Raw-water turbidity" }], model: null, by: "P-999", level: "manager" };
+  const doc = { kind: "answer", ref: { ids: ["SEN-RAW-turb"] }, opts: { question: "Chart it", text: "Turbidity [SEN-RAW-turb]", citations: turn.citations, model: null, level: "technician", by: "P-028", at } };
+  const b1 = made(b0, { op: "agent_turn", chatId: "c1", turn, cards: [
+    { kind: "trend", ref: { ids: ["SEN-RAW-turb"], window: "7d" } },
+    doc,
+    { kind: "record", ref: { ids: ["AST-50676"] } },                  // above the board: dropped
+    { kind: "trend", ref: { ids: ["SEN-RAW-turb"], window: "7d" } },  // the same card again: dropped
+    { kind: "note", ref: { ids: [] }, opts: { text: "x" } }] });      // past 4, and not an artifact
+  const [chat, trend, answer] = b1.cards;
+  assert.deepEqual(b1.cards.map((c) => [c.id, c.kind, c.x, c.y]), [["c1", "chat", 40, 40], ["c2", "trend", 460, 40], ["c3", "answer", 840, 40]]);
+  assert.deepEqual(trend.ref, { ids: ["SEN-RAW-turb"], window: "7d" });
+  assert.deepEqual(trend.opts, { agent: { model: null, from: ["SEN-RAW-turb"], chatId: "c1", by: "P-028", at } });
+  assert.equal(answer.opts.agent.chatId, "c1");
+  assert.deepEqual(chat.opts.turns, [{ question: "Chart it", text: "Turbidity [SEN-RAW-turb]", citations: turn.citations, model: null, level: "technician", by: "P-028", at, commentId: null, made: ["c2", "c3"] }]);
+  assert.deepEqual([b1.cardSeq, b1.version], [3, 5]);
+});
+test("an agent turn with no chat starts one in a free spot; a missing or full chat is refused", () => {
+  const made = (b, o) => applyOp(ont, b, o, { actor: tech, at, version: b.version, serverMade: true }), t = { question: "q", text: "a", citations: [], model: null };
+  const b = made(B([rec("AST-85704", "c1")]), { op: "agent_turn", chatId: null, turn: t, cards: [] });
+  assert.deepEqual([b.cards[1].id, b.cards[1].kind, b.cards[1].x, b.cards[1].y, b.cards[1].opts.turns.length, b.cards[1].opts.turns[0].made], ["c2", "chat", 380, 40, 1, []]);
+  assert.throws(() => made(b, { op: "agent_turn", chatId: "c1", turn: t, cards: [] }), { message: "no chat c1 on this board" });
+  const full = B([{ id: "c1", kind: "chat", ref: { ids: [] }, x: 0, y: 0, w: 380, h: 420, opts: { turns: Array.from({ length: 40 }, () => ({ ...t, made: [] })) } }]);
+  assert.throws(() => made(full, { op: "agent_turn", chatId: "c1", turn: t, cards: [] }), { message: "this chat holds 40 turns; archive it and start a new one" });
+});
+test("an agent turn is one decision with no text; a client can't send one; deleting the chat leaves no question or reply", () => {
+  const b = made(act("create_board", { originId: "AST-85704" }, "P-028"));
+  const turnOp = { op: "agent_turn", chatId: null, turn: { question: "ZEBRA-Q-46A", text: "ZEBRA-A-46A [SEN-RAW-turb]", citations: [{ id: "SEN-RAW-turb", label: "ZEBRA-L-46A" }], model: null }, cards: [] };
+  assert.match(act("update_board", { boardId: b.id, version: b.version, op: turnOp }, "P-028").reason, /an agent turn is made by asking the agent/);
+  const r = sys.actions.invoke({ action: "update_board", params: { boardId: b.id, version: b.version, op: turnOp }, actor: as("P-028"), serverMade: true });
+  assert.deepEqual(r.decision.params, { boardId: b.id, originId: null, op: "agent_turn", id: null });
+  const chat = ont.get(b.id).cards.find((c) => c.kind === "chat");
+  assert.ok(JSON.stringify(snapshotOf(sys)).includes("ZEBRA-Q-46A"));
+  act("update_board", { boardId: b.id, version: ont.get(b.id).version, op: { op: "archive_card", id: chat.id } }, "P-028");
+  act("update_board", { boardId: b.id, version: ont.get(b.id).version, op: { op: "delete_card", id: chat.id } }, "P-028");
+  assert.ok(!/ZEBRA-[QAL]-46A/.test(JSON.stringify(snapshotOf(sys))));
+});
 test("an RCA draft opens with itself, its asset's cards, then up to four of its cited items", () => {
   const run = sys.runtime.run("Root Cause", { actingUser: { kind: "person", ...tech }, scope: { targetId: "POS-F07" }, chain: false });
   const d = ont.get(ont.get(run.outputs.find((o) => o.action === "draft_document").ref).objects[0]);

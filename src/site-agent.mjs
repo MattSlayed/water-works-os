@@ -9,10 +9,20 @@ import { projectIndicators } from "./project-indicators.mjs";
 import { projectsAsked } from "./agents.mjs";
 import { writeSnapshot } from "./project-snapshot.mjs";
 import { answerEvidence, writeAnswer } from "./answer-evidence.mjs";
+import { ARTIFACT_KINDS } from "./boards.mjs";
+import { ASSESS_KINDS } from "./assess.mjs";
 
 const MAX_TURNS = 8;
 const SEVERITY = { high: 3, medium: 2, low: 1 };
 const ITEM_TYPES = new Set(["Structure", "MachinePlacement", "Valve"]);
+// On a board (plan phase 4, ruling 32): the model proposes cards; the board agent checks and places them.
+const PUT_ON_BOARD = { name: "put_on_board", description: "Put cards on this board with your reply: a document (doc), a trend of 1 to 4 sensors, a spec or figure of one asset, a 3D view of plant items, a record, a P&ID sheet or CAD drawing, or one assessment.",
+  input_schema: { type: "object", required: ["cards"], additionalProperties: false, properties: { cards: { type: "array", items: { type: "object", required: ["kind"], additionalProperties: false, properties: {
+    kind: { enum: ["doc", ...ARTIFACT_KINDS.filter((k) => k !== "answer")] }, ids: { type: "array", items: { type: "string" } }, window: { enum: ["4h", "24h", "7d"] },
+    sheet: { type: "string" }, text: { type: "string" }, assess: { enum: ASSESS_KINDS.filter((k) => k !== "rca") } } } } } } };
+// a proposal keeps only its six keys, each a string (ids a list of at most 20 strings)
+const proposal = (c) => Object.fromEntries(["kind", "ids", "window", "sheet", "text", "assess"].flatMap((k) =>
+  k === "ids" ? (Array.isArray(c[k]) && c[k].every((x) => typeof x === "string") ? [[k, c[k].slice(0, 20)]] : []) : typeof c[k] === "string" ? [[k, c[k]]] : []));
 
 // Plant-model item ids (what the 3D view frames) for any mix of item, asset, position, sensor, geometry or zone ids and
 // tags, keeping only items the viewer may see. A thing with no item of its own falls back to its zone's structures.
@@ -94,40 +104,48 @@ function projectBrief(ont, tel, viewer, question) {
 }
 
 export function createSiteAgent({ ont, tel, tools, client = null }) {
-  const system = () => `You are the Site Agent in the 3D twin of the Riverbend water treatment works. The plant clock is ${tel.now()}: "now" means that time.
+  const system = (propose) => `You are the Site Agent in the 3D twin of the Riverbend water treatment works. The plant clock is ${tel.now()}: "now" means that time.
 Investigate the operator's question with the tools: find the alert or reading it concerns, check the live data around it, and read the relevant documents.
 Call show_on_map once with the ids of the place it concerns (assets, positions, sensors or zones), so the 3D view flies there.
 Then brief the operator: what happened, where, what the readings show, and what to check first. At most six short sentences.
 For a question about a maintenance project: call project_status and read its latest progress report with documents (aboutId = the project), call show_on_map with the project's assets or zones, then brief: progress against milestones, each area that is not green, and what to check first. At most eight sentences.
 Cite every fact in square brackets with the cite field of the tool item it came from, for example [SEN-RAW-turb]. Cite only what the tools returned.
 If a few searches find nothing, stop and say you cannot find it among what you can see; do not guess.
-Boards are where people worked a problem together: documents also finds a board's conclusion [<boardId>#conclusion], its notes [<boardId>#<cardId>] and its comments [<commentId>]; a conclusion is what the people on that board decided, and anything marked archived is history (tried or dropped), not the current state.`;
+Boards are where people worked a problem together: documents also finds a board's conclusion [<boardId>#conclusion], its notes [<boardId>#<cardId>] and its comments [<commentId>]; a conclusion is what the people on that board decided, and anything marked archived is history (tried or dropped), not the current state.${propose ? "\nOn this board you may also call put_on_board when the person asks for a document, a chart or evidence on the canvas; keep your reply short and say what you put there." : ""}`;
 
-  async function claudeBrief(question, viewer, preface) {
+  async function claudeBrief(question, viewer, preface, propose) {
     // an injected client (tests) is first-party shaped; otherwise the configured provider's
     const c = client ? { client, model: llmModel(), provider: "anthropic" } : await claudeClient();
     if (!c) return null;
     const mine = toolsFor(tools, viewer).filter((t) => t.name !== "people" && t.name !== "cypher");
     let shown = [], project = null;
+    const proposals = [];
     const defs = [...mine.map(({ name, description, inputSchema }) => ({ name, description, input_schema: inputSchema })),
-      { name: "show_on_map", description: "Fly the 3D view to these objects: ids of assets, positions, sensors, zones or plant items.", input_schema: { type: "object", properties: { ids: { type: "array", items: { type: "string" } } }, required: ["ids"], additionalProperties: false } }];
+      { name: "show_on_map", description: "Fly the 3D view to these objects: ids of assets, positions, sensors, zones or plant items.", input_schema: { type: "object", properties: { ids: { type: "array", items: { type: "string" } } }, required: ["ids"], additionalProperties: false } },
+      ...(propose ? [PUT_ON_BOARD] : [])];
     const messages = [{ role: "user", content: preface ? `${preface}\n\nQuestion: ${question}` : question }];
     for (let turn = 0; turn < MAX_TURNS; turn++) {
       // the last turn must answer with what it has, never end on a tool call
       const last = turn === MAX_TURNS - 1;
       if (last) messages.at(-1).content.push({ type: "text", text: "No more tool calls are allowed. Write the brief now from what you have." });
-      const r = await c.client.beta.messages.create({ model: c.model, max_tokens: 8000, ...requestExtras(c.provider), output_config: { effort: "low" }, system: system(), tools: defs, messages, ...(last ? { tool_choice: { type: "none" } } : {}) });
+      const r = await c.client.beta.messages.create({ model: c.model, max_tokens: 8000, ...requestExtras(c.provider), output_config: { effort: "low" }, system: system(propose), tools: defs, messages, ...(last ? { tool_choice: { type: "none" } } : {}) });
       if (r.stop_reason === "refusal") return null;
       messages.push({ role: "assistant", content: r.content });
       if (r.stop_reason !== "tool_use") {
         const answer = r.content.filter((b) => b.type === "text").map((b) => b.text).join("\n").trim();
         if (!answer) return null;
-        return { answer, citations: citationsIn(ont.view(viewer), answer), focus: shown.length || !project ? shown : projectFocus(ont, viewer, project), model: true, ...(project && { project }) };
+        return { answer, citations: citationsIn(ont.view(viewer), answer), focus: shown.length || !project ? shown : projectFocus(ont, viewer, project), model: true, ...(project && { project }), ...(propose && { proposals }) };
       }
       const results = await Promise.all(r.content.filter((b) => b.type === "tool_use").map(async (b) => {
         if (b.name === "show_on_map") {
           shown = plantFocus(ont, viewer, Array.isArray(b.input?.ids) ? b.input.ids : []);
           return { type: "tool_result", tool_use_id: b.id, content: shown.length ? `Showing: ${shown.map((id) => ont.get(id).name).join("; ")}.` : "None of those are on the plant map; try an asset, sensor or zone id.", is_error: !shown.length };
+        }
+        // it says only how many it holds, never whether an id exists or is visible
+        if (propose && b.name === "put_on_board") {
+          for (const c of Array.isArray(b.input?.cards) ? b.input.cards : []) if (proposals.length < 4 && c && typeof c === "object" && typeof c.kind === "string") proposals.push(proposal(c));
+          const n = proposals.length;
+          return { type: "tool_result", tool_use_id: b.id, content: `Noted ${n} card${n === 1 ? "" : "s"}; the board checks each at its level and places them after your reply.` };
         }
         const t = mine.find((x) => x.name === b.name);
         if (!t) return { type: "tool_result", tool_use_id: b.id, content: `Unknown tool: ${b.name}`, is_error: true };
@@ -144,13 +162,15 @@ Boards are where people worked a problem together: documents also finds a board'
   }
 
   // record: false (a board ask) writes no snapshot, Answer or evidence: the caller stores the answer itself
-  async function ask({ question, viewer, preface = null, record = true }) {
+  // propose: true (a board ask) offers put_on_board and returns its proposals, an empty list when Claude didn't answer
+  async function ask({ question, viewer, preface = null, record = true, propose = false }) {
     let r = null;
     if (client || llmEnabled()) {
-      try { r = await claudeBrief(question, viewer, preface); }
+      try { r = await claudeBrief(question, viewer, preface, propose); }
       catch (e) { console.warn(`[site-agent] ${e?.status ? `API error ${e.status}` : e?.message}; using the fallback brief`); }
     }
     r ??= projectBrief(ont, tel, viewer, question) || alertBrief(ont, tel, viewer, question);
+    if (propose) r.proposals ??= [];
     if (!record) return r;
     if (r.project) r.changed = writeSnapshot(ont, viewer, r.project, { brief: r.answer, citations: r.citations, model: r.model ? llmModel() : null, at: tel.now() }).changed;
     r.answerId = writeAnswer(ont, viewer, { answer: r.answer, citations: r.citations, model: r.model ? llmModel() : null }, tel.now()).id;

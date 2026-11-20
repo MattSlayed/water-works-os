@@ -222,6 +222,24 @@ test("site agent on a board: the preface goes before the question, nothing is re
   assert.deepEqual([sys.ont.list("Answer").length, sys.ont.list("ProjectSnapshot").length], n0);
 });
 
+test("on a board the Site Agent may put cards with its reply; the tool says only how many it noted", async () => {
+  const calls = [], replies = [
+    { stop_reason: "tool_use", content: [{ type: "tool_use", id: "p1", name: "put_on_board", input: { cards: [
+      { kind: "trend", ids: ["SEN-RAW-turb"], window: "7d", extra: 1 }, { kind: "record", ids: ["NOPE-1"] }, { kind: "doc", text: "x" }, { kind: "spec", ids: ["AST-85704"] }, { kind: "figure", ids: ["AST-85704"] }] } }] },
+    { stop_reason: "end_turn", content: [{ type: "text", text: "A week of turbidity is on the board [SEN-RAW-turb]." }] }];
+  const fake = (rs) => ({ beta: { messages: { create: async (req) => { calls.push(structuredClone(req)); return rs[Math.min(calls.length - 1, rs.length - 1)]; } } } });
+  const viewer = { id: null, clearance: "technician" };
+  const r = await createSiteAgent({ ont: sys.ont, tel: sys.tel, tools: [], client: fake(replies) }).ask({ question: "Chart turbidity", viewer, preface: "Board X", record: false, propose: true });
+  assert.ok(calls[0].tools.some((t) => t.name === "put_on_board"));
+  assert.match(calls[0].system, /you may also call put_on_board/);
+  assert.equal(calls[1].messages.at(-1).content[0].content, "Noted 4 cards; the board checks each at its level and places them after your reply.");
+  assert.deepEqual(r.proposals, [{ kind: "trend", ids: ["SEN-RAW-turb"], window: "7d" }, { kind: "record", ids: ["NOPE-1"] }, { kind: "doc", text: "x" }, { kind: "spec", ids: ["AST-85704"] }]);
+  calls.length = 0;
+  const plain = await createSiteAgent({ ont: sys.ont, tel: sys.tel, tools: [], client: fake([replies[1]]) }).ask({ question: "q", viewer, record: false });
+  assert.ok(!calls[0].tools.some((t) => t.name === "put_on_board") && !/put_on_board/.test(calls[0].system));
+  assert.equal(plain.proposals, undefined);
+});
+
 test("site agent: citationsIn keeps visible, non-person cites, labelled", () => {
   const view = sys.ont.view(tech);
   assert.deepEqual(citationsIn(view, "[SEN-RAW-turb] [NOPE] [P-008] [SEN-RAW-turb]").map((c) => c.id), ["SEN-RAW-turb"]);
