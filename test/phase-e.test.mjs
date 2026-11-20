@@ -103,3 +103,50 @@ test("E1: a verified note is verified again only once past its review date, with
   assert.equal(t.o.list("Finding", (f) => f.fromNoteId === id).length, 1);
   assert.ok(n.stale_after > t.sys.tel.now());
 });
+
+import { jobBrief } from "../src/brief.mjs";
+import { assetContext } from "../src/agents.mjs";
+
+const NOTE = "sleeve oval, not undersize: measure the OD at three points";
+const watch = (t, wo, who) => jobBrief(t.o.view(as(t.sys, who)), wo, { now: t.sys.tel.now() }).full.watchOuts.map((x) => x.text);
+
+test("E2: a family-verified HLP-B note is a watch-out in P-029's HLP-D brief and the RWP pumps', named by its source and marked verified", () => {
+  const t = setup(), id = t.nomsaNote(), hlpd = t.openWo("HLP-D", "P-029"), rwpc = t.openWo("RWP-C", "P-030");
+  t.ok(t.act("verify_knowledge_note", { noteId: id, scope: "family" }, "P-002"));
+  const line = `On HLP-B, step 8: ${NOTE} (${id}, verified).`;
+  assert.equal(watch(t, hlpd, "P-029")[0], line, "a verified note comes before a sister's unverified ones");
+  assert.ok(watch(t, rwpc, "P-030").includes(line));
+  assert.ok(jobBrief(t.o.view(as(t.sys, "P-029")), hlpd, { now: t.sys.tel.now() }).lines.includes(line));
+});
+
+test("E2: an asset scope keeps a note on its asset; a site scope carries it to another make, named by its source", () => {
+  const t = setup(), id = t.nomsaNote(), hlpd = t.openWo("HLP-D", "P-029"), blw = t.openWo("BLW-A", "P-031");
+  t.ok(t.act("verify_knowledge_note", { noteId: id, scope: "asset" }, "P-002"));
+  assert.ok(!watch(t, hlpd, "P-029").some((x) => x.includes(id)), "an unverified sister note reaches HLP-D, an asset-scoped one does not");
+  assert.ok(watch(t, "WO-26043", "P-028").includes(`Step 8: ${NOTE} (${id}, verified).`));
+  const [any] = t.ok(t.act("add_knowledge_note", { text: "Check stock before you strip anything.", assetId: tagged(t.sys, "HLP-C").id }, "P-030"));
+  t.ok(t.act("verify_knowledge_note", { noteId: any, scope: "site" }, "P-002"));
+  assert.ok(watch(t, blw, "P-031").includes(`On HLP-C: check stock before you strip anything (${any}, verified).`));
+});
+
+test("E2: a candidate or a withdrawn note reaches no brief, asset_context or Copilot", () => {
+  const t = setup(), hlpd = t.openWo("HLP-D", "P-029"), hlpb = tagged(t.sys, "HLP-B");
+  t.o.upsert({ id: "KN-T-CAND", type: "KnowledgeNote", text: "Candidate words", assetId: hlpb.id, procedureId: "PRC-CENTRIFUGAL_PUMP-v3", step: 8, status: "candidate", at: "2026-10-01T00:00:00Z" });
+  const gone = t.nomsaNote("Withdrawn words"), dec = t.o.list("Decision", (d) => d.objects.includes(gone))[0];
+  t.sys.actions.reverse(dec.id, as(t.sys, "P-028"));
+  const words = (x) => /Candidate words|Withdrawn words/.test(JSON.stringify(x));
+  assert.ok(!words(watch(t, hlpd, "P-029")));
+  assert.ok(!words(watch(t, "WO-26043", "P-028")));
+  assert.ok(!words(assetContext(t.o, as(t.sys, "P-028"), hlpb.id).notes));
+  assert.ok(!words(t.sys.copilot.open({ assetId: hlpb.id, user: as(t.sys, "P-028") }).insight.notes));
+});
+
+test("E2: asset_context (both agents) and the Copilot carry the verified family note; the author is a role, never a person", async () => {
+  const t = setup(), id = t.nomsaNote(), hlpd = tagged(t.sys, "HLP-D");
+  t.ok(t.act("verify_knowledge_note", { noteId: id, scope: "family" }, "P-002"));
+  const n = assetContext(t.o, as(t.sys, "P-029"), hlpd.id).notes.find((x) => x.id === id);
+  assert.deepEqual(n, { id, sourceTag: "HLP-B", step: 8, text: NOTE, at: t.o.get(id).at, verified: true, scope: "family", by: "millwright" });
+  const s = t.sys.copilot.open({ assetId: hlpd.id, user: as(t.sys, "P-029") });
+  assert.ok(s.insight.notes.some((x) => x.id === id));
+  assert.ok((await s.ask("what happened before")).answer.includes(`${id} (${t.o.get(id).at.slice(0, 10)}, field note, verified, from HLP-B): ${NOTE}`));
+});

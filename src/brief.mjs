@@ -46,7 +46,6 @@ export function jobBrief(view, workOrderId, { execution = null, now = null, jobs
   const asset = view.get(wo.assetId);
   if (!asset) return null;
   const nameOf = (id) => (view.get(id) || {}).name || id;
-  const sisters = new Set(asset.template ? view.list("Asset", (a) => a.template === asset.template).map((a) => a.id) : [asset.id]);
 
   // 1. target: the confirmed band for each measure the procedure records, and any change waiting for the site manager
   const specs = view.list("Spec", (x) => x.assetId === asset.id && x.step != null).sort((a, b) => a.step - b.step);
@@ -102,14 +101,17 @@ export function jobBrief(view, workOrderId, { execution = null, now = null, jobs
   const proc = asset.template && currentProcedure(view.list("Procedure"), asset.template);
   if (proc && now && isStale(proc, now)) open.unshift(item(`Open: ${proc.title} v${proc.version} is past its review date (${proc.stale_after.slice(0, 10)}). Check it against the site before you rely on it, and tell the engineer.`, [proc.id]));
 
-  // 5. watch-outs: notes on this make and model's procedure steps, this asset first, a sister's named by its tag (ruling 7);
-  // a note on what a finding said above (in last time, or through a listed correction) is dropped
+  // 5. watch-outs: notes on this make and model's procedure steps, and verified notes whose reach holds this asset
+  // (Phase E ruling 6); this asset first, then verified, a sister's named by its tag (ruling 7); a note on what a finding
+  // said above (in last time, or through a listed correction) is dropped
   const said = [finding, ...cors.slice(0, 3).map((c) => c.fromId && view.get(c.fromId))].filter((f) => f && f.type === "Finding");
   const sameProc = (n) => n.procedureId && (view.get(n.procedureId) || {}).template === asset.template;
-  const notes = asset.template ? view.list("KnowledgeNote", (n) => sameProc(n) && sisters.has(n.assetId))
+  const far = (n) => (n.assetId === asset.id ? 0 : 1); // a sister's, or another make's
+  const notes = notesReaching(view, asset).filter((n) => n.reach || sameProc(n))
     .filter((n) => !said.some((f) => n.assetId === f.assetId && n.partId === f.partId))
-    .sort((a, b) => (a.assetId === asset.id ? 0 : 1) - (b.assetId === asset.id ? 0 : 1) || String(b.at).localeCompare(String(a.at))) : [];
-  const watchOuts = notes.map((n) => item(`${n.assetId === asset.id ? "Step" : `On ${(view.get(n.assetId) || {}).positionTag || n.assetId}, step`} ${n.step}: ${lowerFirst(n.text.replace(/\.$/, ""))} (${n.id}${now && isStale(n, now) ? ", past its review date" : ""}).`, [n.id]));
+    .sort((a, b) => far(a) - far(b) || (a.verified ? 0 : 1) - (b.verified ? 0 : 1) || String(b.at).localeCompare(String(a.at)));
+  const where = (n) => { const tag = (view.get(n.assetId) || {}).positionTag || n.assetId; return n.step == null ? (far(n) ? `On ${tag}` : "Note") : far(n) ? `On ${tag}, step ${n.step}` : `Step ${n.step}`; };
+  const watchOuts = notes.map((n) => item(`${where(n)}: ${lowerFirst(n.text.replace(/\.$/, ""))} (${n.id}${n.verified ? ", verified" : ""}${now && isStale(n, now) ? ", past its review date" : ""}).`, [n.id]));
 
   // 6. changed since the last job here (full brief only)
   const changed = !lastAt ? [] : [

@@ -11,7 +11,7 @@ import { TEMPLATES } from "./templates.mjs";
 import { manifestFromSpec } from "./studio.mjs";
 import { signalsFor } from "./recommend.mjs";
 import { matchAssets, readValue, authorityOf, rank, decide } from "./specs.mjs";
-import { correctionsFor, jobBrief, readingNeed, pastJobs, specsWithLatest } from "./brief.mjs";
+import { correctionsFor, jobBrief, readingNeed, pastJobs, specsWithLatest, notesReaching, noteScopeText } from "./brief.mjs";
 import { WORKS_MAILBOX, DOSE_SHEET } from "./connectors/engineering.mjs";
 import { safetyPack } from "./safety.mjs";
 
@@ -69,7 +69,7 @@ export function assetInsight(ctx, assetId, partId) {
   const steps = proc ? proc.steps : [];
   const procedure = part ? steps.filter((s) => s.partNames.includes(part.name)) : steps;
   const manual = ctx.list("Document", (d) => d.kind === "manual" && d.template === asset.template)[0] || null;
-  const notes = ctx.list("KnowledgeNote", (n) => n.assetId === assetId && n.state !== "withdrawn");
+  const notes = notesReaching(ctx, asset); // its own, a sister's and a verified note's reach (Phase E ruling 6)
   return { asset, part, sensors, alerts, findings, notes, history, deviations, permit, isolated, hazards: zone ? zone.hazard : null, zone, procedure, allSteps: steps, manual };
 }
 
@@ -84,7 +84,6 @@ export function assetContext(ont, viewer, assetId, { now = null } = {}) {
   // sensors are the readings tool's: none are read here
   const ins = assetInsight({ get: view.get, list: view.list, sensorsFor: () => [] }, asset.id);
   const tagOf = (id) => (view.get(id) || {}).positionTag || id;
-  const sisters = new Set(asset.template ? view.list("Asset", (a) => a.template === asset.template).map((a) => a.id) : [asset.id]);
   const stock = (p) => {
     const s = p.stockItemId && view.get(p.stockItemId);
     return s ? { source: "StockItem", stockItemId: s.id, onHand: s.onHand, reserved: s.reserved, bin: s.bin, leadDays: s.leadDays } : { source: "Part", onHand: p.stock ?? 0, reserved: p.reserved ?? 0 };
@@ -102,7 +101,8 @@ export function assetContext(ont, viewer, assetId, { now = null } = {}) {
     specs: specsWithLatest(view, asset.id).map((x) => ({ id: x.id, partName: x.partName, step: x.step, measure: x.measure, unit: x.unit, lo: x.lo, hi: x.hi, target: x.target, condition: x.condition, version: x.version, state: x.state, latest: x.latest })),
     parts: view.list("Part", (p) => p.assetId === asset.id).map((p) => ({ id: p.id, name: p.name, erpNo: p.erpNo || null, band: p.band || null, stock: stock(p) })),
     openIssues: view.list("Issue", (i) => i.assetId === asset.id && !["done", "dropped"].includes(i.state)).map((i) => ({ id: i.id, title: i.title, state: i.state, at: i.at })),
-    notes: view.list("KnowledgeNote", (n) => sisters.has(n.assetId) && n.state !== "withdrawn").map((n) => ({ id: n.id, sourceTag: tagOf(n.assetId), step: n.step ?? null, text: n.text, at: n.at })),
+    // the author is a person: the agents get the role as a label, never a name or id (Phase E ruling 6)
+    notes: ins.notes.map((n) => ({ id: n.id, sourceTag: tagOf(n.assetId), step: n.step ?? null, text: n.text, at: n.at, verified: !!n.verified, scope: n.scope || null, by: ont.get(n.authorId)?.role?.replace(/_/g, " ") || n.authorLabel || null })),
     findings: ins.findings.map((f) => ({ id: f.id, sourceTag: tagOf(f.assetId), partName: f.partName, text: f.text, at: f.at, workOrderId: f.workOrderId || null })),
     asFound: jobs,
     safety: {
