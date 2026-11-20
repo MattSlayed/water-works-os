@@ -301,3 +301,36 @@ test("C5 (G8): the Copilot answers torque and fit questions from the OEM chapter
   assert.match(fit.answer, /H7\/g6/);
   assert.ok(fit.citations.some((c) => c.id === "DOC-ODOO-5#c01"));
 });
+
+// ---- C6 (G7): SOP v4 released in the app ----
+test("C6 (G7): the holder adopts rev D, the works manager is told and releases v4, and the procedure card then shows v4", async () => {
+  const s = await synced(), o = s.ont, mgr = o.list("Person", (p) => p.role === "works_manager")[0].id;
+  const { applyOp } = await import("../src/boards.mjs");
+  const board = o.get(act(s, "P-028", "create_board", { originId: HLPB }).objects[0]);
+  const card = { kind: "procedure", ref: { ids: ["PRC-CENTRIFUGAL_PUMP-v3", HLPB] } };
+  await withServer(s, async (call) => {
+    const sug = (await call("/api/suggestions", { as: "P-002" })).json.find((x) => x.signal === "odoo-sop");
+    const made = await call("/api/actions/propose_procedure_version", { as: "P-002", method: "POST", body: { params: sug.proposal } });
+    assert.equal(made.status, 200, JSON.stringify(made.json));
+    const v4 = made.json.decision.objects[0];
+    assert.equal((await call("/api/actions/accept_suggestion", { as: "P-002", method: "POST", body: { params: { suggestionId: sug.id } } })).status, 200);
+    const told = (await call("/api/me/notifications", { as: mgr })).json.find((n) => n.aboutId === v4);
+    assert.equal(told.aboutType, "Procedure");
+    assert.match(told.message, /proposed .* v4: .*release it from Work, Procedures/i);
+    assert.ok((await call("/api/procedures", { as: mgr })).json.some((p) => p.id === v4 && p.state === "draft"));
+    assert.equal((await call("/api/actions/release_procedure", { as: "P-002", method: "POST", body: { params: { procedureId: v4 } } })).status, 403);
+    assert.equal((await call("/api/actions/release_procedure", { as: mgr, method: "POST", body: { params: { procedureId: v4 } } })).status, 200);
+    const ctx = (await call(`/api/assets/${HLPB}/context?level=technician`)).json;
+    assert.deepEqual([ctx.procedure.id, ctx.procedure.version], [v4, 4]);
+    assert.ok(ctx.procedure.steps.some((st) => /upper casing \(410 kg\)/.test(st.text)));
+  });
+  // a v3 card already on a board still fits and renders the current release (Phase B ruling 9)
+  assert.equal(applyOp(o, board, { op: "add_card", card }, { actor: { id: "P-028", clearance: "technician" }, at: "2026-10-14T06:00:00Z", version: board.version }).cards.at(-1).kind, "procedure");
+  const { chipCard } = await import("../web/board-agent.js"), { assetContext } = await import("../src/agents.mjs");
+  assert.deepEqual(chipCard("sop", assetContext(o, { id: "P-028", clearance: "technician" }, HLPB)).ref.ids, ["PRC-CENTRIFUGAL_PUMP-v4", HLPB]);
+  // a notification about a procedure or an asset opens its page
+  const { notificationsHtml } = await import("../web/board-comments.js");
+  const html = notificationsHtml([{ message: "m", aboutId: "PRC-CENTRIFUGAL_PUMP-v4", aboutType: "Procedure", at: "2026-10-14T06:00:00Z" }, { message: "n", aboutId: HLPB, aboutType: "Asset", at: "2026-10-14T06:00:00Z" }], (x) => String(x));
+  assert.match(html, /href="#\/procedure\/PRC-CENTRIFUGAL_PUMP-v4"/);
+  assert.match(html, new RegExp(`href="#/asset/${HLPB}"`));
+});

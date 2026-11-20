@@ -35,7 +35,9 @@ export const commentHtml = (c, { esc, names, where, removable, archived = false 
 
 // My notifications (GET /api/me/notifications): a board opens the board, anything else its record.
 export const notificationsHtml = (list, esc) => `<ul class="list">${list.map((n) => {
-  const href = !n.aboutId ? null : n.aboutType === "Board" ? `#/board/${enc(n.aboutId)}` : `#/object/${enc(n.aboutId)}`;
+  // a procedure or an asset opens its own page (Phase C ruling 10)
+  const page = { Board: "board", Procedure: "procedure", Asset: "asset" }[n.aboutType] || "object";
+  const href = !n.aboutId ? null : `#/${page}/${enc(n.aboutId)}`;
   return `<li>${href ? `<a href="${esc(href)}">${esc(n.message)}</a>` : esc(n.message)}<div class="meta">${esc(when(n.at))}</div></li>`;
 }).join("") || `<li class="empty">No notifications.</li>`}</ul>`;
 

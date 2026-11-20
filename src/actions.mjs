@@ -558,7 +558,10 @@ export const ACTIONS = {
       return { ...base, text, partNames, documentId: cur.documentId, requires, id: `${id}-S${String(i + 1).padStart(2, "0")}`, step: i + 1 };
     });
     const pr = create(ont, { id, type: "Procedure", template: cur.template, documentId: cur.documentId, title: cur.title, version, state: "draft", status: "draft", sources: [...(cur.sources || []), { id: `v${cur.version}`, resource: cur.id, title: String(p.reason) }], steps, basedOn: cur.id, proposedBy: ctx.actor.id, reason: p.reason, created: ctx.now() }, [["PART_OF", cur.documentId], ["REVISES", cur.id]]);
-    return { objects: [pr.id], revert: () => setProps(ont, pr.id, { state: "withdrawn", status: "deprecated" }) };
+    // the works managers release it, so they are told (Phase C ruling 10); the undo takes the notice with the draft
+    const message = `${ont.get(ctx.actor.id)?.name || ctx.actor.id} proposed ${cur.title} v${version}: ${String(p.reason).slice(0, 300)}. Release it from Work, Procedures.`;
+    const notes = ont.list("Person", (x) => x.role === "works_manager").map((x) => create(ont, { id: nextId("NTF"), type: "Notification", to: [x.id], audience: [x.id], minClearance: null, message, aboutId: pr.id, at: ctx.now() }).id);
+    return { objects: [pr.id, ...notes], revert: () => { setProps(ont, pr.id, { state: "withdrawn", status: "deprecated" }); for (const n of notes) if (ont.get(n)) ont.remove(n); } };
   }, "engineer"),
   release_procedure: def("act", "human", ["procedureId"], (ont, p, ctx) => {
     const next = ont.get(p.procedureId);

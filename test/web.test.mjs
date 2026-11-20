@@ -384,14 +384,16 @@ test("a comment renders escaped, with its mentions in bold and where it is", asy
   assert.match(html, /data-rmcm="BCM-1"/);
   assert.doesNotMatch(commentHtml(c, { esc: escT, names: new Map(), where: "", removable: false }), /data-rmcm|<b>@/, "no Remove; an unknown mention is plain text");
 });
-test("my notifications list escaped, linking a board to the board and anything else to its record", async () => {
+test("my notifications list escaped, linking a board, an asset or a procedure to its page (Phase C) and anything else to its record", async () => {
   const { notificationsHtml } = await import("../web/board-comments.js");
   const html = notificationsHtml([
     { id: "NTF-2", message: 'Werner mentioned you on the board "<b>x</b>"', aboutId: "BRD-1", aboutType: "Board", at: "2026-11-19T09:00:00Z" },
     { id: "NTF-1", message: "Pump due", aboutId: "AST 1", aboutType: "Asset", at: "2026-11-18T09:00:00Z" },
+    { id: "NTF-3", message: "Due", aboutId: "WO 1", aboutType: "WorkOrder", at: "2026-11-18T08:00:00Z" },
     { id: "NTF-0", message: "Plain", aboutId: null, aboutType: null, at: "2026-11-17T09:00:00Z" }], escT);
   assert.match(html, /href="#\/board\/BRD-1"/);
-  assert.match(html, /href="#\/object\/AST%201"/);
+  assert.match(html, /href="#\/asset\/AST%201"/);
+  assert.match(html, /href="#\/object\/WO%201"/);
   assert.match(html, /&lt;b&gt;x&lt;\/b&gt;/);
   assert.ok(!html.includes("<b>x"), html);
   assert.match(html, /Plain/);
