@@ -145,7 +145,9 @@ export function createBoardAgent({ ont, tel, actions, siteAgent, read = (id, w) 
     if (chat && chat.opts.turns.length >= 40) throw fail(400, "this chat holds 40 turns; archive it and start a new one");
     const k = count(viewer);
     const reader = atLevel(board), view = ont.view(reader), w = withholder(ont, view), at = tel.now();
-    // Claude reads the question as the preface shows it: no person's name or id (an @Full Name included); it is stored as typed
+    // the board keeps the question scrubbed at its level, a member's name kept (product owner, 2026-11-20; ruling 22)
+    const shown = withholder(ont, view, { members: board.minClearance })(q);
+    // Claude reads the question as the preface shows it: no person's name or id (an @Full Name included); the board stores it with members named
     const r = await siteAgent.ask({ question: w(q), viewer: reader, preface: boardPreface(ont, board, chat?.id ?? null), record: false, propose: true, scrub: unnamer(ont) });
     const text = w(r.model ? r.answer : [r.answer, ...memory(view, board)].join("\n")).slice(0, 4000);
     const citations = cites(view, w, text), model = r.model ? llmModel() : null;
@@ -155,7 +157,7 @@ export function createBoardAgent({ ont, tel, actions, siteAgent, read = (id, w) 
       const ids = p.ids || [];
       if (p.kind === "doc") {
         const t = w(p.text ?? text).slice(0, 8000), cs = cites(view, w, t);
-        return { kind: "answer", ref: { ids: cardIds(view, cs) }, opts: { question: q, text: t, citations: cs, model, level: board.minClearance, by: viewer.id, at, commentId } };
+        return { kind: "answer", ref: { ids: cardIds(view, cs) }, opts: { question: shown, text: t, citations: cs, model, level: board.minClearance, by: viewer.id, at, commentId } };
       }
       if (!ARTIFACT_KINDS.includes(p.kind) || p.kind === "answer" || (!ids.length && p.kind !== "sheet" && p.kind !== "cad")) return null;
       if (p.kind === "trend") return { kind: "trend", ref: { ids: ids.slice(0, 4), ...(Object.hasOwn(WINDOWS, p.window) ? { window: p.window } : {}) } };
@@ -178,7 +180,7 @@ export function createBoardAgent({ ont, tel, actions, siteAgent, read = (id, w) 
       const still = openBoard(viewer, boardId);
       if (changed(ont, board, [r.answer, text, ...props.map((p) => p.text)], touched)) throw fail(409, CHANGED);
       const res = actions.invoke({ action: "update_board", actor: { ...viewer, clearance: still.minClearance }, serverMade: true,
-        params: { boardId, version: still.version, op: { op: "agent_turn", chatId: chatId ?? newestChat(still)?.id ?? null, turn: { question: q, text, citations, model, commentId }, cards } } });
+        params: { boardId, version: still.version, op: { op: "agent_turn", chatId: chatId ?? newestChat(still)?.id ?? null, turn: { question: shown, text, citations, model, commentId }, cards } } });
       if (res.status !== "done") throw fail(/no longer|is closed/.test(res.reason) ? 409 : 400, res.reason);
     } catch (e) { uncount(k); throw e; }
     const after = ont.get(boardId), into = chatId ?? newestChat(after).id;

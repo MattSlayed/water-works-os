@@ -2061,7 +2061,7 @@ Phase 5 (raise issue, draft work order) bounds what is left out here.
    - so does such an object's `tag`, `positionTag`, `name` or `title`. It matches case-insensitively, as a whole token,
      for terms of 3 or more characters. A term that a visible object also carries is left alone.
 
-   The question is stored as typed: it is member free text, like a note (§6.4). *Why:* machine output must meet
+   The question is stored scrubbed at the board's level (ruling 22, amended 2026-11-20). *Why:* machine output must meet
    "never reveal", even if the model repeats an id or a name from the question.
 5. **No asking on a closed board.** An ask or a draft on a closed board gets `409 "<id> is closed; reopen it to
    edit"`. *Why:* a closed board is read-only, and an answer is a card.
@@ -2105,7 +2105,7 @@ Phase 5 (raise issue, draft work order) bounds what is left out here.
      to Claude; the screen still shows names.
    - In text (notes, comments, questions, titles) a full name or person id is `[withheld]` (the withholder), and so is
      each person's bare first name and surname, as a whole token in any case (review round 2: "or Werner about it").
-     The same scrub covers the question (an `@Full Name` included; the turn stores it as typed) and every tool result
+     The same scrub covers the question (an `@Full Name` included; the turn stores it scrubbed at the board's level, members' names kept (ruling 22)) and every tool result
      Claude reads on a board ask (`siteAgent.ask({ scrub })`).
    - No conclusion line: a closed board can't be asked or drafted (review round 2 removed the dead line).
 
@@ -2208,7 +2208,10 @@ Phase 5 (raise issue, draft work order) bounds what is left out here.
 22. **The thread lives in a `chat` card.**
     - The card is `{ kind: "chat", ref: { ids: [] }, opts: { turns: [...] } }`, with `SIZE.chat = [380, 420]`.
     - Each turn is `{ question, text, citations, model, level, by, at, commentId, made }`:
-      - `question` ≤ 500 characters, stored as typed;
+      - `question` ≤ 500 characters, stored scrubbed at the board's level: a hidden object's id, tag, position tag,
+        name or title is `[withheld]`; the name or id of a person who can see the board stays (the copy Claude reads
+        still says "Member <n>"). The same holds for an answer card's question and an `@agent` comment's turn; the
+        comment itself keeps its words as typed. *Amended 2026-11-20, product-owner decision* (was: stored as typed);
       - `text` ≤ 4000, scrubbed;
       - `citations` follow the answer card's rules;
       - `made` holds the card ids this turn added, at most 4.

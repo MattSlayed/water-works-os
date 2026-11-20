@@ -20,11 +20,14 @@ const escape = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // Free text as the view may read it: each id naming an object the view can't see, or a person, becomes [withheld], and so
 // does such an object's tag, position tag, name or title, as a whole token in any case (so "Chlorinator A" goes, not
 // "Chlorinators"). A term under 3 characters, or one an object the view sees also carries, is left alone: it tells nothing.
-export function withholder(ont, view) {
-  const all = ont.list(null), shown = new Set(all.filter((o) => sees(view, o.id)).flatMap(names));
-  const terms = [...new Set(all.filter((o) => !sees(view, o.id)).flatMap(names))].filter((t) => !shown.has(t)).sort((a, b) => b.length - a.length);
+// With { members: level }, a person at or above that level counts as seen: the board-side copy of a question keeps the
+// name or id of anyone who can see the board (product owner, 2026-11-20); what Claude reads still withholds everyone.
+export function withholder(ont, view, { members = null } = {}) {
+  const ok = (o) => sees(view, o.id) || (members != null && o.type === "Person" && rank(o.clearance) >= rank(members));
+  const all = ont.list(null), shown = new Set(all.filter(ok).flatMap(names));
+  const terms = [...new Set(all.filter((o) => !ok(o)).flatMap(names))].filter((t) => !shown.has(t)).sort((a, b) => b.length - a.length);
   const named = terms.length ? new RegExp(`(?<![\\w-])(?:${terms.map(escape).join("|")})(?![\\w-])`, "gi") : null;
-  return (s) => { const t = s.replace(ID, (id) => (ont.get(id) && !sees(view, id) ? "[withheld]" : id)); return named ? t.replace(named, "[withheld]") : t; };
+  return (s) => { const t = s.replace(ID, (id) => { const o = ont.get(id); return o && !ok(o) ? "[withheld]" : id; }); return named ? t.replace(named, "[withheld]") : t; };
 }
 export const withholdIds = (ont, view, text) => withholder(ont, view)(String(text));
 // A board's passages the view may read (spec §6.7 "Memory"): a closed board's conclusion, its notes live or archived, and

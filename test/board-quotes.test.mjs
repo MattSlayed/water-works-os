@@ -264,3 +264,21 @@ test("a turn of more than 40 citations keeps every board, comment, snapshot and 
   upd(N, { op: "delete_card", id: cn.split("#")[1] }, "P-028");
   assert.ok(!saved().includes("CAPNOTE"));
 });
+
+// product owner, 2026-11-20 (ruling 22 amended): what the board stores of a question hides what is above the board
+test("the question is stored scrubbed at the board's level: a hidden object's id or name is [withheld], a visible tag and a member's name stay", async () => {
+  const { ont, as, act, board, agent, saved } = works();
+  const p = ont.get("P-008"), b = board("P-028", "AST-85704"), q = `what about CHL-A and Chlorinator A, near HLP-B? ask ${p.name}`;
+  const r = await agent(scripted([put([{ kind: "doc" }]), said("ok [SEN-HLP-B-vib_de]")])).ask(as("P-001"), b.id, q);
+  const now = ont.get(b.id), turn = now.cards.find((c) => c.id === r.chatId).opts.turns.at(-1), doc = now.cards.find((c) => c.id === r.made[0]);
+  assert.equal(turn.question, `what about [withheld] and [withheld], near HLP-B? ask ${p.name}`);
+  assert.equal(doc.opts.question, turn.question);
+  // an @agent comment keeps its words as typed; the turn it starts stores the scrubbed copy
+  const cq = "@agent is CHL-A dosing?", cid = act("comment_on_board", { boardId: b.id, text: cq }, "P-001").decision.objects[0];
+  await agent(scripted([said("ok [SEN-HLP-B-vib_de]")])).ask(as("P-001"), b.id, "is CHL-A dosing?", { commentId: cid });
+  assert.equal(ont.get(b.id).cards.find((c) => c.id === r.chatId).opts.turns.at(-1).question, "is [withheld] dosing?");
+  assert.equal(ont.get(cid).text, cq);
+  const seen = JSON.stringify(ont.view(as("P-030")).get(b.id)), all = saved();
+  for (const s of ["CHL-A", "Chlorinator A"]) assert.ok(!seen.includes(s), s);
+  assert.ok(!all.includes("Chlorinator A,") && !all.includes("about CHL-A"), "no stored copy of the question");
+});
