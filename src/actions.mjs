@@ -1,11 +1,11 @@
 // Typed ontology actions, shared by people and agents (PRD §6.3, AD-02), and the action service that applies the
 // autonomy dial (BR-04, BR-05, FR-AGT-004) and writes Decisions, Proposals and Feedback (FR-GOV-002).
 import { rank, PEOPLE } from "./ontology.mjs";
-import { currentProcedure, stepLock, isolationOf, bandCheck, partNamesIn, stepRequires, staleAfter, reviewEvent } from "./functions.mjs";
+import { currentProcedure, stepLock, isolationOf, bandCheck, partNamesIn, stepRequires, staleAfter, reviewEvent, isStale } from "./functions.mjs";
 import { packageHash, currentPlantModel, writePlant } from "./plant.mjs";
 import { specFor, specId, promotionGap, MODES, checkWrite, approvalTerms, expectedEffect, shadowId } from "./harness.mjs";
 import { digestDoc } from "./digest.mjs";
-import { jobBrief, readingNeed, pastJobs } from "./brief.mjs";
+import { jobBrief, readingNeed, pastJobs, noteScopeText } from "./brief.mjs";
 import { validateStatement, replay } from "./studio.mjs";
 import { TEMPLATES } from "./templates.mjs";
 import { applyOp, prefill, neededLevel, refIds, aboutIds } from "./boards.mjs";
@@ -115,6 +115,32 @@ const commentOn = (ont, p) => { const c = ont.get(p.commentId); if (c.boardId !=
 // a removed comment takes its notifications with it: its mentions, and any notify about it
 const dropNotes = (ont, ids) => { for (const n of ont.list("Notification", (x) => ids.has(x.commentId) || ids.has(x.aboutId))) ont.remove(n.id); };
 const atLeast = (ctx, c) => rank(ctx.actor.clearance) >= rank(c);
+// The assets a verified note reaches (Phase E rulings 2-3), never one above the note's own level: a family holding one is
+// refused, naming none; the site leaves them out.
+const NOTE_SCOPES = ["asset", "family", "site"];
+const noteReach = (ont, n, scope) => {
+  const level = rank(neededLevel(ont, n.id)), src = n.assetId ? ont.get(n.assetId) : null, fits = (a) => rank(neededLevel(ont, a.id)) <= level;
+  if (scope === "site") return ont.list("Asset", fits).map((a) => a.id);
+  if (!src) throw new Error(`${n.id} is on no asset; verify it for the site`);
+  if (scope === "asset") return [src.id];
+  if (!src.template) throw new Error(`${src.positionTag || src.id} has no family; verify it for the asset or the site`);
+  const fam = ont.list("Asset", (a) => a.template === src.template);
+  if (!fam.every(fits)) throw new Error(`the ${src.template.replace(/_/g, " ")} family has assets above this note's level`);
+  return fam.map((a) => a.id);
+};
+// Each assignee of open or upcoming work in a verified note's reach is told once, if their own view holds the note and
+// the work (Phase E ruling 4). Returns the notification ids.
+const tellReach = (ont, n, ctx) => {
+  const reach = new Set(n.reach), level = neededLevel(ont, n.id), tag = (id) => ont.get(id)?.positionTag || id;
+  const by = ont.get(actorId(ctx))?.name || actorId(ctx), text = n.text.length > 300 ? `${n.text.slice(0, 300)}…` : n.text;
+  const wos = Map.groupBy(ont.list("WorkOrder", (w) => reach.has(w.assetId) && w.assigneeId && !["closed", "cancelled"].includes(w.state)), (w) => w.assigneeId);
+  return [...wos].flatMap(([pid, ws]) => {
+    const who = ont.get(pid), v = who?.type === "Person" ? ont.view({ id: who.id, clearance: who.clearance }) : null, mine = v ? ws.filter((w) => v.get(w.id)) : [];
+    if (!mine.length || !v.get(n.id)) return [];
+    const message = `${by} verified a field note for ${noteScopeText(ont.get, n)}: "${text}" (${n.id}${n.assetId ? `, from ${tag(n.assetId)}` : ""}). It applies to your ${mine.map((w) => `${w.id} on ${tag(w.assetId)}`).join(", ")}.`;
+    return [create(ont, { id: nextId("NTF"), type: "Notification", to: [pid], audience: [pid], minClearance: level, message, aboutId: n.id, at: ctx.now() }).id];
+  });
+};
 // every point on the asset's isolation list, hidden or not, counts (Phase C ruling 5)
 const isolatedPermit = (ont, assetId) => isolationOf(ont.list("Permit", (x) => x.assetId === assetId && x.state === "open")[0], ont.list("IsolationPoint", (x) => x.assetId === assetId));
 
@@ -677,14 +703,17 @@ export const ACTIONS = {
     const kn = create(ont, { id: nextId("KN"), type: "KnowledgeNote", text: String(p.text), authorId: actorId(ctx), partId: p.partId || null, assetId: p.assetId || (part && part.assetId) || null, procedureId: p.procedureId || null, step: p.step ?? null, executionId: p.executionId || null, messageId: p.messageId || null, status: "draft", stale_after: staleAfter(ctx.now()), sources: [{ id: "field", resource: p.executionId || p.messageId || p.partId || p.assetId || "field report", title: "Field observation" }], at: ctx.now() }, [["ABOUT", p.partId || p.assetId], ["ON", p.procedureId]]);
     return { objects: [kn.id], revert: () => setProps(ont, kn.id, { state: "withdrawn", status: "deprecated" }) };
   }),
+  // verified for a scope, it reaches those assets and tells who has work on them (Phase E rulings 2-5); a verified note
+  // comes up again once past its review date
   verify_knowledge_note: def("act", "human", ["noteId"], (ont, p, ctx) => {
-    const n = ont.get(p.noteId);
-    if (n.verified) throw new Error(`${n.id} is already verified`);
-    const author = ont.get(n.authorId);
-    const f = create(ont, { id: nextId("FND"), type: "Finding", partId: n.partId, assetId: n.assetId, text: n.text, authorId: n.authorId, authorRole: author ? author.role : null, verified: true, verifiedBy: ctx.actor.id, fromNoteId: n.id, at: ctx.now().slice(0, 10) }, [["ABOUT", n.partId || n.assetId]]);
-    // shortcut: a verified note past its date can't be verified again; add that when the first one comes due
-    const undo = setProps(ont, n.id, { verified: [reviewEvent(ont.get(ctx.actor.id), ctx.now())], status: "stable", stale_after: staleAfter(ctx.now()), verifiedBy: ctx.actor.id, promotedTo: f.id });
-    return { objects: [n.id, f.id], revert: () => { undo(); setProps(ont, f.id, { verified: false }); } };
+    const n = ont.get(p.noteId), scope = p.scope ?? "family", again = !!n.verified;
+    if (!NOTE_SCOPES.includes(scope)) throw new Error(`scope is one of ${NOTE_SCOPES.join(", ")}`);
+    if (again && !isStale(n, ctx.now())) throw new Error(`${n.id} is already verified`);
+    const reach = noteReach(ont, n, scope), author = ont.get(n.authorId);
+    const f = again ? null : create(ont, { id: nextId("FND"), type: "Finding", partId: n.partId, assetId: n.assetId, text: n.text, authorId: n.authorId, authorRole: author ? author.role : null, verified: true, verifiedBy: ctx.actor.id, fromNoteId: n.id, at: ctx.now().slice(0, 10) }, [["ABOUT", n.partId || n.assetId]]);
+    const undo = setProps(ont, n.id, { verified: [...(again ? n.verified : []), reviewEvent(ont.get(ctx.actor.id), ctx.now())], status: "stable", stale_after: staleAfter(ctx.now()), verifiedBy: ctx.actor.id, verifiedAt: ctx.now(), scope, reach, ...(f ? { promotedTo: f.id } : {}) });
+    const told = tellReach(ont, ont.get(n.id), ctx);
+    return { objects: [n.id, ...(f ? [f.id] : [])], revert: () => { undo(); if (f) setProps(ont, f.id, { verified: false }); for (const id of told) if (ont.get(id)) ont.remove(id); } };
   }, "engineer"),
   // Projects: what a chat says is a claim until a supervisor confirms the milestone.
   record_progress_claim: def("act", "act", ["projectId", "messageId", "text"], (ont, p, ctx) => {

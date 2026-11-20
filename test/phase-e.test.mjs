@@ -1,0 +1,105 @@
+// Phase E: tribal knowledge, captured once and used site-wide (plan 2026-11-20, Phase E rulings 1-13).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createSystem } from "../src/system.mjs";
+
+const as = (sys, id) => ({ kind: "person", id, clearance: sys.ont.get(id).clearance, role: sys.ont.get(id).role });
+const tagged = (sys, tag) => sys.ont.list("Asset", (a) => a.positionTag === tag)[0];
+const setup = () => {
+  const sys = createSystem({ seed: 7 });
+  const act = (action, params, who) => sys.actions.invoke({ action, params, actor: as(sys, who) });
+  const ok = (r) => { assert.equal(r.status, "done", r.reason); return r.decision.objects; };
+  // Nomsa (P-028) records on HLP-B at step 8, on the shaft sleeve
+  const nomsaNote = (text = "sleeve oval, not undersize: measure the OD at three points") => {
+    const sleeve = sys.ont.list("Part", (p) => p.assetId === tagged(sys, "HLP-B").id && p.name === "Shaft sleeve")[0];
+    return ok(act("add_knowledge_note", { text, partId: sleeve.id, procedureId: "PRC-CENTRIFUGAL_PUMP-v3", step: 8 }, "P-028"))[0];
+  };
+  // an open work order on an asset, assigned (there is no open HLP-D job in the seed)
+  const openWo = (tag, who, title = `${tag}: planned inspection`) => {
+    const [wo] = ok(act("create_work_order", { assetId: tagged(sys, tag).id, title }, "P-009"));
+    ok(act("schedule_work", { workOrderId: wo, assigneeId: who }, "P-009"));
+    return wo;
+  };
+  return { sys, o: sys.ont, act, ok, nomsaNote, openWo };
+};
+const PUMPS = ["RWP-A", "RWP-B", "RWP-C", "BWP-A", "BWP-B", "HLP-A", "HLP-B", "HLP-C", "HLP-D", "HLP-E", "SLP-A"];
+
+test("E1: Megan verifies for the HSC 350-500 family: it reaches the 11 split-case pumps, and the decision holds the note and its finding", () => {
+  const t = setup(), id = t.nomsaNote();
+  const objs = t.ok(t.act("verify_knowledge_note", { noteId: id, scope: "family" }, "P-002"));
+  const n = t.o.get(id);
+  assert.equal(n.status, "stable");
+  assert.equal(n.scope, "family");
+  assert.deepEqual(n.reach.map((a) => t.o.get(a).positionTag).sort(), [...PUMPS].sort());
+  assert.deepEqual(objs, [id, n.promotedTo]);
+  // the default scope is the family
+  const id2 = t.nomsaNote("second note");
+  t.ok(t.act("verify_knowledge_note", { noteId: id2 }, "P-002"));
+  assert.equal(t.o.get(id2).scope, "family");
+  assert.equal(t.act("verify_knowledge_note", { noteId: t.nomsaNote("x"), scope: "galaxy" }, "P-002").reason, "scope is one of asset, family, site");
+});
+
+test("E1: an asset scope reaches its own asset; a site scope every asset at or below the note's level, never the chlorine house", () => {
+  const t = setup(), a = t.nomsaNote("a"), s = t.nomsaNote("s");
+  t.ok(t.act("verify_knowledge_note", { noteId: a, scope: "asset" }, "P-002"));
+  assert.deepEqual(t.o.get(a).reach, [tagged(t.sys, "HLP-B").id]);
+  t.ok(t.act("verify_knowledge_note", { noteId: s, scope: "site" }, "P-002"));
+  const reach = t.o.get(s).reach.map((x) => t.o.get(x).positionTag);
+  assert.ok(reach.includes("DP-1") && reach.includes("BLW-A") && reach.includes("HLP-D"));
+  assert.ok(!reach.includes("CHL-A") && !reach.includes("CHL-B"), "CHL-A/B sit in the supervisor-only chlorine zone");
+});
+
+test("E1: a family scope with assets above the note's level is refused, naming none of them", () => {
+  const t = setup();
+  const [dp] = t.ok(t.act("add_knowledge_note", { text: "Ball first, then diaphragm.", assetId: tagged(t.sys, "DP-1").id, procedureId: "PRC-DOSING_PUMP-v3", step: 2 }, "P-032"));
+  const r = t.act("verify_knowledge_note", { noteId: dp, scope: "family" }, "P-002");
+  assert.equal(r.status, "refused");
+  assert.equal(r.reason, "the dosing pump family has assets above this note's level");
+  assert.ok(!t.o.get(dp).verified);
+  // the note itself is not lost: the asset or the site (as far as its level) still verify
+  t.ok(t.act("verify_knowledge_note", { noteId: dp, scope: "site" }, "P-002"));
+  assert.ok(!t.o.get(dp).reach.includes(tagged(t.sys, "CHL-A").id));
+});
+
+test("E1: verification tells each assignee of open work in reach who can read the note, once, and its undo takes the notices back", () => {
+  const t = setup(), id = t.nomsaNote();
+  const hlpd = t.openWo("HLP-D", "P-029"), rwpa = t.openWo("RWP-A", "P-029"), dp = t.openWo("DP-1", "P-033");
+  const r = t.act("verify_knowledge_note", { noteId: id, scope: "family" }, "P-002");
+  const told = t.o.list("Notification", (n) => n.aboutId === id);
+  assert.deepEqual(told.map((n) => n.to[0]).sort(), ["P-028", "P-029"], "WO-26043 (Nomsa, HLP-B) and P-029's two; DP-1 is not in the family");
+  const w = told.find((n) => n.to[0] === "P-029");
+  assert.deepEqual(w.audience, ["P-029"]);
+  assert.equal(w.minClearance, "technician");
+  assert.equal(w.message, `Megan Ismail verified a field note for the Hydrava HSC 350-500 family: "sleeve oval, not undersize: measure the OD at three points" (${id}, from HLP-B). It applies to your ${hlpd} on HLP-D, ${rwpa} on RWP-A.`);
+  assert.ok(!told.some((n) => n.message.includes(dp)));
+  assert.equal(t.sys.actions.reverse(r.decision.id, as(t.sys, "P-002")).status, "done");
+  assert.equal(t.o.list("Notification", (n) => n.aboutId === id).length, 0);
+});
+
+test("E1: a note above a person's clearance is never told to them, whatever work they hold in its reach", () => {
+  const t = setup();
+  const [chl] = t.ok(t.act("add_knowledge_note", { text: "Chlorinator vacuum regulator: check the spring first.", assetId: tagged(t.sys, "CHL-A").id }, "P-009"));
+  t.openWo("HLP-D", "P-029");
+  const sup = t.openWo("DP-2", "P-011");
+  t.ok(t.act("verify_knowledge_note", { noteId: chl, scope: "site" }, "P-002"));
+  assert.ok(t.o.get(chl).reach.includes(tagged(t.sys, "HLP-D").id));
+  const told = t.o.list("Notification", (n) => n.aboutId === chl);
+  assert.ok(!told.some((n) => n.to.includes("P-029")), "a technician can't read a chlorine-house note");
+  assert.ok(told.some((n) => n.to.includes("P-011") && n.message.includes(sup)));
+  assert.ok(told.every((n) => n.minClearance === "supervisor"));
+});
+
+test("E1: a verified note is verified again only once past its review date, with no second finding", () => {
+  const t = setup(), id = t.nomsaNote();
+  t.ok(t.act("verify_knowledge_note", { noteId: id, scope: "asset" }, "P-002"));
+  const first = t.o.get(id);
+  assert.match(t.act("verify_knowledge_note", { noteId: id }, "P-003").reason, /already verified/);
+  t.o.upsert({ id, type: "KnowledgeNote", stale_after: "2026-01-01T00:00:00.000Z" });
+  t.ok(t.act("verify_knowledge_note", { noteId: id, scope: "family" }, "P-003"));
+  const n = t.o.get(id);
+  assert.equal(n.verified.length, 2);
+  assert.equal(n.scope, "family");
+  assert.equal(n.promotedTo, first.promotedTo);
+  assert.equal(t.o.list("Finding", (f) => f.fromNoteId === id).length, 1);
+  assert.ok(n.stale_after > t.sys.tel.now());
+});

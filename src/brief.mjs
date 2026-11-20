@@ -16,6 +16,19 @@ export function correctionsFor(view, asset, workOrder = null) {
     .sort((a, b) => a[0] - b[0] || String(b[1].at).localeCompare(String(a[1].at))).map(([, c]) => c);
 }
 
+// What a verified note's scope reaches, in words (Phase E ruling 4): "HLP-B only", "the Hydrava HSC 350-500 family", "the whole site".
+export function noteScopeText(get, n, scope = n.scope) {
+  const a = (n.assetId && get(n.assetId)) || {};
+  return scope === "asset" ? `${a.positionTag || n.assetId} only` : scope === "family" ? (a.make && a.model ? `the ${a.make} ${a.model} family` : `every ${String(a.template).replace(/_/g, " ")}`) : "the whole site";
+}
+
+// The notes that reach an asset at this view (Phase E ruling 6): never a withdrawn one or an unverified candidate; its
+// own asset's, a verified note's reach, or an unverified note on an asset of the same template (Phase B ruling 7).
+export function notesReaching(view, asset) {
+  return view.list("KnowledgeNote", (n) => n.state !== "withdrawn" && n.status !== "candidate"
+    && (n.assetId === asset.id || (n.reach ? n.reach.includes(asset.id) : !!asset.template && (view.get(n.assetId) || {}).template === asset.template)));
+}
+
 // mid-sentence a measure reads lower case, but an acronym keeps its capitals: "Sleeve OD" -> "sleeve OD", "DE bore diameter" stays
 const lowerFirst = (t) => (t && !/^.[A-Z]/.test(t) ? t[0].toLowerCase() + t.slice(1) : t);
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
