@@ -242,6 +242,8 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
         const near = new Set([about, view.get(about)?.positionId].filter(Boolean));
         // an asset's SOP and OEM manual GOVERN it; a synced document's chunks carry its asset
         const governs = new Set(a ? view.links(a.id, { rel: "GOVERNS", dir: "in" }).map((l) => l.from) : []);
+        // and so do the documents of its make and model held on no other asset: OEM chapters, JSAs (Phase C ruling 11)
+        if (a?.template) for (const d of view.list("Document", (x) => x.template === a.template && (!x.assetId || x.assetId === a.id))) governs.add(d.id);
         const isAbout = (c) => !about || c.documentId === about || governs.has(c.documentId) || near.has(c.assetId) || view.links(c.id, { rel: "ABOUT", dir: "out" }).some((l) => near.has(l.to));
         const all = view.list("Chunk"), chunked = new Set(all.map((c) => c.documentId)), heads = (c) => has(c.heading);
         const at = (c) => ont.get(c.documentId)?.at || "";
@@ -301,7 +303,7 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
     },
     {
       name: "asset_context",
-      description: "Everything about one asset for a maintenance job, at your level, in one call: specs (band, version, latest reading), parts with stock (stores on hand, bin, lead time and reservations, or the part's own count), open issues, field notes and verified findings from it and its make-and-model sisters (each with sourceTag), past as-found readings, permit, isolation points and zone hazard, the open work order's brief, and the released procedure's steps (hazard, permit and isolation, expected minutes) with step medians. asset is an asset id, a position id or a tag such as HLP-B.",
+      description: "Everything about one asset for a maintenance job, at your level, in one call: specs (band, version, latest reading), parts with stock (stores on hand, bin, lead time and reservations, or the part's own count), open issues, field notes and verified findings from it and its make-and-model sisters (each with sourceTag), past as-found readings, permit, isolation points and zone hazard, the open work order's brief, and the released procedure's steps (hazard, permit and isolation, expected minutes) with step medians, the safety pack (safety.pack: the isolation list and which points are applied, step hazards, JSA and PPE, lifting masses and beam SWL, MSDS, and its gaps, each document line cited by chunk id), and the OEM manual chapters to read and cite (manual). asset is an asset id, a position id or a tag such as HLP-B.",
       inputSchema: schema({ asset: str }, ["asset"]),
       async run({ asset }, viewer) {
         const a = assetFor(ont.view(viewer), asset), c = a && assetContext(ont, viewer, a.id, { now: tel.now() });

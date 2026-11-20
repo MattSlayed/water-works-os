@@ -11,6 +11,21 @@ Never tell the artisan to do an intrusive step unless the context shows an open 
 "parts" lists this asset's parts and stock. "recorded" lists what this session has recorded: never say those were not recorded.`;
 
 let n = 0;
+const STOP = new Set(["what", "which", "when", "where", "the", "for", "and", "with", "this", "that", "how", "does", "from", "into", "have", "should", "are", "much", "many", "can", "you", "our", "its", "his", "her", "use"]);
+// The sentences of the OEM chapters of the asset's make and model that best match the question's words (a word in the
+// chapter's heading counts too), at most three, each with its chunk cite and the chapter title (Phase C ruling 11).
+// shortcut: lexical scoring, like the documents tool; upgrade with it when the documents are real
+function manualHits(view, asset, q) {
+  const words = [...new Set((String(q).toLowerCase().match(/[a-z][a-z·-]{2,}/g) || []).filter((w) => !STOP.has(w)).map((w) => w.replace(/s$/, "")))];
+  if (!words.length || !asset?.template) return [];
+  const docs = view.list("Document", (d) => d.kind === "OEM" && d.template === asset.template && (!d.assetId || d.assetId === asset.id)).sort((a, b) => String(a.title).localeCompare(String(b.title)));
+  const hits = docs.flatMap((d) => view.list("Chunk", (c) => c.documentId === d.id).sort((a, b) => a.order - b.order).flatMap((c) =>
+    c.text.split(/\n|(?<=\.)\s+(?=[A-Z])/).map((t) => t.trim()).filter(Boolean).map((text) => ({ text, cite: c.id, label: d.title, chunk: c,
+      score: words.filter((w) => text.toLowerCase().includes(w)).length + words.filter((w) => c.heading.toLowerCase().includes(w)).length }))));
+  const top = Math.max(0, ...hits.map((h) => h.score));
+  return top ? hits.filter((h) => h.score === top).slice(0, 3) : [];
+}
+const MANUAL_Q = /torque|tighten|\bfits?\b|interference|clearance|\bmass|weigh|heavy|\blift|n·?m\b|\bbolts?\b|\bnuts?\b/;
 
 export function createCopilot({ ont, tel, actions, runtime, llm = askClaude }) {
   const sessions = new Map();
@@ -112,6 +127,7 @@ export function createCopilot({ ont, tel, actions, runtime, llm = askClaude }) {
     if (pending && /^\s*(yes|y|ok|okay|confirm|record( it)?)( please)?[.!]?\s*$/i.test(q)) return finish(recordReading(s, pending));
 
     const parts = ctxFor(s.user).list("Part", (p) => p.assetId === s.assetId);
+    const oem = manualHits(ont.view(s.user), ont.get(s.assetId), q);
     const named = partsNamed(q, parts), focus = named.length === 1 ? named[0] : null;
     if (focus && focus.id !== s.partId) {
       // the session follows the part, as it does when the part is picked in the tree
@@ -136,6 +152,9 @@ export function createCopilot({ ont, tel, actions, runtime, llm = askClaude }) {
     } else if (/safe|hazard|permit|isolat/.test(ql)) {
       const ins = s.insight;
       res = { answer: `Zone ${ins.zone ? ins.zone.name : "?"}, hazard: ${ins.hazards || "none recorded"}. Permit: ${ins.permit ? `${ins.permit.id} (${ins.permit.state})` : "none open"}. Isolation: ${ins.isolated ? "applied" : "not recorded"}.`, citations: ins.permit ? [{ id: ins.permit.id, label: "Permit" }] : [], lookHere: [] };
+    } else if (MANUAL_Q.test(ql) && oem.length) {
+      // torques, fits, clearances, masses and lifting from the OEM chapters, cited by chunk (Phase C ruling 11)
+      res = { answer: `From the OEM manual:\n${oem.map((h) => `${h.text} [${h.cite}]`).join("\n")}`, citations: [...new Map(oem.map((h) => [h.cite, { id: h.cite, label: h.label }])).values()], lookHere: [] };
     } else {
       const { ins, checks, withheld, general } = nextChecks(s);
       const why = ins.alerts.map((a) => a.title).join("; ") || "no active alert";
@@ -155,7 +174,7 @@ export function createCopilot({ ont, tel, actions, runtime, llm = askClaude }) {
     // the procedure, the specs and the stock come from the same builder as the board agent's asset_context (G11)
     const ac = assetContext(ont, s.user, s.assetId, { now: tel.now() }), held = new Map((ac ? ac.parts : []).map((p) => [p.id, p.stock])); // ac is null once the asset leaves the asker's view
     const context = { parts: parts.map(({ id, name, din, group, material, erpNo, band }) => ({ id, name, din, group, material, erpNo, stock: held.get(id), band })), recorded: s.recorded };
-    const model = await llm({ system: SYSTEM, context: { ...context, procedure: ac ? ac.procedure : null, specs: ac ? ac.specs : [], asset: s.insight.asset, part: s.insight.part, alerts: s.insight.alerts, sensors: s.insight.sensors, findings: (s.insight.findings || []).map(({ authorId, verifiedBy, ...f }) => f), permit: s.insight.permit, isolated: s.insight.isolated, draftAnswer: res.answer, checks: res.checks }, question: q });
+    const model = await llm({ system: SYSTEM, context: { ...context, procedure: ac ? ac.procedure : null, specs: ac ? ac.specs : [], asset: s.insight.asset, part: s.insight.part, alerts: s.insight.alerts, sensors: s.insight.sensors, findings: (s.insight.findings || []).map(({ authorId, verifiedBy, ...f }) => f), permit: s.insight.permit, isolated: s.insight.isolated, draftAnswer: res.answer, checks: res.checks, manual: [...new Map(oem.map((h) => [h.cite, { cite: h.cite, heading: h.chunk.heading, text: h.chunk.text }])).values()] }, question: q });
     if (model) res = { ...res, answer: model, model: true };
     return finish(res);
   }

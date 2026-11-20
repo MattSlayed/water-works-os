@@ -270,3 +270,34 @@ test("C4 (G6): the Raise dialog offers Request permit, a part and a work order; 
   assert.equal(canAssign([{ object: { type: "WorkOrder", state: "open" } }, { object: { type: "WorkOrder", state: "open" } }]), false);
   assert.match(board, /\/api\/actions\/schedule_work/);
 });
+
+// ---- C5 (G8): the OEM chapters are searchable and citable ----
+test("C5 (G8): documents about an asset find its make and model's OEM chapters; a cite is labelled with the chapter", async () => {
+  const s = await synced(), o = s.ont, tech = { id: "P-028", clearance: "technician" };
+  const { createKgTools } = await import("../src/kg/tools.mjs"), { createMemoryBackend } = await import("../src/kg/backend-memory.mjs");
+  const { citationsIn } = await import("../src/site-agent.mjs");
+  const tools = createKgTools({ backend: createMemoryBackend(s), ont: o, tel: s.tel, crosswalk: {} }), run = (n, i) => tools.find((t) => t.name === n).run(i, tech);
+  const torque = (await run("documents", { aboutId: "HLP-B", q: "torque split-joint" })).items;
+  assert.ok(torque.some((x) => x.cite === "DOC-ODOO-6#c01" && /560 N·m/.test(x.snippet)), JSON.stringify(torque.map((x) => x.cite)));
+  assert.ok((await run("documents", { aboutId: "HLP-B", q: "sleeve shaft fit" })).items.some((x) => x.cite === "DOC-ODOO-5#c01"));
+  // another make and model's chapters are not about it
+  assert.ok(!(await run("documents", { aboutId: VALVE, q: "torque" })).items.some((x) => x.documentId === "DOC-ODOO-6"));
+  assert.equal((await run("read", { chunkId: "DOC-ODOO-6#c01" })).heading, "Hydrava HSC 350-500 manual, chapter 7: torque table");
+  assert.deepEqual(citationsIn(o.view(tech), "Torque to 560 N·m [DOC-ODOO-6#c01]."), [{ id: "DOC-ODOO-6#c01", label: "Hydrava HSC 350-500 manual, chapter 7: torque table" }]);
+  // asset_context names the chapters, so both agents know what to read
+  const ctx = (await run("asset_context", { asset: "HLP-B" }));
+  assert.deepEqual(ctx.manual.map((m) => m.cite), ["DOC-ODOO-3#c01", "DOC-ODOO-4#c01", "DOC-ODOO-5#c01", "DOC-ODOO-6#c01", "DOC-ODOO-7#c01"]);
+});
+
+test("C5 (G8): the Copilot answers torque and fit questions from the OEM chapter, cited and labelled, and gives Claude the chapter", async () => {
+  const s = await synced(), { createCopilot } = await import("../src/copilot.mjs"), calls = [];
+  const cop = createCopilot({ ont: s.ont, tel: s.tel, actions: s.actions, runtime: s.runtime, llm: async (a) => { calls.push(a); return null; } });
+  const ses = cop.open({ assetId: HLPB, user: { id: "P-028", clearance: "technician" } });
+  const r = await ses.ask("What torque for the casing split-joint nuts?");
+  assert.match(r.answer, /560 N·m, three passes/);
+  assert.deepEqual(r.citations, [{ id: "DOC-ODOO-6#c01", label: "Hydrava HSC 350-500 manual, chapter 7: torque table" }]);
+  assert.ok(calls.at(-1).context.manual.some((m) => m.cite === "DOC-ODOO-6#c01" && /560 N·m/.test(m.text)));
+  const fit = await ses.ask("What is the fit of the sleeve on the shaft?");
+  assert.match(fit.answer, /H7\/g6/);
+  assert.ok(fit.citations.some((c) => c.id === "DOC-ODOO-5#c01"));
+});

@@ -112,6 +112,9 @@ export function assetContext(ont, viewer, assetId, { now = null } = {}) {
       isolationPoints: view.list("IsolationPoint", (x) => x.assetId === asset.id).sort((a, b) => a.order - b.order).map((x) => ({ id: x.id, order: x.order, point: x.point, kind: x.kind })),
       pack: safetyPack(view, asset, { workOrderId: open?.id ?? null }) // Phase C ruling 1
     },
+    // the make and model's OEM chapters, to read and cite (Phase C ruling 11)
+    manual: view.list("Document", (d) => d.kind === "OEM" && !!asset.template && d.template === asset.template && (!d.assetId || d.assetId === asset.id)).sort((x, y) => String(x.title).localeCompare(String(y.title)))
+      .flatMap((d) => view.list("Chunk", (c) => c.documentId === d.id).sort((x, y) => x.order - y.order).map((c) => ({ heading: c.heading, cite: c.id }))),
     brief: open ? { workOrderId: open.id, lines: brief ? brief.lines : [] } : null,
     openWork: openWork.map((w) => ({ id: w.id, title: w.title || null, state: w.state, planned: w.planned || null })),
     // the work order a job is under way on, whoever runs it, so the card offers no Start (review 2, M-2); no person, no Execution
