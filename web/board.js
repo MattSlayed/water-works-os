@@ -2,7 +2,7 @@
 // the client saw; the server merges it (src/boards.mjs). Helpers come in through mountBoard's options, never app.js.
 import { DELETE_ASK, mountComments } from "./board-comments.js";
 import { createUndo, inverseOp, redoOf } from "./undo.js";
-import { madeText, mountAsk, chipSubject, chipCard, procedureRows, procedureHtml } from "./board-agent.js";
+import { madeText, mountAsk, chipSubject, chipCard, procedureRows, procedureHtml, lastClosed } from "./board-agent.js";
 export const BADGE = { sheet: "sheet", model3d: "3D", trend: "trend", record: "record", note: "note", spec: "spec", cad: "CAD", assessment: "assessment", figure: "figure", answer: "answer", chat: "chat", procedure: "procedure" };
 const LEVELS = ["technician", "operator", "supervisor", "engineer", "manager"]; // CLEARANCES in src/ontology.mjs
 // The levels a board may be raised to: above its own, up to the viewer's (the server refuses anything else too).
@@ -125,17 +125,18 @@ export function chatHtml(card, { esc, nameOf, cards, archived }) {
     || `<p class="meta">Ask the Site Agent about this board below.</p>`}</div>`;
 }
 // A record card's body: one record in full, or several as a list (a History or Spares card); one not visible says so.
-// A stock item or part shows its stores, so a Spares card reads on hand, bin and lead time.
-const recordFacts = (o) => o.type === "StockItem" ? [`${o.onHand ?? 0} on hand${o.reserved ? `, ${o.reserved} reserved` : ""}`, o.bin && `bin ${o.bin}`, o.leadDays != null && `lead ${o.leadDays} d`]
+// A stock item or part shows its stores, so a Spares card reads on hand, bin and lead time. who: the assignee's name,
+// given only when the viewer's own view holds that person (Phase B ruling 11); the board agent reads the card's ids only.
+const recordFacts = (o, who) => o.type === "StockItem" ? [`${o.onHand ?? 0} on hand${o.reserved ? `, ${o.reserved} reserved` : ""}`, o.bin && `bin ${o.bin}`, o.leadDays != null && `lead ${o.leadDays} d`]
   : o.type === "Part" ? [`${o.stock ?? 0} in stores${o.reserved ? `, ${o.reserved} reserved` : ""}`, o.erpNo]
-  : [o.state || o.status, o.type === "WorkOrder" && o.closed && `closed ${o.closed}`];
+  : [o.state || o.status, o.type === "WorkOrder" && o.closed && `closed ${o.closed}`, who && `assigned to ${who}`];
 export function recordHtml(items, esc) {
   const gone = (id) => `${esc(id)} is gone, or not visible to you.`, src = `<p class="bprov">${esc(cardSource("record"))}</p>`;
   if (items.length === 1) {
-    const { id, object: o } = items[0];
-    return o ? `<p class="meta">${esc(o.type)}</p><p class="brec-name">${esc(o.name || o.title || o.id)}</p>${recordFacts(o).filter(Boolean).map((f) => `<p>${esc(f)}</p>`).join("")}<a href="#/object/${enc(id)}">Open ${esc(id)}</a>${src}` : `<p class="meta">${gone(id)}</p>`;
+    const { id, object: o, who } = items[0];
+    return o ? `<p class="meta">${esc(o.type)}</p><p class="brec-name">${esc(o.name || o.title || o.id)}</p>${recordFacts(o, who).filter(Boolean).map((f) => `<p>${esc(f)}</p>`).join("")}<a href="#/object/${enc(id)}">Open ${esc(id)}</a>${src}` : `<p class="meta">${gone(id)}</p>`;
   }
-  return `<ul class="bli">${items.map(({ id, object: o }) => (o ? `<li><a href="#/object/${enc(id)}">${esc(o.name || o.title || id)}</a> <span class="meta">${esc([o.type, ...recordFacts(o)].filter(Boolean).join(" · "))}</span></li>` : `<li class="meta">${gone(id)}</li>`)).join("")}</ul>${src}`;
+  return `<ul class="bli">${items.map(({ id, object: o, who }) => (o ? `<li><a href="#/object/${enc(id)}">${esc(o.name || o.title || id)}</a> <span class="meta">${esc([o.type, ...recordFacts(o, who)].filter(Boolean).join(" · "))}</span></li>` : `<li class="meta">${gone(id)}</li>`)).join("")}</ul>${src}`;
 }
 // Whether a scroller n can move by (dx, dy): if so the wheel scrolls the card, else it zooms the board.
 export const canScroll = (n, dx, dy) => (dy < 0 && n.scrollTop > 0) || (dy > 0 && n.scrollTop + n.clientHeight < n.scrollHeight - 1)
@@ -334,8 +335,11 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   // ---- card bodies ----
   async function renderRecord(x) {
     const ids = x.card.ref.ids, ps = await Promise.all(ids.map((id) => api(`/api/objects/${enc(id)}?level=${enc(b.minClearance)}`).catch(() => null)));
+    // an assignee is named from my own view (no ?level=), so only someone whose view holds that person sees the name
+    const pids = [...new Set(ps.map((p) => p?.object.assigneeId).filter(Boolean))];
+    const names = new Map(await Promise.all(pids.map(async (pid) => [pid, (await api(`/api/objects/${enc(pid)}`).catch(() => null))?.object.name ?? null])));
     x.el.querySelector("[data-ask]").hidden = !ps.some((p) => p && canAssess(p));
-    x.body.innerHTML = recordHtml(ids.map((id, i) => ({ id, object: ps[i]?.object || null })), esc);
+    x.body.innerHTML = recordHtml(ids.map((id, i) => ({ id, object: ps[i]?.object || null, who: names.get(ps[i]?.object.assigneeId) ?? null })), esc);
   }
   function renderNote(x) {
     const ta = document.createElement("textarea");
@@ -913,7 +917,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
     const dlg = $("#badd"), body = dlg.querySelector(".badd-body");
     dlg.querySelector("h3").textContent = { record: "Add a record", spec: "Add a spec", model3d: "Add a 3D view", sheet: "Add a sheet", cad: "Add a CAD drawing", figure: "Add a figure", procedure: "Add an asset's procedure" }[kind];
     if (!DRAWN.includes(kind) && kind !== "figure") {
-      body.innerHTML = `<label class="field">Search<input type="search" autocomplete="off" maxlength="100"></label><ul class="list badd-res" aria-live="polite"></ul>`;
+      body.innerHTML = `<label class="field">Search<input type="search" autocomplete="off" maxlength="100"></label>${kind === "record" ? `<div class="btns"><button class="btn" type="button" data-past aria-pressed="false">Past jobs</button></div>` : ""}<ul class="list badd-res" aria-live="polite"></ul>`;
       const inp = body.querySelector("input"), res = body.querySelector(".badd-res");
       let t = 0;
       inp.addEventListener("input", () => { clearTimeout(t); t = setTimeout(async () => {
@@ -921,6 +925,15 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
         const list = q ? await api(`/api/objects?q=${enc(q)}&level=${enc(b.minClearance)}`).catch(() => []) : [];
         res.innerHTML = list.filter((o) => canPick(kind, o)).slice(0, 12).map((o) => `<li><button class="linkbtn" value="cancel" data-add="${esc(o.id)}">${esc(o.id)} · ${esc(o.type)} · ${esc(o.name || o.title || o.tag || "")}</button></li>`).join("") || (q ? `<li class="empty">Nothing visible matches.</li>` : "");
       }, 250); });
+      // Past jobs (Phase B ruling 11): the board asset's closed work orders at the board's level, newest first
+      body.querySelector("[data-past]")?.addEventListener("click", async (e) => {
+        const btn = e.currentTarget, on = btn.getAttribute("aria-pressed") !== "true", sub = chipSubject(b), lv = enc(b.minClearance);
+        btn.setAttribute("aria-pressed", String(on)); inp.disabled = on;
+        if (!on) { inp.dispatchEvent(new Event("input")); return; }
+        let wos = [];
+        try { if (sub) wos = lastClosed((await api(`/api/objects/${enc((await api(`/api/assets/${enc(sub)}/context?level=${lv}`)).asset.id)}?level=${lv}`)).related.workOrders); } catch { /* no asset at this level: nothing to list */ }
+        res.innerHTML = wos.map((w) => `<li><button class="linkbtn" value="cancel" data-add="${esc(w.id)}">${esc(w.id)} · ${esc(w.title || "")}${w.closed ? ` · closed ${esc(w.closed)}` : ""}</button></li>`).join("") || `<li class="empty">No closed jobs on this board's asset.</li>`;
+      });
       res.addEventListener("click", (e) => { const a = e.target.closest("[data-add]"); if (a) (kind === "procedure" ? addProcedure(a.dataset.add, pt) : addCard({ kind, ref: { ids: [a.dataset.add] }, ...(kind === "model3d" ? { opts: { view: "physical" } } : {}) }, pt)); });
     } else {
       // the released model's own lists (P&ID sheets, or its DXF drawings: GA, hydraulic profile), or the anatomy figures

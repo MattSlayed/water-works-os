@@ -271,17 +271,23 @@ export function sheetFor(ont, id) {
 }
 
 const isOpen = (w) => !["closed", "cancelled"].includes(w.state);
-// A plant item's cards (spec §6.5): its sheet, a 3D card, up to three trends and up to three open work orders.
+// Closed work orders newest first (by closing date), none private to named people. Mirrors lastClosed in web/board-agent.js.
+const lastClosed = (wos, n = Infinity) => wos.filter((w) => w.state === "closed" && !w.audience?.length)
+  .sort((a, b) => String(b.closed || b.planned || "").localeCompare(String(a.closed || a.planned || "")) || b.id.localeCompare(a.id)).slice(0, n);
+// A plant item's cards (spec §6.5): its sheet, a 3D card, up to three trends, up to three open work orders, and one
+// History card of the last three closed ones the creator sees (2026-11-20 plan, Phase B ruling 11).
 function plantCards(view, ont, tel, item, skip) {
   const focus = item.type === "Asset" || item.type === "MachinePlacement" ? item.positionId || item.id : item.id;
   if (!view.get(focus)) return [];
   const asset = item.type === "Asset" ? item : item.positionId ? view.list("Asset", (a) => a.positionId === item.positionId)[0] : null;
   const sheet = sheetFor(ont, item.id);
+  const history = asset ? lastClosed(view.list("WorkOrder", (w) => w.assetId === asset.id && w.id !== skip), 3).map((w) => w.id) : [];
   return [
     ...(sheet ? [{ kind: "sheet", ref: { ids: [focus], sheet } }] : []),
     { kind: "model3d", ref: { ids: [focus] } },
     ...(asset ? tel.sensorsFor(asset.id).filter((s) => view.get(s.id)).slice(0, 3).map((s) => ({ kind: "trend", ref: { ids: [s.id], n: 240 } })) : []),
-    ...(asset ? view.list("WorkOrder", (w) => w.assetId === asset.id && isOpen(w) && w.id !== skip && !w.audience?.length).sort((a, b) => a.id.localeCompare(b.id)).slice(0, 3).map((w) => ({ kind: "record", ref: { ids: [w.id] } })) : [])
+    ...(asset ? view.list("WorkOrder", (w) => w.assetId === asset.id && isOpen(w) && w.id !== skip && !w.audience?.length).sort((a, b) => a.id.localeCompare(b.id)).slice(0, 3).map((w) => ({ kind: "record", ref: { ids: [w.id] } })) : []),
+    ...(history.length ? [{ kind: "record", ref: { ids: history } }] : [])
   ];
 }
 

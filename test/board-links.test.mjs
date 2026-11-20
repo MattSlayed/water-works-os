@@ -25,7 +25,7 @@ test("unlink removes one link, once, and says so; a saved state forgets it", () 
 });
 test("a board is ABOUT its origin and every card ref, live or archived; delete_card and delete_board unlink", () => {
   const b = board("P-028", "AST-85704"), about = () => ont.links(b.id, { rel: "ABOUT", dir: "out" }).map((l) => l.to).sort();
-  assert.deepEqual(about(), ["AST-85704", "POS-HLP-B", "SEN-HLP-B-current", "SEN-HLP-B-temp_de", "SEN-HLP-B-vib_de", "WO-26043"]);
+  assert.deepEqual(about(), ["AST-85704", "POS-HLP-B", "SEN-HLP-B-current", "SEN-HLP-B-temp_de", "SEN-HLP-B-vib_de", "WO-26005", "WO-26008", "WO-26042", "WO-26043"]);   // the History card too (Phase B4)
   upd(b, { op: "archive_card", id: "c6" }); assert.ok(about().includes("WO-26043"));
   upd(b, { op: "delete_card", id: "c6" }); assert.ok(!about().includes("WO-26043"));
   upd(b, { op: "add_card", card: { kind: "record", ref: { ids: ["AST-94421"] } } });

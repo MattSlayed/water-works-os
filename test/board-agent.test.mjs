@@ -39,7 +39,9 @@ test("the preface holds the board at its level: cards, the last 20 live comments
   const p = boardPreface(ont, ont.get(b.id));
   assert.match(p, new RegExp(`^Board "HLP-B" \\(${b.id}\\) at technician level, open\\.`));
   assert.match(p, /\nc1 sheet RB-PID-\d\d: POS-HLP-B\n/);
-  assert.match(p, /\nc7 note: ZEBRA-N1\n/);
+  // Phase B4: c7 is the History card, read as its ids only
+  assert.match(p, /\nc7 record: WO-26005, WO-26008, WO-26042\n/);
+  assert.match(p, /\nc8 note: ZEBRA-N1\n/);
   assert.match(p, /\narchived: c6 record: WO-26043 \(done\)/);
   assert.match(p, /\narchived comment, Member 1: k21/);
   assert.ok(p.includes("Member 1: k20\n") && p.includes("Member 1: k1\n") && !p.includes("Member 1: k0\n"));
@@ -87,18 +89,18 @@ test("Claude off: the brief plus earlier conclusions; a chart or report request 
   const r1 = await g.ask(as("P-028"), b.id, "What was decided before?");
   const cards = () => ont.get(b.id).cards, card = (id) => cards().find((x) => x.id === id);
   const t1 = card(r1.chatId).opts.turns[0];
-  assert.deepEqual([r1.chatId, r1.made, t1.model], ["c7", [], null]);
+  assert.deepEqual([r1.chatId, r1.made, t1.model], ["c8", [], null]);
   assert.ok(t1.text.includes(`Earlier board "HLP-B" concluded: ZEBRA-EARLIER replace the DE bearing [${a.id}#conclusion]`), t1.text);
   assert.ok(!t1.text.includes("ZEBRA-HIGHER") && t1.citations.some((x) => x.id === `${a.id}#conclusion`));
   const r2 = await g.ask(as("P-028"), b.id, "Chart the turbidity over the last week");
   const r3 = await g.ask(as("P-028"), b.id, "Write a report on that", { chatId: r1.chatId });
-  assert.deepEqual([r2.chatId, r3.chatId, card(r1.chatId).opts.turns.length], ["c7", "c7", 3]);
+  assert.deepEqual([r2.chatId, r3.chatId, card(r1.chatId).opts.turns.length], ["c8", "c8", 3]);
   const trend = card(r2.made[0]), doc = card(r3.made[0]);
   assert.deepEqual([trend.kind, trend.ref, trend.opts.agent.model, trend.opts.agent.from.slice(0, 2)], ["trend", { ids: ["SEN-RAW-turb"], window: "7d" }, null, ["ALT-00005", "SEN-RAW-turb"]]);
   assert.deepEqual([doc.kind, doc.ref.ids, doc.opts.question], ["answer", ["ALT-00005", "SEN-RAW-turb"], "Write a report on that"]);
   for (const x of cards()) for (const y of cards()) assert.ok(x === y || !overlap(x, y), `${x.id} overlaps ${y.id}`);
   assert.deepEqual((await g.ask(as("P-028"), b.id, "Chart the turbidity over the last week")).made, []);   // already on the board
-  assert.match(boardPreface(ont, ont.get(b.id), "c7"), /This chat so far \(oldest first\):\nMember 1 asked: What was decided before\?\nYou answered: /);
+  assert.match(boardPreface(ont, ont.get(b.id), "c8"), /This chat so far \(oldest first\):\nMember 1 asked: What was decided before\?\nYou answered: /);
   assert.deepEqual([proposalsFor("Plot the turbidity for the last 4 hours", "x [SEN-RAW-turb] [ALT-00005]", ont.view(as("P-028"))), proposalsFor("What next?", "x [SEN-RAW-turb]", ont.view(as("P-028")))],
     [[{ kind: "trend", ids: ["SEN-RAW-turb"], window: "4h" }], []]);
 });
@@ -115,9 +117,9 @@ test("Claude off, a draft names a doc whose question was removed as such", () =>
 });
 test("with no chat named, a turn goes to the newest live chat; an archived one is skipped", async () => {
   const b = board("P-028", "AST-85704"), g = agent();
-  for (let i = 7; i <= 10; i++) upd(b, { op: "add_card", card: { kind: i === 8 ? "note" : "chat", ref: { ids: [] }, opts: { text: "x" } } });
-  upd(b, { op: "archive_card", id: "c10" });
-  assert.equal((await g.ask(as("P-028"), b.id, "anything?")).chatId, "c9");
+  for (let i = 8; i <= 11; i++) upd(b, { op: "add_card", card: { kind: i === 9 ? "note" : "chat", ref: { ids: [] }, opts: { text: "x" } } });
+  upd(b, { op: "archive_card", id: "c11" });
+  assert.equal((await g.ask(as("P-028"), b.id, "anything?")).chatId, "c10");
 });
 test("a turn runs at most one assessment, never an RCA, at the board's level", async () => {
   const b = board("P-028", "AST-85704"), drafts = ont.list("Draft").length;
