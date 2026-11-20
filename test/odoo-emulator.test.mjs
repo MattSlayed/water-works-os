@@ -320,6 +320,15 @@ test("stock moves keep the quants: an assigned move reserves, a done move moves 
   assert.throws(() => s.write("stock.quant", [1], { quantity: 999 }, TECH), /not allowed/);
 });
 
+// A1 review round 3: a list create is all or nothing, as Odoo rolls the whole call back
+test("a list create with one invalid record saves nothing and moves no stock", () => {
+  const s = createStore(stockFixture());
+  const good = { product_id: 1, product_uom_qty: 1, quantity: 1, location_id: 1, location_dest_id: 2, state: "done" };
+  assert.throws(() => s.create("stock.move", [good, { ...good, product_uom_qty: -1 }], TECH), (e) => e.odooName === "odoo.exceptions.ValidationError");
+  assert.equal(s.searchCount("stock.move", [], ADMIN), 0);
+  assert.equal(s.searchRead("stock.quant", [["location_id", "=", 1]], { fields: ["quantity"] }, ADMIN)[0].quantity, 4);
+});
+
 test("server: a technician key cannot escalate, deactivate admin, write private fields, SOPs, quants or x_planted", async () => {
   const { generateOdoo } = await import("../emulators/odoo/generate.mjs");
   const srv = createOdooServer(generateOdoo());

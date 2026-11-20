@@ -249,9 +249,9 @@ export function createStore(data) {
     },
     create(name, vals, user = SUPER) {
       const m = canModel(name, user), many = Array.isArray(vals);
-      const ids = [].concat(vals).map((v) => {
-        const clean = resolve(name, v, user, true);
-        goodsIssueOnly(name, clean, user);
+      // every record is checked before any is saved: Odoo rolls the whole call back (A1 review round 3)
+      const checked = [].concat(vals).map((v) => { const clean = resolve(name, v, user, true); goodsIssueOnly(name, clean, user); return clean; });
+      const ids = checked.map((clean) => {
         const id = m.records.reduce((mx, r) => Math.max(mx, r.id), 0) + 1, now = tick();
         const rec = { ...clean, id, create_date: now, write_date: now };
         m.records.push(rec);
