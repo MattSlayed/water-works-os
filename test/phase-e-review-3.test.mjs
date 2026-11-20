@@ -130,3 +130,22 @@ test("review 9: a long note card naming a hidden asset across its cut reaches th
   const pre = boardPreface(o, o.get(board));
   assert.doesNotMatch(pre, new RegExp(gen.name.slice(0, 5)), "no piece of the hidden name");
 });
+
+test("review 10: no text bound for Claude is cut before both scrubs; an over-long archive reason, permit note or @agent question is refused", async () => {
+  const { boardPreface, draftFrom } = await import("../src/board-agent.mjs");
+  const s = createSystem({ seed: 7 }), o = s.ont, tech = { kind: "person", id: "P-028", clearance: "technician" }, mgr = { kind: "person", id: "P-001", clearance: "manager" };
+  const board = s.actions.invoke({ action: "create_board", params: { originId: "AST-85704" }, actor: tech }).decision.objects[0];
+  const upd = (op, who = tech) => s.actions.invoke({ action: "update_board", params: { boardId: board, version: o.get(board).version, op }, actor: who });
+  const person = o.get("P-028").name.split(" ")[0], filler = "We checked the suction strainer and the flush line on the night shift today. ";
+  const at500 = (term) => `${filler.repeat(8).slice(0, 500 - Math.ceil(term.length / 2))}${term} said so.`;
+  assert.equal(upd({ op: "add_card", card: { kind: "note", ref: { ids: [] }, opts: { text: at500(person) } } }).status, "done");
+  assert.doesNotMatch(boardPreface(o, o.get(board)), new RegExp(person.slice(0, 4)), "a staff name across the note's cut");
+  // the deterministic draft scrubs before it cuts
+  const d = draftFrom(o.get(board), (x) => x.replace(new RegExp(person, "g"), "[withheld]"));
+  assert.doesNotMatch(d, new RegExp(person.slice(0, 4)));
+  // an archive reason over 500 characters is refused, not stored cut
+  const cid = o.get(board).cards.find((c) => c.kind === "note").id;
+  assert.equal(upd({ op: "archive_card", id: cid, reason: "x".repeat(501) }, mgr).status, "refused");
+  // a permit request note over 500 characters is refused
+  assert.equal(s.actions.invoke({ action: "request_permit", params: { assetId: "AST-85704", note: "y".repeat(501) }, actor: tech }).status, "refused");
+});

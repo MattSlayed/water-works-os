@@ -513,7 +513,7 @@ export const ACTIONS = {
     const sees = (x) => !!ont.view({ id: x.id, clearance: x.clearance }).get(a.id), own = ont.get(ont.get(by)?.supervisorId ?? "");
     const to = own?.role === "shift_supervisor" && sees(own) ? [own] : ont.list("Person", (x) => x.role === "shift_supervisor" && sees(x));
     if (!to.length) throw new Error(`no shift supervisor can see ${tag}`);
-    const rq = create(ont, { id: nextId("PRQ"), type: "PermitRequest", assetId: a.id, zoneId: a.zoneId || null, workOrderId: p.workOrderId || null, kind, note: p.note ? String(p.note).slice(0, 500) : null, requestedBy: by, state: "requested", at: ctx.now() }, [["COVERS", a.id], ["FOR", p.workOrderId]]);
+    const rq = create(ont, { id: nextId("PRQ"), type: "PermitRequest", assetId: a.id, zoneId: a.zoneId || null, workOrderId: p.workOrderId || null, kind, note: p.note ? (String(p.note).length > 500 ? (() => { throw new Error("a note is at most 500 characters"); })() : String(p.note)) : null, requestedBy: by, state: "requested", at: ctx.now() }, [["COVERS", a.id], ["FOR", p.workOrderId]]);
     const message = `${ont.get(by)?.name || by} requests a permit to work on ${tag}${rq.workOrderId ? ` for ${rq.workOrderId}` : ""}${rq.note ? `: ${rq.note}` : ""}`;
     const notes = to.map((x) => create(ont, { id: nextId("NTF"), type: "Notification", to: [x.id], audience: [x.id], minClearance: null, message, aboutId: a.id, requestId: rq.id, at: ctx.now() }).id);
     return { objects: [rq.id, ...notes], revert: () => {

@@ -157,7 +157,9 @@ test("bad input is refused or bounded: no card, long reasons, far positions, reo
   assert.equal(op({ op: "add_card", card: { kind: "note", x: 1e308, y: -1e308, opts: { text: "" } } }, 1).status, "done");
   const c = sys.ont.get(b).cards[0];
   assert.deepEqual([c.x, c.y], [1e6, -1e6]);
-  op({ op: "archive_card", id: c.id, reason: "r".repeat(100000) }, 2);
+  // a long reason is refused, not stored cut (a cut can leave part of a hidden term; Phase E review 10)
+  assert.match(op({ op: "archive_card", id: c.id, reason: "r".repeat(100000) }, 2).reason, /a reason is at most 500 characters/);
+  assert.equal(op({ op: "archive_card", id: c.id, reason: "r".repeat(500) }, 2).status, "done");
   assert.equal(sys.ont.get(b).archived[0].reason.length, 500);
   assert.equal(sys.actions.invoke({ action: "reopen_board", params: { boardId: b }, actor: me }).status, "refused");
 });

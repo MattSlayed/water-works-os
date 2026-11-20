@@ -92,6 +92,8 @@ export function freeSpot(cards, { x, y, w, h }) {
   for (let i = 0, c; i <= cards.length && (c = hit(x)); i++) x = c.x + c.w + 40;
   return { x, y };
 }
+// a reason is kept whole or refused: one cut at 500 would leave part of a hidden term the scrub can't match (Phase E review 10)
+const reasonText = (r) => { if (r == null) return null; const s = String(r); if (s.length > 500) throw new Error("a reason is at most 500 characters"); return s; };
 const noteText = (t) => { if (typeof t !== "string" || t.length > 4000) throw new Error("a note is text of at most 4000 characters"); return t; };
 
 export const REFUSED = { parts: "a 3D view shows plant items, and these parts have no figure", level: "not on record at this board's level", full: "the board is full", cant: "it can't sit on this board" };
@@ -144,7 +146,7 @@ export function applyOp(ont, board, op, { actor, at, version, serverMade = false
     case "archive_card": {
       const c = live(o.id);
       b.cards = b.cards.filter((x) => x !== c);
-      b.archived.push({ item: c, by: actor.id, at, reason: o.reason == null ? null : String(o.reason).slice(0, 500) });
+      b.archived.push({ item: c, by: actor.id, at, reason: reasonText(o.reason) });
       // its arrows go with it, and come back one by one with restore_arrow
       for (const a of b.arrows.filter((x) => x.from === c.id || x.to === c.id)) b.archived.push({ item: a, by: actor.id, at, reason: `with ${c.id}` });
       b.arrows = b.arrows.filter((x) => x.from !== c.id && x.to !== c.id);
@@ -183,7 +185,7 @@ export function applyOp(ont, board, op, { actor, at, version, serverMade = false
     case "archive_arrow": {
       const a = liveArrow(o.id);
       b.arrows = b.arrows.filter((x) => x !== a);
-      b.archived.push({ item: a, by: actor.id, at, reason: o.reason == null ? null : String(o.reason).slice(0, 500) });
+      b.archived.push({ item: a, by: actor.id, at, reason: reasonText(o.reason) });
       break;
     }
     case "restore_arrow": {

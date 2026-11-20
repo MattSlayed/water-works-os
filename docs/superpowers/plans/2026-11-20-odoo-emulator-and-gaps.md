@@ -1218,3 +1218,12 @@ Steward suggestion that becomes the engineer's own `propose_procedure_version`. 
 - [x] **Review round 9** (Phase E). Important: the board preface cut note and answer cards at 500 characters before
   the withholder ran, so a hidden name across the cut leaked in part. `cardLine` now takes the scrub and runs it before
   cutting, for live and archived cards.
+- [x] **Review round 10** (Phase E): a systematic map of every truncation on a Claude path. Fixed:
+  - An over-long @agent comment is no longer cut to 500 characters before the ask. The ask refuses it ("a question is 1
+    to 500 characters") and the comment stands.
+  - The board preface's card lines and chat turns run both scrubs (withholder, then unnamer) before cutting.
+  - The deterministic draft also scrubs before cutting.
+  - An archive reason, or a permit request's note, over 500 characters is refused rather than stored cut.
+  - One older test changed on purpose: `boards.test.mjs` "bad input is refused or bounded" now expects the refusal.
+- Rule for later code: text bound for Claude is scrubbed whole, then cut. Text that is stored is kept whole or refused,
+  never stored cut.

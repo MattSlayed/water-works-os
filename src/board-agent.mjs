@@ -65,7 +65,7 @@ const cites = (view, w, text) => citationsIn(view, text).filter((c) => !TRACKED.
 // The board as the agent reads it (rulings 9 and 31): plain text at the board's level, "Member <n>" for people, at most 12 000.
 export function boardPreface(ont, board, chatId = null) {
   // no person's name or id goes to Claude: "Member <n>" by first appearance in this preface (product owner, 2026-11-20)
-  const view = ont.view(atLevel(board)), w = withholder(ont, view), members = new Map();
+  const view = ont.view(atLevel(board)), w = withholder(ont, view), un = unnamer(ont), full = (s) => un(w(s)), members = new Map();
   const name = (id) => { if (!members.has(id)) members.set(id, `Member ${members.size + 1}`); return members.get(id); };
   const comments = view.list("BoardComment", (c) => c.boardId === board.id).sort((a, b) => String(a.at).localeCompare(String(b.at)) || num(a.id) - num(b.id));
   const chat = chatId == null ? null : board.cards.find((c) => c.id === chatId && c.kind === "chat");
@@ -73,22 +73,23 @@ export function boardPreface(ont, board, chatId = null) {
   const out = [
     `Board "${w(board.title)}" (${board.id}) at ${board.minClearance} level, ${board.status === "open" ? "open" : "closed"}. Everyone on it can read your answer, so use only what the tools return at this level.`,
     `Origin: ${board.origin ? `${board.origin.type} ${w(board.origin.id)}` : "none"}.`,
-    ...section("Cards:", board.cards.map((c) => w(idLine(c, w)))),
+    ...section("Cards:", board.cards.map((c) => w(idLine(c, full)))),
     ...section("Comments (newest last):", comments.filter((c) => !c.archived).slice(-20).map((c) => `${name(c.authorId)}: ${w(c.text)}`)),
     ...section("History (archived: tried or dropped, not current):", [
-      ...board.archived.map((a) => w(isArrow(a) ? `archived arrow ${a.item.from} → ${a.item.to}${a.item.label ? `: ${a.item.label}` : ""}` : `archived: ${idLine(a.item, w)}${a.reason ? ` (${a.reason})` : ""}`)),
+      ...board.archived.map((a) => w(isArrow(a) ? `archived arrow ${a.item.from} → ${a.item.to}${a.item.label ? `: ${a.item.label}` : ""}` : `archived: ${idLine(a.item, full)}${a.reason ? ` (${a.reason})` : ""}`)),
       ...comments.filter((c) => c.archived).map((c) => `archived comment, ${name(c.authorId)}: ${w(c.text)}`)]),
-    ...section("This chat so far (oldest first):", (chat?.opts.turns || []).slice(-6).flatMap((t) => [`${name(t.by)} asked: ${w(t.question)}`, `You answered: ${cut(w(t.text), 600)}`]))
+    ...section("This chat so far (oldest first):", (chat?.opts.turns || []).slice(-6).flatMap((t) => [`${name(t.by)} asked: ${w(t.question)}`, `You answered: ${cut(full(t.text), 600)}`]))
   ];
   // shortcut: cut at the end; drop the oldest history first if long boards lose what matters
   return unnamer(ont)(out.join("\n")).slice(0, 12000);
 }
 
 // The deterministic draft (ruling 10): the board's notes, the agent's last answers, and what was tried and dropped.
-export function draftFrom(board) {
-  const notes = board.cards.filter((c) => c.kind === "note").slice(0, 5).map((c) => `- ${cut(c.opts?.text, 300)}`);
-  const answers = board.cards.flatMap((c) => (c.kind === "chat" ? c.opts.turns : c.kind === "answer" ? [c.opts] : [])).slice(-3).map((t) => `- ${t.question ?? "(question removed)"}: ${cut(t.text, 200)}`);
-  const dropped = board.archived.filter((a) => !isArrow(a)).slice(0, 5).map((a) => cardLine(a.item));
+// w scrubs each text before it is cut (Phase E review 10)
+export function draftFrom(board, w = (s) => s) {
+  const notes = board.cards.filter((c) => c.kind === "note").slice(0, 5).map((c) => `- ${cut(w(String(c.opts?.text ?? "")), 300)}`);
+  const answers = board.cards.flatMap((c) => (c.kind === "chat" ? c.opts.turns : c.kind === "answer" ? [c.opts] : [])).slice(-3).map((t) => `- ${t.question ?? "(question removed)"}: ${cut(w(String(t.text ?? "")), 200)}`);
+  const dropped = board.archived.filter((a) => !isArrow(a)).slice(0, 5).map((a) => cardLine(a.item, w));
   const out = [...(notes.length ? ["Notes on the board:", ...notes] : []), ...(answers.length ? ["Agent answers:", ...answers] : []), ...(dropped.length ? [`Tried and dropped: ${dropped.join(", ")}`] : [])];
   return out.length ? out.join("\n") : NOTHING;
 }
@@ -210,7 +211,7 @@ export function createBoardAgent({ ont, tel, actions, siteAgent, read = (id, w) 
       if (still.minClearance !== board.minClearance || (r.model && changed(ont, board, [r.answer], touched, seen))) throw fail(409, CHANGED);
     } catch (e) { uncount(k); throw e; }
     const view = ont.view(atLevel(still)), w = withholder(ont, view);
-    if (!r.model) return { text: w(draftFrom(still)), citations: [], model: null };
+    if (!r.model) return { text: w(draftFrom(still, w)), citations: [], model: null };
     const text = w(r.answer).slice(0, 4000);
     return { text, citations: cites(view, w, text), model: llmModel() };
   }

@@ -464,7 +464,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       if (!AT_AGENT.test(c.text)) return c;
       // @agent (ruling 6): the comment stands; then one turn in the board's newest chat, and a refusal only says why
       try {
-        const r = await boardAgent.ask(v, boardId, c.text.replace(AT_AGENT_ALL, "$1").trim().slice(0, 500), { commentId: c.id });
+        const r = await boardAgent.ask(v, boardId, c.text.replace(AT_AGENT_ALL, "$1").trim(), { commentId: c.id });
         return { ...c, answer: { chatId: r.chatId, made: r.made } };
       } catch (e) { return { ...c, askError: e.message }; }
     }],
