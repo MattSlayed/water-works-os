@@ -94,6 +94,11 @@ export function createOntology({ objects = [], links = [] } = {}) {
     emit({ kind: "remove", id, at: nowIso() });
   };
 
+  // Assignment grants sight (product owner ruling, G2 review round 3): an object carrying a grant `{ to, wo }` to this viewer
+  // (a person with an id) is seen though its zone is above them; so are the open permits and isolation points of a granted
+  // asset. Only the zone is lifted: an object's own minClearance and audience still hold.
+  const grantedTo = (o, id) => !!o?.grants?.some((g) => g.to === id);
+  const granted = (o, id) => grantedTo(o, id) || ((o.type === "IsolationPoint" || (o.type === "Permit" && o.state === "open")) && grantedTo(byId.get(o.assetId), id));
   // A viewer sees an object unless it sits in a zone above the viewer's clearance, or names an audience the viewer is not in.
   const view = (viewer) => {
     const r = rank(viewer && viewer.clearance);
@@ -101,6 +106,7 @@ export function createOntology({ objects = [], links = [] } = {}) {
       if (o.minClearance && rank(o.minClearance) > r) return false;
       // a manager sees every audience; nobody (no id, as the board agent reads) is in none (Phase D review 1)
       if (o.audience && (r < rank("manager") || !viewer?.id) && !o.audience.includes(viewer && viewer.id)) return false;
+      if (viewer?.id && granted(o, viewer.id)) return true;
       // An object spanning several zones (a plant Line) is hidden if any of them is above the viewer.
       if (o.zones && o.zones.some((zid) => byId.has(zid) && rank(byId.get(zid).clearance) > r)) return false;
       const z = zoneOf(o);

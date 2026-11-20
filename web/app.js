@@ -1015,7 +1015,8 @@ const views = {
     const vl = $("#verifylist");
     const showVerify = async () => {
       const pm = (await api(`/api/assets/${encodeURIComponent(a.id)}/context`)).safety.permit;
-      const todo = (pm?.isolations || []).filter((x) => x.state === "applied" && !x.verified);
+      // only a point's latest application counts, so only it is offered (review round 3, M-1)
+      const todo = (pm?.isolations || []).filter((x, i, all) => x.state === "applied" && !x.verified && !all.slice(i + 1).some((y) => y.state === "applied" && y.point === x.point));
       vl.hidden = false;
       vl.innerHTML = `<h2>Verify isolation${pm ? ` · ${esc(pm.id)}` : ""}</h2>${!pm ? `<p class="empty">No open permit on ${esc(a.positionTag)}.</p>` : !todo.length ? `<p class="meta">Every isolation on ${esc(pm.id)} is verified.</p>`
         : `<p class="meta">Check each point in the field, then verify it. Only a person who did not apply it can.</p><ul class="list">${todo.map((x) => `<li>${esc(x.point)} <button class="btn" data-verify="${esc(x.isoId ?? "")}" data-point="${esc(x.point)}" data-permit="${esc(pm.id)}">Verify this point</button></li>`).join("")}</ul>`}`;

@@ -327,11 +327,15 @@ function suggestSops(sys, d, log) {
 // alert the sync raises as ODOO (G2 review round 2). Returns how many it raised.
 function twoPermitsAlert(sys) {
   const { ont } = sys, made = [], at = sys.tel.now();
-  for (const [assetId, ps] of Map.groupBy(ont.list("Permit", (p) => p.state === "open" && !!p.assetId), (p) => p.assetId)) {
+  const byAsset = Map.groupBy(ont.list("Permit", (p) => p.state === "open" && !!p.assetId), (p) => p.assetId);
+  // a clash that has ended (one permit closed, in Odoo or WaterOS) resolves its alert (review round 3, M-5)
+  for (const a of ont.list("Alert", (x) => x.id.startsWith("ALT-2PTW-") && x.state === "active" && (byAsset.get(x.assetId) || []).length < 2)) ont.upsert({ id: a.id, type: "Alert", state: "resolved", resolvedAt: at });
+  for (const [assetId, ps] of byAsset) {
     const id = `ALT-2PTW-${assetId}`, evidence = ps.map((p) => p.id).sort();
     if (ps.length < 2 || same(ont.get(id)?.evidence, evidence)) continue;
     const title = `${assetIsolation(ont, assetId).clash}; intrusive steps stay locked until then`;
-    ont.upsert({ id, type: "Alert", targetId: assetId, assetId, zoneId: ont.get(assetId)?.zoneId ?? null, title, severity: "high", evidence, score: null, state: "active", at });
+    const prov = { source: "ODOO", source_uri: `odoo://x_permit/${evidence.filter((x) => ont.get(x)?.prov?.source === "ODOO").join(",")}`, source_version: at, extracted_at: at, confidence: 1 };
+    ont.upsert({ id, type: "Alert", targetId: assetId, assetId, zoneId: ont.get(assetId)?.zoneId ?? null, title, severity: "high", evidence, score: null, state: "active", at, prov });
     for (const x of ont.list("Person", (y) => y.role === "shift_supervisor" && ont.view({ id: y.id, clearance: y.clearance }).get(assetId)))
       ont.upsert({ id: `NTF-2PTW-${assetId}-${x.id}`, type: "Notification", to: [x.id], audience: [x.id], minClearance: null, message: title, aboutId: id, at });
     made.push(id);

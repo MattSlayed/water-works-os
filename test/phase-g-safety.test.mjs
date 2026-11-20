@@ -196,9 +196,10 @@ test("G2 review minors: verify picks another's isolation, keys one without an is
   o.upsert({ id: pt, type: "Permit", isolations: [{ point: "X", state: "applied", appliedBy: "P-010" }, { point: "X", state: "applied", appliedBy: "P-010" }] });
   const d = act(s, "P-008", "verify_isolation", { permitId: pt, point: "X" });
   assert.deepEqual(o.get(pt).isolations.map((i) => !!i.verified), [false, true]);
-  act(s, "P-009", "verify_isolation", { permitId: pt, point: "X" });
+  // by text only the latest application is a target (review round 3, M-1): the older one is not verified behind it
+  assert.match(refused(s, "P-009", "verify_isolation", { permitId: pt, point: "X" }), /already verified/);
   assert.equal(s.actions.reverse(d.id, as(s, "P-008")).status, "done");
-  assert.deepEqual(o.get(pt).isolations.map((i) => i.verifiedBy ?? null), ["P-009", null]);
+  assert.deepEqual(o.get(pt).isolations.map((i) => i.verifiedBy ?? null), [null, null]);
   // (c) a point of another asset is refused
   o.upsert({ id: "ISP-T-01", type: "IsolationPoint", assetId: "AST-80576", order: 1, point: "X" });
   assert.match(refused(s, "P-008", "verify_isolation", { permitId: pt, isolationPointId: "ISP-T-01" }), /ISP-T-01 is not on HLP-B's isolation list/);
@@ -286,10 +287,17 @@ test("G2 review 2, I-2: Odoo issuing a permit on an asset WaterOS holds open kee
 test("G2 review 2, I-3: the gate asks the zone's hazard competence too, and refuses a person whose view lacks the work order", () => {
   const s = createSystem({ seed: 7 }), o = s.ont, CHLA = "AST-50676";
   const wo = act(s, "P-009", "create_work_order", { assetId: CHLA, title: "diaphragm" }).objects[0];
-  const blind = refused(s, "P-009", "schedule_work", { workOrderId: wo, assigneeId: "P-041" }); // a contractor: Z06 is above technician
-  assert.match(blind, new RegExp(`the assignee can't see ${wo}`));
+  // a contractor: Z06 is above technician, which an assignment may lift (review round 3), but no chlorine competence
+  const why = refused(s, "P-009", "schedule_work", { workOrderId: wo, assigneeId: "P-041" });
+  assert.match(why, /the assignee needs gas-safety:chlorine/);
+  noName(s, why);
+  assert.match(refused(s, "P-009", "start_execution", { workOrderId: wo, personId: "P-041" }), /the person needs gas-safety:chlorine/);
+  // the work order's own level is never lifted: then the person can't see it, whoever assigns
+  const high = act(s, "P-009", "create_work_order", { assetId: CHLA, title: "high" }).objects[0];
+  o.upsert({ id: high, type: "WorkOrder", minClearance: "supervisor" });
+  const blind = refused(s, "P-009", "schedule_work", { workOrderId: high, assigneeId: "P-033" });
+  assert.match(blind, new RegExp(`the assignee can't see ${high}`));
   noName(s, blind);
-  assert.match(refused(s, "P-009", "start_execution", { workOrderId: wo, personId: "P-041" }), new RegExp(`the person can't see ${wo}`));
   // the planner sees Z06 and is given the fitter trade, but holds no chlorine competence
   o.upsert({ id: "CMP-T-P-004", type: "Competency", personId: "P-004", competency: "trade:fitter", level: 3, validFrom: "2023-01-01", validTo: "2028-12-31" });
   assert.match(refused(s, "P-009", "schedule_work", { workOrderId: wo, assigneeId: "P-004" }), /the assignee needs gas-safety:chlorine: no gas-safety:chlorine competence on record/);
@@ -339,4 +347,105 @@ test("G2 review 2 minors: undoing an abandon re-checks the person's competence",
   assert.equal(r.status, "refused");
   assert.match(r.reason, /the person needs trade:millwright: trade:millwright lapsed on 2026-10-01/);
   assert.equal(o.get(ex).state, "cancelled");
+});
+
+// ---- review round 3: "assignment grants sight" (product owner ruling for Z06 and Z10) ----
+const CHLA = "AST-50676", CHLB = "AST-98512";
+const sight = (s, pid) => s.ont.view({ id: pid, clearance: s.ont.get(pid).clearance });
+
+test("G2 review 3, I-2: a supervisor's assignment grants a qualified fitter sight of that job, its asset and permit, and nothing else", async () => {
+  const s = createSystem({ seed: 7 }), o = s.ont;
+  const wo = act(s, "P-009", "create_work_order", { assetId: CHLA, title: "diaphragm" }).objects[0];
+  const other = act(s, "P-009", "create_work_order", { assetId: CHLA, title: "another job" }).objects[0];
+  assert.equal(sight(s, "P-033").get(wo), null, "Z06 is above a technician");
+  const d = act(s, "P-009", "schedule_work", { workOrderId: wo, assigneeId: "P-033" });
+  assert.ok(d.params.grantedSight?.includes(wo), "the decision records the grant");
+  const v = sight(s, "P-033");
+  for (const id of [wo, CHLA, "Z06"]) assert.ok(v.get(id), `${id} is granted`);
+  for (const id of [other, CHLB]) assert.equal(v.get(id), null, `${id} is not`);
+  assert.ok(!v.list("Sensor").some((x) => x.zoneId === "Z06") && !v.list("Part").some((x) => x.assetId === CHLA), "no trends or parts");
+  // nobody else: another fitter, and the board agent (no id)
+  assert.equal(sight(s, "P-032").get(wo), null);
+  assert.equal(o.view({ id: null, clearance: "technician" }).get(wo), null);
+  // the permit and its isolations come with the asset; the job starts and its isolation step ticks once verified
+  const pt = act(s, "P-009", "open_permit", { assetId: CHLA, kind: "chemical", holderId: "P-033" }).objects[0];
+  assert.ok(sight(s, "P-033").get(pt));
+  act(s, "P-009", "record_isolation", { permitId: pt, point: "Chlorinator isolation valve" });
+  act(s, "P-008", "verify_isolation", { permitId: pt, point: "Chlorinator isolation valve" });
+  const ex = act(s, "P-033", "start_execution", { workOrderId: wo, personId: "P-033" }).objects[0];
+  assert.equal(s.actions.invoke({ action: "complete_step", params: { executionId: ex, step: 1 }, actor: as(s, "P-033") }).status, "done");
+  // the grantee's Claude reads the granted job through the KG tools, people only as labels, and nothing else of Z06
+  const { createKgTools } = await import("../src/kg/tools.mjs"), { createMemoryBackend } = await import("../src/kg/backend-memory.mjs");
+  const tools = createKgTools({ backend: createMemoryBackend(s), ont: o, tel: s.tel }), get = (id) => tools.find((t) => t.name === "get").run({ id }, { id: "P-033", clearance: "technician" });
+  const got = await get(wo);
+  assert.notEqual(got.found, false);
+  noName(s, JSON.stringify(got));
+  assert.deepEqual(await get(CHLB), { found: false });
+  // the close ends the grant; their own job stays theirs
+  act(s, "P-009", "update_work_order", { workOrderId: wo, patch: { state: "closed" } });
+  const after = sight(s, "P-033");
+  for (const id of [wo, CHLA, pt]) assert.equal(after.get(id), null, `${id} after the close`);
+  assert.ok(after.get(ex), "the Execution stays visible to its person");
+});
+
+test("G2 review 3, I-2: reassigning moves the grant and undo takes it back; the unqualified are still refused", () => {
+  const s = createSystem({ seed: 7 });
+  const wo = act(s, "P-009", "create_work_order", { assetId: CHLA, title: "diaphragm" }).objects[0];
+  act(s, "P-009", "schedule_work", { workOrderId: wo, assigneeId: "P-033" });
+  const re = act(s, "P-009", "schedule_work", { workOrderId: wo, assigneeId: "P-034" });
+  assert.deepEqual([!!sight(s, "P-033").get(wo), !!sight(s, "P-034").get(wo)], [false, true]);
+  assert.equal(s.actions.reverse(re.id, as(s, "P-009")).status, "done");
+  assert.deepEqual([!!sight(s, "P-033").get(wo), !!sight(s, "P-034").get(wo)], [true, false]);
+  // a contractor without chlorine competence, and a technician granting, are refused
+  assert.match(refused(s, "P-009", "schedule_work", { workOrderId: wo, assigneeId: "P-041" }), /the assignee needs gas-safety:chlorine/);
+  const r = s.actions.invoke({ action: "start_execution", params: { workOrderId: wo, personId: "P-032" }, actor: as(s, "P-028") });
+  assert.equal(r.status, "refused");
+});
+
+test("G2 review 3, I-2: the Scheduler proposes only whom the gate accepts, and its proposal for CHL-A is approvable", () => {
+  const s = createSystem({ seed: 7 }), o = s.ont;
+  const wo = act(s, "P-009", "create_work_order", { assetId: CHLA, title: "diaphragm" }).objects[0];
+  s.runtime.run("Scheduler", { actingUser: { id: "P-009", clearance: "supervisor" }, scope: { workOrderId: wo }, chain: false });
+  const prop = o.list("Proposal", (p) => p.action === "schedule_work" && p.params.workOrderId === wo)[0];
+  assert.ok(prop, "a proposal");
+  const r = s.actions.resolve(prop.id, { verdict: "approve", by: as(s, "P-009") });
+  assert.equal(r.status, "done", r.reason);
+  assert.ok(sight(s, prop.params.assigneeId).get(wo));
+});
+
+test("G2 review 3 minors: verify by text targets the latest application only; the wait notices; Z08 asks confined-space; the two-permit alert", async () => {
+  const s = createSystem({ seed: 7 }), o = s.ont;
+  const pt = act(s, "P-009", "open_permit", { assetId: HLPB, kind: "general", holderId: "P-028" }).objects[0];
+  // M-1: the latest "Q" is the verifier's own, so it is refused, not the older one verified behind it
+  act(s, "P-008", "record_isolation", { permitId: pt, point: "Q" });
+  act(s, "P-009", "record_isolation", { permitId: pt, point: "Q" });
+  assert.match(refused(s, "P-009", "verify_isolation", { permitId: pt, point: "Q" }), /the person who applied it can't verify it/);
+  // M-2: undoing a verify adds its isolation back to the notice that waits now, never a stale copy
+  const pa = act(s, "P-009", "open_permit", { assetId: "AST-80576", kind: "general", holderId: "P-028" }).objects[0];
+  act(s, "P-009", "record_isolation", { permitId: pa, point: "A" });
+  const isoA = o.get(pa).isolations.at(-1).isoId;
+  const v = act(s, "P-010", "verify_isolation", { permitId: pa, isoId: isoA });
+  const mine = () => o.list("Notification", (n) => n.verifyFor === pa && n.to.includes("P-010"));
+  assert.equal(mine().length, 0, "nothing waits");
+  act(s, "P-009", "record_isolation", { permitId: pa, point: "B" });
+  assert.equal(s.actions.reverse(v.id, as(s, "P-010")).status, "done");
+  assert.equal(mine().length, 1, "one notice, not the old one back beside the new");
+  assert.deepEqual(mine()[0].isoIds.length, 2);
+  // and a closed permit leaves nothing waiting
+  act(s, "P-009", "close_permit", { permitId: pt });
+  assert.equal(o.list("Notification", (n) => n.verifyFor === pt).length, 0);
+  // M-3: the sludge pump (Z08) asks confined-space
+  for (const c of o.list("Competency", (c) => c.personId === "P-030" && c.competency === "confined-space")) o.upsert({ ...c, validTo: "2026-01-01" });
+  const slp = act(s, "P-009", "create_work_order", { assetId: SLPA, title: "seal" }).objects[0];
+  assert.match(refused(s, "P-009", "schedule_work", { workOrderId: slp, assigneeId: "P-030" }), /needs confined-space: confined-space lapsed on 2026-01-01/);
+  // M-5: the sync's two-permit alert is Odoo's, and goes when a permit closes
+  let mine2;
+  const t = await syncWith(({ permit, eq, emp }) => permit({ name: "PTW-9004", equipment_id: eq("HLP-B"), isolations: [{ point: "MCC-2 feeder 27", type: "electrical", lock_no: "L-904", applied_by_id: emp("P-009"), verified: true }] }),
+    (x) => { mine2 = act(x, "P-009", "open_permit", { assetId: HLPB, kind: "general", holderId: "P-028" }).objects[0]; });
+  try {
+    const al = t.o.list("Alert", (a) => a.assetId === HLPB && /open permits on HLP-B/.test(a.title))[0];
+    assert.equal(al.prov.source, "ODOO");
+    act(t.s, "P-009", "close_permit", { permitId: mine2 });
+    assert.equal(t.o.get(al.id).state, "resolved");
+  } finally { t.close(); }
 });

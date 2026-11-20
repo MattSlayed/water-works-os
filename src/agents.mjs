@@ -69,8 +69,8 @@ export function assetInsight(ctx, assetId, partId) {
     .map((f) => ({ ...f, partName: f.partId && ctx.get(f.partId) ? ctx.get(f.partId).name : null }));
   const history = ctx.list("WorkOrder", (w) => w.assetId === assetId).sort((a, b) => String(b.planned).localeCompare(String(a.planned))).slice(0, 5);
   const deviations = ctx.list("Deviation", (d) => d.assetId === assetId && d.state !== "withdrawn");
-  const permit = ctx.list("Permit", (p) => p.assetId === assetId && p.state === "open")[0] || null;
-  const iso = F.assetIsolation(ctx, assetId), isolated = iso.isolated;
+  // the asset's open permit as assetIsolation reads it (sorted; a clash is reported, never the first silently)
+  const iso = F.assetIsolation(ctx, assetId), isolated = iso.isolated, permit = iso.permit;
   // in words, for the Copilot and the asset page: applied but unverified waits for a second person (Phase G2 review)
   const isolation = isolated ? "applied and verified" : iso.clash ? `locked: ${iso.clash}` : permit &&!iso.missing.length && iso.unverified.length ? "applied, waiting for a second person's verification" : "not recorded";
   const zone = ctx.get(asset.zoneId);
@@ -524,8 +524,11 @@ const LOGIC = {
     const trade = need.type.slice("trade:".length);
     const comps = ctx.list("Competency");
     const load = (pid) => ctx.list("WorkOrder", (w) => w.assigneeId === pid && !["closed", "cancelled"].includes(w.state)).length;
+    // the gate's own checks (G2 review round 3): the trade and the zone's hazard competence, and a work order their view
+    // holds or an assignment may grant them sight of, so no proposal is one the gate refuses
+    const zone = ctx.get(asset.zoneId), sight = (p) => F.grantable(p, wo) ? { ok: true, reasons: [] } : { ok: false, reasons: [`can't see ${wo.id}`] };
     const candidates = ctx.list("Person", (p) => p.trade === trade && p.role !== "contractor")
-      .map((p) => ({ p, chk: ctx.fn("competenceCheck", p, comps, need, ctx.today), load: load(p.id) }));
+      .map((p) => { const q = ctx.fn("qualifies", p, comps, { asset, zone, wo }, ctx.today); return { p, chk: q.ok ? sight(p) : q, load: load(p.id) }; });
     for (const c of candidates) if (!c.chk.ok) ctx.think(`${c.p.id} excluded: ${c.chk.reasons.join("; ")}.`);
     const ok = candidates.filter((c) => c.chk.ok).sort((a, b) => a.load - b.load);
     if (!ok.length) return ctx.think(`No competent ${trade} available.`);

@@ -180,8 +180,9 @@ export function checkWrite({ ont, tel, actor, action, params, evidence, spec, no
   if (a.money) cap("money-propose");
   out.checked.push("permit-holder");
   const assetId = assetOf(ont, params);
-  const permit = assetId && ont.list("Permit", (p) => p.assetId === assetId && p.state === "open")[0];
-  if (permit && permit.holderId !== (actor.onBehalfOf || actor.id) && rank(actor.clearance) < rank("supervisor")) cap("permit-holder");
+  // every open permit on the asset, never the first silently: with two open (a clash), the cap holds unless the actor holds both (G2 review round 3)
+  const permits = assetId ? ont.list("Permit", (p) => p.assetId === assetId && p.state === "open") : [];
+  if (permits.some((p) => p.holderId !== (actor.onBehalfOf || actor.id)) && rank(actor.clearance) < rank("supervisor")) cap("permit-holder");
   return out;
 }
 

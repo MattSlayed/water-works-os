@@ -1648,5 +1648,53 @@ The round-2 reviewer failed dacce93 on three Important findings. I-1 (Odoo-close
   with no applier WaterOS holds keeps `appliedBy: null`, so any verifier may verify it. (5) Only a point's latest
   application counts (`pointIso`): a re-applied point needs verifying again, and a verify by text picks the latest.
   (6) Undoing `abandon_execution` re-runs the competence gate, so a lapsed person's job does not come back.
-- Limits: the two-permit alert is not withdrawn when one permit closes (the steps unlock on their own); the role list
-  is the seed's role names, so a site with other titles needs it widened.
+- Limits: the two-permit alert is not withdrawn when one permit closes (the steps unlock on their own; fixed in round
+  3); the role list is the seed's role names, so a site with other titles needs it widened.
+
+#### G2 review round 3
+
+The round-3 reviewer failed ca894f7 on two Important findings. I-1 (Odoo isolations frozen after a WaterOS verify) was
+fixed in G1b (70aed58). Tests: the "G2 review 3" tests in `test/phase-g-safety.test.mjs`, each seen failing first.
+
+**Ruling (product owner, 2026-11-20): assignment grants sight.** Z06 (Disinfection, chlorine) and Z10 (MCC, electrical)
+are supervisor-cleared, so fitters and electricians could not see jobs there, and round 2's view check made them
+unassignable. A human at supervisor clearance or above who assigns (or starts the job for) a person qualified for it
+grants that person sight of that work order alone.
+
+- [x] **I-2: the grant.**
+  - **Fields.** A grant is `{ to: personId, wo: workOrderId }` in a `grants` list on the work order, its asset and the
+    asset's zone (for the hazard). The view derives the asset's open permits and isolation points from the asset's
+    grant, so a permit opened later or synced from Odoo is covered. An Execution and its Brief started under a grant get
+    their own, which outlives the work order.
+  - **Where enforced.** `ont.view` alone (`src/ontology.mjs`): for a viewer with an id, a granted object is seen though
+    its zone is above them. Only the zone is lifted; the object's own `minClearance` and `audience` still hold. A viewer
+    with no id (the board agent) never benefits. Everything that reads through the view follows: the UI routes, the KG
+    tools, the Site Agent, MCP and the Copilot. The grantee sees nothing else of the zone: no other work order, asset,
+    sensor, trend or part.
+  - **The gate.** `competent()` refuses a person who can't see the work order only when sight can't be granted: the
+    work order's own level or audience excludes them (`grantable`), or no human at supervisor clearance or above is
+    behind the action (the actor, or the approver of an agent's proposal). Otherwise it checks the trade and hazard
+    competences (`qualifies`, shared with the Scheduler) and tells the caller to grant.
+  - **Lifecycle.** `schedule_work` grants and records it in the decision (`params.grantedSight`); a reassignment moves
+    the grant from the previous assignee; the undo takes it back and restores the previous one. `start_execution` for
+    another person grants the same way. A close or cancel (`update_work_order`, including Odoo's end through it, and the
+    last `complete_step`) ends every grant of that work order except the Execution's and Brief's; its undo restores them.
+  - **The Scheduler** proposes only people who pass `qualifies` and `grantable`, so its proposals are approvable; the
+    grant is made when a supervisor approves.
+- [x] **Minors.**
+  - M-1: a verify by point or text targets only the latest application (`pointIso`) and is refused if that one is the
+    verifier's own. The asset page lists only latest applications.
+  - M-2: undoing a verify adds only its isolation back to the notice that waits now (or a fresh one), never a stale
+    copy. `close_permit` removes the permit's wait notices; its undo restores them.
+  - M-3: `HAZARD_COMPETENCE` adds `confined-space` (Z08, the competency key in the data). Chemical (Z03, Z09) and
+    electrical (Z10) are not competence-gated: the seed holds no competence for them beyond the electrician's trade.
+  - M-4: `assetInsight` takes its permit from `assetIsolation` (sorted, clash reported). The harness's permit-holder cap
+    reads every open permit on the asset, and caps unless the actor holds them all.
+  - M-5: the two-permit alert carries `prov.source: "ODOO"` and is resolved when the clash ends, at a WaterOS
+    `close_permit` or at the next sync.
+- Limits:
+  - The grant shows the zone record (its name and hazard). It does not show the asset's parts or specs, so a grantee's
+    job brief has fewer spec lines than a cleared fitter's.
+  - An Odoo reopen of a work order does not restore its grants; reassign it.
+  - Grant entries hold person ids on plant objects. The KG scrub withholds them before Claude reads them, as any
+    person id.

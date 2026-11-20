@@ -1,6 +1,7 @@
 // Function tools: models and logic exposed to people and agents alike (PRD §6.4).
 // shortcut: transparent heuristics over the synthetic data; upgrade to trained models with a registry and backtests (FR-ANL-006).
 import { toLocal, toLonLat, CAPACITY_MLD } from "./layout.mjs";
+import { rank } from "./ontology.mjs";
 
 const clamp01 = (x) => Math.max(0, Math.min(1, Number.isFinite(x) ? x : 0));
 const mean = (a) => (a.length ? a.reduce((s, x) => s + x, 0) / a.length : 0);
@@ -105,7 +106,7 @@ export function stepLock(step, { permit, isolated, missing = [], unverified = []
 // person (Phase G2). missing: the points not applied; unverified: the points (or, with no list, isolations) applied, not verified.
 // Only a point's latest application counts: a re-applied point needs verifying again (G2 review round 2).
 export const verifiedIso = (i) => !!(i.verified || i.verifiedBy);
-export const pointIso = (permit, pt) => (permit?.isolations || []).filter((i) => i.state === "applied" && (i.pointId === pt.id || i.point === pt.point)).at(-1) || null;
+export const pointIso = (permit, pt) => (permit?.isolations || []).filter((i) => i.state === "applied" && ((pt.id != null && i.pointId === pt.id) || i.point === pt.point)).at(-1) || null;
 export function isolationOf(permit, points = []) {
   const on = (permit?.isolations || []).filter((i) => i.state === "applied");
   const missing = points.filter((pt) => !pointIso(permit, pt)).map((pt) => pt.id);
@@ -122,7 +123,23 @@ export function assetIsolation(src, assetId) {
 }
 
 // The hazard competence a zone asks of anyone working in it (level 1), as the Zone Guard checks presence.
-export const HAZARD_COMPETENCE = { chlorine: "gas-safety:chlorine" };
+// shortcut: chemical (Z03, Z09) and electrical (Z10) are not gated: the seed holds no competence for them beyond the
+// electrician's trade; add one here when HR records it.
+export const HAZARD_COMPETENCE = { chlorine: "gas-safety:chlorine", "confined-space": "confined-space" };
+
+// Whether a person qualifies for a job (G2 review round 3): the job's trade and the zone's hazard competence (level 1).
+// The Scheduler and the action gate both ask this. need: the first competence not held.
+export function qualifies(person, competencies, { asset, zone, wo }, onDate) {
+  const hazard = HAZARD_COMPETENCE[zone?.hazard];
+  for (const need of [jobCompetence(asset, wo), hazard && { type: hazard, level: 1 }].filter(Boolean)) {
+    const chk = competenceCheck(person, competencies, need, onDate);
+    if (!chk.ok) return { ok: false, need, reasons: chk.reasons };
+  }
+  return { ok: true, need: null, reasons: [] };
+}
+// Whether an assignment may grant a person sight of a work order they can't see (G2 review round 3): only the zone is
+// lifted, so the work order's own level and audience must already admit them.
+export const grantable = (person, wo) => rank(wo.minClearance) <= rank(person.clearance) && (!wo.audience || wo.audience.includes(person.id));
 
 // The competence a job asks of its assignee: the asset's trade, level 3 for a P1 (the Scheduler's rule, Phase G2); null
 // for the lab's raw-water sampling round, which is no trade's. Project jobs are seeded, not started from a work order.
