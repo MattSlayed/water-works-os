@@ -1234,6 +1234,9 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
 
   return {
     invoke, resolve, reverse,
+    // A system of record whose word is final (Odoo's Done, Phase G1b) runs the action's own handler as itself: no proposal,
+    // decided and audited under its name. In-process only: no route reaches it.
+    asSystem: (action, params, id) => apply(action, params, { kind: "system", id, clearance: "manager" }),
     proposals: (state) => ont.list("Proposal", (p) => !state || p.state === state),
     decisions: () => ont.list("Decision")
   };

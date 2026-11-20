@@ -44,7 +44,7 @@ import { applyTimeouts, matchShadow, specFor, statementSentences, shadowRecord, 
 import { verifyIapJwt, googleIapKeys, parseOperators, mayActAs } from "./iap.mjs";
 import { createPresence } from "./presence.mjs";
 import { connectOdoo } from "./connectors/odoo.mjs";
-import { syncFromOdoo, odooWriteBack } from "./odoo-sync.mjs";
+import { syncFromOdoo, odooWriteBack, pollOdooStages } from "./odoo-sync.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const WEB = path.resolve(here, "..", "web");
@@ -146,7 +146,10 @@ export async function odooFor(sys, env = process.env, { log: log0 = console.log,
     log(`Odoo sync from ${url}: ${r.changed} changed in ${r.ms} ms`);
     const writeBack = odooWriteBack(sys, odoo, { log });
     writeBack.catchUp(); // what a failed write-back left behind (ruling 19)
-    return { odoo, result: r, writeBack };
+    // Odoo's Done or Cancelled arrives without a restart (Phase G1b): every WWOS_ODOO_POLL_S seconds, 60 by default, 0 off
+    const every = Number(env.WWOS_ODOO_POLL_S ?? 60);
+    const poll = every > 0 ? setInterval(() => pollOdooStages(sys, odoo, { log }).catch((e) => log(`Odoo stage poll failed: ${String(e?.message).slice(0, 200)}`)), every * 1000).unref() : null;
+    return { odoo, result: r, writeBack, poll };
   } catch (e) {
     log(`Odoo sync failed, running without it: ${String(e?.message).slice(0, 200)}`);
     return null;

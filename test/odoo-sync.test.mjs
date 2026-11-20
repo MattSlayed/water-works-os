@@ -244,7 +244,7 @@ test("boot: no URL is today's behaviour; a remote URL needs a key; a loopback UR
   await odoo.writeBack.pending();
   assert.equal(req().stage_id, emu.rec("maintenance.stage", (s) => s.name === "Done").id);
   assert.ok(req().close_date);
-  // an Odoo-made work order closed in WaterOS is Odoo's to close: nothing is written
+  // an Odoo-made work order Odoo already holds at Done: closing it in WaterOS writes nothing (an open one is written: test/phase-g-odoo)
   const before = JSON.stringify(emu.rec("maintenance.request", (r) => r.name === "MR/2026/0188"));
   sys.actions.invoke({ action: "update_work_order", params: { workOrderId: "WO-MR-2026-0188", patch: { state: "closed" } }, actor: planner });
   await odoo.writeBack.pending();

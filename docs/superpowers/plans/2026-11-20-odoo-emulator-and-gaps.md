@@ -613,6 +613,7 @@ instead of printed chat text. Everything works on the seed alone and gets richer
   job on. The job's start makes the work order a WaterOS change and the sync keeps WaterOS's state, so the job stays
   running on an in-progress work order and a cancel or Abandon ends it. Whether Odoo's Done should win is a precedence
   decision left for later; the round-2 note about a work order cancelled in Odoo is moot for the same reason.
+  **Resolved in Phase G1b:** Odoo's Done and Cancelled now win and end the job.
 - [x] **Review round 5** (ruling 13), randomised: `test/one-job-fuzz.test.mjs` runs 150 seeded sequences of starts, steps,
   work-order changes, abandons, sampling rounds and undos, and after every step checks two invariants: at most one live
   job per asset, and no job running on a closed or cancelled work order (a dormant job a reopen would wake). It also
@@ -1257,6 +1258,33 @@ Report: `docs/superpowers/reports/2026-11-20-rerun.md`. Tests: `test/phase-f-rer
     the answer.
 
 ## Phase G
+
+### G1b — Odoo wins on status
+
+Tests: `test/phase-g-odoo.test.mjs` (the emulator on port 0).
+
+- [x] **Ruling (product owner, 2026-11-20).** Odoo is the system of primary record, so Odoo wins on a work order's end.
+  When Odoo says Done or Cancelled and WaterOS's state differs, Odoo's state and close date are taken. This holds even
+  on a work order WaterOS has changed. Every other field keeps the ruling-3 rule: WaterOS's changes are never
+  overwritten. A stage that is not Done or Cancelled never overrides a work order WaterOS changed, and nothing is
+  reopened.
+- [x] **Mechanism.** Odoo's end goes through `update_work_order`'s own handler, so the running job is cancelled
+  (`cancelJobs`), the close date is set (Odoo's, else today), and `permitLeftOpen` raises its alert and tells the
+  supervisors. The change is tracked, so it is saved. `update_work_order` only proposes for a non-person actor, so the
+  action service has an in-process `asSystem(action, params, id)` that runs the handler as `{ kind: "system", id:
+  "ODOO" }`. No route reaches it. The Decision and the audit entry name `ODOO`, `actorKind: "system"`. The boot sync
+  (`syncFromOdoo`) collects these ends while it applies, then runs them outside `untracked`.
+- [x] **Stage poll.** `pollOdooStages(sys, odoo)` makes one `search_read` of `maintenance.request` for WaterOS's open
+  Odoo-linked work orders (by request id, or by name for WaterOS-made ones) and applies the rule above. It returns how
+  many it ended. A second poll finds nothing open to end, so it is idempotent. `odooFor` runs it every
+  `WWOS_ODOO_POLL_S` seconds (default 60; 0 turns it off) on an unref'd interval. A failed poll logs one line.
+- [x] **Write-back scope.** A work order's stage now follows WaterOS's state for every Odoo-linked work order: the ones
+  WaterOS made (APP) and the Odoo-made ones (`odoo://maintenance.request/<id>`, found by that id). So a close or cancel in
+  WaterOS is Odoo's record too, and no sync or restart reopens it. Creates, reservations and the start-up catch-up stay
+  APP-only. A close that came from Odoo reads the request, finds the stage already there and writes nothing. Seed work
+  orders (WaterOS's copies of Odoo's) are not linked: the sync rule applies to them, but they are neither polled nor
+  written back.
+- [x] **Resolves** Phase B review round 4, M-1 (Odoo could not close a work order WaterOS had a job on).
 
 ### G1a — private records in the KG
 
