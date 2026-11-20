@@ -224,6 +224,7 @@ test("G1b review 3: a work order WaterOS ended before the stage write-back keeps
   await syncFromOdoo(s, emu.odoo);
   act(s, "P-004", "update_work_order", { workOrderId: W, patch: { state: "closed" } }); // no write-back running: an old build
   act(s, "P-004", "update_work_order", { workOrderId: "WO-MR-2026-0272", patch: { state: "cancelled" } });
+  s.ont.remove("MIG-ODOO-STAGE-1"); // an old build's saved state has no migration flag (review 4)
   const s2 = await restart(s, emu);
   assert.deepEqual([s2.ont.get(W).state, s2.ont.get("WO-MR-2026-0272").state], ["closed", "cancelled"]);
   assert.equal(byOdoo(s2).length, 0);
@@ -605,4 +606,115 @@ test("G1b permits: an Odoo permit's isolations always come from Odoo; a WaterOS 
     assert.ok(isos.some((i) => i.isoId === mine.isoId));
     assert.equal(assetIsolation(s.ont, asset).isolated, true); // the carried verify still counts
   }
+});
+
+test("G1b review 4, I-1: a WaterOS verify is never carried onto a new lock Odoo applied in the old one's place", async () => {
+  const emu = await emulator(), s = createSystem({ seed: 7 });
+  const pRec = emu.rec("x_permit", (p) => p.name === "PTW-1180");
+  pRec.isolations = pRec.isolations.map((i, k) => (k === 4 ? { ...i, verified: false } : i));
+  await syncFromOdoo(s, emu.odoo);
+  const asset = s.ont.get("PTW-1180").assetId;
+  act(s, "P-010", "verify_isolation", { permitId: "PTW-1180", isoId: "PTW-1180/5" });
+  assert.equal(assetIsolation(s.ont, asset).isolated, true);
+  const old5 = pRec.isolations[4];
+  pRec.isolations = [...pRec.isolations.slice(0, 4), { ...old5, lock_no: "L-NEW-777", verified: false }];
+  await syncFromOdoo(s, emu.odoo);
+  const i5 = s.ont.get("PTW-1180").isolations[4];
+  assert.deepEqual([i5.lockNo, i5.verifiedBy ?? null, i5.verified], ["L-NEW-777", null, false]);
+  assert.equal(assetIsolation(s.ont, asset).isolated, false);
+});
+
+test("G1b review 4, I-2: a move to another stage meaning the same state keeps WaterOS's mark; an Odoo reopen after it is followed", async () => {
+  const W = "WO-MR-2026-0270", R = 314;
+  const emu = await emulator(), s = createSystem({ seed: 7 });
+  await syncFromOdoo(s, emu.odoo);
+  const wb = odooWriteBack(s, emu.odoo, { log: (l) => assert.fail(l) });
+  act(s, "P-004", "update_work_order", { workOrderId: W, patch: { state: "closed" } });
+  await wb.pending();
+  const sid = await emu.odoo.call("maintenance.stage", "create", [{ name: "Closed - archived", done: true, sequence: 99 }]);
+  const archived = Array.isArray(sid) ? sid[0] : sid;
+  await emu.odoo.call("maintenance.request", "write", [[R], { stage_id: archived }]);
+  assert.equal(await wb.poll(), 0);
+  assert.deepEqual([s.ont.get(W).state, s.ont.get(W).odooStage?.id], ["closed", archived]);
+  await emu.odoo.call("maintenance.request", "write", [[R], { stage_id: emu.stage("In Progress") }]); // while WaterOS is down
+  const s2 = await restart(s, emu), wb2 = odooWriteBack(s2, emu.odoo, { log: (l) => assert.fail(l) });
+  wb2.catchUp();
+  await wb2.pending();
+  assert.equal(s2.ont.get(W).state, "in_progress");
+  assert.equal(emu.req(R).stage_id, emu.stage("In Progress"));
+});
+
+test("G1b review 4, I-2: the old-ends migration runs once, and skips an end the system decided last", async () => {
+  const W = "WO-MR-2026-0270", R = 314;
+  const emu = await emulator(), s = createSystem({ seed: 7 });
+  await syncFromOdoo(s, emu.odoo);
+  assert.ok(s.ont.get("MIG-ODOO-STAGE-1"), "the first start leaves its flag");
+  // an a0a1b6f-like history: a person's close (no write-back running), then Odoo's cancel followed with no endedBy kept
+  act(s, "P-004", "update_work_order", { workOrderId: W, patch: { state: "closed" } });
+  await emu.odoo.call("maintenance.request", "write", [[R], { stage_id: emu.stage("Cancelled") }]);
+  assert.equal(await pollOdooStages(s, emu.odoo), 1);
+  s.ont.upsert({ id: W, type: "WorkOrder", endedBy: null, odooStage: null });
+  s.ont.remove("MIG-ODOO-STAGE-1");
+  await emu.odoo.call("maintenance.request", "write", [[R], { stage_id: emu.stage("In Progress") }]);
+  const s2 = await restart(s, emu), wb2 = odooWriteBack(s2, emu.odoo, { log: (l) => assert.fail(l) });
+  wb2.catchUp();
+  await wb2.pending();
+  assert.equal(s2.ont.get(W).state, "in_progress");
+  assert.equal(emu.req(R).stage_id, emu.stage("In Progress"));
+  // the r2 history: an old build's close reached Odoo (no mark kept), and Odoo has since moved the request on: followed
+  {
+    const emu3 = await emulator(), u = createSystem({ seed: 7 });
+    await syncFromOdoo(u, emu3.odoo);
+    const wbu = odooWriteBack(u, emu3.odoo, { log: (l) => assert.fail(l) });
+    act(u, "P-004", "update_work_order", { workOrderId: W, patch: { state: "closed" } });
+    await wbu.pending();
+    u.ont.upsert({ id: W, type: "WorkOrder", odooStage: null });
+    u.ont.remove("MIG-ODOO-STAGE-1");
+    await emu3.odoo.call("maintenance.request", "write", [[R], { stage_id: emu3.stage("In Progress") }]);
+    const u2 = await restart(u, emu3), wbu2 = odooWriteBack(u2, emu3.odoo, { log: (l) => assert.fail(l) });
+    wbu2.catchUp();
+    await wbu2.pending();
+    assert.deepEqual([u2.ont.get(W).state, emu3.req(R).stage_id], ["in_progress", emu3.stage("In Progress")]);
+  }
+  // once flagged, a later start never marks a markless end again
+  const emu2 = await emulator(), t = createSystem({ seed: 7 });
+  await syncFromOdoo(t, emu2.odoo);
+  act(t, "P-004", "update_work_order", { workOrderId: W, patch: { state: "closed" } }); // no write-back: no mark, no pending
+  await emu2.odoo.call("maintenance.request", "write", [[R], { stage_id: emu2.stage("In Progress") }]);
+  const t2 = await restart(t, emu2);
+  assert.equal(t2.ont.get(W).state, "in_progress");
+});
+
+test("G1b review 4, I-3: the poll takes an Odoo permit's isolations, so a lift locks the steps without a restart", async () => {
+  for (const verify of [false, true]) {
+    const emu = await emulator(), s = createSystem({ seed: 7 });
+    const pRec = emu.rec("x_permit", (p) => p.name === "PTW-1180");
+    if (verify) pRec.isolations = pRec.isolations.map((i, k) => (k === 4 ? { ...i, verified: false } : i));
+    await syncFromOdoo(s, emu.odoo);
+    const wb = odooWriteBack(s, emu.odoo, { log: (l) => assert.fail(l) });
+    const asset = s.ont.get("PTW-1180").assetId;
+    if (verify) act(s, "P-010", "verify_isolation", { permitId: "PTW-1180", isoId: "PTW-1180/5" });
+    assert.equal(assetIsolation(s.ont, asset).isolated, true);
+    assert.equal(await wb.poll(), 0, "nothing moved yet");
+    await emu.odoo.call("x_permit", "write", [[pRec.id], { isolations: [] }]);
+    assert.equal(await wb.poll(), 1);
+    assert.equal(assetIsolation(s.ont, asset).isolated, false, String(verify));
+    assert.equal(s.ont.get("PTW-1180").isolations.filter((i) => i.isoId.startsWith("PTW-1180/")).length, 0);
+  }
+});
+
+test("G1b review 4, M-1: undoing a permit close does not re-raise the open-permit alert on a work order Odoo reopened", async () => {
+  const { emu, s, wb, pt } = await running();
+  const active = () => s.ont.list("Alert", (a) => a.targetId === WO && /still open/.test(a.title) && a.state === "active");
+  act(s, "P-004", "update_work_order", { workOrderId: WO, patch: { state: "closed" } });
+  await wb.pending();
+  assert.equal(active().length, 1);
+  const dc = act(s, "P-009", "close_permit", { permitId: pt });
+  assert.equal(active().length, 0);
+  await emu.odoo.call("maintenance.request", "write", [[REQ], { stage_id: emu.stage("In Progress") }]);
+  assert.equal(await wb.poll(), 1);
+  assert.equal(s.ont.get(WO).state, "in_progress");
+  assert.equal(s.actions.reverse(dc.id, as(s, "P-009")).status, "done");
+  assert.equal(s.ont.get(pt).state, "open");
+  assert.equal(active().length, 0);
 });

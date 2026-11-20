@@ -19,7 +19,7 @@ const FIELDS = {
   "stock.location": ["usage"],
   "stock.quant": ["product_id", "location_id", "quantity", "reserved_quantity"],
   "maintenance.request": ["name", "x_subject", "maintenance_type", "equipment_id", "stage_id", "priority", "user_id", "schedule_date", "close_date", "duration", "x_requested_at", "x_started_at",
-    "x_as_found", "x_failure_code", "x_root_cause", "x_tech_notes", "x_permit_ref", "x_downtime_h", "x_parts_wait_h"],
+    "x_as_found", "x_failure_code", "x_root_cause", "x_tech_notes", "x_permit_ref", "x_downtime_h", "x_parts_wait_h", "x_done_at"],
   "x_permit": ["name", "kind", "equipment_id", "request_id", "issued_at", "closed_at", "x_requested_at", "state", "receiver_id", "x_wait_h", "isolations", "x_note"],
   "x_lifting.equipment": ["name", "x_tag", "x_kind", "x_swl_t", "x_zone", "equipment_id", "x_cert_no", "x_cert_expiry"],
   "x_hse.event": ["name", "state", "equipment_id", "request_id", "date", "category", "severity", "description", "root_cause", "corrective_action"],
@@ -60,6 +60,12 @@ function cleaner(d) {
 // A technician-note line that gives advice (Phase E ruling 7): a sentence or clause starting with one of these verbs, or
 // "always." or "never". shortcut: the verbs the Riverbend notes use; widen them from a real site's notes.
 export const LESSON = /(?:^|[.:;]\s+)(?:measure|rig|rod|break|torque|check|order|clear)\s+(?:the|it|at|stock|both|\d)\b|\balways[.!]|\bnever\b/i;
+
+// An Odoo permit's isolations, each with a stable id and its applier (a person WaterOS holds, else null), so a second
+// person verifies it (Phase G2 review). Odoo's line id and applied time are kept when Odoo gives them: they tell a new
+// lock from the old one (G1b review 4). Shared by the sync and the poll.
+const isolationsOf = (p, clean, applier) => (p.isolations || []).map((i, k) => ({ isoId: `${p.name}/${k + 1}`, point: clean(i.point), kind: i.type ?? null, lockNo: i.lock_no ?? null,
+  state: "applied", appliedBy: applier(i.applied_by_id), verified: !!i.verified, verifiedBy: i.verified ? "ODOO" : null, ...(i.id ? { odooLine: i.id } : {}), ...(i.applied_at ? { appliedAt: i.applied_at } : {}) }));
 
 // The ontology objects (and links) an Odoo pull stands for. Pure: it reads the ontology, writes nothing.
 function mapAll(ont, d, { suppliers }) {
@@ -162,7 +168,7 @@ function mapAll(ont, d, { suppliers }) {
     add("x_permit", p, { id: p.name, type: "Permit", kind: val(p.kind), state: p.state === "issued" ? "open" : val(p.state), assetId, zoneId: (assetId && ont.get(assetId)?.zoneId) || equip.get(m2o(p.equipment_id))?.rec.x_zone || null,
       holderId: person(empPerson.get(m2o(p.receiver_id))), workOrderId: woOf(p.request_id), opened: iso(val(p.issued_at)) || iso(val(p.x_requested_at)), closed: iso(val(p.closed_at)), waitH: val(p.x_wait_h), note: clean(val(p.x_note)),
       // each keeps a stable id and its applier (a person WaterOS holds, else null), so a second person verifies it (Phase G2 review)
-      isolations: (p.isolations || []).map((i, k) => ({ isoId: `${p.name}/${k + 1}`, point: clean(i.point), kind: i.type ?? null, lockNo: i.lock_no ?? null, state: "applied", appliedBy: person(empPerson.get(m2o(i.applied_by_id))), verified: !!i.verified, verifiedBy: i.verified ? "ODOO" : null })) }, [["COVERS", assetId]]);
+      isolations: isolationsOf(p, clean, (id) => person(empPerson.get(m2o(id)))) }, [["COVERS", assetId]]);
   }
   // the lifting register (Phase G2): bound to its equipment's asset when it has one, else to its zone
   for (const l of d["x_lifting.equipment"]) {
@@ -229,12 +235,16 @@ function odooClosesPermit(sys, ptId, closed, log) {
 }
 
 // A permit's isolations as Odoo lists them (G2 round 3, I-1). A WaterOS person's verify of one is carried over only while
-// Odoo still lists that isolation under the same id, point and applier, unverified (Odoo's own verify, withdrawn, is not
-// carried). Anything else fails safe: unverified, so steps lock. The isolations WaterOS recorded itself (ISO-…) stay.
+// Odoo still lists the very same isolation, unverified: the same id, point, kind, lock number and applier, and Odoo's
+// line id and applied time when it gives them (G1b review 4: a new lock on the same point is not the verified one). Odoo's
+// own verify, withdrawn, is not carried. Anything else fails safe: unverified, so steps lock. The isolations WaterOS
+// recorded itself (ISO-…) stay. shortcut: the emulator gives no line id or applied time, so the same lock number put back
+// by the same person on the same point is taken for the old lock; real Odoo's line ids settle it.
+const SAME_ISO = ["point", "kind", "lockNo", "appliedBy", "odooLine", "appliedAt"];
 function odooIsolations(cur, obj) {
   const was = new Map((cur.isolations || []).map((i) => [i.isoId, i]));
   const fromOdoo = obj.isolations.map((i) => {
-    const c = was.get(i.isoId), carry = !i.verified && c && c.point === i.point && c.appliedBy === i.appliedBy && c.verifiedBy && c.verifiedBy !== "ODOO";
+    const c = was.get(i.isoId), carry = !i.verified && c && SAME_ISO.every((k) => (c[k] ?? null) === (i[k] ?? null)) && c.verifiedBy && c.verifiedBy !== "ODOO";
     return carry ? { ...i, verified: true, verifiedBy: c.verifiedBy, verifiedAt: c.verifiedAt ?? null } : i;
   });
   return [...fromOdoo, ...(cur.isolations || []).filter((i) => !String(i.isoId).startsWith(`${obj.id}/`))];
@@ -356,7 +366,8 @@ export async function syncFromOdoo(sys, odoo, { log = () => {} } = {}) {
   sys.changes.relink(); // saved links to what the sync just made (tracked: they are people's)
   // tracked: saved like a person's close
   const ended = ends.reduce((n, o) => n + (o.type === "Permit" ? odooClosesPermit(sys, o.id, o.closed, log) : odooFollows(sys, o.id, o.state, o.closed, log)), 0);
-  for (const { obj, rec } of items) if (obj.type === "WorkOrder") dropOurs(sys.ont, sys.ont.get(obj.id), rec);
+  for (const { obj, rec } of items) if (obj.type === "WorkOrder") dropOurs(sys.ont, sys.ont.get(obj.id), rec, obj.state);
+  employees.set(sys, staffOf(d["hr.employee"]));
   if (ended) byType["WorkOrder or Permit (state from Odoo)"] = ended;
   const suggested = suggestSops(sys, d, log);
   if (suggested) byType["Suggestion (SOP review)"] = suggested;
@@ -378,17 +389,40 @@ const odooReqId = (o) => Number(/^odoo:\/\/maintenance\.request\/(\d+)$/.exec(o?
 // a later return to that stage (an Odoo user's re-Done) is Odoo's. shortcut: a stage that leaves and returns between two
 // reads is not seen; Odoo's mail.tracking.value would show it.
 const ours = (w, r) => !!w?.odooStage && w.odooStage.id === m2o(r.stage_id);
-const dropOurs = (ont, w, r) => { if (w?.odooStage && !ours(w, r)) ont.upsert({ id: w.id, type: "WorkOrder", odooStage: null }); };
+// another stage meaning the same state (a second done stage, say) moves the mark there (agreed); any other drops it (review 4)
+const dropOurs = (ont, w, r, theirs) => { if (w?.odooStage && !ours(w, r)) ont.upsert({ id: w.id, type: "WorkOrder", odooStage: theirs && theirs === w.state ? { id: m2o(r.stage_id) } : null }); };
 
-// One-time, at a start (review 3): a work order WaterOS itself ended before the stage write-back (or before its mark) has
-// neither a stage mark nor a pending write, and the reopen rule would take Odoo's older live stage for a reopen. Each such
-// end, decided by a person and held by an Odoo request, is marked pending, so it is sent once: WaterOS's end stands.
+// One-time migration (review 3, made once by a saved flag in review 4): a work order WaterOS itself ended before the
+// stage write-back (or before its mark) has neither a stage mark nor a pending write, and the reopen rule would take Odoo's
+// older live stage for a reopen. Each such end, held by an Odoo request, whose latest state decision was a person's (not
+// the system's), is marked pending, so it is sent once: WaterOS's end stands. The flag is a hidden Migration object
+// (manager-only, no audience, out of the KG tools), saved like any change.
+const MIGRATION = "MIG-ODOO-STAGE-1";
 function markOldEnds(sys, d) {
-  const ids = new Set(d["maintenance.request"].map((r) => r.id)), names = new Set(d["maintenance.request"].map((r) => r.name));
-  const decided = new Set(sys.ont.list("Decision", (x) => x.actorKind !== "system" && (x.action === "update_work_order" ? !x.reversed && ENDED.includes(x.params?.patch?.state)
-    : x.action === "complete_step" ? !x.reversed : x.action === "create_work_order" && x.reversed)).flatMap((x) => x.objects || []));
-  for (const w of sys.ont.list("WorkOrder", (x) => ENDED.includes(x.state) && sys.changes.has(x.id) && !x.odooStage && !x.odooStagePending && !x.endedBy && decided.has(x.id)
+  if (sys.ont.get(MIGRATION)) return;
+  // only a request that never held an end (no done time or close date): one that did got WaterOS's end, or ended itself,
+  // and its live stage now is Odoo's later move, followed (review 4, r2)
+  const unended = d["maintenance.request"].filter((r) => !val(r.x_done_at) && !val(r.close_date));
+  const ids = new Set(unended.map((r) => r.id)), names = new Set(unended.map((r) => r.name));
+  const states = sys.ont.list("Decision", (x) => (x.action === "update_work_order" ? x.params?.patch?.state !== undefined && !x.reversed : x.action === "complete_step" ? !x.reversed : x.action === "create_work_order" && x.reversed))
+    .sort((a, b) => String(a.at).localeCompare(String(b.at)) || String(a.id).localeCompare(String(b.id)));
+  const lastBy = new Map();
+  for (const x of states) for (const id of x.objects || []) lastBy.set(id, x);
+  const byPerson = (id) => { const x = lastBy.get(id); return !!x && x.actorKind !== "system" && (x.action !== "update_work_order" || ENDED.includes(x.params.patch.state)); };
+  for (const w of sys.ont.list("WorkOrder", (x) => ENDED.includes(x.state) && sys.changes.has(x.id) && !x.odooStage && !x.odooStagePending && !x.endedBy && byPerson(x.id)
     && (ids.has(odooReqId(x)) || names.has(x.id)))) sys.ont.upsert({ id: w.id, type: "WorkOrder", odooStagePending: true });
+  sys.ont.upsert({ id: MIGRATION, type: "Migration", minClearance: "manager", audience: [], what: "WaterOS's ends from before the stage write-back marked pending", at: sys.tel.now() });
+}
+
+// Odoo's employees as the poll needs them, cached from the boot sync per system and read again on a miss (review 4):
+// whom an isolation's applier is in WaterOS, and the cleaner that withholds names WaterOS does not hold.
+const employees = new WeakMap();
+const staffOf = (emps) => ({ person: new Map(emps.map((e) => [e.id, val(e.x_wwos_person)])), clean: cleaner({ "hr.employee": emps }) });
+async function staffFor(sys, odoo, rows) {
+  const need = rows.flatMap((p) => (p.isolations || []).map((i) => m2o(i.applied_by_id)).filter(Boolean));
+  if (!employees.has(sys) || need.some((id) => !employees.get(sys).person.has(id)))
+    employees.set(sys, staffOf(await odoo.searchRead("hr.employee", [], ["name", "x_wwos_person"], { context: { active_test: false } })));
+  return employees.get(sys);
 }
 
 // The stage poll (Phase G1b): one read of the requests of WaterOS's open work orders and of those WaterOS changed and
@@ -398,6 +432,8 @@ function markOldEnds(sys, d) {
 // shortcut: an ended work order is watched for 90 days after its close (a cancel, which has no date, always); a reopen
 // after that waits for the next start's sync. Widen the window, or read by Odoo's write_date since the last poll, if needed.
 const WATCH_DAYS = 90;
+// a permit the sync made from Odoo, or one whose isolations carry Odoo's ids
+const odooPermit = (pt) => pt?.type === "Permit" && (pt.prov?.source === "ODOO" || (pt.isolations || []).some((i) => String(i.isoId).startsWith(`${pt.id}/`)));
 export async function pollOdooStages(sys, odoo, { log = console.error } = {}) {
   const since = new Date(Date.parse(sys.tel.now()) - WATCH_DAYS * 864e5).toISOString().slice(0, 10);
   const watched = sys.ont.list("WorkOrder", (w) => !ENDED.includes(w.state) || (sys.changes?.has(w.id) && (!w.closed || String(w.closed).slice(0, 10) >= since)));
@@ -406,17 +442,27 @@ export async function pollOdooStages(sys, odoo, { log = console.error } = {}) {
   const [rows, stages, permits] = await Promise.all([
     watched.length ? odoo.searchRead("maintenance.request", ["|", ["id", "in", watched.map(odooReqId).filter(Boolean)], ["name", "in", watched.filter((w) => !odooReqId(w)).map((w) => w.id)]], ["name", "stage_id", "close_date", "write_date"]) : [],
     watched.length ? odoo.searchRead("maintenance.stage", [], ["name", "done"]) : [],
-    openPermits.length ? odoo.searchRead("x_permit", [["name", "in", openPermits], ["state", "in", PERMIT_ENDED]], ["name", "closed_at"]) : []]);
+    openPermits.length ? odoo.searchRead("x_permit", [["name", "in", openPermits]], ["name", "state", "closed_at", "isolations"]) : []]);
   const stageOf = new Map(stages.map((s) => [s.id, s]));
   let n = 0;
   for (const r of rows) {
     const woId = byKey.get(`id:${r.id}`) || byKey.get(`name:${r.name}`);
     const w = woId && sys.ont.get(woId);
     if (!w || ours(w, r)) continue;
-    dropOurs(sys.ont, w, r);
-    n += odooFollows(sys, woId, stateOf(stageOf.get(m2o(r.stage_id))), val(r.close_date), log);
+    const theirs = stateOf(stageOf.get(m2o(r.stage_id)));
+    dropOurs(sys.ont, w, r, theirs);
+    n += odooFollows(sys, woId, theirs, val(r.close_date), log);
   }
-  for (const p of permits) n += odooClosesPermit(sys, p.name, iso(val(p.closed_at)), log);
+  // an Odoo permit closed is closed; one still issued takes its isolations from Odoo, so a lift locks steps (review 4)
+  const live = permits.filter((p) => !PERMIT_ENDED.includes(p.state) && odooPermit(sys.ont.get(p.name)));
+  const staff = live.length ? await staffFor(sys, odoo, live) : null;
+  for (const p of permits) {
+    if (PERMIT_ENDED.includes(p.state)) { n += odooClosesPermit(sys, p.name, iso(val(p.closed_at)), log); continue; }
+    const cur = sys.ont.get(p.name);
+    if (!live.includes(p) || cur?.state !== "open") continue;
+    const isolations = odooIsolations(cur, { id: p.name, isolations: isolationsOf(p, staff.clean, (id) => { const x = staff.person.get(m2o(id)); return x && sys.ont.get(x)?.type === "Person" ? x : null; }) });
+    if (!same(isolations, cur.isolations)) { sys.ont.upsert({ id: p.name, type: "Permit", isolations }); n++; }
+  }
   return n;
 }
 
@@ -458,8 +504,8 @@ export function odooWriteBack(sys, odoo, { log = console.error } = {}) {
     const st = w.state, sent = () => { if (ont.get(woId)?.state === st && ont.get(woId).odooStagePending) mark(woId, { odooStagePending: null }); };
     if (!r) return sent();
     const own = ours(w, r);
-    dropOurs(ont, w, r);
     const theirs = stateOf(await one("maintenance.stage", [["id", "=", m2o(r.stage_id)]], ["name", "done"]));
+    dropOurs(ont, w, r, theirs);
     if (ENDED.includes(theirs) && w.state !== theirs && !own) { sent(); odooFollows(sys, woId, theirs, val(r.close_date), log); return; }
     // a stage already meaning this state (Odoo's Permit for scheduled, say) is left as Odoo has it, and agreed to
     if (theirs === w.state) { if (!own) setOurs(woId, m2o(r.stage_id)); return sent(); }

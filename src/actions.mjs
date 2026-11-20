@@ -216,8 +216,9 @@ const SYSTEMS = { ODOO: "Odoo" }, SYSTEM_ACTIONS = ["update_work_order", "close_
 const LEFT_OPEN = /still open: hand back the permit/;
 // The open-permit alerts on a work order (or naming a permit) that no longer apply: resolved, not removed (G1b review 3).
 const resolveLeftOpen = (ont, pred, ctx) => {
-  const undo = ont.list("Alert", (x) => x.state === "active" && LEFT_OPEN.test(x.title) && pred(x)).map((a) => setProps(ont, a.id, { state: "resolved", resolvedAt: ctx.now() }));
-  return () => undo.forEach((f) => f());
+  const undo = ont.list("Alert", (x) => x.state === "active" && LEFT_OPEN.test(x.title) && pred(x)).map((a) => [a, setProps(ont, a.id, { state: "resolved", resolvedAt: ctx.now() })]);
+  // the undo raises an alert again only while its work order is still ended (one reopened since needs none: G1b review 4)
+  return () => undo.forEach(([a, f]) => { if (ont.get(a.targetId)?.type !== "WorkOrder" || ["closed", "cancelled"].includes(ont.get(a.targetId).state)) f(); });
 };
 // A system of record closing a permit (Odoo, G1b review 3): whoever works under it and its holder are told, and with
 // isolations still applied an alert goes on the permit and its shift supervisors are told. The job is not cancelled:

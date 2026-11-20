@@ -1397,13 +1397,38 @@ Tests: `test/phase-g-odoo.test.mjs` (the emulator on port 0).
   - The poll watches an ended work order WaterOS changed for 90 days after its close; a cancel, which has no date,
     always.
 - [x] **A permit's isolations are Odoo's** (G2 round 3, I-1). A WaterOS verify or recorded isolation puts an Odoo
-  permit in saved changes. The sync now still takes its `isolations` from Odoo, so an isolation Odoo lifts or
-  un-verifies goes.
-  - A WaterOS person's verify carries over only while Odoo lists the same `isoId` with the same point and applier,
-    still unverified there. Odoo's own verify, once withdrawn, is not carried.
-  - Odoo's isolation ids are positional (`PTW-1180/6`). So when Odoo removes an earlier isolation, a WaterOS verify is
-    dropped rather than moved to another isolation. This fails safe: unverified, so intrusive steps lock.
+  permit in saved changes. The sync still takes its `isolations` from Odoo, and so does the poll (review 4). So an
+  isolation Odoo lifts or un-verifies goes.
+  - A WaterOS person's verify carries over only while Odoo lists the very same isolation, still unverified there: the
+    same `isoId`, point, kind, lock number and applier. Odoo's line id and applied time are also compared when Odoo
+    gives them. Odoo's own verify, once withdrawn, is not carried.
+  - *Corrected in review 4:* positional ids alone are **not** safe. Before, a new lock Odoo put in the old one's place
+    on the same point, by the same applier, inherited the old verify. The full identity match is what fails safe now.
   - Isolations WaterOS recorded itself (`ISO-…`) are kept.
+
+**Review round 4** (failed 70aed58: no Critical, 3 Important, 1 Minor), test-first in the same file:
+- [x] **I-1, a verify carried onto a new lock.** Fixed by the identity match above (the r3 probe case is tested).
+  - The isolation mapping is now one helper (`isolationsOf`) shared by the sync and the poll. It keeps Odoo's line id
+    (`odooLine`) and applied time (`appliedAt`) when Odoo sends them.
+  - The emulator's ids are unchanged (G2's tests key on `PTW-1180/n`).
+  - *Limit:* the emulator sends neither field. So the same lock number put back by the same person on the same point,
+    at the same position, still reads as the old lock. Real Odoo's line ids settle it.
+- [x] **I-2, a same-state stage move dropped WaterOS's mark.** A stage that means the same state as WaterOS's (a second
+  done-flagged stage, say) now moves the mark there as agreed, in the poll, the sync and `setStage`. A later Odoo
+  reopen is then followed, not written over.
+  - `markOldEnds` is now a true one-time migration. It runs only while the saved flag `MIG-ODOO-STAGE-1` is absent,
+    then writes it. The flag is a hidden `Migration` object: manager-only, empty audience, and excluded from the KG
+    tools' private set.
+  - It also marks only work orders whose latest state decision was a person's, not the system's.
+  - And only ones whose Odoo request never held an end (no `x_done_at`, no `close_date`). A request that did either got
+    WaterOS's end, or ended itself, so its live stage now is Odoo's later move and is followed (the r2 old-build case).
+- [x] **I-3, isolations reached WaterOS only at a start.** The poll reads WaterOS's open permits by name, in any state,
+  with their isolations.
+  - A closed or cancelled permit closes, as before.
+  - An issued one takes `odooIsolations` as a tracked change, so a lift or un-verify locks steps within one poll.
+  - Appliers come from an employee map cached at the boot sync, read again from Odoo only when an applier is missing.
+- [x] **M-1.** Undoing a `close_permit` brings back an open-permit alert only while its work order is still closed or
+  cancelled.
 - Known limits, recorded:
   - M3 remains for an ended work order WaterOS never changed (not saved state; it is followed at the next start's
     sync) and for one closed more than 90 days ago (its reopen waits for the next start's sync).

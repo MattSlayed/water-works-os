@@ -17,8 +17,9 @@ const EVENT_KINDS = ["Alert", "WorkOrder", "Sample"], RECORD_KINDS = ["Execution
 const READABLE = new Set(["Channel", "Message", "Execution"]);
 // POPIA: the other people data is reachable only through the people tool; no other tool returns these types or names their ids
 export { PEOPLE };
-// a notification is one person's mail (a mention carries the comment's words): no Claude path reads it (Phase D review 1)
-export const PRIVATE = new Set([...PEOPLE, "Notification"].filter((t) => !READABLE.has(t)));
+// a notification is one person's mail (a mention carries the comment's words): no Claude path reads it (Phase D review 1);
+// a Migration is the sync's own bookkeeping (G1b review 4), never a record
+export const PRIVATE = new Set([...PEOPLE, "Notification", "Migration"].filter((t) => !READABLE.has(t)));
 // A chat, message or job with no audience array fails closed: it reads as audience [], a manager with an id only
 // (review 2, M-c). The viewer comes from the view, registered by viewFor; any other view counts as no manager.
 const viewers = new WeakMap();
