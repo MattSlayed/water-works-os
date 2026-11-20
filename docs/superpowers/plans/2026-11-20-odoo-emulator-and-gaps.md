@@ -626,6 +626,10 @@ instead of printed chat text. Everything works on the seed alone and gets richer
   running; only a close or cancel counts its jobs now, and the fuzz test also tries plain edits. M-1: a redone work
   order's past-job summary (asset_context, the Brief's "Last time") is its newest job's. Minor, from before Phase B: the
   Copilot no longer sends Findings' `authorId` and `verifiedBy` to Claude.
+- [x] **Review round 7: PASS.** Minors fixed: a redone work order's summary is the job that finished last; undoing a
+  plain edit of a then-closed work order is not refused by a job started after a reopen. Carried to Phase C (G9): synced
+  valve assets pre-fill a 3D card that `checkCard` refuses ("is not a plant item"); closing a work order with
+  `update_work_order` sets no `closed` date, so History sorts it by its planned date.
 
 ## Phase D — UX and offline (G13–G16)
 

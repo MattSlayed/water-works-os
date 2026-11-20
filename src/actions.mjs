@@ -429,7 +429,7 @@ export const ACTIONS = {
     const undo = setProps(ont, p.workOrderId, p.patch);
     return { objects: [p.workOrderId], revert: () => {
       // a job started since the reopen would be left running on a closed work order (review 5, I-2)
-      if (["cancelled", "closed"].includes(was) && ont.list("Execution", (e) => e.workOrderId === p.workOrderId && e.state === "running").length) throw new Error(`a job is running on ${p.workOrderId}; end it first`);
+      if (p.patch.state && ["cancelled", "closed"].includes(was) && ont.list("Execution", (e) => e.workOrderId === p.workOrderId && e.state === "running").length) throw new Error(`a job is running on ${p.workOrderId}; end it first`);
       // the jobs the close or cancel ended come back only with the work order's old state (setProps keeps a state changed since)
       if (ended && ont.get(p.workOrderId)?.state !== p.patch.state) throw new Error(`${p.workOrderId} has changed since; its job stays ended`);
       undoJobs(); return undo(); // undo() reports the fields kept

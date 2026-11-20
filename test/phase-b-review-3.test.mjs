@@ -99,3 +99,13 @@ test("review 6, M-1: a redone work order's past-job summary is the newest job's"
   assert.equal(pj.length, 1);
   assert.ok(pj[0].readings.length && pj[0].readings.every((r) => r.value === 7), JSON.stringify(pj[0].readings));
 });
+
+test("review 7, M-b: undoing a rename of a then-closed work order is not refused by a job started after a reopen", () => {
+  const s = createSystem({ seed: 7 });
+  const w = act(s, "create_work_order", { assetId: HLPB, title: "x" }).decision.objects[0];
+  act(s, "update_work_order", { workOrderId: w, patch: { state: "closed" } });
+  const rn = act(s, "update_work_order", { workOrderId: w, patch: { title: "renamed" } });
+  act(s, "update_work_order", { workOrderId: w, patch: { state: "open" } });
+  assert.equal(act(s, "start_execution", { workOrderId: w, personId: mgr }).status, "done");
+  assert.equal(s.actions.reverse(rn.decision.id, as(s, mgr)).status, "done");
+});

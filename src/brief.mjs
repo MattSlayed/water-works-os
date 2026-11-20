@@ -139,7 +139,8 @@ export function pastJobs(ont, view, assetId) {
     return { step: sp ? sp.step : null, measure: sp ? sp.measure : r.key, value: r.value, unit: sp ? sp.unit : null, inBand: sp ? band(r.value, sp.lo, sp.hi) : null };
   }) }));
   const seen = new Set();
-  return [...runs.reverse(), ...found].filter((j) => !seen.has(j.workOrderId) && seen.add(j.workOrderId))
+  return [...runs.reverse().sort(newestFirst("at")), ...found].filter( // the last to finish, the last made on a tie (review 7)
+   (j) => !seen.has(j.workOrderId) && seen.add(j.workOrderId))
     .sort(newestFirst("at")).map(({ at, workOrderId, from, readings }) => ({ date: String(at).slice(0, 10), workOrderId, from, readings }));
 }
 
