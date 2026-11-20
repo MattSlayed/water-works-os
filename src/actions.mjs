@@ -874,6 +874,8 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
     for (const [key, types] of Object.entries(TARGET_TYPES)) {
       if (params[key] === undefined || params[key] === null) continue;
       if (key === "partIds" && (!Array.isArray(params[key]) || !params[key].length)) return `${key} must be a non-empty list`;
+      // every other id is one string: a list would be stored as is, skip zoneOf and land in every view (phase 5 review round 1)
+      if (key !== "partIds" && typeof params[key] !== "string") return `${key} must be one id`;
       for (const id of [].concat(params[key])) {
         const o = typeof id === "string" ? view.get(id) : null;
         if (!o) return `${key} ${id} not found`;

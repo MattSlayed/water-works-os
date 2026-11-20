@@ -103,3 +103,27 @@ test("actDraft: an asset is itself; an alert or sensor its assetId; a position i
   assert.deepEqual(actDraft(pos), { assetId: "AST-1", title: "HLP-B: ", label: "HLP-B" });
   assert.deepEqual(actDraft({ object: { id: "PM-RB-A:STR-14UGE04", type: "Structure", tag: "14UGE04" }, links: [] }), { assetId: null, title: "14UGE04: ", label: "14UGE04" });
 });
+
+// Phase 5 review round 1: an id given as a list skipped the zone and the board's level check (zoneOf can't key on an
+// array), so a supervisor asset's work order was carded on a technician board. Only partIds is a list.
+test("an assetId sent as a list is refused, on the board route and the actions route, and nothing is made", async () => {
+  const b = (await post("/api/boards", { originId: "AST-85704" }, "P-028")).json;
+  const wo = count("WorkOrder"), iss = count("Issue"), v = sys.ont.get(b.id).version;
+  for (const assetId of [["AST-50676"], ["AST-85704", "AST-50676"], ["AST-85704"]]) {
+    for (const action of ["create_work_order", "raise_issue"]) {
+      const r = await post(`/api/boards/${b.id}/act`, { action, title: "probe", assetId });
+      assert.ok(r.status >= 400, `${action} ${JSON.stringify(assetId)}: ${r.status}`);
+    }
+  }
+  const a = await post("/api/actions/create_work_order", { params: { assetId: ["AST-50676"], title: "probe" } });
+  assert.notEqual(a.json?.status, "done");
+  assert.equal(count("WorkOrder"), wo); assert.equal(count("Issue"), iss); assert.equal(sys.ont.get(b.id).version, v);
+});
+
+test("work-order fields the route doesn't list are dropped: kind, source, by, actor", async () => {
+  const b = (await post("/api/boards", { originId: "AST-85704" }, "P-028")).json;
+  const r = await post(`/api/boards/${b.id}/act`, { action: "create_work_order", title: "fields", assetId: "AST-85704", kind: "PM", source: "forged", by: "P-001", actor: { id: "P-001", clearance: "manager" } }, "P-028");
+  assert.equal(r.status, 200);
+  const o = sys.ont.get(r.json.made);
+  assert.notEqual(o.kind, "PM"); assert.notEqual(o.source, "forged");
+});
