@@ -147,7 +147,7 @@ export function yearOn(data = generateOdoo(11), A = ASSUMPTIONS) {
       what: `On ${tagOf(loto)} seal job ${loto.name}, permit ${lotoPermit.name} listed ${lotoPermit.isolations.length} of the ${isoList.length} points on the equipment isolation list; missing: ${missing.join("; ")}. Flush water at line pressure sprayed the fitter's face shield (${hseOf("loto_near_miss_flush").join(", ")}, high).`,
       capability: { name: "Isolation gate (Phase C ruling 5): stepLock and isolationOf against the Odoo isolation list, and Permit Guard's safety-pack check", refs: [refs.lock, refs.iso, refs.pack, refs.guard] },
       mechanism: `The intrusive step stays locked until every point on the list is applied; the permit had ${missing.length} not applied.`,
-      loss: loss({}), confidence: "high", reason: "The missing point is on the equipment's own list in the data, and the gate is mechanical: it does not depend on anyone remembering." }),
+      loss: loss({}), confidence: "medium", reason: "The missing point is on the equipment's own list and the gate locks the intrusive step, but isolations are self-recorded with no second-person verifier, so a point ticked but not actually applied would pass." }),
     ev({ key: "millwright_retires", title: "Senior millwright retires with undocumented know-how", records: [ret.name],
       what: `${baseline.formerStaff.role} left on ${retired.departure_date} with no handover. ${tagOf(ret)} seal job ${ret.name} booked ${ret.duration} h against a median of ${median(otherSeals.map((r) => r.duration))} h for the other seal jobs; the note records 3 hours re-measuring an oval sleeve.`,
       capability: { name: "Tribal knowledge capture (Phase E): technician notes mined, verify_knowledge_note by an engineer, Procedure Steward's SOP change, Debrief at close", refs: [refs.mined, refs.note, refs.steward, refs.debrief] },
@@ -175,8 +175,8 @@ export function yearOn(data = generateOdoo(11), A = ASSUMPTIONS) {
     ev({ key: "competency_lapse_late", title: "Work signed off after a competency lapsed", risk: true, records: [...late.map((r) => r.name), ...hseOf("competency_lapse_late")],
       what: `${late.map((r) => `${tagOf(r)} ${r.name}`).join(" and ")} were done after the millwright's trade certificate expired on ${baseline.competency.jobsAfterLapse[0]?.expired}; found by a permit audit (${hseOf("competency_lapse_late").join(", ")}).`,
       capability: { name: "competenceCheck at assignment (Scheduler) and Shift Cover's 30-day lapsing list", refs: [refs.comp, refs.sched, refs.cover] },
-      mechanism: "Shift Cover lists the certificate 30 days before it lapses, and the Scheduler excludes a lapsed holder from the work.",
-      loss: loss({}), confidence: "high", reason: "The expiry is in the HR record and both checks are rules, not judgement." }),
+      mechanism: "Shift Cover lists the certificate 30 days before it lapses, and the Scheduler agent leaves a lapsed holder out of its proposals (a direct assignment is not checked).",
+      loss: loss({}), confidence: "medium", reason: "The expiry is in the HR record and Shift Cover lists it 30 days ahead, but only the Scheduler agent's proposal filters lapsed holders: a person assigning directly through schedule_work is not stopped." }),
     ev({ key: "permit_waits", title: "Repeated permit waits", records: [...pw.map((p) => p.name), ...pwJobs.map((r) => r.name)],
       what: `${pw.length} weekend call-outs (${pwJobs.map((r) => tagOf(r)).join(", ")}) waited ${r1(sum(pw, (p) => p.x_wait_h))} h in all (${Math.min(...pw.map((p) => p.x_wait_h))}-${Math.max(...pw.map((p) => p.x_wait_h))} h each) for an issuer who was not on site.`,
       capability: { name: "request_permit to the shift supervisor (Phase C G6), with Permit Guard", refs: [refs.permit, refs.guard] },
@@ -226,6 +226,10 @@ export function yearOn(data = generateOdoo(11), A = ASSUMPTIONS) {
   return { simulation: "Simulation on synthetic data: the Riverbend Odoo emulator, seed 11. Not measured at a real works.", assumptions: A, baseline, events, patterns, totals };
 }
 
+const RISK_LABEL = { loto_near_miss_flush: "LOTO near-miss, seal flush", lifting_near_miss: "lifting near-miss", competency_lapse_late: "work done on a lapsed competency", isolation_hse: "isolation event" };
+const COUNT_LABEL = { asFound: "as-found readings", hse: "HSE events", pos: "purchase orders", stockMoves: "stock moves" };
+const riskLabel = (k) => RISK_LABEL[k] ?? k.replace(/_/g, " ");
+
 export function toMarkdown(R) {
   const B = R.baseline, T = R.totals, out = [];
   const p = (...l) => out.push(...l);
@@ -237,7 +241,7 @@ export function toMarkdown(R) {
     `- **Question:** if the system runs for over a year with all data collected, which pain points does it solve, and which risks or incidents does it avoid?`,
     `- **Baseline (18 months, synthetic):** ${B.counts.done} jobs closed, ${B.totals.hours} booked hours (${B.totals.correctiveH} corrective), ${B.totals.correctiveDowntimeH} h of corrective downtime, ${B.repeats.count} repeat failures, ${B.permits.waitH} h of permit waits, ${B.stockouts.partsWaitH} h of parts waits, ${B.stockouts.emergencyPos} emergency POs and ${B.counts.hse} HSE events (${Object.values(B.hse).reduce((s, c) => s + c.high, 0)} high).`,
     `- **Avoided over the 18 months:** ${T.conservative.hours}-${T.likely.hours} labour hours, ${T.conservative.downtimeH}-${T.likely.downtimeH} downtime hours and ${fmtR(T.conservative.zar)}-${fmtR(T.likely.zar)} (conservative-likely). Per year: ${fmtR(T.perYear.conservative.zar)}-${fmtR(T.perYear.likely.zar)}.`,
-    `- **Risks avoided:** ${T.risksAvoided.length}: ${T.risksAvoided.map((r) => `${r.records.join(", ")} (${r.key.replace(/_/g, " ")}, ${r.confidence} confidence)`).join("; ")}. Their value is not put in rand.`,
+    `- **Risks avoided:** ${T.risksAvoided.length}: ${T.risksAvoided.map((r) => `${r.records.join(", ")} (${riskLabel(r.key)}, ${r.confidence} confidence)`).join("; ")}. Their value is not put in rand.`,
     `- **Pain points solved:** ${T.painPoints.length}, all 10 planted events and ${T.painPoints.length - 10} wider patterns.`,
     `- **Top 5 by likely value:** ${top.slice(0, 5).map((e) => `${e.title} (${fmtR(e.avoided.likely.zar)}, ${e.confidence})`).join("; ")}.`,
     `- **Read with care:** most of the rand is downtime priced by assumption, and ${top.slice(0, 3).filter((e) => e.confidence === "low").length} of the three largest items are low-confidence. With the downtime rate at zero the likely total falls to ${fmtR(R.events.concat(R.patterns).reduce((s, e) => s + (e.loss.hours * R.assumptions.labourZarPerH.value + e.loss.partsZar + e.loss.premiumZar) * (e.share ?? R.assumptions.share.value[e.confidence])[1], 0))}.`, "");
@@ -247,7 +251,7 @@ export function toMarkdown(R) {
   p("", "Rand figures exclude VAT. Parts are valued at the stock move's unit price; the emergency premium is the PO price over the product's standard price.", "");
 
   p("## Baseline: 18 months as the data shows them", "",
-    `Records: ${Object.entries(B.counts).map(([k, v]) => `${v} ${k}`).join(", ")}.`, "",
+    `Records: ${Object.entries(B.counts).map(([k, v]) => `${v} ${COUNT_LABEL[k] ?? k}`).join(", ")}.`, "",
     "**Corrective jobs by asset class (MTTR)**", "", "| Class | Jobs | Request to done, mean h | Booked h, mean | Downtime h, mean |", "|---|---|---|---|---|");
   for (const [k, m] of Object.entries(B.mttr).sort()) p(`| ${k.replace(/_/g, " ")} | ${m.jobs} | ${m.requestToDoneH} | ${m.bookedH} | ${m.downtimeH} |`);
   p("", `- **Repeat failures:** ${B.repeats.count} corrective jobs repeated the same failure code on the same equipment within ${B.repeats.windowDays} days.`,
@@ -277,13 +281,13 @@ export function toMarkdown(R) {
     `| Labour hours avoided | ${T.conservative.hours} | ${T.likely.hours} |`, `| Downtime hours avoided | ${T.conservative.downtimeH} | ${T.likely.downtimeH} |`,
     `| Rand avoided, 18 months | ${fmtR(T.conservative.zar)} | ${fmtR(T.likely.zar)} |`, `| Rand avoided, per year | ${fmtR(T.perYear.conservative.zar)} | ${fmtR(T.perYear.likely.zar)} |`, "",
     `**Pain points solved (${T.painPoints.length}):** ${T.painPoints.join("; ")}.`, "",
-    `**Risks or incidents avoided (${T.risksAvoided.length}):** ${T.risksAvoided.map((r) => `${r.records.join(", ")} ${r.key.replace(/_/g, " ")} (${r.confidence})`).join("; ")}.`, "");
+    `**Risks or incidents avoided (${T.risksAvoided.length}):** ${T.risksAvoided.map((r) => `${r.records.join(", ")} ${riskLabel(r.key)} (${r.confidence})`).join("; ")}.`, "");
 
   p("## Simulated versus measured", "",
     "- **From the data:** every count, hour, downtime hour, parts value, PO value and premium, and the dates the lessons first appear in the notes.",
     "- **Assumed:** the labour rate, the downtime rates, the repeat window and every share avoided (the Assumptions table).",
     "- **Simulated:** the whole history. It is synthetic, with the ten events planted on purpose, so it shows what WaterOS's rules would catch in a plausible year, not what a real works will save.",
-    "- **Not counted:** the value of an injury avoided, regulatory exposure, and the preparation time per job in the artisan story (about 2.5-6 h falling to 0.5-1.5 h, estimated), which would add labour hours on every job if it holds.", "");
+    "- **Not counted:** the value of an injury avoided, regulatory exposure, and the preparation time per job in the artisan story (about 2.5-10 h falling to 0.5-1.7 h, estimated as the sum of each sub-task's range in the re-run report), which would add labour hours on every job if it holds.", "");
   return out.join("\n");
 }
 
