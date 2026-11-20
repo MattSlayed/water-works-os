@@ -281,6 +281,10 @@ Small edits:
      emulator's documented scheme (A1 ruling 4).
    - The sync runs after `createSystem` and before the start-of-shift agents.
    - Any failure logs one line (no key) and the server starts as today. With no URL, no code path changes.
+   - The emulator import that derives a loopback key sits inside that guard: the image ships no `emulators/` folder, so
+     there it fails in one line instead of crashing the boot (review round 1, I2).
+   - No log line carries a URL's user or password (review round 1).
+   - The client authenticates once per connection; concurrent calls share the one `authenticate` (review round 1).
 3. **One way, and Odoo never overwrites WaterOS.**
    - An object WaterOS changed after the seed (an id in the change tracker) is never touched.
    - A seed object that Odoo also holds is only filled in: a field is added when WaterOS has none.
@@ -292,8 +296,11 @@ Small edits:
    - A sync-filled seed object keeps its seed provenance.
 5. **Sync writes are not saved state.** They are redone at every start, so `trackChanges` ignores writes made inside
    `changes.untracked(fn)`.
-   - A later change by a person or an agent to a synced object is tracked and saved as usual.
-   - The SOP proposal (ruling 13) is a real WaterOS decision, so it is tracked.
+   - A later change by a person or an agent to a synced object is tracked and saved as usual. Its fields are then
+     WaterOS's, but the sync still lays its own links to it (review round 1, I1).
+   - On a restart with saved state, a saved link whose far end the sync makes waits in the tracker (and is saved again
+     meanwhile) until the sync has run, then is laid, tracked (review round 1, I1).
+   - The SOP suggestions (ruling 13) are real WaterOS objects people answer, so they are tracked.
 6. **Idempotent.** A second sync emits no ontology event and returns `changed: 0`. Records deleted in Odoo are not
    removed (the emulator has no unlink); that is left for a later phase.
 7. **Work orders.** `maintenance.request` maps to `WorkOrder`.
@@ -307,7 +314,8 @@ Small edits:
 8. **Technician notes.** `x_tech_notes` comes in as `WorkOrder.notes` and is shown as it is, like board comments:
    - the KG scrub already withholds WaterOS people's names and ids from Claude;
    - the name of a person WaterOS does not hold (the retired millwright, A1 ruling 13) is replaced with `[withheld]` at
-     import, in every free-text field the sync brings in.
+     import, in every free-text field the sync brings in: full name, first name or surname alone, and in the work
+     order title and the SOP steps too (review round 1). A WaterOS person sharing that surname is withheld there as well.
 
    Mining the notes into Findings or KnowledgeNotes is phase E, not here.
 9. **As-found.** One unnamed **AsFound** per request with `x_as_found`, id `AF-<woId>`:
@@ -334,14 +342,20 @@ Small edits:
       `status`, `effective`, `template` (from the category), `assetId` (from the equipment), `body`, and
       `minClearance` = `x_min_access`.
     - It is chunked with `chunkByHeading` (its title as the heading) and linked by HAS_CHUNK. Each chunk carries the
-      document's `minClearance`.
+      document's `minClearance` and `assetId`, so a zone that hides the document hides its chunks too (review round 1,
+      C1: the CHL-A, CHL-B and GEN-1 isolation lists were readable by a technician).
     - The superseded SOP rev C comes in with `status: "superseded"`.
-13. **SOP rev D is proposed, not released.** A `SOP` document with `x_steps` is proposed as the next Procedure version
-    of its template through `propose_procedure_version`, as a person.
-    - The person is the first WaterOS person holding a current `c-author` competence, since only such a person may
-      propose. The reason names the Odoo document.
-    - A manager releases it through the existing flow.
-    - A proposal whose reason already names the document is not made again.
+13. **SOP rev D is put to the authors, not proposed for them** (revised in review round 1, I4; product-owner decision
+    2026-11-20). The sync never acts as a person: `propose_procedure_version` is human-only, and filing it as P-002
+    made the audit say P-002 proposed it.
+    - For a current `SOP` document with `x_steps`, each person holding a current `c-author` competence gets one open
+      **Suggestion** (`SUG-ODOO-<doc id>-<person>`, `signal: "odoo-sop"`, audience that person), titled "SOP rev D for
+      the centrifugal pump is in the CMMS; review it and propose v4", with the Odoo document as its evidence.
+    - It carries `proposal: { procedureId, steps, reason }`, the steps scrubbed (ruling 8) and the reason naming the
+      Odoo document. The integration is the identity of record: one audit entry, actor `ODOO`, kind `system`.
+    - The holder adopts it by calling `propose_procedure_version` as themselves; in the Agent Studio's "Suggested for
+      you", accepting it does that with the prefilled proposal. A manager releases it through the existing flow.
+    - Idempotent: a suggestion is made once per person and document; none once a Procedure's reason names the document.
     - `propose_procedure_version` gains one thing: a new step may say `intrusive: false`, and may give its `hazard` and
       `expectedMinutes`. Without that, rev D's readings step (taken with the pump running) would be locked behind the
       permit.
@@ -366,11 +380,19 @@ Small edits:
     - Purchase orders stay the accounts-payable set already seeded; the Odoo POs are not imported in A2.
 19. **Write-back** applies only to what WaterOS made. It runs after the action has succeeded, never blocks, and logs a
     failure in one line.
-    - `create_work_order` → `maintenance.request` create, named with the WaterOS id. It is skipped if a request with
-      that name already exists.
-    - A non-Odoo work order turning `closed` → `write` stage Done on the request with its name.
+    - "What WaterOS made" is an object of `APP` provenance. A seed work order (`WO-260xx`, `SYNTH-ERP`) is WaterOS's copy
+      of Odoo's, and an Odoo-made one is Odoo's: neither is written (review round 1).
+    - `create_work_order` → `maintenance.request` create, named with the WaterOS id, at the stage of the work order's
+      state. It is skipped if a request with that name already exists.
+    - A change of a WaterOS-made work order's state → `write` the stage: requested → New Request, open → Approved,
+      scheduled → Planned, in_progress → In Progress, closed → Done (with the close date), cancelled → Cancelled. So an
+      undone create cancels the request and an undone close reopens it (review round 1, I3).
     - `reserve_parts` → one `stock.move` per stock item (state `assigned`, reference `WWOS/<RSV id>`). It is skipped if
-      that reference exists.
+      that reference exists. A released reservation (an undone `reserve_parts`) → its moves are written `cancel`, so
+      Odoo's quants unreserve.
+    - A write lost while Odoo is down: after the sync at the next start, `catchUp()` sends again every create and
+      reservation (or release) of what WaterOS made, each skipped when Odoo already has it. A lost stage change is only
+      logged, since Odoo may have moved the request on since (review round 1).
     - `pending()` lets a test wait for the writes.
 
 ### Tasks
@@ -423,7 +445,20 @@ Small edits:
 - Competencies changed: 0, because the emulator's expiries already match the seed.
 - Memory as two processes after boot: WaterOS about 107 MB working set, the emulator about 58 MB.
 - Known limits:
-  - On a restart with saved state, a saved link to a synced object is dropped, because the overlay runs before the
-    sync.
-  - The emulator does not recompute `stock.quant` when a `stock.move` is created, so a written-back reservation shows
-    in Odoo's moves but not in `StockItem.reserved`.
+  - ~~On a restart with saved state, a saved link to a synced object is dropped~~ (fixed in review round 1, I1).
+  - ~~The emulator does not recompute `stock.quant` when a `stock.move` is created~~ (the emulator keeps quants since
+    A1 review round 1).
+  - A restart with saved state but no `WWOS_ODOO_URL` leaves the synced objects a person touched (saved in full) as
+    orphans: their saved links wait, unlaid but kept, until a start with the URL set makes their far ends again.
+
+**Review round 1 (2026-11-20)**, all fixed test-first in `test/odoo-review-1.test.mjs` (10 tests; the SOP assertions
+in `test/odoo-sync.test.mjs` follow the revised ruling 13):
+- C1: Odoo document chunks carry the document's `assetId` (ruling 12). A technician no longer reads the CHL-A, CHL-B or
+  GEN-1 isolation lists over HTTP, through the KG `read` or through search.
+- I1: saved links to synced objects survive restarts; the sync lays its links to WaterOS-changed objects (ruling 5).
+- I2: the loopback key derivation is inside the boot guard (ruling 2).
+- I3: cancel, undo and reopen reach Odoo; released reservations cancel their moves (ruling 19).
+- I4: SOP rev D is a suggestion to each c-author holder, never a proposal filed as a person (ruling 13).
+- Minors: one `authenticate` per connection; title, SOP steps and a surname alone scrubbed (ruling 8); seed work
+  orders not written back; lost creates caught up at the next start (ruling 19); URL userinfo out of the logs; the
+  `connector:cmms` runtime path tested through a stub agent; the skip-if-exists create tested by sending twice.
