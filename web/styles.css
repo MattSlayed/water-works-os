@@ -11,7 +11,7 @@
 }
 /* The console is a dark operations surface by design; light theme only on request. */
 @media all {
-  :root[data-theme="light"] { --bg: #f8fafc; --bg2: #f1f5f9; --panel: #ffffff; --raise: #f1f5f9; --line: #e2e8f0; --ink: #1e3a5f; --text: #334155; --muted: #64748b; --dim: #64748b; --teal: #2563eb; --teal-d: #2563eb; --amber: #b45309; --red: #b91c1c; --green: #15803d; }
+  :root[data-theme="light"] { --bg: #f8fafc; --bg2: #f1f5f9; --panel: #ffffff; --raise: #f1f5f9; --line: #e2e8f0; --ink: #1e3a5f; --text: #334155; --muted: #5e6b80; --dim: #64748b; --teal: #2563eb; --teal-d: #2563eb; --amber: #b45309; --red: #b91c1c; --green: #15803d; }
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }

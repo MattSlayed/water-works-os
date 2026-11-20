@@ -158,8 +158,10 @@ test("the panel's MCP status: off without sign-in; with it, my own binding and (
   assert.equal(m.oauth, true);
   assert.equal(m.resource, outside.resource);
   assert.equal(m.signedIn, false);
-  assert.deepEqual(m.bindings.map((b) => [b.persona, typeof b.at, /^MCB-/.test(b.id)]), [[MANAGER, "string", true]]);
-  assert.deepEqual(t.bindings.map((b) => b.persona), [TECH], "a technician sees only their own binding");
+  assert.deepEqual(m.bindings.map((b) => [b.personId, b.role, typeof b.at, /^MCB-/.test(b.id)]), [[MANAGER, "works_manager", "string", true]]);
+  // the person a binding acts as, not a pack persona (live run 2026-11-21): no persona field on the panel's status
+  assert.ok(m.bindings.every((b) => !("persona" in b)));
+  assert.deepEqual(t.bindings.map((b) => b.personId), [TECH], "a technician sees only their own binding");
   assert.deepEqual(m.policies.map(({ clientId, privateRecords }) => [clientId, privateRecords]), [["c-pack", true]]);
   assert.equal(t.policies, null, "only a manager sees the client policies");
   const raw = JSON.stringify([m, t]);
@@ -173,7 +175,7 @@ test("the panel's MCP status: off without sign-in; with it, my own binding and (
   try {
     const { bindings, ...rest } = (await route(b2, TECH)).mcp;
     assert.deepEqual(rest, { oauth: true, resource: "https://mcp.example/mcp", signedIn: false, policies: null });
-    assert.deepEqual(bindings.map((b) => b.persona), [TECH]);
+    assert.deepEqual(bindings.map((b) => b.personId), [TECH]);
   } finally { s2.close(); }
 });
 
@@ -188,10 +190,11 @@ test("the panel helpers: what to show for each status, everything escaped", () =
   assert.match(h, /Bind my persona/);
   assert.ok(!/Revoke/.test(h) && !/id="mcppolicies"/.test(h));
   assert.match(h, /http:\/\/127\.0\.0\.1:8830\/mcp/);
-  const iap = { oauth: true, resource: "https://x/mcp", signedIn: true, bindings: [{ id: "MCB-1", persona: "P-001", at: "2026-11-20T08:00:00Z" }], policies: [{ clientId: "<img src=x onerror=alert(1)>", privateRecords: true, at: "2026-11-20T09:00:00Z" }] };
+  const iap = { oauth: true, resource: "https://x/mcp", signedIn: true, bindings: [{ id: "MCB-1", personId: "P-040", role: "safety_officer", at: "2026-11-20T08:00:00Z" }], policies: [{ clientId: "<img src=x onerror=alert(1)>", privateRecords: true, at: "2026-11-20T09:00:00Z" }] };
   const hi = outsideHtml(iap);
   assert.ok(!/id="mcpsubject"/.test(hi), "behind IAP the signed-in email is bound, no input");
   assert.match(hi, /Bound/);
+  assert.match(hi, /act as you, Safety officer \(P-040\)/, "the person's role label and id, not a pack persona");
   assert.match(hi, /2026-11-20/);
   assert.match(hi, /data-mcprevoke="MCB-1"/);
   assert.match(hi, /id="mcppolicies"/);

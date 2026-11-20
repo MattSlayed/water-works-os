@@ -412,3 +412,42 @@ test("Phase F re-run: a 3D proposal naming the asset with its parts lights them 
   assert.deepEqual(m3?.ref.ids, [o.get("AST-85704").positionId]);
   assert.deepEqual(turn.refused ?? [], []);
 });
+
+// Live run 2026-11-21 (D1): "@agent show HLP-B and its wear ring in 3D" claimed a 3D card while made was []
+test("Live run D1: a 3D proposal naming the position with its asset's part lights it on the asset's figure", async () => {
+  const s = createSystem({ seed: 7 }), o = s.ont;
+  const b = o.get(act(s, "P-028", "create_board", { originId: "AST-85704" }).decision.objects[0]);
+  const r = await agentOf(s, scripted([put([{ kind: "model3d", ids: ["POS-HLP-B", "PRT-HLP-B-13"] }]), said("HLP-B with its wear ring [PRT-HLP-B-13].")])).ask(as(s, "P-028"), b.id, "show HLP-B and its wear ring in 3D");
+  const now = o.get(b.id), turn = now.cards.find((c) => c.id === r.chatId).opts.turns.at(-1);
+  const fig = now.cards.filter((c) => r.made.includes(c.id)).find((c) => c.kind === "figure");
+  assert.deepEqual([fig?.ref.ids, fig?.opts.parts], [["AST-85704"], ["PRT-HLP-B-13"]]);
+  assert.deepEqual(turn.refused ?? [], []);
+});
+
+test("Live run D1: a turn never claims a card it didn't make; what wasn't placed is said under the reply", async () => {
+  const { chatHtml } = await import("../web/board.js");
+  const s = createSystem({ seed: 7 }), o = s.ont, turnOf = async (b, replies) => {
+    const r = await agentOf(s, scripted(replies)).ask(as(s, "P-028"), b, "show HLP-B in 3D");
+    return { r, turn: o.get(b).cards.find((c) => c.id === r.chatId).opts.turns.at(-1) };
+  };
+  const html = (turn) => chatHtml({ opts: { turns: [turn] } }, { esc: (x) => String(x), nameOf: (x) => x, cards: [], archived: [] });
+  const board = () => act(s, "P-028", "create_board", { originId: "AST-85704" }).decision.objects[0];
+  const claim = "I put a 3D card on the board showing HLP-B [POS-HLP-B].";
+  // refused: a part beside a position of another asset
+  let { r, turn } = await turnOf(board(), [put([{ kind: "model3d", ids: ["POS-HLP-A", "PRT-HLP-B-13"] }]), said(claim)]);
+  assert.deepEqual(r.made, []);
+  assert.equal(turn.refused?.length, 1);
+  assert.match(html(turn), /Not put on the board: 3D/);
+  // already there: the pre-filled 3D of the pump's position, so nothing new is made, and the reply says so
+  ({ r, turn } = await turnOf(board(), [put([{ kind: "model3d", ids: ["AST-85704"] }]), said(claim)]));
+  assert.deepEqual(r.made, []);
+  assert.deepEqual(turn.refused, [{ kind: "model3d", why: "it is already on the board" }]);
+  // nothing proposed at all, yet the reply claims a card
+  ({ r, turn } = await turnOf(board(), [said(claim)]));
+  assert.deepEqual(r.made, []);
+  assert.equal(turn.refused?.length, 1);
+  assert.match(html(turn), /Not put on the board: card \(no card was proposed\)/);
+  // a plain answer that claims nothing gets no footer
+  ({ turn } = await turnOf(board(), [said("HLP-B runs at 52 Hz [POS-HLP-B].")]));
+  assert.equal(turn.refused, undefined);
+});

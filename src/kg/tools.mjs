@@ -29,6 +29,10 @@ const allAudiences = (view) => { const v = viewers.get(view); return v?.id != nu
 // An outside assistant (a token-authenticated MCP client, Phase H1) reads chats and jobs only when its client's policy and
 // its token's scope both allow them (viewer.outside.private, set by the server)
 const shut = (view) => { const v = viewers.get(view); return !!v?.outside && !v.outside.private; };
+// the client's policy would let it read chats and jobs, but its token lacks the scope: the client must step up. Decided by
+// what was asked (an id's prefix, a kind), never by whether such a record exists or is visible (live run 2026-11-21 D3)
+const RECORD_ID = /^\s*(MSG|EXE|CHN)-/i;
+const stepUp = (viewer, asks) => { if (viewer?.outside?.stepUp && asks) throw Object.assign(new Error("insufficient_scope"), { scope: "wateros.read wateros.private" }); };
 const sees = (view, id) => { const o = typeof id === "string" && view.get(id); return !!o && !PRIVATE.has(o.type) && (!READABLE.has(o.type) || !shut(view) && (Array.isArray(o.audience) || allAudiences(view))); };
 const kept = (view, items) => items.filter((i) => sees(view, i.id));
 const ID = /\b[A-Z][A-Z0-9]*(?:-[A-Za-z0-9]+)+\b/g;
@@ -269,6 +273,7 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
       description: "Find plant objects by id, tag, name or kind. Returns {id, type, label, score}.",
       inputSchema: schema({ q: str, types: { type: "array", items: str }, limit: { type: "integer", minimum: 1, maximum: 100 } }, ["q"]),
       async run({ q, types, limit = 20 }, viewer) {
+        stepUp(viewer, RECORD_ID.test(String(q ?? "")) || [].concat(types ?? []).some((t) => READABLE.has(t)));
         // shortcut: over-fetches 10x and then prunes, so a viewer behind many hidden hits can get fewer than limit; page if that bites
         const hits = await backend.search(q, types, limit * 10);
         return { items: kept(viewFor(ont, viewer), hits).slice(0, limit).map((h) => ({ ...h, cite: h.id })) };
@@ -279,6 +284,7 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
       description: "One object by id, tag, KKS or canonical name. Retired ids say so, with the crosswalk entry.",
       inputSchema: schema({ id: str }, ["id"]),
       async run({ id }, viewer) {
+        stepUp(viewer, RECORD_ID.test(String(id ?? "")));
         const view = viewFor(ont, viewer), rid = resolve(view, id), mine = rid && view.get(rid);
         // a private record is WaterOS-only (never sent to Atlas): read through the view whichever backend answers
         if (mine && READABLE.has(mine.type)) return { found: true, item: record(view, mine) };
@@ -295,6 +301,7 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
       description: "The objects linked to an object, with the relationship, its direction, and each one's type and label.",
       inputSchema: schema({ id: str, rel: str }, ["id"]),
       async run({ id, rel }, viewer) {
+        stepUp(viewer, RECORD_ID.test(String(id ?? "")));
         const view = viewFor(ont, viewer), rid = resolve(view, id);
         if (!rid) return { found: false, items: [] };
         // boards stay out of Atlas (spec §6.7), so a board's ABOUT links come from WaterOS whichever backend answers
@@ -337,8 +344,7 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
       description: `Alerts, work orders and samples, optionally for one object or zone and a time window. kinds: ${EVENT_KINDS.join(", ")} (the default), and ${RECORD_KINDS.join(" and ")}: the jobs (step records) and chat messages you are part of, people as role labels.`,
       inputSchema: schema({ scope: str, from: str, to: str, kinds: { type: "array", items: { enum: [...EVENT_KINDS, ...RECORD_KINDS] } } }),
       async run({ scope, from, to, kinds = EVENT_KINDS }, viewer) {
-        // the client's policy would let it read chats and jobs, but its token lacks the scope: the client must step up
-        if (viewer?.outside?.stepUp && [].concat(kinds).some((k) => RECORD_KINDS.includes(k))) throw Object.assign(new Error("insufficient_scope"), { scope: "wateros.read wateros.private" });
+        stepUp(viewer, [].concat(kinds).some((k) => RECORD_KINDS.includes(k)));
         const view = viewFor(ont, viewer), sid = scope ? resolve(view, scope) : null, a = scope ? assetFor(view, scope) : null;
         if (scope && !sid) return { found: false, items: [] };
         const ids = new Set([sid, a?.id, a?.positionId].filter(Boolean));

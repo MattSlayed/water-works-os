@@ -180,6 +180,34 @@ test("chats and jobs stay out until the client's policy and the token's scope bo
   assert.deepEqual(ids(await call("events", { kinds }, priv)), []);
 });
 
+// Live run 2026-11-21 (D3): get, search and neighbors step up as events does, from the id's kind alone, never from the record
+test("get, search and neighbors on a chat or job step up when the policy allows and the token lacks wateros.private", async () => {
+  await bind(MANAGER, EMAIL);
+  const msg = sys.ont.list("Message")[0].id, exe = sys.ont.list("Execution")[0].id, chn = sys.ont.list("Channel")[0].id;
+  const asks = [["get", { id: msg }], ["get", { id: exe }], ["get", { id: chn }], ["get", { id: "MSG-NO-SUCH-ONE" }], ["neighbors", { id: msg }], ["search", { q: "x", types: ["Message"] }], ["search", { q: msg }]];
+  // no policy: nothing, and no hint
+  assert.deepEqual((await call("get", { id: msg })).data, { found: false });
+  assert.deepEqual((await call("get", { id: "MSG-NO-SUCH-ONE" })).data, { found: false });
+  assert.equal((await act(MANAGER, "set_mcp_client_policy", { clientId: "test-client", privateRecords: true })).status, 200);
+  try {
+    for (const [name, args] of asks) {
+      const up = await mcp("tools/call", { name, arguments: args });
+      assert.equal(up.status, 403, `${name} ${JSON.stringify(args)}`);
+      assert.match(up.headers.get("www-authenticate"), /error="insufficient_scope"/);
+      assert.match(up.headers.get("www-authenticate"), /scope="wateros.read wateros.private"/);
+    }
+    // plant reads are not stepped up
+    assert.equal((await call("get", { id: "AST-85704" })).data.found, true);
+    assert.ok((await call("search", { q: "HLP-B" })).data.items.length > 0);
+    const priv = { bearer: token({ scope: "wateros.read wateros.private" }) };
+    assert.equal((await call("get", { id: msg }, priv)).data.found, true);
+    assert.equal((await call("get", { id: exe }, priv)).data.found, true);
+    assert.equal((await call("neighbors", { id: msg }, priv)).status, 200);
+  } finally {
+    assert.equal((await act(MANAGER, "set_mcp_client_policy", { clientId: "test-client", privateRecords: false })).status, 200);
+  }
+});
+
 test("an audit row for each tools/call and resources/read, as the persona, marked mcp-client with its client", async () => {
   await bind(MANAGER, EMAIL);
   const n = sys.audit.all().length;

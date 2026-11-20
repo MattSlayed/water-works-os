@@ -549,3 +549,19 @@ test("a reply marks a cite written in any case or form, alone or in a bracket of
   assert.match(html, /<span class="bcite" title="BRD-12#c7;SEN-X">\[BRD-12#c7; SEN-X\]<\/span>/);
   assert.ok(!/<span class="bcite"[^>]*>\[withheld\]/.test(html));
 });
+
+// Live run 2026-11-21 (D2): a search row's id (.srow-id, --muted) on its hovered or selected background (--raise) and on
+// the dropdown's own (--panel) reads at WCAG AA (4.5:1) in both themes; the light theme measured 4.34:1
+test("search-row id text meets 4.5:1 on its row backgrounds in the dark and light themes", async () => {
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL("../web/styles.css", import.meta.url), "utf8");
+  const tokens = (sel) => Object.fromEntries([...css.slice(css.indexOf(sel)).match(/\{([^}]*)\}/)[1].matchAll(/--([\w-]+):\s*(#[0-9a-f]{6})/gi)].map((m) => [m[1], m[2]]));
+  const lum = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)).reduce((s, c, i) => s + c * [0.2126, 0.7152, 0.0722][i], 0);
+  const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+  assert.ok(Math.abs(ratio("#64748b", "#f1f5f9") - 4.34) < 0.01, "the helper reproduces the live-run measurement");
+  assert.match(css, /\.srow-id \{[^}]*color: var\(--muted\)/);
+  const dark = tokens(":root {"), light = { ...dark, ...tokens(':root[data-theme="light"]') };
+  for (const [name, t] of [["dark", dark], ["light", light]]) for (const bg of ["raise", "panel"]) {
+    assert.ok(ratio(t.muted, t[bg]) >= 4.5, `${name}: --muted ${t.muted} on --${bg} ${t[bg]} is ${ratio(t.muted, t[bg]).toFixed(2)}:1`);
+  }
+});

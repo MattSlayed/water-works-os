@@ -180,8 +180,10 @@ export function createBoardAgent({ ont, tel, actions, siteAgent, read = (id, w) 
       if (p.kind === "sheet" || p.kind === "cad") return { kind: p.kind, ref: { ids, sheet: p.sheet } };
       // parts of one asset with a figure light on its figure, since the plant model has no parts (Phase D ruling 7)
       // the asset named beside its own parts is the same ask (Phase F re-run: Claude names the pump with the ring)
+      // and so is its position (live run 2026-11-21 D1: Claude named POS-HLP-B with PRT-HLP-B-13)
       const partIds = p.kind === "model3d" ? ids.filter((id) => view.get(id)?.type === "Part") : [];
-      const parts = partIds.length && ids.every((id) => partIds.includes(id) || partIds.some((x) => view.get(x).assetId === id)) ? [...new Set(partIds.map((id) => view.get(id).assetId))] : [];
+      const ofPart = (id, x) => view.get(x).assetId === id || view.get(view.get(x).assetId)?.positionId === id;
+      const parts = partIds.length && ids.every((id) => partIds.includes(id) || partIds.some((x) => ofPart(id, x))) ? [...new Set(partIds.map((id) => view.get(id).assetId))] : [];
       if (parts.length === 1 && !checkCard(ont, board, { kind: "figure", ref: { ids: parts } })) return { kind: "figure", ref: { ids: parts }, opts: { parts: partIds.slice(0, 20) } };
       // an asset alone in 3D is its own position in the plant model, the plant item a 3D card shows
       if (p.kind === "model3d" && ids.every((id) => view.get(id)?.type === "Asset" && view.get(id).positionId)) return { kind: "model3d", ref: { ids: ids.map((id) => view.get(id).positionId) } };

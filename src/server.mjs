@@ -178,7 +178,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
   const mcpUrl = mcpAuth?.metadata.resource ?? mcpResource;
   const mcpStatus = (v) => (!mcpUrl ? { oauth: false } : {
     oauth: true, resource: mcpUrl, signedIn: !!v.signedIn,
-    bindings: ont.list("McpBinding", (b) => b.personId === v.id && b.state === "active").map((b) => ({ id: b.id, persona: b.personId, at: b.at })),
+    bindings: ont.list("McpBinding", (b) => b.personId === v.id && b.state === "active").map((b) => ({ id: b.id, personId: b.personId, role: ont.get(b.personId)?.role ?? null, at: b.at })),
     policies: rank(v.clearance) >= rank("manager") ? ont.list("McpClientPolicy").map((p) => ({ clientId: p.clientId, privateRecords: p.privateRecords === true, at: p.at })) : null
   });
   const siteAgent = createSiteAgent({ ont, tel, tools: kgTools, client: siteAgentClient });

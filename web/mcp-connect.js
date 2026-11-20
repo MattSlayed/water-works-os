@@ -2,6 +2,8 @@
 // per-client private-records switches. Pure, so node --test can load it; app.js wires the events.
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const day = (t) => String(t ?? "").slice(0, 10);
+// a binding acts as its person (role and id), not as a context-pack persona: "safety_officer" reads "Safety officer"
+const roleLabel = (r) => { const s = String(r || "person").replace(/_/g, " "); return s[0].toUpperCase() + s.slice(1); };
 
 // m: GET /api/context-pack's mcp field. Locally the outside identity is typed in; behind IAP the signed-in email is bound.
 export const mcpView = (m) => ({ configured: !!m?.oauth, needsSubject: !!m?.oauth && !m.signedIn, bound: !!m?.bindings?.length, manager: Array.isArray(m?.policies) });
@@ -11,7 +13,7 @@ export function outsideHtml(m) {
   if (!v.configured) return `<p class="meta" id="ctxoutside">Available when the MCP sign-in is configured.</p>`;
   const url = esc(m.resource);
   const binding = v.bound
-    ? `<ul class="list">${m.bindings.map((b) => `<li class="row"><span>Bound: your outside assistants act as ${esc(b.persona)}, since ${esc(day(b.at))}</span><button class="btn" data-mcprevoke="${esc(b.id)}">Revoke</button></li>`).join("")}</ul>`
+    ? `<ul class="list">${m.bindings.map((b) => `<li class="row"><span>Bound: your outside assistants act as you, ${esc(roleLabel(b.role))} (${esc(b.personId)}), since ${esc(day(b.at))}</span><button class="btn" data-mcprevoke="${esc(b.id)}">Revoke</button></li>`).join("")}</ul>`
     : `<p class="meta">Not bound yet: an assistant you connect is told to bind a persona in WaterOS first.</p>`;
   const policies = v.manager ? `<h4>Client policies</h4>
     <p class="meta">Chats, messages and job records reach a client only when its switch is on and its token carries wateros.private.</p>
