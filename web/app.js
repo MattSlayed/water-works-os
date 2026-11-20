@@ -1,5 +1,6 @@
 // Water Works OS web console. Plain ES modules, no build step. Every request carries the acting person;
 // the server prunes what that person may not see before it leaves.
+import { noteHref, notificationsHtml, unreadCount } from "/board-comments.js";
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 // a citation reads by its label, its id kept for tracing (Phase C review 1)
@@ -23,9 +24,11 @@ async function kg(name, args) {
   if (j.result.isError) throw new Error(j.result.content[0].text);
   return JSON.parse(j.result.content[0].text);
 }
-function toast(msg) {
+// href: the toast is a link to it (a notification, Phase D ruling 5)
+function toast(msg, href) {
   const t = $("#toast");
-  t.textContent = msg;
+  if (href) t.innerHTML = `<a href="${esc(href)}">${esc(msg)}</a>`; else t.textContent = msg;
+  t.classList.toggle("link", !!href);
   t.classList.add("show");
   clearTimeout(toast.t);
   toast.t = setTimeout(() => t.classList.remove("show"), 3500);
@@ -763,7 +766,8 @@ const views = {
     }
   },
   // a board (#/board/:id): the surface and its cards live in web/board.js
-  async board(id) {
+  async board(arg) {
+    let [id, commentId] = arg.split("/"); // #/board/<board>/<comment>: a mention opens on its comment (Phase D ruling 2)
     state.board?.dispose();
     state.board = null;
     const gone = () => { state.board?.dispose(); state.board = null; view.innerHTML = `<h1>Not found, or not visible to you</h1><p class="sub">This board was deleted, or you can no longer see it.</p>`; };
@@ -772,6 +776,7 @@ const views = {
     try { b = await api(`/api/boards/${encodeURIComponent(id)}`); } catch (e) { if (e.status === 404) return gone(); throw e; }
     const { mountBoard } = await import("/board.js");
     state.board = mountBoard(view, b, { me: state.me, api, esc, toast, spark, onGone: gone });
+    if (commentId) state.board.focusComment(commentId);
   },
   async refreshPlant() {
     const d = await api("/api/plant");
@@ -1308,7 +1313,7 @@ const views = {
 
   async mywork() {
     const me = state.me;
-    const [perf, notes, tells, { notificationsHtml }] = await Promise.all([api(`/api/performance/person/${encodeURIComponent(me.id)}`), api("/api/objects?type=KnowledgeNote"), api("/api/me/notifications").catch(() => []), import("/board-comments.js")]);
+    const [perf, notes, tells] = await Promise.all([api(`/api/performance/person/${encodeURIComponent(me.id)}`), api("/api/objects?type=KnowledgeNote"), api("/api/me/notifications").catch(() => [])]);
     const crew = ["supervisor", "engineer", "manager"].includes(me.clearance) ? await api("/api/performance/crew").catch(() => null) : null;
     const mine = notes.filter((n) => n.authorId === me.id);
     const pct = (x) => (x == null ? "—" : `${Math.round(x * 100)}%`);
@@ -1564,7 +1569,7 @@ async function boot() {
   const people = await fetch("/api/people", { headers: { "x-acting-user": "P-001" } }).then((r) => r.json());
   const sel = $("#role");
   sel.innerHTML = people.map((p) => `<option value="${esc(p.id)}" ${p.id === state.user ? "selected" : ""}>${esc(p.id)} · ${esc(p.role.replace(/_/g, " "))} (${esc(p.clearance)})</option>`).join("");
-  sel.addEventListener("change", () => { state.board?.dispose(); state.board = null; state.user = sel.value; store.set("wwos.user", sel.value); connect(); loadMe().then(route); });
+  sel.addEventListener("change", () => { state.board?.dispose(); state.board = null; state.user = sel.value; store.set("wwos.user", sel.value); closeBell(); connect(); loadMe().then(route); });
   await loadMe();
   connect();
   window.addEventListener("hashchange", route);
@@ -1579,7 +1584,29 @@ async function loadMe() {
   chip.classList.toggle("on", c.llm);
   state.llm = !!c.llm;
   $("#prop-count").textContent = c.proposals.length || "";
+  bell();
 }
+// ---- the bell (Phase D ruling 5): my notifications newer than its last opening, per person; no menu item ----
+async function bell() {
+  const who = state.user, list = await api("/api/me/notifications").catch(() => []);
+  if (who !== state.user) return list; // switched meanwhile: the next person's own call draws it
+  const n = unreadCount(list, store.get(`wwos.seen.${state.user}`, ""));
+  $("#bell-n").textContent = n || "";
+  $("#bell").setAttribute("aria-label", n ? `Notifications, ${n} new` : "Notifications");
+  if (!$("#bellpop").hidden) $("#bellpop").innerHTML = `<h2>Notifications</h2>${notificationsHtml(list.slice(0, 20), esc)}`;
+  return list;
+}
+function closeBell() { const pop = $("#bellpop"); pop.hidden = true; pop.innerHTML = ""; $("#bell").setAttribute("aria-expanded", "false"); }
+$("#bell").addEventListener("click", async () => {
+  if (!$("#bellpop").hidden) return closeBell();
+  $("#bellpop").hidden = false; $("#bell").setAttribute("aria-expanded", "true");
+  const list = await bell();
+  if (list[0]) store.set(`wwos.seen.${state.user}`, list[0].at);
+  $("#bell-n").textContent = ""; $("#bell").setAttribute("aria-label", "Notifications");
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#bellpop").hidden) { closeBell(); $("#bell").focus(); } });
+document.addEventListener("click", (e) => { if (!$("#bellpop").hidden && !e.target.closest("#bellpop, #bell")) closeBell(); });
+window.addEventListener("hashchange", closeBell);
 let es, pending;
 const toasted = new Set();
 function connect() {
@@ -1592,7 +1619,7 @@ function connect() {
     state.board?.onEvent(e);
     // a notification addressed to me (the stream carries only those I may see): toast it when it is my newest
     // once per notification: a board raise re-upserts old ones, which must not toast again
-    if (e.kind === "ontology.upsert" && e.type === "Notification" && !toasted.has(e.id)) api("/api/me/notifications").then((l) => { if (l[0]?.id === e.id && !toasted.has(e.id)) { toasted.add(e.id); toast(l[0].message); } }, () => {});
+    if (e.kind === "ontology.upsert" && e.type === "Notification" && !toasted.has(e.id)) api("/api/me/notifications").then((l) => { if (l[0]?.id === e.id && !toasted.has(e.id)) { toasted.add(e.id); toast(l[0].message, noteHref(l[0])); bell(); } }, () => {});
     if (e.kind === "clock") $("#clock").textContent = e.clock.slice(0, 16).replace("T", " ") + " plant";
     clearTimeout(pending);
     // refresh live views only; forms on other views are left alone

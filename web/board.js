@@ -1335,13 +1335,14 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
   document.addEventListener("keydown", onKey); document.addEventListener("keyup", onKey);
 
   const cmtEl = $(".board-cmt");
-  const cm = mountComments(cmtEl, { board: b, me, api, esc, toast, labelOf, onTurn, onNames: () => { if (!disposed) update(b); }, onCount(counts) { cmCounts = counts; showCounts(); if (!hist.hidden) drawHistory(); } });
+  const cm = mountComments(cmtEl, { board: b, me, api, esc, toast, labelOf, onGoTo: goTo, onTurn, onNames: () => { if (!disposed) update(b); }, onCount(counts) { cmCounts = counts; showCounts(); if (!hist.hidden) drawHistory(); } });
   update(b);
   apply();
   beat();
   return {
     get id() { return b.id; },
     update,
+    focusComment(id) { showSide("comments"); return cm.focusComment(id); },
     onEvent(e) {
       if (e.id === b.id) { clearTimeout(refetchT); refetchT = setTimeout(refetch, 300); return; }
       if (e.kind === "board.presence" || e.kind === "board.view") { if (e.boardId === b.id) (e.kind === "board.view" ? follow : setRoom)(e); return; }

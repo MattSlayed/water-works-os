@@ -73,3 +73,51 @@ test("D1 (G13): a reply joins its root's thread and card; refusals for a gone, a
   act(s, "P-008", "archive_comment", { boardId: b.id, commentId: root });
   assert.match(act(s, "P-008", "comment_on_board", { boardId: b.id, text: "x", replyTo: root }).reason, /is archived/);
 });
+
+// ---- D2 (G13): the comment link, threads, the agent's answer, the bell ----
+const escT = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+test("D2 (G13): a mention links to its comment on the board; other notifications link as before", async () => {
+  const { notificationsHtml, noteHref } = await import("../web/board-comments.js");
+  assert.equal(noteHref({ aboutId: "BRD-1", aboutType: "Board", commentId: "BCM-00002" }), "#/board/BRD-1/BCM-00002");
+  assert.equal(noteHref({ aboutId: "BRD-1", aboutType: "Board", commentId: null }), "#/board/BRD-1");
+  assert.equal(noteHref({ aboutId: "AST 1", aboutType: "Asset" }), "#/asset/AST%201");
+  assert.equal(noteHref({ aboutId: null }), null);
+  assert.match(notificationsHtml([{ id: "N", message: "m", aboutId: "BRD-1", aboutType: "Board", commentId: "BCM-1", at: "2026-11-19T09:00:00Z" }], escT), /href="#\/board\/BRD-1\/BCM-1"/);
+  // the board route opens the comment
+  assert.match(src("web/app.js"), /async board\(arg\) \{[\s\S]*?let \[id, commentId\] = arg\.split\("\/"\)[\s\S]*?focusComment\(commentId\)/);
+  assert.match(src("web/board.js"), /focusComment\(id\) \{ showSide\("comments"\); return cm\.focusComment\(id\); \}/);
+});
+
+test("D2 (G13): threads put each root's replies under it, a reply without its root at the top level", async () => {
+  const { threadOf } = await import("../web/board-comments.js");
+  const c = (id, replyTo = null) => ({ id, replyTo });
+  const list = [c("A"), c("B"), c("a1", "A"), c("x1", "GONE"), c("b1", "B"), c("a2", "A")];
+  assert.deepEqual(threadOf(list).map((t) => `${t.c.id}:${t.depth}`), ["A:0", "a1:1", "a2:1", "B:0", "b1:1", "x1:0"]);
+});
+
+test("D2 (G13): a comment the agent answered links to its chat; Reply on an open board", async () => {
+  const { answerOf, commentHtml } = await import("../web/board-comments.js");
+  const board = { cards: [{ id: "c3", kind: "chat", opts: { turns: [{ commentId: "BCM-2" }] } }, { id: "c4", kind: "note", opts: {} }] };
+  assert.equal(answerOf(board, "BCM-2"), "c3");
+  assert.equal(answerOf(board, "BCM-9"), null);
+  const html = commentHtml({ id: "BCM-2", authorId: "P-1", text: "@agent why", at: "2026-11-19T09:00:00Z", mentions: [] }, { esc: escT, names: new Map(), where: "", removable: false, reply: true, answer: "c3", depth: 1 });
+  assert.match(html, /data-goto="c3"[^>]*>Agent answered in the chat/);
+  assert.match(html, /data-reply="BCM-2"/);
+  assert.match(html, /class="bcm bcm-reply"/);
+  assert.doesNotMatch(commentHtml({ id: "BCM-3", authorId: "P-1", text: "t", at: "x", mentions: [] }, { esc: escT, names: new Map(), where: "", removable: false }), /data-reply|data-goto/);
+  // the post sends replyTo, and the panel's goTo is the board's
+  assert.match(src("web/board-comments.js"), /replyTo: replying/);
+  assert.match(src("web/board.js"), /mountComments\(cmtEl, \{[^}]*onGoTo: goTo/);
+});
+
+test("D2 (G13): the bell counts what is newer than its last opening; the toast links; no menu item", async () => {
+  const { unreadCount } = await import("../web/board-comments.js");
+  const l = [{ at: "2026-11-19T10:00:00Z" }, { at: "2026-11-19T09:00:00Z" }, { at: "2026-11-18T09:00:00Z" }];
+  assert.equal(unreadCount(l, ""), 3);
+  assert.equal(unreadCount(l, "2026-11-19T09:00:00Z"), 1);
+  const html = src("web/index.html"), app = src("web/app.js");
+  assert.match(html, /<div class="status">[\s\S]*<button[^>]*id="bell"[^>]*aria-expanded="false"[\s\S]*<\/div>/);
+  assert.equal((html.match(/data-nav=/g) || []).length, 7);
+  assert.match(app, /wwos\.seen\.\$\{state\.user\}/); // per person
+  assert.match(app, /toast\(l\[0\]\.message, noteHref\(l\[0\]\)\)/);
+});
