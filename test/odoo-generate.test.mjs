@@ -358,3 +358,40 @@ test("every record carries create_date and write_date, deterministic and never a
   assert.equal(req("WO-26043").write_date <= data.now, true);
   assert.ok(req("WO-26042").write_date >= req("WO-26042").x_done_at, "a closed request was last written at its close");
 });
+
+// ---- review round 2 ----
+const LIFT = /^pump_(overhaul|seal|ring2|ringfail)$/; // a split-case pump's seal and ring jobs lift the upper casing too
+
+test("planted stories are not confounded: HLP-B's seal jobs are the planted ones, permit waits stay off every other planted pump", () => {
+  const live = recs("maintenance.request").filter((r) => stageOf(r) !== "Cancelled");
+  const hlpbSeals = live.filter((r) => tagOfEq(r.equipment_id) === "HLP-B" && r.x_job_type === "pump_seal");
+  assert.deepEqual(hlpbSeals.map((r) => r.x_planted), hlpbSeals.map(() => "repeat_seal_blocked_flush"));
+  assert.equal(hlpbSeals.length, live.filter((r) => r.x_planted === "repeat_seal_blocked_flush").length);
+  const otherPlanted = new Set(live.filter((r) => r.x_planted && r.x_planted !== "permit_waits").map((r) => r.equipment_id));
+  const waits = live.filter((r) => r.x_planted === "permit_waits");
+  assert.equal(waits.length, 7);
+  for (const r of waits) assert.ok(!otherPlanted.has(r.equipment_id), `${r.name} on ${tagOfEq(r.equipment_id)}`);
+});
+
+test("confined-space permits go to holders of a valid confined-space certificate, except the planted lapse", () => {
+  const skills = recs("hr.employee.skill"), conf = recs("x_permit").filter((p) => p.kind === "confined_space" && p.x_planted !== "competency_lapse_late");
+  assert.ok(conf.length >= 10);
+  for (const p of conf) {
+    const s = skills.find((x) => x.employee_id === p.receiver_id && byId("hr.skill", x.skill_id).x_key === "confined-space");
+    assert.ok(s && s.x_valid_from <= p.issued_at.slice(0, 10) && s.x_expiry >= p.issued_at.slice(0, 10), `${p.name} ${byId("hr.employee", p.receiver_id).name}`);
+  }
+  // the lapse audit's permits carry the key too
+  assert.equal(recs("x_permit").filter((p) => p.x_planted === "competency_lapse_late").length, 2);
+});
+
+test("casing lifts: every lift issues the lift kit, and generated overhauls keep 330 days clear of every other lift on the pump", () => {
+  const lifts = recs("maintenance.request").filter((r) => LIFT.test(r.x_job_type) && stageOf(r) !== "Cancelled");
+  for (const r of lifts.filter((x) => stageOf(x) === "Done")) {
+    const codes = issued(r).map(([c]) => c);
+    for (const c of ["STK-4109", "STK-4114", "STK-4116", "STK-4601"]) assert.ok(codes.includes(c), `${r.name} ${r.x_job_type} issued no ${c}`);
+  }
+  for (const g of lifts.filter((r) => r.x_job_type === "pump_overhaul" && r.name.startsWith("MR/") && !r.x_planted))
+    for (const l of lifts.filter((r) => r !== g && r.equipment_id === g.equipment_id))
+      assert.ok(Math.abs(days(g.schedule_date, l.schedule_date)) >= 330, `${g.name} ${tagOfEq(g.equipment_id)} is ${Math.round(Math.abs(days(g.schedule_date, l.schedule_date)))} days from ${l.name} (${l.x_job_type})`);
+  assert.ok(lifts.filter((r) => r.x_job_type === "pump_overhaul" && r.name.startsWith("MR/") && !r.x_planted).length >= 4, "generated overhauls remain");
+});

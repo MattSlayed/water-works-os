@@ -49,14 +49,17 @@ Everything lives under `emulators/odoo/`. Nothing in `src/`, `web/`, the seed or
      `context.active_test` is false or the domain names `active`. `read` by id still returns them.
 6. **Methods:** only the six in scope: `search_read`, `read`, `search_count`, `fields_get`, `create` and `write`.
    - Domains support `= != in not-in like ilike not-like not-ilike =like =ilike < <= > >=` and prefix `& | !`, with an
-     implicit `&`. In the like family `%` and `_` are wildcards; `like`/`ilike` wrap the value in `%`, `=like`/`=ilike`
-     don't, and the negative ones also match empty values. Odoo's `(1, '=', 1)` and `(0, '=', 1)` leaves are TRUE and FALSE.
-   - A negative `limit` or `offset` is a ValueError. `display_name` reads on every model.
+     implicit `&`. In the like family `%` and `_` are wildcards and `\` escapes the next character, as in Postgres;
+     `like`/`ilike` wrap the value in `%`, `=like`/`=ilike` don't, and the negative ones also match empty values. Odoo's
+     `(1, '=', 1)` and `(0, '=', 1)` leaves are TRUE and FALSE.
+   - A negative `limit` or `offset` is a ValueError. `display_name` reads on every model and works in domains and `order`.
    - x2many writes take a plain id list or the commands `(6, 0, ids)`, `(4, id)`, `(3, id)` and `(5,)`.
    - Service, method, model and field names are looked up as own properties; `__proto__`, `constructor`, `toString`
      and the like are invalid field names.
-   - On a many2one, `=` and `in` compare ids, and `like`/`ilike` compare the display name.
-   - On an id list, `=` and `in` mean "contains".
+   - On a many2one, `=` and `in` compare ids, and `like`/`ilike` compare the display name. Given a name (a string, or a
+     list of strings), `=`, `!=`, `in` and `not in` compare the display name: Odoo's name search.
+   - On an id list, `=` and `in` mean "contains" (by id, or by display name given strings), `= False` means empty and
+     `!= False` non-empty, and the like family matches any linked record's display name.
    - Not supported: `search`, `unlink`, `name_search`, dotted paths and `child_of`. Each raises a clear error.
 7. **`maintenance.request.name` is the work-order reference.**
    - All 44 WaterOS work orders appear under their own ids (`WO-26001`…`WO-26044`), with WaterOS's asset,
@@ -133,16 +136,24 @@ Added after review round 1 (2026-11-20):
     - Generated overhauls are at least 330 days apart, keep 45 days clear of every WaterOS work order on the pump and
       330 days clear of every fixed casing lift, and take 8–12 h, above SOP rev D's 385 minutes of steps.
     - WO-26009 (EXE-H06) keeps WaterOS's 6 h, below SOP rev D's 6.4 h: WaterOS is the source of its hours.
-    - Every casing lift issues seals, a casing gasket, an O-ring kit and anti-seize.
+    - On a split-case pump the seal and ring jobs (`pump_seal`, `pump_ring2`, `pump_ringfail`) lift the upper casing too.
+      Every casing lift issues the lift kit: a mechanical seal (at least 1), a casing gasket, an O-ring kit and
+      anti-seize. So every lift renews the seals.
+    - The 330 days count from every other lift on the pump: WaterOS's EXE work orders, the planted lifts (WO-26042 is
+      HLP-B's third) and generated seal jobs. A generated breakdown within 330 days of a lift is not a seal failure,
+      because the seals are new. So at seed 11 every seal job is a planted one or WO-26042 (round 2).
 21. **Parts.** Every job except an unplanted breakdown is kitted ahead: if the projected stock at the job's start is
     short, a normal PO (late 0) is placed to land 3 days before. A generated PM that still can't be kitted moves to the
     kit's arrival, so no preventive job waits for parts. Planted jobs, permit-wait jobs included, wait only where their
     story is a stock-out (the mid-strip sleeve, the valve actuator). An unplanted breakdown that waits says why in its
     notes, naming the PO. `stock.move` create/write keeps `stock.quant`: an assigned move out of a bin reserves, a done
-    move moves the quantity (a new bin gets a quant).
+    move moves the quantity (a new bin gets a quant). A move's `product_uom_qty` is above 0 and its `quantity` is never
+    negative, at every access level. A move needs `product_id`, `location_id` and `location_dest_id`. A done move can't
+    be cancelled: that raises a UserError, as in Odoo (make a return).
 22. **Dates and the clock.** Every generated record has `create_date` and `write_date`: its first and last datetime
     up to "now" (`START 00:00:00` when it has none). The dataset carries `now` = `2026-10-14 23:59:59`; the store's
     clock starts there and moves one second per create or write, so later writes always have a later `write_date`.
+    A quant that a move creates or changes takes that write's time as its `create_date` / `write_date`.
 23. **Competency lapses keep people off the matching work**, except the planted `competency_lapse_late`:
     P-029's millwright trade (2026-09-30) from all work, P-033's rigging (2026-06-15) from casing lifts and P-034's LOTO
     (2026-07-31) from permit work. A generated job that lands on a lapsed person goes to another of the same trade.
@@ -158,6 +169,21 @@ Added after review round 1 (2026-11-20):
       shelf; the mid-strip note gives the same number as the cycle count.
 26. **Accepted, as in Odoo:** a technician sees PO-line prices through `stock.move` (`price_unit`, the
     `purchase_line_id` name); `fields_get` ignores `allfields`; a many2one orders by id, not by its display name.
+
+Added after review round 2 (2026-11-20):
+
+27. **Values are checked on create and write**, at every access level, with a ValidationError as in Odoo.
+    - Each type takes its own kind of value. `char`/`text` take a string, `integer`/`float` a finite number, `boolean`
+      a boolean, `date`/`datetime` a `YYYY-MM-DD[ HH:MM:SS]` string, `many2one` an integer id, and `selection` one of
+      its values. `json` takes anything. `false` empties any field.
+    - Selections declared: `maintenance.request` `maintenance_type` and `priority`, `stock.move` `state`, and `x_permit`
+      `kind` and `state`. `fields_get` lists their values.
+    - Required: `maintenance.request.name`, and `stock.move` `product_id`, `location_id` and `location_dest_id`.
+28. **Confined space.** Only the filter inspections (`filter_pm`) are confined-space work, and only holders of the
+    certificate do them (the fitters and P-042). A clarifier drive repair (`clar_cm`) is under a general permit.
+29. **Planted stories don't overlap.** The 7 `permit_waits` jobs are on equipment that no other planted story uses. No
+    generated breakdown falls within 75 days of a planted lift, so HLP-B's seal jobs are exactly the 3 planted ones.
+    The `competency_lapse_late` permits carry the key, as do its requests and HSE event.
 
 ### Tasks
 
@@ -198,6 +224,12 @@ Added after review round 1 (2026-11-20):
   `create_date`/`write_date`, `active_test`, quant-keeping moves; overhauls vs inspections, kits ahead, lapses, the
   issue/note alignment. Tests: a technician key refused over HTTP (escalation, deactivating admin, private fields,
   SOP body, quants, `x_planted`); live drift of every WaterOS work order, EXE reading and competency.
+- [x] **A1.6 Review round 2** (rulings 20, 21, 27–29): positive move quantities, required locations, no cancelling a
+  done move, value types and required fields, like escapes, `display_name` and names in domains, quant dates; HLP-B's
+  fourth seal job and permit waits off planted pumps, confined-space permits to certificate holders, the lift kit on
+  every lift and overhaul spacing from every lift, the lapse permits tagged. Tests: negative and string quantities,
+  a missing destination and cancelling a done move refused over HTTP; the domain and type cases; the four data
+  findings checked over the whole dataset.
 - [x] **A1.4 Full suite** green (983 tests before this phase plus the new ones), with no change outside
   `emulators/odoo/`, `test/odoo-*.test.mjs` and this plan.
 
@@ -214,6 +246,9 @@ Added after review round 1 (2026-11-20):
   - 81 equipment.
 - After review round 1: 1.05 MB, about 50 ms; 322 maintenance requests (MR numbers renumbered, last MR/2026/0278),
   367 stock moves, 80 purchase orders (2 emergency, both planted), 185 permits, 13 HSE events, 112 documents.
+- After review round 2: 1.03 MB, about 60 ms; 318 maintenance requests (last MR/2026/0274, 233 with as-found readings),
+  350 stock moves, 77 purchase orders (2 emergency, both planted), 182 permits (12 confined-space), 13 HSE events,
+  112 documents, 34 quants.
 
 ## Phase A2 — WaterOS ↔ Odoo
 

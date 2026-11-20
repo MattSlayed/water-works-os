@@ -277,12 +277,15 @@ export function generateOdoo(seed = 11) {
   def("product.product", { seller_id: m2o("res.partner") }, { types: { x_wwos_erp_no: "json" } });
   def("stock.location", { location_id: m2o("stock.location") });
   def("stock.quant", { product_id: m2o("product.product"), location_id: m2o("stock.location") });
-  def("stock.move", { product_id: m2o("product.product"), location_id: m2o("stock.location"), location_dest_id: m2o("stock.location"), x_request_id: m2o("maintenance.request"), purchase_line_id: m2o("purchase.order.line") });
+  def("stock.move", { product_id: m2o("product.product"), location_id: m2o("stock.location"), location_dest_id: m2o("stock.location"), x_request_id: m2o("maintenance.request"), purchase_line_id: m2o("purchase.order.line") },
+    { types: { product_uom_qty: "float", quantity: "float", price_unit: "float", state: ["draft", "waiting", "confirmed", "assigned", "done", "cancel"] } });
   def("purchase.order", { partner_id: m2o("res.partner"), user_id: m2o("res.users"), order_line: o2m("purchase.order.line"), x_request_id: m2o("maintenance.request") }, { minAccess: "supervisor" });
   def("purchase.order.line", { order_id: m2o("purchase.order"), product_id: m2o("product.product") }, { minAccess: "supervisor" });
   def("maintenance.request", { equipment_id: m2o("maintenance.equipment"), category_id: m2o("maintenance.equipment.category"), maintenance_team_id: m2o("maintenance.team"), stage_id: m2o("maintenance.stage"),
-    user_id: m2o("res.users"), owner_user_id: m2o("res.users"), x_parts_used: m2m("stock.move"), x_permit_id: m2o("x_permit") }, { types: { x_as_found: "json", x_as_left: "json" } });
-  def("x_permit", { equipment_id: m2o("maintenance.equipment"), request_id: m2o("maintenance.request"), issuer_id: m2o("hr.employee"), receiver_id: m2o("hr.employee") }, { types: { isolations: "json" } });
+    user_id: m2o("res.users"), owner_user_id: m2o("res.users"), x_parts_used: m2m("stock.move"), x_permit_id: m2o("x_permit") },
+    { types: { x_as_found: "json", x_as_left: "json", maintenance_type: ["corrective", "preventive"], priority: ["0", "1", "2", "3"] } });
+  def("x_permit", { equipment_id: m2o("maintenance.equipment"), request_id: m2o("maintenance.request"), issuer_id: m2o("hr.employee"), receiver_id: m2o("hr.employee") },
+    { types: { isolations: "json", kind: ["general", "electrical", "chemical", "confined_space"], state: ["draft", "issued", "closed"] } });
   def("x_hse.event", { equipment_id: m2o("maintenance.equipment"), request_id: m2o("maintenance.request"), reported_by_id: m2o("hr.employee"), employee_id: m2o("hr.employee") }, { minAccess: "supervisor" });
   def("documents.folder");
   def("documents.document", { folder_id: m2o("documents.folder"), x_equipment_category: m2o("maintenance.equipment.category"), equipment_id: m2o("maintenance.equipment") }, { types: { x_steps: "json", x_points: "json" } });
@@ -458,23 +461,30 @@ export function generateOdoo(seed = 11) {
   const techFor = (pool, t, johan = 0) => (johan && t < at(P[JOHAN].retired) && chance(johan) ? JOHAN : pick(pool));
   const workHour = (t) => t + (7 + int(0, 2)) * HOUR + int(0, 3) * 15 * 60000;
   const pumps = Object.values(eq).filter((e) => e.tpl === "centrifugal_pump");
-  // generated annual overhauls keep clear of WaterOS's pump work orders and of every fixed casing lift (ruling 20)
-  const woDates = {}, liftDates = { "HLP-A": [at("2025-09-09")], "HLP-E": [at("2025-06-17")], "RWP-A": [at("2026-05-21")] }; // + the planted overhauls
+  // the planted casing lifts (WO-26042 is HLP-B's third): no generated breakdown in the same weeks on these pumps
+  const PLANTED_PUMP = { "HLP-A": ["2025-09-09", "2025-10-21", "2026-01-21"], "HLP-E": ["2025-06-17", "2025-12-03"], "RWP-A": ["2026-05-21"], "RWP-B": ["2026-04-09"], "HLP-C": ["2026-09-22"], "HLP-B": ["2025-06-24", "2025-11-12", "2026-03-03"] };
+  const plantedNear = (tag, t) => (PLANTED_PUMP[tag] || []).some((d) => Math.abs(at(d) - t) < 75 * DAY);
+  // Every casing lift (overhaul, seal or ring job) renews the seals (ruling 20). Generated overhauls keep 45 days clear of
+  // WaterOS's pump work orders and 330 days clear of every other lift; a generated breakdown within 330 days of a lift is
+  // not a seal failure.
+  const woDates = {}, liftDates = {};
   for (const l of WORK_ORDERS.split("\n")) { const [wo, , tag, , , , planned, closed] = l.split("|"); (woDates[tag] ??= []).push(at(closed || planned)); if (EXE[wo]) (liftDates[tag] ??= []).push(at(closed)); }
+  for (const [tag, ds] of Object.entries(PLANTED_PUMP)) for (const d of ds) (liftDates[tag] ??= []).push(at(d));
   const near = (list, t, days) => (list || []).some((x) => Math.abs(x - t) < days * DAY);
   const HORIZON = T1 + 30 * DAY;
-  // planted dates: no generated overhaul in the same weeks on these pumps
-  const PLANTED_PUMP = { "HLP-A": ["2025-09-09", "2025-10-21", "2026-01-21"], "HLP-E": ["2025-06-17", "2025-12-03"], "RWP-A": ["2026-05-21"], "RWP-B": ["2026-04-09"], "HLP-C": ["2026-09-22"], "HLP-B": ["2025-06-24", "2025-11-12"] };
-  const plantedNear = (tag, t) => (PLANTED_PUMP[tag] || []).some((d) => Math.abs(at(d) - t) < 75 * DAY);
 
   pumps.forEach((e, i) => {
+    const lifts = (liftDates[e.tag] ??= []);
     for (let t = T0 + (3 + i * 14) * DAY; t < HORIZON; t += 182 * DAY) job({ eq: e, type: "pump_vib", kind: "preventive", start: workHour(t), hours: rd(num(1.5, 2.5), 1), tech: techFor(mill, t, 0.4) });
-    for (let t = T0 + (40 + i * 27) * DAY; t < HORIZON; t += 365 * DAY) if (!near(woDates[e.tag], t, 45) && !near(liftDates[e.tag], t, 330) && !plantedNear(e.tag, t)) job({ eq: e, type: "pump_overhaul", kind: "preventive", start: workHour(t), hours: rd(num(8, 12), 1), tech: techFor(mill, t, 0.55) });
+    for (let t = T0 + (40 + i * 27) * DAY; t < HORIZON; t += 365 * DAY) if (!near(woDates[e.tag], t, 45) && !near(lifts, t, 330)) lifts.push(job({ eq: e, type: "pump_overhaul", kind: "preventive", start: workHour(t), hours: rd(num(8, 12), 1), tech: techFor(mill, t, 0.55) }).start);
     const n = int(1, 2);
     for (let k = 0; k < n; k++) {
       const t = T0 + num(10, 540) * DAY;
       if (plantedNear(e.tag, t)) continue;
-      job({ eq: e, type: pick(["pump_seal", "pump_seal", "pump_vibcm", "pump_brg"]), kind: "corrective", start: workHour(t), tech: techFor(mill, t, 0.5) });
+      let type = pick(["pump_seal", "pump_seal", "pump_vibcm", "pump_brg"]);
+      if (type === "pump_seal" && near(lifts, t, 330)) type = pick(["pump_vibcm", "pump_brg"]);
+      const j = job({ eq: e, type, kind: "corrective", start: workHour(t), tech: techFor(mill, t, 0.5) });
+      if (type === "pump_seal") lifts.push(j.start);
     }
   });
   const others = (tpl) => Object.values(eq).filter((e) => e.tpl === tpl);
@@ -503,7 +513,7 @@ export function generateOdoo(seed = 11) {
   }
   for (let t = T0 + 16 * DAY; t < HORIZON; t += 30 * DAY) job({ eq: eq["GEN-1"], type: "gen_test", kind: "preventive", start: workHour(t), hours: 1, tech: techFor(elec, t) });
   job({ eq: eq["GEN-1"], type: "gen_cm", kind: "corrective", start: workHour(at("2025-11-18")), tech: "P-035" });
-  others("filter").forEach((e, i) => { for (let t = T0 + (45 + i * 40) * DAY; t < HORIZON; t += 365 * DAY) job({ eq: e, type: "filter_pm", kind: "preventive", start: workHour(t), hours: rd(num(4, 6), 1), tech: techFor([...fitters, "P-041", "P-042"], t) }); });
+  others("filter").forEach((e, i) => { for (let t = T0 + (45 + i * 40) * DAY; t < HORIZON; t += 365 * DAY) job({ eq: e, type: "filter_pm", kind: "preventive", start: workHour(t), hours: rd(num(4, 6), 1), tech: techFor([...fitters, "P-042"], t) }); }); // confined-space holders
   others("reservoir").forEach((e, i) => { const t = T0 + (200 + i * 30) * DAY; job({ eq: e, type: "res_pm", kind: "preventive", start: workHour(t), hours: rd(num(3, 5), 1), tech: techFor(fitters, t) }); });
 
   // WaterOS's work orders, with their own ids, dates and hours (ruling 7)
@@ -549,13 +559,14 @@ export function generateOdoo(seed = 11) {
     parts: [["STK-4501", 1]], emergency: { supplier: "riverside", lead: 21, late: 5 }, notes: ["Outlet valve will not stroke, actuator motor burnt out. No spare actuator on site: F03 out of service, outlet on the manual handwheel until the new one comes."] });
   plant({ eq: eq["BWP-B"], type: "pump_coupling", start: at("2026-10-02 07:30:00"), tech: "P-029", planted: "competency_lapse_late", failure: "VIB-HIGH", cause: "Coupling elements worn", parts: [["STK-4102", 1]], notes: ["Coupling elements worn, replaced. Aligned 0.04 mm."] });
   plant({ eq: eq["BLW-B"], type: "blower_cm", start: at("2026-10-06 07:30:00"), tech: "P-029", planted: "competency_lapse_late", failure: "BELT-WEAR", cause: "Belts stretched", parts: [["STK-4202", 1]], notes: ["Belts stretched past adjustment, new set fitted, deflection 10 mm."] });
-  // repeated permit waits: seven generated correctives whose issuer was not on site (Saturday call-outs)
-  const pw = jobs.filter((j) => j.kind === "corrective" && !j.name && !j.planted && /^(pump_seal|pump_vibcm|blower_cm|clar_cm|valve_cm)$/.test(j.type) && j.start < T1 - 7 * DAY).sort((a, b) => a.start - b.start);
+  // repeated permit waits: seven generated correctives whose issuer was not on site (Saturday call-outs), on equipment no
+  // other planted story touches
+  const plantedEq = new Set(jobs.filter((j) => j.planted).map((j) => j.eq));
+  const pw = jobs.filter((j) => j.kind === "corrective" && !j.name && !j.planted && !plantedEq.has(j.eq) && /^(pump_seal|pump_vibcm|blower_cm|clar_cm|valve_cm)$/.test(j.type) && j.start < T1 - 7 * DAY).sort((a, b) => a.start - b.start);
   for (let k = 0; k < 7; k++) {
     const j = pw[Math.floor((k + 0.5) * pw.length / 7)], d = new Date(j.start), sat = j.start + ((6 - d.getUTCDay() + 7) % 7) * DAY;
     Object.assign(j, { start: Math.min(sat, T1 - 3 * DAY), planted: "permit_waits", permitWait: rd(num(3.5, 8), 1), issuer: "P-010", issuerOff: true });
   }
-
   // ---- readings, failures and parts per job ----
   const FAIL = {
     pump_seal: ["SEAL-LEAK", ["Seal faces worn (normal wear)", "Seal ran dry on start-up after an outage", "O-rings hardened with age"], [5, 7.5]],
@@ -625,6 +636,8 @@ export function generateOdoo(seed = 11) {
         if (!j.asFound) { j.asFound = running(s, true); j.asLeft = running(s, false); }
         if (!j.notes.length) j.notes.push(`${j.cause}. ${j.type === "pump_brg" ? "Bearing" : "DE vibration"} back in band after the work.`);
       }
+      // every casing lift issues seals, a casing gasket, an O-ring kit and anti-seize (ruling 20)
+      if (LIFT.test(j.type)) for (const code of ["STK-4109", "STK-4114", "STK-4116", "STK-4601"]) if (!j.parts.some(([c]) => c === code)) j.parts.push([code, 1]);
       if (j.tech === JOHAN && !j.exe) j.notes.push(JOHAN_NOTES[johanNote++ % JOHAN_NOTES.length]);
     } else if (j.type === "blower_pm") {
       e.belt = (e.belt ?? num(9, 10.5)) + num(0.8, 1.8);
@@ -647,7 +660,7 @@ export function generateOdoo(seed = 11) {
     if (!j.notes.length && NOTE[j.type]) j.notes.push(NOTE[j.type](j.asFound || {}));
     if (!j.notes.length && j.cause) j.notes.push(`${j.cause}. Fixed and tested.`);
   }
-  const PERMIT_KIND = (j) => (j.type.startsWith("dosing") ? "chemical" : j.type === "filter_pm" || j.type === "clar_cm" ? "confined_space" : j.type === "gen_cm" || j.type === "valve_cm" ? "electrical" : "general");
+  const PERMIT_KIND = (j) => (j.type.startsWith("dosing") ? "chemical" : j.type === "filter_pm" ? "confined_space" : j.type === "gen_cm" || j.type === "valve_cm" ? "electrical" : "general");
   const TITLE = {
     pump_vib: "6-monthly vibration survey", pump_insp: "planned inspection (running readings, coupling and alignment)", pump_overhaul: "annual overhaul (wear rings, sleeves, seals)", pump_seal: "mechanical seal leaking", pump_vibcm: "high DE vibration", pump_brg: "high DE bearing temperature",
     pump_ring2: "fit the second wear ring", pump_ringfail: "loss of head and high vibration", pump_coupling: "coupling elements worn", blower_pm: "quarterly inspection (belts, inlet filter)", blower_brg: "annual bearing service",
@@ -739,7 +752,7 @@ export function generateOdoo(seed = 11) {
       permit = { name: j.name === "WO-26042" ? "PTW-0391" : `PTW-${++ptwN}`, kind: PERMIT_KIND(j), equipment_id: e.id, request_id: id, x_requested_at: dt(S0), issued_at: dt(issued), closed_at: false, state: "issued",
         issuer_id: P[issuer].emp, receiver_id: P[receiver].emp, x_wait_h: rd(wait, 1), x_issuer_on_site: !j.issuerOff,
         isolations: isos.map((p, k) => ({ ...p, lock_no: `L-${String(100 + ((e.id * 7 + k) % 300)).padStart(3, "0")}`, applied_by_id: P[issuer].emp, verified: true })),
-        x_note: j.issuerOff ? "Issuer not on site (Saturday call-out); receiver waited at the plant." : false, x_planted: j.planted === "permit_waits" || j.planted === "loto_near_miss_flush" ? j.planted : false };
+        x_note: j.issuerOff ? "Issuer not on site (Saturday call-out); receiver waited at the plant." : false, x_planted: ["permit_waits", "loto_near_miss_flush", "competency_lapse_late"].includes(j.planted) ? j.planted : false };
       rec.x_permit_issued_at = dt(issued);
     }
     if (inProgressFixed) started = Math.max(started, S0 + HOUR);
