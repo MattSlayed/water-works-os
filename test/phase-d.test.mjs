@@ -397,3 +397,18 @@ test("D review 2: a record with an empty audience still counts at the manager's 
   assert.equal(neededLevel(s.ont, "DRF-EMPTY"), "manager");
   assert.match(readFileSync(new URL("../src/boards.mjs", import.meta.url), "utf8"), /needs \\w\+; this board is/);
 });
+
+test("Phase F re-run: a 3D proposal naming the asset with its parts lights them on its figure; the asset alone shows its own 3D position", async () => {
+  const s = createSystem({ seed: 7 }), o = s.ont;
+  let b = o.get(act(s, "P-028", "create_board", { originId: "AST-85704" }).decision.objects[0]);
+  // the pre-fill already shows the pump in 3D, and a card already there isn't added twice: take it off first
+  act(s, "P-028", "update_board", { boardId: b.id, version: b.version, op: { op: "delete_card", id: b.cards.find((c) => c.kind === "model3d").id } });
+  b = o.get(b.id);
+  const r = await agentOf(s, scripted([put([{ kind: "model3d", ids: ["AST-85704", "PRT-HLP-B-13"] }, { kind: "model3d", ids: ["AST-85704"] }]), said("The wear ring [PRT-HLP-B-13].")])).ask(as(s, "P-028"), b.id, "show me the wear ring in 3D");
+  const now = o.get(b.id), turn = now.cards.find((c) => c.id === r.chatId).opts.turns.at(-1);
+  const made = now.cards.filter((c) => r.made.includes(c.id));
+  const fig = made.find((c) => c.kind === "figure"), m3 = made.find((c) => c.kind === "model3d");
+  assert.deepEqual([fig?.ref.ids, fig?.opts.parts], [["AST-85704"], ["PRT-HLP-B-13"]]);
+  assert.deepEqual(m3?.ref.ids, [o.get("AST-85704").positionId]);
+  assert.deepEqual(turn.refused ?? [], []);
+});

@@ -179,8 +179,12 @@ export function createBoardAgent({ ont, tel, actions, siteAgent, read = (id, w) 
       if (p.kind === "trend") return { kind: "trend", ref: { ids: ids.slice(0, 4), ...(Object.hasOwn(WINDOWS, p.window) ? { window: p.window } : {}) } };
       if (p.kind === "sheet" || p.kind === "cad") return { kind: p.kind, ref: { ids, sheet: p.sheet } };
       // parts of one asset with a figure light on its figure, since the plant model has no parts (Phase D ruling 7)
-      const parts = p.kind === "model3d" && ids.every((id) => view.get(id)?.type === "Part") ? [...new Set(ids.map((id) => view.get(id).assetId))] : [];
-      if (parts.length === 1 && !checkCard(ont, board, { kind: "figure", ref: { ids: parts } })) return { kind: "figure", ref: { ids: parts }, opts: { parts: ids.slice(0, 20) } };
+      // the asset named beside its own parts is the same ask (Phase F re-run: Claude names the pump with the ring)
+      const partIds = p.kind === "model3d" ? ids.filter((id) => view.get(id)?.type === "Part") : [];
+      const parts = partIds.length && ids.every((id) => partIds.includes(id) || partIds.some((x) => view.get(x).assetId === id)) ? [...new Set(partIds.map((id) => view.get(id).assetId))] : [];
+      if (parts.length === 1 && !checkCard(ont, board, { kind: "figure", ref: { ids: parts } })) return { kind: "figure", ref: { ids: parts }, opts: { parts: partIds.slice(0, 20) } };
+      // an asset alone in 3D is its own position in the plant model, the plant item a 3D card shows
+      if (p.kind === "model3d" && ids.every((id) => view.get(id)?.type === "Asset" && view.get(id).positionId)) return { kind: "model3d", ref: { ids: ids.map((id) => view.get(id).positionId) } };
       if (p.kind !== "assessment") return { kind: p.kind, ref: { ids } };
       return p === one && ran ? { kind: "assessment", ref: { ids: [ids[0]] }, opts: { result: { ...leaves(ran, w), by: viewer.id, at } } } : null;
     };
