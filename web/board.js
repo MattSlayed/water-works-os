@@ -645,21 +645,26 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone }) {
       const ctx = await api(`/api/assets/${enc(aid)}/context?level=${enc(b.minClearance)}`), pr = ctx.procedure;
       if (!pr) throw new Error("no released procedure");
       // my running job on this asset, read at my own view, whichever work order it is on; else the open ones to start
-      const { ex, wo, start } = jobChoice(ctx.openWork, await api(`/api/executions?personId=${enc(me.id)}`), ctx.asset.id);
-      Object.assign(x, { wo, ex });
+      // someone else's job under way is a line, never a Start; a supervisor may abandon it if their view holds it (review 2, M-2)
+      const exs = await api("/api/executions"), { ex, wo, start, busy } = jobChoice(ctx.openWork, exs.filter((e) => e.personId === me.id), ctx.asset.id, ctx.underWay);
+      const stale = busy && LEVELS.indexOf(me.clearance) >= LEVELS.indexOf("supervisor") ? exs.find((e) => e.workOrderId === busy && e.state === "running") : null;
+      Object.assign(x, { wo, ex, stale });
       const done = ex ? ex.steps.filter((s) => s.state === "done").length : 0;
       x.body.innerHTML = `<p class="meta">${esc(ctx.asset.tag || aid)} · ${esc(pr.title)} v${esc(pr.version)}${pr.id !== pid ? ` · released since this card was added, over ${esc(pid)}` : ""}</p>
-        ${ex ? `<p class="meta" role="status">Your job on ${esc(wo)}: ${done} of ${ex.steps.length} steps done</p>` : !start.length ? `<p class="meta">No open work order on this asset.</p>`
+        ${ex ? `<p class="meta" role="status">Your job on ${esc(wo)}: ${done} of ${ex.steps.length} steps done</p>` : busy ? `<p class="meta" role="status">A job is under way on ${esc(busy)}. One job runs on an asset at a time.</p>${stale ? `<div class="btns"><button class="btn" type="button" data-abandon>Abandon job</button></div>` : ""}` : !start.length ? `<p class="meta">No open work order on this asset.</p>`
           : `${start.length > 1 ? `<p class="meta">${start.length} open jobs here. Pick the one you are starting:</p>` : ""}<div class="btns">${start.map((id) => `<button class="btn${start.length === 1 ? " primary" : ""}" type="button" data-start="${esc(id)}">Start job · ${esc(id)}</button>`).join("")}</div><p class="meta">One job runs on an asset at a time.</p>`}
         ${procedureHtml(procedureRows(pr, ctx.specs, ex), esc, { next: ex?.steps.find((s) => s.state === "todo")?.step ?? null })}<p class="bprov">Released procedure · spec bands seeded, synthetic · readings: WaterOS field records · synthetic</p>`;
       if (x.wired) return;
       x.wired = true;
       x.body.addEventListener("click", async (e) => {
-        const btn = e.target.closest("[data-start], [data-tick]");
+        const btn = e.target.closest("[data-start], [data-tick], [data-abandon]");
         if (!btn) return;
+        const why = btn.hasAttribute("data-abandon") ? prompt(`Why is the job on ${x.stale.workOrderId} abandoned?`) : null;
+        if (btn.hasAttribute("data-abandon") && !why?.trim()) return;
         btn.disabled = true;
         try {
-          if (btn.hasAttribute("data-start")) await api("/api/actions/start_execution", { method: "POST", body: { params: { workOrderId: btn.dataset.start, personId: me.id } } });
+          if (why) await api("/api/actions/abandon_execution", { method: "POST", body: { params: { executionId: x.stale.id, reason: why.trim() } } });
+          else if (btn.hasAttribute("data-start")) await api("/api/actions/start_execution", { method: "POST", body: { params: { workOrderId: btn.dataset.start, personId: me.id } } });
           else await api("/api/actions/complete_step", { method: "POST", body: { params: { executionId: x.ex.id, step: Number(btn.dataset.tick), value: x.body.querySelector("[data-val]")?.value.trim() || null } } });
         } catch (err) { toast(err.message); } // a lock or a refusal: the action's own sentence
         if (!disposed && cards.get(x.card.id) === x) renderProcedure(x);

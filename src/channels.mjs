@@ -2,6 +2,7 @@
 // Copilot answers questions; replies go out through the send_message action like any other write.
 // shortcut: a stub transport (POST /api/channels/:id/inbound); a WhatsApp Business adapter calls inbound() the same way.
 import { parseMessage } from "./parse.mjs";
+import { runningJobOf } from "./actions.mjs";
 
 let seq = 0;
 export const channelIds = { get: () => seq, reserve: (n) => { seq = Math.max(seq, n); } }; // see actionIds
@@ -22,7 +23,7 @@ export function createChannels({ ont, tel, actions, runtime, copilot, audit }) {
     const thread = ont.list("Message", (m) => m.channelId === ch.id);
     const last = thread[thread.length - 1];
     const awaiting = last && last.direction === "out" && last.awaiting ? last.awaiting : null;
-    const execution = sender.type === "Person" ? ont.list("Execution", (e) => e.personId === sender.id && e.state === "running")[0] || null : null;
+    const execution = sender.type === "Person" ? runningJobOf(ont, sender.id) : null;
     const parsed = parseMessage({ text }, { group: !!ch.groupName, awaiting, execution });
     const id = `MSG-I${String(++seq).padStart(5, "0")}`;
     if (parsed.kind === "offtopic" || (ch.groupName && !["progress", "issue"].includes(parsed.kind))) {

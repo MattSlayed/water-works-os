@@ -173,6 +173,19 @@ function canReadSource(ont, c, builderId, source, attachmentId) {
 }
 const notFile = (d) => { if (d.verdict !== "file") throw new Error(d.verdict === "person" ? `${d.id} goes to a person` : `${d.id} needs review`); };
 
+// One job runs on an asset at a time (Phase B ruling 13); a job left running on a closed or cancelled work order holds nothing (review 2, I-1).
+function oneJob(ont, asset) {
+  const live = (e) => e.assetId === asset.id && e.state === "running" && !["closed", "cancelled"].includes(ont.get(e.workOrderId)?.state);
+  if (ont.list("Execution", live).length) throw new Error(`${asset.positionTag || asset.id} already has a running job; one job runs on an asset at a time`);
+}
+// Cancelling a work order cancels its running job, steps left as they are; returns the undo.
+function cancelJobs(ont, woId) {
+  const undo = ont.list("Execution", (e) => e.workOrderId === woId && e.state === "running").map((e) => setProps(ont, e.id, { state: "cancelled" }));
+  return () => undo.forEach((f) => f());
+}
+// The person's running job, the latest started first, so chat intake picks the same one every time (review 2, M-1).
+export const runningJobOf = (src, personId) => src.list("Execution", (e) => e.personId === personId && e.state === "running")
+  .sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)) || String(b.id).localeCompare(String(a.id)))[0] || null;
 // A job follows the procedure version released when it starts; shared by start_execution and the sampling round.
 function openExecution(ont, wo, personId, proc, at) {
   // performance data: the person, their own supervisor and engineers (the manager sees everything)
@@ -401,13 +414,15 @@ export const ACTIONS = {
   }),
   create_work_order: def("act", "act", ["assetId", "title"], (ont, p, ctx) => {
     const wo = create(ont, { id: nextId("WO-N"), type: "WorkOrder", assetId: p.assetId, title: p.title, kind: p.kind || "CM", priority: p.priority || "P3", state: "requested", requested: ctx.now(), source: p.source || null }, [["TARGETS", p.assetId]]);
-    return { objects: [wo.id], revert: () => setProps(ont, wo.id, { state: "cancelled" }) };
+    return { objects: [wo.id], revert: () => { setProps(ont, wo.id, { state: "cancelled" }); cancelJobs(ont, wo.id); } };
   }),
   update_work_order: def("act", "propose", ["workOrderId", "patch"], (ont, p, ctx) => {
     const keys = Object.keys(p.patch || {});
     if (!keys.length || keys.some((k) => !PATCHABLE.includes(k))) throw new Error(`patch may only change: ${PATCHABLE.join(", ")}`);
     if (keys.some((k) => p.patch[k] !== null && !["string", "number"].includes(typeof p.patch[k]))) throw new Error("patch values must be text or numbers");
-    return { objects: [p.workOrderId], revert: setProps(ont, p.workOrderId, p.patch) };
+    const undoJobs = p.patch.state === "cancelled" ? cancelJobs(ont, p.workOrderId) : () => {};
+    const undo = setProps(ont, p.workOrderId, p.patch);
+    return { objects: [p.workOrderId], revert: () => { undoJobs(); return undo(); } }; // undo() reports the fields kept
   }),
   draft_document: def("draft", "act", ["kind", "title", "body"], (ont, p, ctx) => {
     const d = create(ont, { id: nextId("DRF"), type: "Draft", minClearance: ctx.actor.kind === "agent" ? ctx.actor.clearance : null, audience: Array.isArray(p.audience) ? p.audience.map(String) : null, kind: p.kind, title: p.title, body: p.body, data: p.data || null, aboutId: p.aboutId || null, assetId: p.assetId || null, created: ctx.now(), state: "draft" }, [["ABOUT", p.aboutId]]);
@@ -526,7 +541,7 @@ export const ACTIONS = {
     if (["closed", "cancelled"].includes(wo.state)) throw new Error(`${wo.id} is ${wo.state}`);
     if (wo.assigneeId && wo.assigneeId !== p.personId && !atLeast(ctx, "supervisor")) throw new Error(`${wo.id} is assigned to ${wo.assigneeId}`);
     // one job runs on an asset at a time, whichever work order it is on: a pump is not overhauled twice at once (Phase B review 1)
-    if (ont.list("Execution", (e) => e.assetId === wo.assetId && e.state === "running").length) throw new Error(`${(asset && asset.positionTag) || wo.assetId} already has a running job; one job runs on an asset at a time`);
+    oneJob(ont, asset || { id: wo.assetId });
     const proc = currentProcedure(ont.list("Procedure"), asset && asset.template);
     if (!proc) throw new Error(`no released procedure for ${wo.id}`);
     const { ex, revert } = openExecution(ont, wo, p.personId, proc, ctx.now());
@@ -544,10 +559,18 @@ export const ACTIONS = {
       specVersions: b.specVersions, correctionIds: b.correctionIds, lines: b.lines, audience: [...new Set([person.id, person.supervisorId, sm && sm.id].filter(Boolean))] }, [["FOR", ex.id]]);
     return { objects: [ex.id, wo.id, ...(br ? [br.id] : [])], revert: () => { if (br) ont.remove(br.id); revert(); } };
   }),
+  // a job left running (after a restart its start can no longer be undone) is cancelled by a supervisor, with a reason (review 2, I-1)
+  abandon_execution: def("act", "human", ["executionId", "reason"], (ont, p) => {
+    const ex = ont.get(p.executionId);
+    if (ex.state !== "running") throw new Error(`${ex.id} is ${ex.state}`);
+    if (!String(p.reason).trim()) throw new Error("say why the job is abandoned");
+    return { objects: [ex.id], revert: setProps(ont, ex.id, { state: "cancelled" }) };
+  }, "supervisor"),
   complete_step: def("act", "act", ["executionId", "step"], (ont, p, ctx) => {
     const ex = ont.get(p.executionId);
     if (actorId(ctx) !== ex.personId && !atLeast(ctx, "supervisor")) throw new Error("only the person on the job or a supervisor completes its steps");
     if (ex.state !== "running") throw new Error(`${ex.id} is ${ex.state}`);
+    if (ont.get(ex.workOrderId)?.state === "cancelled") throw new Error(`${ex.workOrderId} was cancelled`);
     const next = ex.steps.find((s) => s.state === "todo");
     if (Number(p.step) !== next.step) throw new Error(`the next step is ${next.step}`);
     const spec = ont.get(ex.procedureId).steps.find((s) => s.step === next.step);
@@ -665,6 +688,7 @@ export const ACTIONS = {
     if (det.status !== "suggested") throw new Error(`${det.id} is already ${det.status}; no sampling round needed`);
     const proc = currentProcedure(ont.list("Procedure"), point && point.template);
     if (!who || !proc) throw new Error("no lab analyst or no released sampling procedure");
+    oneJob(ont, point); // a sampling point takes one round at a time, like any asset (review 2, M-1)
     const wo = create(ont, { id: nextId("WO-N"), type: "WorkOrder", assetId: point.id, title: `Raw-water grab sample for ${det.id}`, kind: "sampling", priority: "P2", state: "scheduled", requested: ctx.now(), assigneeId: who.id, source: det.id }, [["TARGETS", point.id], ["ASSIGNED_TO", who.id]]);
     const { ex, revert } = openExecution(ont, wo, who.id, proc, ctx.now());
     const st = proc.steps[0], area = ont.get(det.aoiId);

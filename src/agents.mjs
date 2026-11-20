@@ -2,7 +2,7 @@
 // only use the context tools: reads through the acting user's view, function tools, and typed actions under the dial.
 // shortcut: agent logic is deterministic code over the ontology; with ANTHROPIC_API_KEY the Copilot and Ask answers use
 // Claude (src/llm.mjs). Upgrade path: run each spec through the Claude Agent SDK with the same tool wrapper.
-import { LEVELS, catalogueAllows } from "./actions.mjs";
+import { LEVELS, catalogueAllows, runningJobOf } from "./actions.mjs";
 import * as F from "./functions.mjs";
 import { baseline } from "./scenes.mjs";
 import { specFor, demoteIfNeeded, objectTime } from "./harness.mjs";
@@ -112,6 +112,9 @@ export function assetContext(ont, viewer, assetId, { now = null } = {}) {
     },
     brief: open ? { workOrderId: open.id, lines: brief ? brief.lines : [] } : null,
     openWork: openWork.map((w) => ({ id: w.id, title: w.title || null, state: w.state, planned: w.planned || null })),
+    // the work order a job is under way on, whoever runs it, so the card offers no Start (review 2, M-2); no person, no Execution
+    underWay: (() => { const ex = ont.list("Execution", (e) => e.assetId === asset.id && e.state === "running" && !["closed", "cancelled"].includes(ont.get(e.workOrderId)?.state))[0];
+      return ex ? (view.get(ex.workOrderId) ? ex.workOrderId : "another work order") : null; })(),
     procedure: proc ? {
       id: proc.id, title: proc.title, version: proc.version, documentId: proc.documentId || null,
       steps: proc.steps.map((st) => ({ id: st.id, step: st.step, text: st.text, hazard: st.hazard || null, intrusive: !!st.intrusive, requires: st.requires || null, expectedMinutes: st.expectedMinutes ?? null, partNames: st.partNames || [] })),
@@ -256,7 +259,7 @@ const LOGIC = {
     }
 
     const me = m.from;
-    const ex = ctx.list("Execution", (e) => e.personId === me && e.state === "running")[0] || null;
+    const ex = runningJobOf(ctx, me);
     const permitOn = (assetId) => {
       const permit = ctx.list("Permit", (p) => p.assetId === assetId && p.state === "open")[0] || null;
       return { permit, isolated: !!(permit && (permit.isolations || []).some((i) => i.state === "applied")) };

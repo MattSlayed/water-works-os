@@ -562,12 +562,25 @@ instead of printed chat text. Everything works on the seed alone and gets richer
     is not overhauled twice at once. The procedure card shows my running job on the asset first ("Your job on WO: n of
     m steps done"), whatever the brief leads with; with none, one open work order is a Start job button and several
     are a choice of buttons, under the line "One job runs on an asset at a time."
+    Revised in review round 2: a running Execution whose work order is closed or cancelled holds nothing, and
+    cancelling a work order (`update_work_order` to `cancelled`, or undoing its create) cancels its running Execution,
+    steps left as they are; undoing the cancel brings the job back. A step on a job whose work order was cancelled is
+    refused ("WO was cancelled") and never closes it. `start_sampling_round` keeps the same rule: a sampling point
+    takes one round at a time, so a second detection waits for the round under way. When someone else's job is under
+    way, `asset_context` gives `underWay` (the work order, or "another work order" outside the view; no person, no
+    Execution) and the card shows "A job is under way on WO" instead of Start buttons. Chat intake (and the Chat Intake
+    agent) take the person's latest-started running job.
 14. **Review round 1 refinements.** `asset_context`'s brief names no person (the target line reads "…, confirmed)";
     the Brief tab and the job's stored Brief still name the confirmer to the person). Step medians count only runs on
     work orders the viewer can open. A past-job summary says where it came from (`from: "Execution" | "AsFound"`): an
     as-found one reads "n as-found readings, k outside band"; "first time right" is kept for an Execution's as-left
     readings. "Last time … in July 2025" carries the year when it is not the current one. A procedure card's procedure
     is released or superseded (the card renders the current release); a draft or withdrawn one is refused.
+15. **Abandon a job** (review round 2). `abandon_execution {executionId, reason}` is supervisor and up, human only: it
+    cancels a running Execution (steps and work order left as they are) with an audited Decision carrying the reason,
+    reversible while the server holds it like other actions. It is the way out of a job left running after a restart,
+    when undoing its start is no longer possible. The procedure card offers "Abandon job" to a supervisor and up when
+    someone's job is under way on the asset and their view holds that Execution; the reason is asked for first.
 
 ### Tasks
 - **B1** `asset_context` and tag resolution (rulings 1–5). Tests: `test/asset-context.test.mjs` (seed alone and synced
@@ -583,6 +596,14 @@ instead of printed chat text. Everything works on the seed alone and gets richer
   several, one running job per asset (`asset-context.test.mjs`, `procedure-card.test.mjs` `jobChoice`). M1 medians at
   the viewer's work orders; M2 no confirmer in `asset_context`; M3 as-found wording (B2 test changed deliberately);
   M4 released or superseded procedure on a card; M5 the Copilot says the asset left the view; M6 the year.
+- [x] **Review round 2** (rulings 13, 15), test-first in `test/phase-b-review-2.test.mjs`. I-1: a stale running job no
+  longer locks its asset for good: a closed or cancelled work order frees it, a cancel cancels its job, and
+  `abandon_execution` clears one after a restart (refused to a technician and to an agent). M-1: one sampling round
+  on AST-SMP-RAW at a time; chat intake picks the latest-started running job (`runningJobOf`). M-2: the card shows "A
+  job is under way on WO" and, to a supervisor, Abandon job. M-4: a step on a cancelled work order's job is refused.
+  M-3, a known limit: the card renders the current release's steps even when my running job follows a superseded
+  version, so the step list and the job's step states can disagree until the job ends. A work order cancelled in Odoo
+  and synced in leaves its Execution running, but it no longer holds the asset and its steps are refused.
 
 ## Phase D — UX and offline (G13–G16)
 
