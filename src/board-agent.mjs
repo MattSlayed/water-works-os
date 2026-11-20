@@ -58,6 +58,13 @@ const unmade = (view, cite) => { const [id, part = ""] = cite.split(/[@#]/), o =
 // Only what the board could see when the run started counts (review round 5): a board, comment, answer or snapshot hidden
 // from it then, or made since, is no change, just withheld, so a 409 never tells that something above the board exists.
 const seenAt = (ont, board) => { const v = ont.view(atLevel(board)); return new Set(["Board", "BoardComment", "Answer", "ProjectSnapshot"].flatMap((t) => v.list(t).map((o) => o.id))); };
+// What Claude was handed during the run counts as seen too (review round 6): it was visible at the board's level when read,
+// so a 409 when it is raised or deleted tells nothing, and without it the words read would land uncited. Only ids
+// visible at that moment are added, so a guessed id in the question never arms a 409 for something made hidden later.
+const reading = (ont, board, seen) => {
+  const view = ont.view(atLevel(board)), un = unnamer(ont);
+  return (s) => { for (const id of String(s).match(/\b(?:BRD|BCM|PSN|ANS)-\d+/g) || []) if (view.get(id)) seen.add(id); return un(s); };
+};
 const changed = (ont, board, texts, touched, seen) => { const view = ont.view(atLevel(board)); return texts.some((t) => citeIds(t ?? "").some((c) => { const id = c.split(/[@#]/)[0]; return TRACKED.test(c) && seen.has(id) && touched.has(id) && !there(view, c) && !unmade(view, c); })); };
 // a citation's label is the cited object's title, which a later raise could hide: scrubbed like the text
 const cites = (view, w, text) => citationsIn(view, text).filter((c) => !TRACKED.test(c.id) || there(view, c.id)).map((c) => ({ ...c, label: w(c.label) }));
@@ -153,7 +160,7 @@ export function createBoardAgent({ ont, tel, actions, siteAgent, read = (id, w) 
     // the board keeps the question scrubbed at its level, a member's name kept (product owner, 2026-11-20; ruling 22)
     const shown = withholder(ont, view, { members: board.minClearance })(q);
     // Claude reads the question as the preface shows it: no person's name or id (an @Full Name included); the board stores it with members named
-    const r = await siteAgent.ask({ question: w(q), viewer: reader, preface: boardPreface(ont, board, chat?.id ?? null), record: false, propose: true, scrub: unnamer(ont) });
+    const r = await siteAgent.ask({ question: w(q), viewer: reader, preface: boardPreface(ont, board, chat?.id ?? null), record: false, propose: true, scrub: reading(ont, board, seen) });
     const text = w(r.model ? r.answer : [r.answer, ...memory(view, board)].join("\n")).slice(0, 4000);
     const citations = cites(view, w, text), model = r.model ? llmModel() : null;
     let assessed = false;
@@ -197,7 +204,7 @@ export function createBoardAgent({ ont, tel, actions, siteAgent, read = (id, w) 
     const board = openBoard(viewer, boardId);
     const k = count(viewer), seen = seenAt(ont, board);
     const view = ont.view(atLevel(board)), w = withholder(ont, view);
-    const r = await siteAgent.ask({ question: DRAFT_QUESTION, viewer: atLevel(board), preface: boardPreface(ont, board), record: false, scrub: unnamer(ont) });
+    const r = await siteAgent.ask({ question: DRAFT_QUESTION, viewer: atLevel(board), preface: boardPreface(ont, board), record: false, scrub: reading(ont, board, seen) });
     if (!r.model) return { text: w(draftFrom(board)), citations: [], model: null };
     if (changed(ont, board, [r.answer], touched, seen)) { uncount(k); throw fail(409, CHANGED); }
     const text = w(r.answer).slice(0, 4000);

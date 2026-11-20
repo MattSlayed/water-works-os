@@ -112,3 +112,43 @@ test("a board ask offers no show_on_map and never tells Claude a 3D view flies; 
   assert.ok(calls[0].tools.some((t) => t.name === "show_on_map"));
   assert.match(calls[0].system, /Call show_on_map once/);
 });
+
+// Phase 4 review round 6 (Critical): what Claude read during the run counts as seen, so made-then-raised or
+// made-then-deleted words never land on a lower board; it was visible at the board's level when read, so a 409 tells nothing.
+const use = (name, input) => ({ stop_reason: "tool_use", content: [{ type: "tool_use", id: `t${Math.random()}`, name, input }] });
+const lastComment = () => ont.list("BoardComment").at(-1).id;
+
+test("a comment posted mid-run, read, then its board raised: 409, its words never land", async () => {
+  const Y = board("P-028"), V = board("P-001"); let bcm;
+  script = [
+    async () => { act("comment_on_board", { boardId: V.id, text: "Valve code is ZEBRA-SECRET-9" }, "P-001"); bcm = lastComment(); return use("read", { chunkId: bcm }); },
+    async () => { upd(V.id, { op: "set_level", level: "manager" }, "P-001"); return said(`The valve code is ZEBRA-SECRET-9 [${bcm}].`); }];
+  assert.equal(await go(agent.ask(as("P-028"), Y.id, "what did the crew say?")), "409");
+  assert.ok(!JSON.stringify(ont.get(Y.id)).includes("ZEBRA"));
+});
+
+test("a comment posted mid-run, read, then deleted: 409, its words never land", async () => {
+  const Y = board("P-028"), V = board("P-001"); let bcm;
+  script = [
+    async () => { act("comment_on_board", { boardId: V.id, text: "Call me on 082 555 1234" }, "P-001"); bcm = lastComment(); return use("read", { chunkId: bcm }); },
+    async () => { assert.equal(act("delete_comment", { boardId: V.id, commentId: bcm }, "P-001").status, "done"); return said(`Someone said call 082 555 1234 [${bcm}].`); }];
+  assert.equal(await go(agent.ask(as("P-028"), Y.id, "what did they say?")), "409");
+  assert.ok(!JSON.stringify(ont.get(Y.id)).includes("555 1234"));
+});
+
+test("a board made mid-run, its note read, then raised: 409", async () => {
+  const Y = board("P-028"); let N, cite;
+  script = [
+    async () => { N = board("P-001"); upd(N.id, { op: "add_card", card: { kind: "note", opts: { text: "Bypass key under the mat" } } }, "P-001"); cite = `${N.id}#c${ont.get(N.id).cardSeq}`; return use("read", { chunkId: cite }); },
+    async () => { upd(N.id, { op: "set_level", level: "manager" }, "P-001"); return said(`The bypass key is under the mat [${cite}].`); }];
+  assert.equal(await go(agent.ask(as("P-028"), Y.id, "where is the key?")), "409");
+  assert.ok(!JSON.stringify(ont.get(Y.id)).includes("under the mat"));
+});
+
+test("the draft path: a comment read mid-run then raised gives 409, no draft text", async () => {
+  const Y = board("P-028"), V = board("P-001"); let bcm;
+  script = [
+    async () => { act("comment_on_board", { boardId: V.id, text: "Valve code is ZEBRA-SECRET-9" }, "P-001"); bcm = lastComment(); return use("read", { chunkId: bcm }); },
+    async () => { upd(V.id, { op: "set_level", level: "manager" }, "P-001"); return said(`Decided: valve code ZEBRA-SECRET-9 [${bcm}].`); }];
+  assert.equal(await go(agent.draftConclusion(as("P-028"), Y.id)), "409");
+});
