@@ -24,11 +24,12 @@ const isArrow = (a) => a.item.from !== undefined;
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const cut = (s, n) => String(s ?? "").slice(0, n);
 // a card as one line, without its id: what it shows, never its stored result or reply
-const cardLine = (c) => c.kind === "note" ? `note: ${cut(c.opts?.text, 500)}`
-  : c.kind === "answer" ? (c.opts?.question == null ? "answer" : `answer to "${cut(c.opts.question, 500)}"`)
+// w scrubs the text before it is cut, so no piece of a hidden term is left at the cut (Phase E review 9)
+const cardLine = (c, w = (s) => s) => c.kind === "note" ? `note: ${cut(w(String(c.opts?.text ?? "")), 500)}`
+  : c.kind === "answer" ? (c.opts?.question == null ? "answer" : `answer to "${cut(w(String(c.opts.question)), 500)}"`)
   : c.kind === "chat" ? (c.opts?.turns?.length ? `chat, last asked "${c.opts.turns.at(-1).question}"` : "chat, empty")
   : `${c.kind}${c.ref?.sheet ? ` ${c.ref.sheet}` : ""}${c.ref?.ids?.length ? `: ${c.ref.ids.join(", ")}` : ""}`;
-const idLine = (c) => `${c.id} ${cardLine(c)}`;
+const idLine = (c, w) => `${c.id} ${cardLine(c, w)}`;
 const leaves = (v, w) => (typeof v === "string" ? w(v) : Array.isArray(v) ? v.map((x) => leaves(x, w))
   : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, leaves(x, w)])) : v);
 // the cited objects that may sit on a board as the doc's refs (ruling 3); board cites stay in its citations only
@@ -72,10 +73,10 @@ export function boardPreface(ont, board, chatId = null) {
   const out = [
     `Board "${w(board.title)}" (${board.id}) at ${board.minClearance} level, ${board.status === "open" ? "open" : "closed"}. Everyone on it can read your answer, so use only what the tools return at this level.`,
     `Origin: ${board.origin ? `${board.origin.type} ${w(board.origin.id)}` : "none"}.`,
-    ...section("Cards:", board.cards.map((c) => w(idLine(c)))),
+    ...section("Cards:", board.cards.map((c) => w(idLine(c, w)))),
     ...section("Comments (newest last):", comments.filter((c) => !c.archived).slice(-20).map((c) => `${name(c.authorId)}: ${w(c.text)}`)),
     ...section("History (archived: tried or dropped, not current):", [
-      ...board.archived.map((a) => w(isArrow(a) ? `archived arrow ${a.item.from} → ${a.item.to}${a.item.label ? `: ${a.item.label}` : ""}` : `archived: ${idLine(a.item)}${a.reason ? ` (${a.reason})` : ""}`)),
+      ...board.archived.map((a) => w(isArrow(a) ? `archived arrow ${a.item.from} → ${a.item.to}${a.item.label ? `: ${a.item.label}` : ""}` : `archived: ${idLine(a.item, w)}${a.reason ? ` (${a.reason})` : ""}`)),
       ...comments.filter((c) => c.archived).map((c) => `archived comment, ${name(c.authorId)}: ${w(c.text)}`)]),
     ...section("This chat so far (oldest first):", (chat?.opts.turns || []).slice(-6).flatMap((t) => [`${name(t.by)} asked: ${w(t.question)}`, `You answered: ${cut(w(t.text), 600)}`]))
   ];

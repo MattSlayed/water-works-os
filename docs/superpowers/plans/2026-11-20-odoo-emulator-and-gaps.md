@@ -1215,3 +1215,6 @@ Steward suggestion that becomes the engineer's own `propose_procedure_version`. 
     - The board preface's chat turns and closed-board memory now scrub before cutting.
 - Known limit: the withholder needs a word edge, so a hidden id or tag glued to letters ("xxAST-94429") passes. This is
   the same class as the obfuscation limits.
+- [x] **Review round 9** (Phase E). Important: the board preface cut note and answer cards at 500 characters before
+  the withholder ran, so a hidden name across the cut leaked in part. `cardLine` now takes the scrub and runs it before
+  cutting, for live and archived cards.

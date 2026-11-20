@@ -117,3 +117,16 @@ test("review 8: a hidden tag never reaches Claude as an object key, and a snippe
   const docs = JSON.stringify(await t("documents").run({ about: board }, tech));
   for (const bit of [gen.name.slice(0, 6), gen.id.slice(0, 6), "GEN-"]) assert.ok(!docs.includes(bit), `${bit} in a snippet`);
 });
+
+test("review 9: a long note card naming a hidden asset across its cut reaches the board preface scrubbed first", async () => {
+  const { boardPreface } = await import("../src/board-agent.mjs");
+  const s = createSystem({ seed: 7 }), o = s.ont, tech = { kind: "person", id: "P-028", clearance: "technician" };
+  const gen = o.list("Asset", (a) => a.positionTag === "GEN-1")[0];
+  const board = s.actions.invoke({ action: "create_board", params: { originId: "AST-85704" }, actor: tech }).decision.objects[0];
+  const filler = "The pump tripped twice on the night shift and we checked the suction strainer and the flush line. ";
+  let text = filler.repeat(6); text = `${text.slice(0, 500 - 6)} ${gen.name} was running then.`;
+  const r = s.actions.invoke({ action: "update_board", params: { boardId: board, version: o.get(board).version, op: { op: "add_card", card: { kind: "note", ref: { ids: [] }, opts: { text } } } }, actor: tech });
+  assert.equal(r.status, "done", r.reason);
+  const pre = boardPreface(o, o.get(board));
+  assert.doesNotMatch(pre, new RegExp(gen.name.slice(0, 5)), "no piece of the hidden name");
+});
