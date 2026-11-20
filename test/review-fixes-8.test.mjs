@@ -224,3 +224,13 @@ test("a reply cut at 4000 keeps the board cite its words came from", async () =>
   upd(V.id, { op: "set_level", level: "manager" }, "P-001");
   assert.ok(!JSON.stringify(ont.get(Y.id)).includes("under the mat"));
 });
+
+// Phase 4 review round 9 (minor, cost): deleting your @agent comment mid-run spends the ask (ruling 7), it is your doing
+test("an @agent comment deleted mid-run still counts against the asker's daily cap", async () => {
+  const Y = board("P-028");
+  act("comment_on_board", { boardId: Y.id, text: "@agent is HLP-B ok?" }, "P-028");
+  const c = ont.get(lastComment()), before = agent.left(as("P-028"));
+  script = [async () => { act("delete_comment", { boardId: Y.id, commentId: c.id }, "P-028"); return said("ok [SEN-RAW-turb]."); }];
+  assert.equal(await go(agent.ask(as("P-028"), Y.id, "is HLP-B ok?", { commentId: c.id })), "409");
+  assert.equal(agent.left(as("P-028")), before - 1);
+});

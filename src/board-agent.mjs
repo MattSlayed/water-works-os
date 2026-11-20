@@ -190,13 +190,14 @@ export function createBoardAgent({ ont, tel, actions, siteAgent, read = (id, w) 
     // what it cites gone; a turn that can't land then isn't the person's doing, so it gives the ask back
     try {
       const still = openBoard(viewer, boardId);
-      // an @agent comment deleted during the run takes its turn with it (ruling 29); it is on this board, so the 409 tells nothing
-      if (commentId != null && !ont.get(commentId)?.text) throw fail(409, CHANGED);
+      // an @agent comment deleted during the run takes its turn with it (ruling 29); it is on this board, so the 409 tells nothing.
+      // The ask stays spent (review round 9): deleting your own comment mid-run would otherwise make the cap free (ruling 7).
+      if (commentId != null && !ont.get(commentId)?.text) throw Object.assign(fail(409, CHANGED), { spent: true });
       if (still.minClearance !== board.minClearance || changed(ont, board, [r.answer, text, ...props.map((p) => p.text)], touched, seen)) throw fail(409, CHANGED);
       const res = actions.invoke({ action: "update_board", actor: { ...viewer, clearance: still.minClearance }, serverMade: true,
         params: { boardId, version: still.version, op: { op: "agent_turn", chatId: chatId ?? newestChat(still)?.id ?? null, turn: { question: shown, text, citations, model, commentId }, cards } } });
       if (res.status !== "done") throw fail(/no longer|is closed/.test(res.reason) ? 409 : 400, res.reason);
-    } catch (e) { uncount(k); throw e; }
+    } catch (e) { if (!e.spent) uncount(k); throw e; }
     const after = ont.get(boardId), into = chatId ?? newestChat(after).id;
     return { chatId: into, made: after.cards.find((c) => c.id === into).opts.turns.at(-1).made, board: ont.view(viewer).get(boardId) };
   }
