@@ -158,12 +158,14 @@ const supervisorsFor = (ont, ctx, ...ids) => {
   const sees = (x) => { const v = ont.view({ id: x.id, clearance: x.clearance }); return ids.every((id) => v.get(id)); }, own = ont.get(ont.get(actorId(ctx))?.supervisorId ?? "");
   return own?.role === "shift_supervisor" && sees(own) ? [own] : ont.list("Person", (x) => x.role === "shift_supervisor" && sees(x));
 };
-// A work order closed while an open permit on its asset still has isolations applied: an Alert on the work order, and its
+// the systems of record a system actor names (Phase G1b), and the one action each may run as itself
+const SYSTEMS = { ODOO: "Odoo" }, SYSTEM_ACTIONS = ["update_work_order"];
+// A work order closed (or cancelled) while an open permit on its asset still has isolations applied: an Alert on the work order, and its
 // shift supervisors who can see both are told to hand the permit back (Phase F re-run). Nothing is blocked. Returns the undo.
 const permitLeftOpen = (ont, woId, ctx) => {
   const wo = ont.get(woId), pt = ont.list("Permit", (x) => x.assetId === wo.assetId && x.state === "open" && (x.isolations || []).some((i) => i.state === "applied"))[0];
   if (!pt) return () => {};
-  const title = `${wo.id} closed with ${pt.id} still open: hand back the permit and remove the isolations, then close it (close_permit)`;
+  const title = `${wo.id} ${wo.state} with ${pt.id} still open: hand back the permit and remove the isolations, then close it (close_permit)`;
   const level = [neededLevel(ont, wo.id), neededLevel(ont, pt.id)].sort((x, y) => rank(y) - rank(x))[0];
   const ids = [create(ont, { id: nextId("ALT"), type: "Alert", minClearance: level, targetId: wo.id, assetId: wo.assetId, zoneId: ont.get(wo.assetId)?.zoneId ?? null, title, severity: "high", evidence: [wo.id, pt.id], score: null, state: "active", at: ctx.now() }, [["ON", wo.id]]).id,
     ...supervisorsFor(ont, ctx, wo.id, pt.id).map((x) => create(ont, { id: nextId("NTF"), type: "Notification", to: [x.id], audience: [x.id], minClearance: level, message: title, aboutId: wo.id, at: ctx.now() }).id)];
@@ -481,11 +483,16 @@ export const ACTIONS = {
     if (!keys.length || keys.some((k) => !PATCHABLE.includes(k))) throw new Error(`patch may only change: ${PATCHABLE.join(", ")}`);
     if (keys.some((k) => p.patch[k] !== null && !["string", "number"].includes(typeof p.patch[k]))) throw new Error("patch values must be text or numbers");
     const was = ont.get(p.workOrderId)?.state, ends = ["cancelled", "closed"].includes(p.patch.state);
-    const ended = ends && ont.list("Execution", (e) => e.workOrderId === p.workOrderId && e.state === "running").length; // only a close or cancel ends a job (review 6)
+    const jobs = ends ? ont.list("Execution", (e) => e.workOrderId === p.workOrderId && e.state === "running") : [], ended = jobs.length; // only a close or cancel ends a job (review 6)
     const undoJobs = ends ? cancelJobs(ont, p.workOrderId) : () => {};
     // a close sets its date when none is given, and the undo restores what was there (Phase C ruling 13)
     const undo = setProps(ont, p.workOrderId, p.patch.state === "closed" && p.patch.closed === undefined && was !== "closed" ? { ...p.patch, closed: ctx.now().slice(0, 10) } : p.patch);
-    const undoLeft = p.patch.state === "closed" && was !== "closed" ? permitLeftOpen(ont, p.workOrderId, ctx) : () => {};
+    // a cancel from a live state leaves a permit open as a close does (Phase G1b review M6)
+    const left = (p.patch.state === "closed" && was !== "closed") || (p.patch.state === "cancelled" && !["closed", "cancelled"].includes(was));
+    const undoLeft = left ? permitLeftOpen(ont, p.workOrderId, ctx) : () => {};
+    // a system of record ending a job tells the job's person, who did not end it (Phase G1b review M2); a system's decision is final
+    if (ctx.actor.kind === "system") for (const e of jobs) create(ont, { id: nextId("NTF"), type: "Notification", to: [e.personId], audience: [e.personId], minClearance: neededLevel(ont, p.workOrderId),
+      message: `${SYSTEMS[ctx.actor.id] ?? ctx.actor.id} ${p.patch.state} ${p.workOrderId}: your job ${e.id} on it has ended`, aboutId: p.workOrderId, at: ctx.now() });
     return { objects: [p.workOrderId], revert: () => {
       // a job started since the reopen would be left running on a closed work order (review 5, I-2)
       if (p.patch.state && ["cancelled", "closed"].includes(was) && ont.list("Execution", (e) => e.workOrderId === p.workOrderId && e.state === "running").length) throw new Error(`a job is running on ${p.workOrderId}; end it first`);
@@ -1126,9 +1133,9 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
       minClearance: res.minClearance ?? null, id: nextId("DEC"), type: "Decision", action, params: ACTIONS[action].redact ? ACTIONS[action].redact(params, res) : res.params ?? params, actorId: actor.id, actorKind: actor.kind, onBehalfOf: actor.onBehalfOf || null, autonomy: extra.autonomy || null,
       approvedBy: extra.approvedBy || null, proposalId: extra.proposalId || null, runId: extra.runId || null,
       constraintsChecked: extra.constraintsChecked || null, evidenceAges: extra.evidenceAges || null,
-      assetId: params.assetId || null, objects: res.objects, reversible: !!res.revert, reversed: false, at: now()
+      assetId: params.assetId || null, objects: res.objects, reversible: !!res.revert && !extra.final, reversed: false, at: now()
     });
-    if (res.revert) reverts.set(dec.id, res.revert);
+    if (res.revert && !extra.final) reverts.set(dec.id, res.revert);
     for (const id of res.objects) if (ont.get(id)) ont.link(dec.id, "PRODUCED", id);
     log({ actor: actor.id, actorKind: actor.kind, signedIn: actor.signedIn ?? extra.signedIn ?? null, action, outcome: "done", ref: dec.id, objects: res.objects, approvedBy: extra.approvedBy || null });
     return { status: "done", decision: dec };
@@ -1255,8 +1262,11 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
   return {
     invoke, resolve, reverse,
     // A system of record whose word is final (Odoo's Done, Phase G1b) runs the action's own handler as itself: no proposal,
-    // decided and audited under its name. In-process only: no route reaches it.
-    asSystem: (action, params, id) => apply(action, params, { kind: "system", id, clearance: "manager" }),
+    // decided and audited under its name, and not reversible. In-process only: no route reaches it.
+    asSystem: (action, params, id) => {
+      if (!SYSTEM_ACTIONS.includes(action) || !SYSTEMS[id]) throw new Error(`a system runs only ${SYSTEM_ACTIONS.join(", ")}, as ${Object.keys(SYSTEMS).join(", ")}`);
+      return apply(action, params, { kind: "system", id, clearance: "manager" }, { final: true });
+    },
     proposals: (state) => ont.list("Proposal", (p) => !state || p.state === state),
     decisions: () => ont.list("Decision")
   };

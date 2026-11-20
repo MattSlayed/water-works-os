@@ -81,7 +81,7 @@ test("I2: a loopback URL with no key and no emulator shipped logs one line and s
   assert.match(logs[0], /Odoo sync failed.*Cannot find module/);
 });
 
-test("I3: undo, cancel and reopen of what WaterOS made reach Odoo; seed work orders are not written", async () => {
+test("I3: undo, cancel and reopen of what WaterOS made reach Odoo; a seed work order's close does too (G1b)", async () => {
   const { emu, sys } = await synced(), logs = [];
   const wb = odooWriteBack(sys, emu.odoo, { log: (l) => logs.push(String(l)) });
   const planner = person(sys, "P-004"), stage = (n) => emu.rec("maintenance.stage", (s) => s.name === n).id;
@@ -114,12 +114,12 @@ test("I3: undo, cancel and reopen of what WaterOS made reach Odoo; seed work ord
   await wb.pending();
   assert.deepEqual(emu.recs("stock.move").filter((m) => m.reference === `WWOS/${rs.decision.objects[0]}`).map((m) => m.state), ["cancel"]);
   assert.equal(reserved(), r0);
-  // a seed work order (WO-260xx) is WaterOS's copy of Odoo's: closing it here writes nothing
+  // a seed work order (WO-260xx) is linked to Odoo's request of its name: closing it here sets Done there (Phase G1b review I3)
   const seed = sys.ont.list("WorkOrder", (w) => /^WO-260\d\d$/.test(w.id) && !["closed", "cancelled"].includes(w.state))[0];
-  const before = JSON.stringify(req(seed.id));
+  assert.notEqual(req(seed.id).stage_id, stage("Done"));
   assert.equal(sys.actions.invoke({ action: "update_work_order", params: { workOrderId: seed.id, patch: { state: "closed" } }, actor: planner }).status, "done");
   await wb.pending();
-  assert.equal(JSON.stringify(req(seed.id)), before);
+  assert.equal(req(seed.id).stage_id, stage("Done"));
   assert.deepEqual(logs, []);
 });
 

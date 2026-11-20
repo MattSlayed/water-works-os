@@ -1273,17 +1273,47 @@ Tests: `test/phase-g-odoo.test.mjs` (the emulator on port 0).
   supervisors. The change is tracked, so it is saved. `update_work_order` only proposes for a non-person actor, so the
   action service has an in-process `asSystem(action, params, id)` that runs the handler as `{ kind: "system", id:
   "ODOO" }`. No route reaches it. The Decision and the audit entry name `ODOO`, `actorKind: "system"`. The boot sync
-  (`syncFromOdoo`) collects these ends while it applies, then runs them outside `untracked`.
-- [x] **Stage poll.** `pollOdooStages(sys, odoo)` makes one `search_read` of `maintenance.request` for WaterOS's open
-  Odoo-linked work orders (by request id, or by name for WaterOS-made ones) and applies the rule above. It returns how
-  many it ended. A second poll finds nothing open to end, so it is idempotent. `odooFor` runs it every
-  `WWOS_ODOO_POLL_S` seconds (default 60; 0 turns it off) on an unref'd interval. A failed poll logs one line.
-- [x] **Write-back scope.** A work order's stage now follows WaterOS's state for every Odoo-linked work order: the ones
-  WaterOS made (APP) and the Odoo-made ones (`odoo://maintenance.request/<id>`, found by that id). So a close or cancel in
-  WaterOS is Odoo's record too, and no sync or restart reopens it. Creates, reservations and the start-up catch-up stay
-  APP-only. A close that came from Odoo reads the request, finds the stage already there and writes nothing. Seed work
-  orders (WaterOS's copies of Odoo's) are not linked: the sync rule applies to them, but they are neither polled nor
-  written back.
+  (`syncFromOdoo`) collects these ends while it applies, then runs them outside `untracked`. It does this for a work
+  order WaterOS changed and for an untouched seed copy; Odoo's own untouched ones take the state as before.
+- [x] **Stage poll.** `pollOdooStages(sys, odoo)` makes one `search_read` of `maintenance.request` for WaterOS's open work
+  orders and one of `maintenance.stage`. Odoo-made orders are found by request id; WaterOS-made ones and seed copies by
+  name. It applies the rule above and returns how many it ended. A second poll finds nothing open to end, so it is
+  idempotent. `odooFor` runs it every `WWOS_ODOO_POLL_S` seconds on an unref'd interval: 60 by default, 0 turns it off,
+  and anything lower than 5 becomes 5. A value that is not a number logs one warning and uses 60. Only one poll runs at
+  a time, and a failed poll logs one line.
+- [x] **Write-back scope.** A work order's stage follows WaterOS's state for every work order Odoo holds a request for.
+  That covers WaterOS's own (APP), the Odoo-made ones (`odoo://maintenance.request/<id>`, found by that id) and seed
+  copies (found by name). So a close or cancel in WaterOS is Odoo's record too, and no sync or restart reopens it.
+  Creates and reservations stay APP-only. A close that came from Odoo reads the request, finds the stage already there
+  and writes nothing.
+
+**Review round 1** (a fresh reviewer failed a0a1b6f), test-first in `test/phase-g-odoo.test.mjs`:
+- [x] **C1, a WaterOS change raced Odoo's end.** A job started (or a reschedule, or a cancel) between Odoo's Done and
+  the next poll wrote In Progress over it, and the poll then saw nothing to end. Now `setStage` reads the request
+  first. If its stage is Done or Cancelled, WaterOS's state differs, and the write-back did not set that stage itself,
+  it writes nothing and applies Odoo's end at once (`odooEnds`). So a job started on a work order Odoo has just closed
+  is cancelled straight away, and its person is told. WaterOS's own close is still WaterOS's to undo: the write-back
+  remembers the stage it set, including at a create, so undoing that close reopens the request.
+- [x] **I1, Odoo's end could be reversed.** `asSystem` decisions are final: `reversible: false`, no undo is kept, and
+  so the board's Reverse button does not show. A supervisor's reverse is refused.
+- [x] **I2, a lost stage write was never sent again.** `catchUp` now also sends the stage of every work order WaterOS
+  ended (each one in saved changes). `setStage` leaves Odoo's own end alone.
+- [x] **I3, seed copies were treated unevenly.** A seed work order with a same-name request is now linked: polled,
+  ended at the sync even when untouched, and written back. `test/odoo-review-1` now expects a seed close in Odoo.
+- [x] **M1/M8.** The poll's busy flag, 5 s minimum and bad-value warning are above. `odooFor` returns `pollEvery`, and
+  the test covers default, 0, 2, 30 and a word.
+- [x] **M2.** When a system actor ends a running job, the job's person gets a Notification: "Odoo closed <WO>: your job
+  <EXE> on it has ended".
+- [x] **M5.** A stage is a close when Odoo flags it `done`, whatever it is called. Otherwise its name decides, as
+  before. A close is also written to Odoo's `done` stage.
+- [x] **M6.** A cancel from a live state under an open, isolated permit raises the same alert as a close, titled
+  "<WO> cancelled with <PTW> still open". This applies to anyone's cancel, not only Odoo's.
+- [x] **M7.** `asSystem` runs only `update_work_order`, and only as a known system (`ODOO`).
+- Known limits, recorded:
+  - M3: a work order WaterOS already ended is not polled. Odoo later changing Done to Cancelled on it waits for the
+    next start's sync.
+  - M4: Odoo's Done with no close date takes today's date in WaterOS, and that date is not written back to Odoo.
+  - A lost stage change to a live state (not an end) is still not sent again.
 - [x] **Resolves** Phase B review round 4, M-1 (Odoo could not close a work order WaterOS had a job on).
 
 ### G1a — private records in the KG

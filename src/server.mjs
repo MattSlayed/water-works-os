@@ -146,10 +146,19 @@ export async function odooFor(sys, env = process.env, { log: log0 = console.log,
     log(`Odoo sync from ${url}: ${r.changed} changed in ${r.ms} ms`);
     const writeBack = odooWriteBack(sys, odoo, { log });
     writeBack.catchUp(); // what a failed write-back left behind (ruling 19)
-    // Odoo's Done or Cancelled arrives without a restart (Phase G1b): every WWOS_ODOO_POLL_S seconds, 60 by default, 0 off
-    const every = Number(env.WWOS_ODOO_POLL_S ?? 60);
-    const poll = every > 0 ? setInterval(() => pollOdooStages(sys, odoo, { log }).catch((e) => log(`Odoo stage poll failed: ${String(e?.message).slice(0, 200)}`)), every * 1000).unref() : null;
-    return { odoo, result: r, writeBack, poll };
+    // Odoo's Done or Cancelled arrives without a restart (Phase G1b): every WWOS_ODOO_POLL_S seconds, 60 by default, 0 off,
+    // at least 5; one poll at a time
+    const raw = env.WWOS_ODOO_POLL_S ?? "60", n = Number(raw), bad = String(raw).trim() === "" || !Number.isFinite(n) || n < 0;
+    if (bad) log(`WWOS_ODOO_POLL_S is not a number of seconds; polling every 60`);
+    const every = bad ? 60 : n === 0 ? 0 : Math.max(5, n);
+    let busy = false;
+    const tick = async () => {
+      if (busy) return;
+      busy = true;
+      try { await pollOdooStages(sys, odoo, { log }); } catch (e) { log(`Odoo stage poll failed: ${String(e?.message).slice(0, 200)}`); } finally { busy = false; }
+    };
+    const poll = every ? setInterval(tick, every * 1000).unref() : null;
+    return { odoo, result: r, writeBack, poll, pollEvery: every };
   } catch (e) {
     log(`Odoo sync failed, running without it: ${String(e?.message).slice(0, 200)}`);
     return null;
