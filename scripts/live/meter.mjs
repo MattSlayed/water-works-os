@@ -9,7 +9,8 @@ export const costOf = (u = {}) => ((u.input_tokens || 0) * 4 + (u.output_tokens 
 
 const load = (f) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return { total: 0, rounds: {}, calls: [] }; } };
 const save = (f, s) => { fs.mkdirSync(path.dirname(f), { recursive: true }); const tmp = `${f}.${process.pid}.tmp`; fs.writeFileSync(tmp, JSON.stringify(s, null, 2)); fs.renameSync(tmp, f); };
-const clip = (c) => (typeof c === "string" ? c : JSON.stringify(c)).slice(0, 4000);
+// whole, never clipped: QA checks claims against what the tool returned at test time, not the drifted plant
+const whole = (c) => (typeof c === "string" ? c : JSON.stringify(c));
 
 // inner: a first-party-shaped client (tests); else the configured provider's, or null when no credentials are set.
 // The returned client also carries meter: { budgetStopped, take() } where take() hands back and clears the request log.
@@ -34,7 +35,7 @@ export async function createMeteredClient({ capRound = 1.0, capTotal = 5.0, spen
     save(spendFile, now);
     const last = req.messages?.at(-1);
     log.push({ usd, stop: r.stop_reason, model: r.model || null,
-      toolResults: Array.isArray(last?.content) ? last.content.filter((b) => b.type === "tool_result").map((b) => ({ id: b.tool_use_id, isError: !!b.is_error, content: clip(b.content) })) : [],
+      toolResults: Array.isArray(last?.content) ? last.content.filter((b) => b.type === "tool_result").map((b) => ({ id: b.tool_use_id, isError: !!b.is_error, content: whole(b.content) })) : [],
       toolUses: (r.content || []).filter((b) => b.type === "tool_use").map((b) => ({ id: b.id, name: b.name, input: b.input })) });
     return r;
   }
