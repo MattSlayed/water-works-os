@@ -4,7 +4,8 @@ import { noteHref, notificationsHtml, unreadCount } from "/board-comments.js";
 import { createOfflineApi } from "/offline.js";
 import { PACK_PERSONAS, packSummary, packGroups } from "/context-pack.js";
 import { outsideHtml } from "/mcp-connect.js";
-import { chipsHtml, chipFill, resolveBody, acceptCall, adaptHtml, agentChangesHtml, scopePickerHtml } from "/adapt.js";
+import { chipsHtml, chipFill, resolveBody, acceptCall, adaptHtml, agentChangesHtml, scopePickerHtml, decisionToast, REASONS } from "/adapt.js";
+import { propsHtml, navOf, runCallsHtml, citeHtml, askMemo } from "/render.js";
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 // a citation reads by its label, its id kept for tracing (Phase C review 1)
@@ -13,6 +14,8 @@ const view = $("#view");
 const store = { get: (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
 const state = { user: store.get("wwos.user", "P-001"), me: null, twin: null, copilot: null, layers: { assets: true, alerts: true, people: true, permits: true } };
 const proposed = {}; // suggestion id -> the procedure version it proposed, so a retry after a failed accept only accepts
+// the Site Agent's answers this tab has had: back or reload on #/ask/<question> shows one, never a new Claude call (U3)
+const asks = askMemo((() => { try { return sessionStorage; } catch { return null; } })());
 
 // Every request goes through the offline api (Phase D rulings 14-16): offline, reads come from the acting person's own
 // pack, and step ticks and field notes queue; it is the only code that reads or writes a pack.
@@ -306,13 +309,20 @@ const views = {
       const btns = view.querySelectorAll("#askf button, [data-suggest]");
       btns.forEach((b) => { b.disabled = true; });
       out.innerHTML = `<p class="meta" role="status">Reading the knowledge graph…</p>`;
-      try { res = state.lastAsk?.question === question ? state.lastAsk.res : await api("/api/plant/ask", { method: "POST", body: { question } }); state.lastAsk = null; picked = res.sources.length ? 1 : 0; draw(); }
+      try { res = await api("/api/plant/ask", { method: "POST", body: { question } }); asks.set(state.user, question, res); picked = res.sources.length ? 1 : 0; draw(); }
       catch (err) { out.innerHTML = ""; toast(err.message); }
       btns.forEach((b) => { b.disabled = false; });
     };
     $("#askf").addEventListener("submit", (e) => { e.preventDefault(); run($("#askq").value); });
     view.querySelectorAll("[data-suggest]").forEach((b) => b.addEventListener("click", () => run(b.dataset.suggest)));
-    if (q) run(q);
+    // a route visit (back, reload, a link) shows the answer this tab already has; only the top bar's fresh question asks
+    if (q) {
+      const kept = asks.get(state.user, q);
+      if (kept) { question = q; res = kept; $("#askq").value = q; picked = res.sources.length ? 1 : 0; draw(); }
+      else if (state.askNow === q) run(q);
+      else { $("#askq").value = q; out.innerHTML = `<p class="meta">Not asked in this tab yet. Press Ask to ask the Site Agent.</p>`; }
+      state.askNow = null;
+    }
   },
   async console() {
     const [c, m] = await Promise.all([api("/api/console"), api("/api/map")]);
@@ -812,9 +822,9 @@ const views = {
       out.innerHTML = `<div class="msg me">${esc(q)}</div><div class="msg meta">Reading live data and documents…</div>`;
       try {
         const r = await api("/api/plant/ask", { method: "POST", body: { question: q } });
-        out.lastElementChild.outerHTML = `<div class="msg">${esc(r.answer)}${r.citations.length ? `<br><span class="cite">${r.citations.map((c) => esc(c.id)).join(" · ")}</span>` : ""}<br><span class="cite">${r.model ? "written by Claude from live data and documents" : "from the active alert and its live readings"}${r.focus.length ? "" : "; nothing to show on the map"}</span></div>`;
+        out.lastElementChild.outerHTML = `<div class="msg">${citeHtml(r.answer, r.citations)}${r.citations.length ? `<br><span class="cite">${citeHtml(r.citations.map((c) => `[${c.id}]`).join(" · "), r.citations)}</span>` : ""}<br><span class="cite">${r.model ? "written by Claude from live data and documents" : "from the active alert and its live readings"}${r.focus.length ? "" : "; nothing to show on the map"}</span></div>`;
         if (r.project) out.insertAdjacentHTML("beforeend", indicatorCards(r.project, r.changed));
-        state.lastAsk = { question: q, res: r };
+        asks.set(state.user, q, r);
         out.insertAdjacentHTML("beforeend", `<div class="btns"><a class="btn" href="#/ask/${encodeURIComponent(q)}">Open in Ask with its evidence</a></div>`);
         if (r.focus.length && state.plant) { state.plant.caption(null); state.plant.highlight(r.focus); state.plant.frame(r.focus, { min: 60, tilt: 0.9 }); }
         if (r.focus.length && tab === "graph") { state.bloom.highlight(r.focus); state.bloom.frame(r.focus); state.bloom.select(r.focus[0]); }
@@ -1208,8 +1218,7 @@ const views = {
     view.innerHTML = `<h2>Run log · ${esc(r.id)}</h2><h1>${esc(r.agent)} <span class="meta">v${esc(r.releaseVersion ?? r.version)}</span></h1>
       <p class="sub">Trigger ${esc(r.trigger.kind)}${r.trigger.from ? ` from <a href="#/run/${esc(r.trigger.from)}">${esc(r.trigger.from)}</a>` : ""} · acting for ${esc(r.actingUserId)} · plant time ${time(r.plantTime)} · ${pill(r.status)}</p>
       <div class="grid console"><section class="panel"><h2>Reasoning</h2><ol>${r.reasoning.map((x) => `<li>${esc(x)}</li>`).join("") || `<li class="empty">No reasoning notes.</li>`}</ol>
-        <h2>Tool calls</h2><ol>${r.calls.map((c) => `<li><span class="mono">${esc(c.tool)}</span> <span class="meta">${esc(JSON.stringify(c.args)).slice(0, 220)}</span><br><span class="meta">→ ${esc(JSON.stringify(c.result)).slice(0, 220)}</span></li>`).join("")}</ol>
-        ${r.refusals.length ? `<h2>Refused</h2><ul>${r.refusals.map((x) => `<li>${esc(x.action)}: ${esc(x.reason)}</li>`).join("")}</ul>` : ""}</section>
+        ${runCallsHtml(r)}</section>
       <section class="panel"><h2>Outputs</h2><ul class="list">${r.outputs.map((o) => `<li>${o.ref ? `${esc(o.action)} → ${link(o.ref)} ${pill(o.status)}` : `<pre>${esc(o.text || JSON.stringify(o))}</pre>`}</li>`).join("") || `<li class="empty">None.</li>`}</ul>
         <h2>Objects read (${r.read.length})</h2><p class="meta">${r.read.slice(0, 120).map((x) => link(x)).join(" · ")}</p></section></div>`;
   },
@@ -1226,6 +1235,8 @@ const views = {
   },
 
   async proposals() {
+    // the reason chip in bold, then the person's own words when they say more than the chip
+    const whyHtml = (w) => (w ? `${REASONS[w.reasonCode] ? `<b>${esc(REASONS[w.reasonCode])}</b> ` : ""}${w.reason && w.reason !== REASONS[w.reasonCode] ? esc(w.reason) : ""}` : "");
     const ps = await api("/api/proposals");
     const open = ps.filter((p) => p.state === "open" && p.action !== "update_spec"), done = ps.filter((p) => p.state !== "open");
     // spec changes (job brief design §8): the winner beside every passed-over source; only the site manager acts
@@ -1254,13 +1265,13 @@ const views = {
       ${agentChangesHtml(changes)}${specP.length ? `<h2>Spec changes · ${specP.length}</h2>${specP.map(specCard).join("")}` : ""}${unsure.length ? `<section class="panel" style="margin-bottom:12px"><h2>Read these yourself</h2><p class="meta">Triage could not read these, so it proposes nothing from them.</p><ul class="list">${unsure.map((c) => `<li>${esc(c.source.title)} <span class="meta">${link(c.subject)} · ${esc(String(c.source.at || "").slice(0, 10))}</span></li>`).join("")}</ul></section>` : ""}
       ${open.map((p) => `<section class="panel" style="margin-bottom:12px"><div class="row"><b>${esc(p.action)}</b><span class="meta">${esc(p.id)} · ${esc(p.actorId)}${p.runId ? ` · <a href="#/run/${esc(p.runId)}">${esc(p.runId)}</a>` : ""}</span></div>
         <pre>${esc(JSON.stringify(p.params, null, 2))}</pre>${p.evidence?.length ? `<p class="meta">Evidence: ${p.evidence.map((e) => esc(typeof e === "string" ? e : JSON.stringify(e))).join(" · ")}</p>` : ""}
-        ${p.card ? `<dl class="kv"><dt>Expected effect</dt><dd>${esc(p.card.expectedEffect)}</dd><dt>Evidence age</dt><dd>${p.card.evidence.map((e) => `${esc(e.id)} ${e.ageMin == null ? "" : `(${esc(e.ageMin)} min old)`}`).join(" · ") || "none cited"}</dd>
+        ${p.card ? `<dl class="kv"><dt>Expected effect</dt><dd>${esc(p.card.expectedEffect)}</dd><dt>Evidence age</dt><dd>${p.card.evidence.map((e) => `${link(e.id)} (${e.ageMin == null ? "time unknown" : `${esc(e.ageMin)} min old`})`).join(" · ") || "none cited"}</dd>
           <dt>Constraints checked</dt><dd>${esc(p.card.constraintsChecked.join(", "))}</dd><dt>Alternatives</dt><dd>${p.card.alternatives.length ? esc(p.card.alternatives.map((x) => (typeof x === "string" ? x : JSON.stringify(x))).join("; ")) : "none given"}</dd>
           <dt>Approver</dt><dd>${esc(p.approverRole)}${p.escalateAt ? ` · ${esc(p.backup)} may answer from ${time(p.escalateAt)}` : ""}${p.timedOut ? " · timed out, held" : ""}</dd></dl>` : ""}
         ${p.canResolve ? `<label class="field">Reason (needed to edit or reject)<textarea rows="2" data-reason="${esc(p.id)}"></textarea></label>${chipsHtml(p)}
         <label class="field">Edited parameters (JSON, for Edit and approve)<textarea rows="2" data-params="${esc(p.id)}">${esc(JSON.stringify(p.params))}</textarea></label>
         <div class="btns"><button class="btn decide" data-verdict="approve" data-id="${esc(p.id)}">Approve</button><button class="btn decide" data-verdict="edit" data-id="${esc(p.id)}">Edit and approve</button><button class="btn decide" data-verdict="reject" data-id="${esc(p.id)}">Reject</button></div>` : `<p class="meta">Answered by: ${esc(p.approverRole)}. You cannot answer this one.</p>`}</section>`).join("") || `<p class="empty">Nothing is waiting for you.</p>`}
-      <section class="panel"><h2>Resolved</h2><table><thead><tr><th>Proposal</th><th>Action</th><th>By agent</th><th>State</th><th>Resolved by</th></tr></thead><tbody>${done.map((p) => `<tr><td>${link(p.id)}</td><td>${esc(p.action)}</td><td>${esc(p.actorId)}</td><td>${pill(p.state)}</td><td>${esc(p.resolvedBy)}</td></tr>`).join("")}</tbody></table></section>`;
+      <section class="panel"><h2>Resolved</h2><table><thead><tr><th>Proposal</th><th>Action</th><th>By agent</th><th>State</th><th>Resolved by</th><th>Why</th></tr></thead><tbody>${done.map((p) => `<tr><td>${link(p.id)}</td><td>${esc(p.action)}</td><td>${esc(p.actorId)}</td><td>${pill(p.state)}</td><td>${esc(p.resolvedRole || "")}</td><td>${whyHtml(p.why)}</td></tr>`).join("")}</tbody></table></section>`;
     view.querySelectorAll("[data-spec]").forEach((b) => b.addEventListener("click", async () => {
       const id = b.dataset.id, p = specP.find((x) => x.id === id), d = specData[p.params.assetId], verdict = b.dataset.spec;
       const reason = view.querySelector(`[data-sreason="${CSS.escape(id)}"]`).value.trim();
@@ -1277,7 +1288,7 @@ const views = {
           await api("/api/actions/record_correction", { method: "POST", body: { params: { line: (note ? `${po.title}: ${note}` : `${po.title} is wrong for ${d.asset.positionTag}.`).slice(0, 100), scope, wrongSourceRef: { kind: c.kind, id: c.sourceId }, wrongValue: po.value, fromId: id } } });
           made++;
         }
-        toast(`${id}: ${verdict}${made ? `, ${made} correction(s) recorded` : ""}`);
+        toast(`${decisionToast({ id, verdict, reason, proposal: p })}${made ? ` ${made} correction(s) recorded.` : ""}`);
         views.proposals();
       } catch (e) { toast(e.message); }
     }));
@@ -1287,7 +1298,7 @@ const views = {
       if (b.dataset.verdict === "edit") { try { params = JSON.parse(view.querySelector(`[data-params="${CSS.escape(id)}"]`).value); } catch { return toast("Edited parameters are not valid JSON."); } }
       const r = resolveBody({ verdict: b.dataset.verdict, reason, reasonCode: code, params });
       if (!r.ok) return toast(r.error);
-      try { await api(`/api/proposals/${encodeURIComponent(id)}/resolve`, { method: "POST", body: r.body }); toast(`${id}: ${b.dataset.verdict}`); views.proposals(); } catch (e) { toast(e.message); }
+      try { await api(`/api/proposals/${encodeURIComponent(id)}/resolve`, { method: "POST", body: r.body }); toast(decisionToast({ id, verdict: b.dataset.verdict, reason, reasonCode: code, proposal: open.find((x) => x.id === id) })); views.proposals(); } catch (e) { toast(e.message); }
     }));
     view.querySelectorAll("[data-chip]").forEach((c) => c.addEventListener("click", () => {
       const id = c.dataset.id, box = view.querySelector(`[data-reason="${CSS.escape(id)}"]`), f = chipFill(c.dataset.chip, box.value);
@@ -1346,9 +1357,9 @@ const views = {
     const ob = o.object;
     const boards = ob.type === "Board" ? [] : await api(`/api/boards?about=${encodeURIComponent(ob.id)}`).catch(() => []);
     const wb = ob.type === "WorkOrder" ? await api(`/api/workorders/${encodeURIComponent(ob.id)}/brief`).catch(() => null) : null;
-    const props = Object.entries(ob).filter(([k]) => !["prov", "geom", "explode"].includes(k)).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(typeof v === "object" ? JSON.stringify(v) : v)}</dd>`).join("");
+    lightNav(navOf(ob.type), "object"); // the menu item for its type, now it is known (fix wave 2, U3)
     view.innerHTML = `<h2>${esc(ob.type)}</h2><h1>${esc(ob.name || ob.title || ob.id)}</h1>${ob.type === "Asset" && ob.template ? `<p><a class="btn primary" href="#/asset/${encodeURIComponent(ob.id)}">Open in the Asset Workbench</a></p>` : ""}${ob.type === "Alert" && ob.assetId ? `<p><button class="btn primary" data-rca="${esc(ob.id)}">Find root cause</button></p>` : ""}${!NO_CANVAS.includes(ob.type) && !ob.audience?.length ? `<p><button class="btn" data-canvas="${esc(ob.id)}">Open on canvas</button></p>` : ""}
-      <div class="grid console"><section class="panel"><h2>Properties</h2><dl class="kv">${props}</dl><h2 style="margin-top:12px">Provenance</h2><dl class="kv">${Object.entries(ob.prov || {}).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl></section>
+      <div class="grid console"><section class="panel"><h2>Properties</h2>${propsHtml(ob)}<h2 style="margin-top:12px">Provenance</h2><dl class="kv">${Object.entries(ob.prov || {}).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl></section>
       <div class="grid">${boards.length ? `<section class="panel" aria-label="Boards about this"><h2>Boards about this</h2><ul class="list bpanel-boards">${boards.map((x) => `<li><a href="#/board/${encodeURIComponent(x.id)}">${esc(x.title)}</a> ${pill(x.minClearance, "noted")}${x.status === "archived" ? ` ${pill("archived", "dropped")}` : ""}</li>`).join("")}</ul></section>` : ""}${wb ? `<section class="panel" aria-label="Brief"><h2>Brief before you start</h2>${briefHtml(wb.full)}</section>` : ""}<section class="panel"><h2>Links · ${o.links.length}</h2><ul class="list">${o.links.map((l) => `<li>${l.dir === "out" ? "→" : "←"} <span class="mono">${esc(l.rel)}</span> ${l.other ? link(l.other.id, `${l.other.type} ${l.other.name}`) : ""}</li>`).join("") || `<li class="empty">None visible.</li>`}</ul></section>
       ${o.sensors.length ? `<section class="panel"><h2>Live values</h2><ul class="list">${o.sensors.map((s) => `<li class="row"><span>${esc(s.name)}</span><span class="val" style="color:${isAlarm(s) ? "var(--red)" : "inherit"}">${num(s.value)} ${esc(s.unit)}</span></li>`).join("")}</ul></section>` : ""}
       ${o.runs.length ? `<section class="panel"><h2>Agents that read this</h2><ul class="list">${o.runs.map((r) => `<li><a href="#/run/${r.id}">${esc(r.agent)}</a> <span class="meta">${time(r.plantTime)}</span></li>`).join("")}</ul></section>` : ""}
@@ -1700,12 +1711,16 @@ const SECTIONS = [
   { nav: "agents", tabs: [["agents", "Agents"], ["studio", "Studio"], ["catalogue", "Permissions"], ["audit", "Audit log"]], also: ["run", "rca"] }
 ];
 const sectionOf = (name) => SECTIONS.find((x) => x.tabs.some(([r]) => r === name) || x.also.includes(name));
-async function route() {
-  const [, name = "console", arg] = location.hash.match(/^#\/([^/]+)\/?(.*)$/) || [];
-  const sec = sectionOf(name), sub = $("#subnav");
-  document.querySelectorAll("[data-nav]").forEach((a) => { const on = a.dataset.nav === sec?.nav; a.classList.toggle("active", on); if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
+// light a menu item and show its section's tabs
+function lightNav(nav, name) {
+  const sec = SECTIONS.find((x) => x.nav === nav), sub = $("#subnav");
+  document.querySelectorAll("[data-nav]").forEach((a) => { const on = a.dataset.nav === nav; a.classList.toggle("active", on); if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
   sub.hidden = !sec?.tabs.length;
   sub.innerHTML = sec?.tabs.map(([r, label]) => `<a href="#/${r}"${r === name ? ' aria-current="page"' : ""}>${esc(label)}</a>`).join("") || "";
+}
+async function route() {
+  const [, name = "console", arg] = location.hash.match(/^#\/([^/]+)\/?(.*)$/) || [];
+  lightNav(sectionOf(name)?.nav, name);
   if (name !== "asset") { state.twin?.dispose(); state.twin = null; state.copilot = null; }
   if (name !== "plant") { state.plant?.dispose(); state.plant = null; state.bloom?.dispose(); state.bloom = null; }
   if (name !== "board") { state.board?.dispose(); state.board = null; }
@@ -1749,7 +1764,7 @@ $("#cmd").addEventListener("submit", async (e) => {
   if (!q) return;
   const run = q.match(/^run\s+(.+)$/i);
   if (run) { try { const r = await api(`/api/agents/${encodeURIComponent(run[1])}/run`, { method: "POST", body: {} }); location.hash = `#/run/${r.id}`; } catch (err) { toast(err.message); } return; }
-  if (q.includes("?")) { location.hash = `#/ask/${encodeURIComponent(q)}`; return; }
+  if (q.includes("?")) { state.askNow = q; location.hash = `#/ask/${encodeURIComponent(q)}`; return; }
   location.hash = `#/search/${encodeURIComponent(q)}`;
 });
 // type-ahead (Phase D ruling 12): an ARIA combobox over the objects I may see, through the board's debounced search
@@ -1859,7 +1874,7 @@ $("#bell").addEventListener("click", async () => {
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#bellpop").hidden) { closeBell(); $("#bell").focus(); } });
 document.addEventListener("click", (e) => { if (!$("#bellpop").hidden && !e.target.closest("#bellpop, #bell")) closeBell(); });
 window.addEventListener("hashchange", closeBell);
-let es, pending;
+let es, pending, propsDirty = false;
 const toasted = new Set();
 function connect() {
   // notifications already on record when the stream opens are old news
@@ -1873,6 +1888,7 @@ function connect() {
     // once per notification: a board raise re-upserts old ones, which must not toast again
     if (e.kind === "ontology.upsert" && e.type === "Notification" && !toasted.has(e.id)) api("/api/me/notifications").then((l) => { if (l[0]?.id === e.id && !toasted.has(e.id)) { toasted.add(e.id); toast(l[0].message, noteHref(l[0])); bell(); } }, () => {});
     if (e.kind === "clock") $("#clock").textContent = e.clock.slice(0, 16).replace("T", " ") + " plant";
+    propsDirty ||= e.type === "Proposal"; // the badge re-reads proposals only after one changed, never on a clock tick (U3)
     clearTimeout(pending);
     // refresh live views only; forms on other views are left alone
     pending = setTimeout(async () => {
@@ -1882,7 +1898,7 @@ function connect() {
       if (live.includes(name) && !typing) views[name](arg ? decodeURIComponent(arg) : undefined);
       if (name === "plant" && state.plant) views.refreshPlant().catch(() => {});
       if (name === "region" && state.region) views.refreshRegion().catch(() => {});
-      try { const c = await api("/api/proposals?state=open"); $("#prop-count").textContent = c.filter((p) => p.canResolve).length || ""; } catch {}
+      if (propsDirty) { propsDirty = false; try { const c = await api("/api/proposals?state=open"); $("#prop-count").textContent = c.filter((p) => p.canResolve).length || ""; } catch {} }
     }, 1500);
   };
 }

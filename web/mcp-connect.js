@@ -10,7 +10,8 @@ export const mcpView = (m) => ({ configured: !!m?.oauth, needsSubject: !!m?.oaut
 
 export function outsideHtml(m) {
   const v = mcpView(m);
-  if (!v.configured) return `<p class="meta" id="ctxoutside">Available when the MCP sign-in is configured.</p>`;
+  // the status as a pill, as elsewhere in the app (fix wave 2, U3)
+  if (!v.configured) return `<p class="meta" id="ctxoutside"><span class="pill watch">not connected</span> Available when the MCP sign-in is configured.</p>`;
   const url = esc(m.resource);
   const binding = v.bound
     ? `<ul class="list">${m.bindings.map((b) => `<li class="row"><span>Bound: your outside assistants act as you, ${esc(roleLabel(b.role))} (${esc(b.personId)}), since ${esc(day(b.at))}</span><button class="btn" data-mcprevoke="${esc(b.id)}">Revoke</button></li>`).join("")}</ul>`
@@ -19,7 +20,7 @@ export function outsideHtml(m) {
     <p class="meta">Chats, messages and job records reach a client only when its switch is on and its token carries wateros.private.</p>
     <ul class="list" id="mcppolicies">${m.policies.map((p) => `<li class="row"><span class="mono">${esc(p.clientId)}</span><label><input type="checkbox" data-mcpclient="${esc(p.clientId)}"${p.privateRecords ? " checked" : ""}> Private records</label></li>`).join("") || `<li class="meta">No client policies yet: every client gets plant data without private records.</li>`}</ul>
     <form id="mcpaddclient" class="btns"><label class="field">Client id<input id="mcpclient" required maxlength="512" autocomplete="off" placeholder="The token's azp or client_id"></label><button class="btn">Add client</button></form>` : "";
-  return `<div id="ctxoutside">
+  return `<div id="ctxoutside">${v.bound ? `<span class="pill done">bound</span>` : `<span class="pill watch">not bound</span>`}
     <p class="meta">An outside assistant signs in through your identity provider and acts as the persona you bind here: read-only, what that persona may see, and this context pack. WaterOS keeps no email, only a hash.</p>
     ${binding}
     <form id="mcpbind" class="btns">${v.needsSubject ? `<label class="field">Outside identity<input id="mcpsubject" required maxlength="320" autocomplete="off" placeholder="The email (or sub) you sign in to the assistant with"></label>` : ""}<button class="btn primary">Bind my persona</button>${v.needsSubject ? "" : `<span class="meta">Binds the email you are signed in with.</span>`}</form>

@@ -1,7 +1,8 @@
 // The "Connect an assistant" panel's pure helpers (Phase H2), kept apart from app.js so node --test can load them.
 export const PACK_PERSONAS = ["project-manager", "quality", "safety", "risk", "artisan", "operations"];
 
-export const packSummary = (p) => `v${p.version}, ${p.state}${p.behind ? ", behind the knowledge graph: propose a new version" : ""}`;
+// "propose" only to who may (fix wave 2, U3)
+export const packSummary = (p) => `v${p.version}, ${p.state}${p.behind ? `, behind the knowledge graph: ${p.mayPropose ? "propose" : "a pack author can propose"} a new version` : ""}`;
 
 // Files grouped as the layers read: layer 0 first, then each folder (a persona is its own group), paths sorted.
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);

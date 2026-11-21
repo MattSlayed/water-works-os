@@ -1492,8 +1492,12 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
     const fb = (v) => {
       const f = ont.upsert({ id: nextId("FBK"), type: "Feedback", targetId: proposalId, runId: p.runId, verdict: v, comment: reason || null, reasonCode: reasonCode || null, authorId: by.id, at: now() });
       ont.link(f.id, "ON", proposalId);
-      // an override with a reason becomes an eval case for the agent
-      if (reason && v !== "approve" && p.actorKind === "agent") ont.upsert({ id: nextId("LEV"), type: "LearnedEval", agent: p.actorId, case: { action: p.action, params: p.params }, expect: `not ${p.action}`, reason, reasonCode: reasonCode || null, snapshot: p.snapshot || null, releaseId: p.releaseId || null, from: proposalId, at: now() });
+      // an override with a reason becomes an eval case for the agent, linked to its proposal and at its level, as it
+      // copies the proposal's params (fix wave 2, U3)
+      if (reason && v !== "approve" && p.actorKind === "agent") {
+        const lev = ont.upsert({ id: nextId("LEV"), type: "LearnedEval", zoneId: p.zoneId ?? null, audience: p.audience ?? null, minClearance: p.minClearance ?? null, agent: p.actorId, case: { action: p.action, params: p.params }, expect: `not ${p.action}`, reason, reasonCode: reasonCode || null, snapshot: p.snapshot || null, releaseId: p.releaseId || null, from: proposalId, at: now() });
+        ont.link(lev.id, "LEARNED_FROM", proposalId);
+      }
     };
     if (verdict === "reject") {
       ont.upsert({ id: proposalId, type: "Proposal", state: "rejected", resolvedBy: by.id, resolvedAt: now() });

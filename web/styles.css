@@ -43,6 +43,7 @@ button, select, input, textarea { font: inherit; color: inherit; }
 .clock { font: 600 13px var(--mono); color: var(--teal); }
 .chip { font: 600 10px var(--mono); padding: 2px 7px; border-radius: 99px; border: 1px solid var(--line); color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
 .chip.on { color: var(--violet); border-color: var(--violet); }
+.btn.chip[aria-pressed="true"] { background: var(--teal-d); border-color: var(--teal); color: #fff; }
 select { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 6px 8px; max-width: 280px; }
 
 .rail { grid-area: rail; border-right: 1px solid var(--line); padding: 12px 8px; display: flex; flex-direction: column; gap: 2px; background: var(--panel); }
@@ -134,7 +135,8 @@ pre { white-space: pre-wrap; font: 12px/1.5 var(--mono); background: var(--bg2);
 .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
 .field input, .field textarea, .field select { background: var(--bg2); border: 1px solid var(--line); border-radius: var(--r); padding: 6px 8px; }
 .kv { display: grid; grid-template-columns: 130px 1fr; gap: 4px 10px; font-size: 13px; }
-.kv dt { color: var(--muted); } .kv dd { margin: 0; font-family: var(--mono); font-size: 12px; }
+.kv dt { color: var(--muted); } .kv dd { margin: 0; font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; min-width: 0; }
+.kv dd.ml { white-space: pre-wrap; } .kv dd > .kv { grid-template-columns: minmax(70px, auto) 1fr; }
 .spark { width: 100%; height: 34px; }
 .spark path { fill: none; stroke: var(--teal); stroke-width: 1.5; }
 .spark.alarm path { stroke: var(--red); }

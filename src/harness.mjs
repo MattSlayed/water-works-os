@@ -153,7 +153,8 @@ export function demoteIfNeeded(ont, spec, run) {
 const ID_LIKE = /^[A-Z][A-Z0-9]*(-[A-Za-z0-9_.]+)+$/;
 const minutesBetween = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 60000);
 // the object's own plant-time field first; prov.extracted_at is the wall clock for app-made objects (fix wave 1, T4)
-export const objectTime = (o) => o.at || o.updatedAt || o.startedAt || o.created || (o.prov && o.prov.extracted_at) || null;
+// a scene by its acquisition; a stamp after plant now (the generator's) dates nothing, so its age is unknown (fix wave 2, U3)
+export const objectTime = (o) => o.at || o.acquiredAt || o.updatedAt || o.startedAt || o.created || (o.prov && o.prov.extracted_at) || null;
 // The asset an action is about: named directly, or through what it targets.
 const assetOf = (ont, p) => {
   if (p.assetId) return p.assetId;
@@ -171,7 +172,7 @@ export function checkWrite({ ont, tel, actor, action, params, evidence, spec, no
   for (const id of [].concat(evidence || []).filter((x) => typeof x === "string" && ID_LIKE.test(x))) {
     const l = tel && tel.latest(id), o = l ? null : ont.get(id);
     if (!l && !o) return { ...out, refuse: `evidence missing: ${id}` };
-    const at = l ? l.at : objectTime(o), ageMin = at ? minutesBetween(at, now) : null;
+    const at = l ? l.at : objectTime(o), ageMin = at && Date.parse(at) <= Date.parse(now) ? minutesBetween(at, now) : null;
     out.ages.push({ id, ageMin });
     if (l && limit != null && ageMin > limit) return { ...out, refuse: `evidence stale: ${id} ${ageMin} min` };
   }

@@ -276,7 +276,7 @@ test("a draft is never served over the route, resources or the tool", async () =
 test("the Agents panel helpers: personas, summary and file groups", () => {
   assert.deepEqual(PACK_PERSONAS, PERSONAS);
   assert.equal(packSummary({ version: 2, state: "released", behind: false }), "v2, released");
-  assert.equal(packSummary({ version: 2, state: "released", behind: true }), "v2, released, behind the knowledge graph: propose a new version");
+  assert.equal(packSummary({ version: 2, state: "released", behind: true, mayPropose: true }), "v2, released, behind the knowledge graph: propose a new version");
   const g = packGroups(buildPack(sys.ont, manager));
   assert.deepEqual(g.map((x) => x.group), ["Layer 0", "_config", "agents", "personas/artisan", "personas/operations", "personas/project-manager", "personas/quality", "personas/risk", "personas/safety", "skills", "stages"]);
   assert.deepEqual(g[0].paths, ["AGENTS.md", "CLAUDE.md", "GEMINI.md"]);

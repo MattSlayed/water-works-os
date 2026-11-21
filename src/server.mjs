@@ -397,7 +397,9 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
   // A PlantModel's cells describe every zone; the generic routes give its summary only (cells come from /api/plant/models/:id, pruned).
   const shown = (o) => (o && o.type === "PlantModel" ? modelSummary(o) : o);
   // an open proposal says whether this viewer may answer it and, as a role, who approves it (fix wave 2, U1)
-  const mayResolve = (v) => (p) => ({ ...p, canResolve: p.state === "open" && actions.canResolve(p, v), approverRole: approverRole(ont, p) });
+  // a resolved one says why (its feedback's reason) and who resolved it, as a role (fix wave 2, U3)
+  const whyOf = (p) => { const f = p.state === "open" ? null : ont.links(p.id, { rel: "ON", dir: "in" }).map((l) => ont.get(l.from)).find((x) => x?.type === "Feedback" && (x.comment || x.reasonCode)); return f ? { reasonCode: f.reasonCode || null, reason: f.comment || null } : null; };
+  const mayResolve = (v) => (p) => ({ ...p, canResolve: p.state === "open" && actions.canResolve(p, v), approverRole: approverRole(ont, p), why: whyOf(p), resolvedRole: roleOf(ont, p.resolvedBy) });
   function objectPayload(v, id) {
     const view = ont.view(v);
     const o = shown(view.get(id));
@@ -681,7 +683,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       return { path, flowMlD, measured: !given && !!meas, window: travelWindow(path, g, { flowMlD, lagMin: Number(url.searchParams.get("lag")) || 0 }) };
     }],
     ["GET", /^\/api\/objects$/, (v, m, url) => { const view = ont.view(v); const q = url.searchParams.get("q"); const type = url.searchParams.get("type"); return (q ? view.search(q, 50, type ? [type] : null) : view.list(type || null)).filter((o) => !type || o.type === type).slice(0, 500).map(shown); }],
-    ["GET", /^\/api\/objects\/([^/]+)$/, (v, m) => objectPayload(v, decodeURIComponent(m[1]))],
+    ["GET", /^\/api\/objects\/([^/]+)$/, (v, m) => objectPayload(v, decodeURIComponent(m[1]).split("@")[0])], // a windowed cite (SEN-…@from..to) names its sensor (fix wave 2, U3); a chunk's # is its own id
     ["GET", /^\/api\/schema$/, (v) => { const view = ont.view(v); const types = {}; for (const o of view.list()) types[o.type] = (types[o.type] || 0) + 1; return { types }; }],
     ["GET", /^\/api\/assets\/([^/]+)\/model$/, (v, m) => {
       const view = ont.view(v);

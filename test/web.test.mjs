@@ -637,3 +637,97 @@ test("the adapt panel says no version is released when none is", async () => {
   assert.ok(!/vnone/.test(html));
 });
 
+
+// ---------- fix wave 2, U3: approvals, object pages and the plant assistant (D-2, D-5, D-6, D-7, D-8) ----------
+test("U3: object properties hide nulls, show objects as key/value lists, link ids and wrap long values", async () => {
+  const { propsHtml } = await import("../web/render.js");
+  const html = propsHtml({ id: "DEC-00081", type: "Decision", audience: null, zoneId: null, runId: "RUN-00352", objects: ["DRF-00080", "ALT-00042"], params: { kind: "handover", body: "line one\nline <two>" }, empty: "", prov: { source: "APP" } });
+  assert.ok(!/null/.test(html), "no literal nulls");
+  assert.ok(!/[{}"]/.test(html.replace(/="[^"]*"/g, "")), "no JSON");
+  assert.ok(!/>prov</.test(html) && !/>empty</.test(html));
+  assert.match(html, /<a href="#\/run\/RUN-00352">RUN-00352<\/a>/, "a run id links to its run page");
+  assert.match(html, /<a href="#\/object\/DRF-00080">DRF-00080<\/a>, <a href="#\/object\/ALT-00042">ALT-00042<\/a>/);
+  assert.match(html, /<dl class="kv"><dt>kind<\/dt><dd>handover<\/dd><dt>body<\/dt><dd class="ml">line one\nline &lt;two&gt;<\/dd><\/dl>/, "nested object as its own list, text kept with its line breaks");
+  assert.match(html, /<dt>type<\/dt><dd>Decision<\/dd>/);
+  const css = await (await fetch(base + "/styles.css")).text();
+  assert.match(css, /\.kv dd \{[^}]*overflow-wrap: anywhere/, "long values wrap");
+});
+
+test("U3: #/object/<id> lights the menu item for its type", async () => {
+  const { navOf } = await import("../web/render.js");
+  assert.deepEqual(["Proposal", "WorkOrder", "Decision", "Asset", "Sensor", "Project", "AgentRun", "LearnedEval", "Answer", "Document", "Whatever"].map(navOf),
+    ["work", "work", "work", "plant", "plant", "projects", "agents", "agents", "ask", "records", "records"]);
+  const js = await (await fetch(base + "/app.js")).text();
+  assert.ok(js.includes("lightNav(navOf(ob.type)"), "the object page relights the menu once it knows the type");
+});
+
+test("U3: the run log cuts args and results before escaping, with an ellipsis, and shows constraint hits and refusals", async () => {
+  const { clip, runCallsHtml } = await import("../web/render.js");
+  assert.equal(clip("abc", 5), "abc");
+  assert.equal(clip("a".repeat(10), 4), "aaaa…");
+  const html = runCallsHtml({ calls: [{ tool: "get", args: { q: "&".repeat(300) }, result: { ok: true } }], refusals: [{ action: "raise_alert", reason: "no <tag>" }], constraintHits: ["chlorine-propose"] });
+  assert.ok(!/&(?!amp;|lt;|gt;|quot;|#39;)/.test(html), "no entity cut in half");
+  assert.match(html, /…/);
+  assert.match(html, /Constraint hits<\/h2><ul><li>chlorine-propose<\/li><\/ul>/);
+  assert.match(html, /raise_alert: no &lt;tag&gt;/);
+  assert.match(runCallsHtml({ calls: [], refusals: [], constraintHits: [] }), /Constraint hits<\/h2><p class="meta">None\.<\/p>/);
+  const js = await (await fetch(base + "/app.js")).text();
+  assert.ok(js.includes("runCallsHtml(r)"), "the run page uses it");
+});
+
+test("U3: the Site Agent's answer on the Plant page turns cites into links, windowed ids included, no raw brackets", async () => {
+  const { citeHtml } = await import("../web/render.js");
+  const cites = [{ id: "SEN-F07-headloss@2026-10-13T20:28:00.000Z..2026-10-14T06:00:00.000Z" }, { id: "PTW-1" }, { id: "DOC-3#c2" }];
+  const html = citeHtml("Headloss rose [SEN-F07-headloss@2026-10-13T20:28:00.000Z..2026-10-14T06:00:00.000Z]. Permit open [PTW-1, DOC-3#c2] [NOPE].", cites);
+  assert.ok(!/\[|\]/.test(html), html);
+  assert.match(html, /<a href="#\/object\/SEN-F07-headloss" class="cite"[^>]*>SEN-F07-headloss<\/a>/);
+  assert.match(html, /<a href="#\/object\/PTW-1" class="cite"[^>]*>PTW-1<\/a> <a href="#\/object\/DOC-3%23c2" class="cite"[^>]*>DOC-3#c2<\/a>/, "a chunk keeps its own id");
+  assert.ok(!/NOPE/.test(html), "a cite the viewer cannot see is dropped, as on the Ask page");
+  assert.match(citeHtml("a <b> & c", []), /a &lt;b&gt; &amp; c/);
+  const js = await (await fetch(base + "/app.js")).text();
+  assert.ok(js.includes("citeHtml(r.answer, r.citations)"), "the plant panel renders through it");
+});
+
+test("U3: going back to, or reloading, #/ask/<question> shows the stored answer and never asks Claude again", async () => {
+  const { askMemo } = await import("../web/render.js");
+  const box = new Map(), storage = { getItem: (k) => box.get(k) ?? null, setItem: (k, v) => box.set(k, v) };
+  const m = askMemo(storage);
+  m.set("P-028", "Why is RES-2 red?", { answer: "x", sources: [] });
+  assert.deepEqual(askMemo(storage).get("P-028", "Why is RES-2 red?"), { answer: "x", sources: [] }, "a reload reads it back");
+  assert.equal(askMemo(storage).get("P-012", "Why is RES-2 red?"), null, "another person's answer is not theirs");
+  const broken = askMemo({ getItem: () => { throw new Error("blocked"); }, setItem: () => { throw new Error("blocked"); } });
+  broken.set("P-1", "q", { a: 1 });
+  assert.deepEqual(broken.get("P-1", "q"), { a: 1 }, "blocked storage still holds it for this page");
+  const js = await (await fetch(base + "/app.js")).text(), ask = js.slice(js.indexOf("  async ask(q)"), js.indexOf("  async console()"));
+  assert.ok(ask.includes("asks.get(state.user, q)") && ask.includes("state.askNow === q"), "a route visit shows the memo, and asks only when the top bar just asked it");
+  assert.ok(js.includes("state.askNow = q; location.hash = `#/ask/${encodeURIComponent(q)}`"), "the top bar marks a fresh question");
+  assert.ok(!/state\.lastAsk/.test(js), "the one-shot handover is gone: the memo replaces it");
+});
+
+test("U3: approvals: a pressed reason chip shows, the Resolved table says why and by which role, and a decision's toast says what happened", async () => {
+  const css = await (await fetch(base + "/styles.css")).text();
+  assert.match(css, /\.btn\.chip\[aria-pressed="true"\] \{[^}]*background: var\(--teal-d\)/, "filled, not hue alone");
+  const { decisionToast } = await import("../web/adapt.js");
+  assert.equal(decisionToast({ id: "PRP-00025", verdict: "reject", reasonCode: "not-needed-yet", reason: "not needed yet", proposal: { actorId: "Process Watch", actorKind: "agent" } }), "Rejected PRP-00025 (not needed yet). Process Watch will learn from this.");
+  assert.equal(decisionToast({ id: "PRP-1", verdict: "approve", proposal: { actorId: "Geo Watch", actorKind: "agent" } }), "Approved PRP-1.");
+  assert.equal(decisionToast({ id: "PRP-2", verdict: "edit", reason: "lower", proposal: { actorId: "Geo Watch", actorKind: "agent" } }), "Edited and approved PRP-2. Geo Watch will learn from this.");
+  assert.equal(decisionToast({ id: "PRP-3", verdict: "reject", reason: "no", proposal: { actorId: "P-002", actorKind: "person" } }), "Rejected PRP-3.");
+  const js = await (await fetch(base + "/app.js")).text();
+  assert.ok(js.includes("<th>Why</th>") && js.includes("p.resolvedRole"), "Resolved shows the reason and the role");
+  assert.ok(!js.includes("toast(`${id}: ${b.dataset.verdict}`)"), "the terse toast is gone");
+  assert.ok(js.includes('"time unknown"'), "an evidence age the server could not date says so");
+});
+
+test("U3: the context pack offers 'propose' only to who may; the MCP status is a pill; the badge is not polled on clock ticks; no favicon 404", async () => {
+  const { packSummary } = await import("../web/context-pack.js");
+  assert.equal(packSummary({ version: 2, state: "released", behind: true, mayPropose: true }), "v2, released, behind the knowledge graph: propose a new version");
+  assert.equal(packSummary({ version: 2, state: "released", behind: true, mayPropose: false }), "v2, released, behind the knowledge graph: a pack author can propose a new version");
+  const { outsideHtml } = await import("../web/mcp-connect.js");
+  assert.match(outsideHtml({ oauth: false }), /<span class="pill watch">not connected<\/span>/);
+  assert.match(outsideHtml({ oauth: true, resource: "x", signedIn: true, bindings: [], policies: null }), /<span class="pill watch">not bound<\/span>/);
+  assert.match(outsideHtml({ oauth: true, resource: "x", signedIn: true, bindings: [{ id: "MCB-1", personId: "P-1", role: "r", at: "2026-11-20" }], policies: null }), /<span class="pill done">bound<\/span>/);
+  const js = await (await fetch(base + "/app.js")).text(), onmsg = js.slice(js.indexOf("es.onmessage"));
+  assert.ok(onmsg.includes('propsDirty ||= e.type === "Proposal"') && onmsg.includes("if (propsDirty)"), "the badge re-reads proposals only after a proposal changed");
+  const html = await (await fetch(base + "/")).text();
+  assert.match(html, /<link rel="icon" href="data:,">/);
+});

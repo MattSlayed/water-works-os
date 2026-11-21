@@ -22,6 +22,12 @@ export function resolveBody({ verdict, reason, reasonCode, params }) {
   return { ok: true, body: { verdict, reason, ...(reasonCode && verdict !== "approve" ? { reasonCode } : {}), ...(params ? { params } : {}) } };
 }
 
+// What a decision did, said after it (fix wave 2, U3): the verdict, the reason chip, and that the agent learns from an
+// override with a reason (resolve makes a LearnedEval for exactly that case).
+const VERDICT = { approve: "Approved", edit: "Edited and approved", reject: "Rejected" };
+export const decisionToast = ({ id, verdict, reason, reasonCode, proposal: p }) =>
+  `${VERDICT[verdict] || verdict} ${id}${REASONS[reasonCode] ? ` (${REASONS[reasonCode]})` : ""}.${reason && verdict !== "approve" && p?.actorKind === "agent" ? ` ${p.actorId} will learn from this.` : ""}`;
+
 // A suggestion's proposal as the call to make. Legacy CMMS suggestions carry bare procedure-version params, no action.
 export function acceptCall(s) {
   const pr = s?.proposal;
