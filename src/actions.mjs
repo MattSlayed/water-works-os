@@ -1,7 +1,7 @@
 // Typed ontology actions, shared by people and agents (PRD §6.3, AD-02), and the action service that applies the
 // autonomy dial (BR-04, BR-05, FR-AGT-004) and writes Decisions, Proposals and Feedback (FR-GOV-002).
 import { rank, PEOPLE } from "./ontology.mjs";
-import { currentProcedure, stepLock, isolationOf, bandCheck, partNamesIn, stepRequires, staleAfter, reviewEvent, isStale, stepNamed, verifiedIso, assetIsolation, pointIso, qualifies, grantable } from "./functions.mjs";
+import { currentProcedure, procedureFor, stepLock, isolationOf, bandCheck, partNamesIn, stepRequires, staleAfter, reviewEvent, isStale, stepNamed, verifiedIso, assetIsolation, pointIso, qualifies, grantable } from "./functions.mjs";
 import { packageHash, currentPlantModel, writePlant } from "./plant.mjs";
 import { specFor, specId, promotionGap, MODES, checkWrite, approvalTerms, expectedEffect, shadowId } from "./harness.mjs";
 import { REASON_CODES, SETTINGS, V1_SKILL, releaseHash, releasedFor, casesFor, replayCases, skillFor } from "./agent-release.mjs";
@@ -874,8 +874,8 @@ export const ACTIONS = {
     const grant = competent(ont, wo, p.personId, ctx, "the person", { selfStart: true });
     // one job runs on an asset at a time, whichever work order it is on: a pump is not overhauled twice at once (Phase B review 1)
     oneJob(ont, asset || { id: wo.assetId });
-    const proc = currentProcedure(ont.list("Procedure"), asset && asset.template);
-    if (!proc) throw new Error(`no released procedure for ${wo.id}`);
+    const proc = procedureFor(ont.list("Procedure"), wo, asset && asset.template);
+    if (!proc) throw new Error(`no released procedure fits ${wo.id} "${wo.title}"`);
     const { ex, revert } = openExecution(ont, wo, p.personId, proc, ctx.now());
     // the running job is its own reason for the grant (round 5, I-2): an undo of the schedule leaves it while the job runs
     const gid = grant ? addReason(ont, wo, p.personId, { kind: "job", ex: ex.id }, ctx) : null;
@@ -1592,6 +1592,7 @@ Object.assign(ACTIONS, {
     const next = typeof p.releaseId === "string" ? ont.get(p.releaseId) : null;
     if (next?.type !== "AgentRelease") throw new Error(`releaseId ${String(p.releaseId).slice(0, 40)} not found`);
     if (next.state !== "draft") throw new Error(`${next.id} is ${next.state}, not a draft`);
+    if (next.proposedBy === ctx.actor.id) throw new Error(`${ctx.actor.id} proposed ${next.id}; release needs a second person (four eyes)`);
     const prev = releasedFor(ont, next.agent);
     if (prev && next.version < prev.version) throw new Error(`v${next.version} is older than the released v${prev.version}; propose a new version instead`);
     if (p.hash !== releaseHash(next)) throw new Error(`${next.id} changed since you read it; reload it before releasing`);

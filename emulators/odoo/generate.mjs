@@ -151,7 +151,7 @@ WO-26039|PM|BWP-B|closed|P4|P-031|2026-02-10|2026-02-16|6|Planned inspection: Ba
 WO-26040|CM|CHL-B|closed|P2|P-037|2026-08-10|2026-08-15|8|Corrective: Chlorinator B
 WO-26041|CM|HLP-A|closed|P2|P-028|2025-08-04|2025-08-06|9|High DE vibration on HLP-A
 WO-26042|CM|HLP-B|closed|P2|P-030|2026-03-02|2026-03-03|6|HLP-B: replaced mechanical seal
-WO-26043|PM|HLP-B|open|P3|P-028|2026-10-20||2|HLP-B: 6-monthly vibration survey
+WO-26043|PM|HLP-B|open|P3|P-028|2026-10-20||2|HLP-B: 6-monthly inspection and overhaul
 WO-26044|CM|DP-2|in_progress|P2|P-032|2026-10-14||3|DP-2 losing prime intermittently`;
 // EXE-H01..H06 as-found readings: [bore, sleeve OD, ring clearance]
 const EXE = { "WO-26018": [110.01, 64.982, 0.487], "WO-26019": [110.026, 64.977, 0.531], "WO-26022": [110.02, 64.993, 0.474],

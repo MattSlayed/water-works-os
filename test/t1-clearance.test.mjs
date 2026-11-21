@@ -91,7 +91,7 @@ test("T1: an agent's notice with no one named is levelled at the agent, and its 
 
 test("T1: the start_execution Decision is seen only by the people who see its Execution", () => {
   const s = createSystem({ seed: 7 });
-  const wo = s.ont.list("WorkOrder", (w) => w.title === "HLP-B: 6-monthly vibration survey")[0];
+  const wo = s.ont.list("WorkOrder", (w) => w.title === "HLP-B: 6-monthly inspection and overhaul")[0];
   const r = s.actions.invoke({ action: "start_execution", params: { workOrderId: wo.id, personId: "P-028" }, actor: as(s, "P-028") });
   assert.equal(r.status, "done", r.reason);
   const ex = s.ont.get(r.decision.objects[0]);

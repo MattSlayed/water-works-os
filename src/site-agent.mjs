@@ -146,8 +146,11 @@ Boards are where people worked a problem together: documents also finds a board'
       }
       const results = await Promise.all(r.content.filter((b) => b.type === "tool_use").map(async (b) => {
         if (b.name === "show_on_map") {
-          shown = plantFocus(ont, viewer, Array.isArray(b.input?.ids) ? b.input.ids : []);
-          return { type: "tool_result", tool_use_id: b.id, content: shown.length ? scrub(`Showing: ${shown.map((id) => ont.get(id).name).join("; ")}.`) : "None of those are on the plant map; try an asset, sensor or zone id.", is_error: !shown.length };
+          const ids = Array.isArray(b.input?.ids) ? b.input.ids : [];
+          shown = plantFocus(ont, viewer, ids);
+          // the ids it could not place are said, so the model and the operator know what the map leaves out (fix wave 1, T4)
+          const missed = ids.filter((id) => !plantFocus(ont, viewer, [id]).length).map((id) => String(id).slice(0, 80));
+          return { type: "tool_result", tool_use_id: b.id, content: shown.length ? scrub(`Showing: ${shown.map((id) => ont.get(id).name).join("; ")}.${missed.length ? ` Not on the plant map: ${missed.join(", ")}.` : ""}`) : "None of those are on the plant map; try an asset, sensor or zone id.", is_error: !shown.length };
         }
         // it says only how many it holds, never whether an id exists or is visible
         if (propose && b.name === "put_on_board") {

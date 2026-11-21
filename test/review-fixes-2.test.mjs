@@ -7,7 +7,7 @@ const as = (sys, id) => ({ kind: "person", id, clearance: sys.ont.get(id).cleara
 const setup = () => {
   const sys = createSystem({ seed: 7 });
   const hlpb = sys.ont.list("Asset", (a) => a.positionTag === "HLP-B")[0];
-  const survey = sys.ont.list("WorkOrder", (w) => w.title === "HLP-B: 6-monthly vibration survey")[0];
+  const survey = sys.ont.list("WorkOrder", (w) => w.title === "HLP-B: 6-monthly inspection and overhaul")[0];
   const act = (action, params, who = "P-028") => sys.actions.invoke({ action, params, actor: as(sys, who) });
   const permit = () => { const p = act("open_permit", { assetId: hlpb.id, kind: "general", holderId: "P-028" }, "P-009"); act("record_isolation", { permitId: p.decision.objects[0], point: "x" }, "P-009"); act("verify_isolation", { permitId: p.decision.objects[0], point: "x" }, "P-008"); };
   const say = (text, ch = "CHN-P-028", from = "P-028") => sys.channels.inbound(ch, from, { text });

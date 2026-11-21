@@ -47,7 +47,7 @@ test("people seed: supervisors, consent flag, author competence and the HLP-B su
   assert.equal(sys.ont.get("P-030").autoSubmit, true);
   assert.equal(sys.ont.get("P-028").autoSubmit, false);
   assert.ok(sys.ont.list("Competency", (c) => c.personId === "P-002" && c.competency === "c-author").length);
-  const survey = sys.ont.list("WorkOrder", (w) => w.title === "HLP-B: 6-monthly vibration survey")[0];
+  const survey = sys.ont.list("WorkOrder", (w) => w.title === "HLP-B: 6-monthly inspection and overhaul")[0];
   assert.equal(survey.assigneeId, "P-028");
 });
 

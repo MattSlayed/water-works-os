@@ -88,6 +88,15 @@ export const releasedOkf = (at, sources) => ({ status: "stable", verified: [revi
 
 // The released procedure for an asset template.
 export const currentProcedure = (procedures, template) => procedures.find((p) => p.template === template && p.state === "released") || null;
+// The procedure a work order follows: a survey or inspection round takes only its running checks, the steps that need no
+// permit or isolation, so a vibration survey never runs the strip-down (fix wave 1, T4); null when none fits.
+const SURVEY = /\b(survey|inspection round|condition monitoring)\b/i;
+export function procedureFor(procedures, wo, template) {
+  const proc = currentProcedure(procedures, template);
+  if (!proc || !SURVEY.test(wo?.title || "")) return proc;
+  const steps = proc.steps.filter((s) => !s.requires?.permit && !s.requires?.isolation);
+  return steps.length ? { ...proc, steps } : null;
+}
 
 // A step that needs a permit or an isolation stays locked until both are on record; with an isolation list, every
 // point on it (Phase C ruling 5).

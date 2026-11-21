@@ -387,9 +387,10 @@ export function generateWorks(seed = 7) {
     add({ id, type: "Shift", crew, start, end, minClass: 4 }, "SYNTH-HR");
   }
 
-  // Presence: night crew D still on site at the clock, plus day maintenance staff arriving
+  // Presence: night crew D still on site at the clock, plus day maintenance staff arriving; checked in before the plant
+  // clock starts (2026-10-14T06:00Z), so Permit Guard, which ignores a presence not yet begun, sees them (fix wave 1, T4)
   let prn = 1;
-  const presence = (personId, zoneId) => add({ id: `PRS-${String(prn++).padStart(3, "0")}`, type: "Presence", personId, zoneId, since: "2026-10-14T18:05:00Z", source: pick(["badge", "rtls", "check-in"]) }, "SYNTH-ACCESS");
+  const presence = (personId, zoneId) => add({ id: `PRS-${String(prn++).padStart(3, "0")}`, type: "Presence", personId, zoneId, since: "2026-10-14T05:50:00Z", source: pick(["badge", "rtls", "check-in"]) }, "SYNTH-ACCESS");
   const zonesForRole = { process_controller: ["Z12", "Z05", "Z04", "Z06"], shift_supervisor: ["Z12"], millwright: ["Z07", "Z01"], fitter: ["Z05", "Z03"], electrician: ["Z10"], instrument_technician: ["Z06", "Z11"], lab_analyst: ["Z11"] };
   for (const p of people) {
     if (p.shift === "D" || (p.shift === "DAY" && zonesForRole[p.role])) presence(p.id, pick(zonesForRole[p.role] || ["Z12"]));
@@ -418,7 +419,7 @@ export function generateWorks(seed = 7) {
   const hlpB = assets.find((a) => a.positionTag === "HLP-B");
   const histWo = wo({ kind: "CM", assetId: hlpA.id, title: "High DE vibration on HLP-A", state: "closed", priority: "P2", assigneeId: millwrights[0].id, planned: "2025-08-04", closed: "2025-08-06", hours: 9 });
   wo({ kind: "CM", assetId: hlpB.id, title: "HLP-B: replaced mechanical seal", state: "closed", priority: "P2", assigneeId: millwrights[2].id, planned: "2026-03-02", closed: "2026-03-03", hours: 6 });
-  wo({ kind: "PM", assetId: hlpB.id, title: "HLP-B: 6-monthly vibration survey", state: "open", priority: "P3", assigneeId: millwrights[0].id, planned: "2026-10-20", hours: 2 });
+  wo({ kind: "PM", assetId: hlpB.id, title: "HLP-B: 6-monthly inspection and overhaul", state: "open", priority: "P3", assigneeId: millwrights[0].id, planned: "2026-10-20", hours: 2 });
   const dp2 = assets.find((a) => a.positionTag === "DP-2");
   wo({ kind: "CM", assetId: dp2.id, title: "DP-2 losing prime intermittently", state: "in_progress", priority: "P2", assigneeId: people.find((p) => p.role === "fitter").id, planned: "2026-10-14", hours: 3 });
 
@@ -503,7 +504,7 @@ export function generateWorks(seed = 7) {
   msg("MSG-H04", "CHN-GRP-CL4", "PAR-002", "2026-10-08T17:00:00Z", "Issue: gearbox oil seal leaking on removal", { parsed: { kind: "issue", confidence: 0.9 }, outcome: "recorded" });
   msg("MSG-H05", "CHN-GRP-CL4", "PAR-001", "2026-10-10T16:40:00Z", "Parts delivered today, fitting next week.", progress);
   msg("MSG-H11", `CHN-${millwrights[0].id}`, millwrights[0].id, "2026-10-13T15:30:00Z", "HLP-B DE bearing sounds worn, housing warm to touch.", { parsed: { kind: "observation", confidence: 0.7 }, outcome: "recorded" });
-  msg("MSG-H12", `CHN-${millwrights[0].id}`, "WORKS", "2026-10-13T15:31:00Z", "Logged against HLP-B. Asset Watch has it on alert and the 6-monthly survey is assigned to you.", { inReplyTo: "MSG-H11" });
+  msg("MSG-H12", `CHN-${millwrights[0].id}`, "WORKS", "2026-10-13T15:31:00Z", "Logged against HLP-B. Asset Watch has it on alert and the 6-monthly overhaul is assigned to you.", { inReplyTo: "MSG-H11" });
   [["PCL-H01", "M1", "MSG-H01"], ["PCL-H02", null, "MSG-H02"], ["PCL-H03", "M2", "MSG-H03"], ["PCL-H05", null, "MSG-H05"]].forEach(([id, milestoneId, messageId]) => {
     const m = byId(messageId);
     add({ id, type: "ProgressClaim", projectId: "PRJ-CL4", milestoneId, messageId, by: m.from, at: m.at, text: m.text, evidence: m.media, confirmed: milestoneId === "M1" }, "CHANNEL-STUB");

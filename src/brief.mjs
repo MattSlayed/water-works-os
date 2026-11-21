@@ -1,7 +1,7 @@
 // The job brief (job brief design §6): what a person should know before they calibrate or test an asset, built from
 // their own view. Deterministic; Claude, when on, may only shorten its wording.
 
-import { isAnalyser, isStale, currentProcedure } from "./functions.mjs";
+import { isAnalyser, isStale, currentProcedure, procedureFor } from "./functions.mjs";
 // Corrections that reach a job, most specific first (the asset, its make and model, then an organisation), newest first
 // within each. An organisation reaches the asset through any project that touched it or the job's own project; the
 // works' owner reaches every job (design §4.5).
@@ -52,8 +52,11 @@ export function jobBrief(view, workOrderId, { execution = null, now = null, jobs
   if (!asset) return null;
   const nameOf = (id) => (view.get(id) || {}).name || id;
 
-  // 1. target: the confirmed band for each measure the procedure records, and any change waiting for the site manager
-  const specs = view.list("Spec", (x) => x.assetId === asset.id && x.step != null).sort((a, b) => a.step - b.step);
+  // the steps this job does: its execution's, else those of the procedure that fits the work order (fix wave 1, T4)
+  const fits = procedureFor(view.list("Procedure"), wo, asset.template), doing = (execution || fits)?.steps.map((s) => s.step);
+  const inJob = (step) => !doing || step == null || doing.includes(step);
+  // 1. target: the confirmed band for each measure the job's steps record, and any change waiting for the site manager
+  const specs = view.list("Spec", (x) => x.assetId === asset.id && x.step != null && inJob(x.step)).sort((a, b) => a.step - b.step);
   const target = [];
   for (const sp of specs) {
     const src = (sp.sourceRefs || [])[0] || {};
@@ -113,7 +116,7 @@ export function jobBrief(view, workOrderId, { execution = null, now = null, jobs
   const sameProc = (n) => n.procedureId && (view.get(n.procedureId) || {}).template === asset.template;
   const far = (n) => (n.assetId === asset.id ? 0 : 1); // a sister's, or another make's
   // readings: false (an outside role without job history): only verified notes, since a draft note is a job's own words (review round 7)
-  const notes = notesReaching(view, asset).filter((n) => (n.reach || sameProc(n)) && (readings || n.verified))
+  const notes = notesReaching(view, asset).filter((n) => (n.reach || sameProc(n)) && (readings || n.verified) && inJob(n.step))
     .filter((n) => !said.some((f) => n.assetId === f.assetId && n.partId === f.partId))
     .sort((a, b) => far(a) - far(b) || (a.verified ? 0 : 1) - (b.verified ? 0 : 1) || String(b.at).localeCompare(String(a.at)));
   const where = (n) => { const tag = (view.get(n.assetId) || {}).positionTag || n.assetId; return n.step == null ? (far(n) ? `On ${tag}` : "Note") : far(n) ? `On ${tag}, step ${n.step}` : `Step ${n.step}`; };
@@ -129,7 +132,7 @@ export function jobBrief(view, workOrderId, { execution = null, now = null, jobs
   const full = { target, corrections, lastTime, open, watchOuts, changed };
   const any = Object.values(full).some((s) => s.length);
   const lines = !any ? [] : [`${wo.id} ${wo.title}. Before you start:`, target[0] && target[0].text, ...cors.slice(0, 2).map((c) => c.line),
-    lastTime[0] && lastTime[0].text, open[0] && open[0].text, watchOuts[0] && watchOuts[0].text, 'Reply "brief" for the full brief, "start step 1" to begin.'].filter(Boolean);
+    lastTime[0] && lastTime[0].text, open[0] && open[0].text, watchOuts[0] && watchOuts[0].text, `Reply "brief" for the full brief, "start step ${doing?.[0] ?? 1}" to begin.`].filter(Boolean);
   return { lines, full, specVersions: specs.map((x) => ({ specId: x.id, version: x.version })), correctionIds: cors.slice(0, 3).map((c) => c.id) };
 }
 

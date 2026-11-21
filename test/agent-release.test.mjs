@@ -420,7 +420,7 @@ test("propose works when no version is released (compares against the defaults)"
 test("a new execution's audience leaves out the NOVATEK FDE but keeps the plant's engineers", () => {
   const sys = createSystem({ seed: 7 });
   const hlpb = sys.ont.list("Asset", (a) => a.positionTag === "HLP-B")[0];
-  const wo = sys.ont.list("WorkOrder", (w) => w.title === "HLP-B: 6-monthly vibration survey")[0];
+  const wo = sys.ont.list("WorkOrder", (w) => w.title === "HLP-B: 6-monthly inspection and overhaul")[0];
   const as = (id) => ({ kind: "person", id, clearance: sys.ont.get(id).clearance });
   const go = (action, params, who) => sys.actions.invoke({ action, params, actor: as(who) });
   const pt = go("open_permit", { assetId: hlpb.id, kind: "general", holderId: "P-028" }, "P-009").decision.objects[0];

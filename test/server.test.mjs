@@ -117,7 +117,7 @@ const send = async (channel, sender, text) => {
 };
 
 test("inbound chat: a member gets one reply; a non-member, a missing sender or an unknown channel is refused", async () => {
-  const survey = sys.ont.list("WorkOrder", (w) => w.title === "HLP-B: 6-monthly vibration survey")[0].id;
+  const survey = sys.ont.list("WorkOrder", (w) => w.title === "HLP-B: 6-monthly inspection and overhaul")[0].id;
   const r = await send("CHN-P-028", "P-028", `start ${survey}`);
   assert.equal(r.status, 200);
   assert.equal(r.json.replies.length, 1);

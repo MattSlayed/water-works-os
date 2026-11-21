@@ -7,7 +7,7 @@ const as = (sys, id) => ({ kind: "person", id, clearance: sys.ont.get(id).cleara
 const setup = () => {
   const sys = createSystem({ seed: 7 });
   const hlpb = sys.ont.list("Asset", (a) => a.positionTag === "HLP-B")[0];
-  const wo = sys.ont.list("WorkOrder", (w) => w.title === "HLP-B: 6-monthly vibration survey")[0];
+  const wo = sys.ont.list("WorkOrder", (w) => w.title === "HLP-B: 6-monthly inspection and overhaul")[0];
   const act = (action, params, who = "P-028") => sys.actions.invoke({ action, params, actor: as(sys, who) });
   return { sys, hlpb, wo, act };
 };

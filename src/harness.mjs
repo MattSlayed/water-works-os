@@ -152,7 +152,8 @@ export function demoteIfNeeded(ont, spec, run) {
 // Only id-like evidence is a citation; free text such as "competence ok for P-028" is a note, not a source.
 const ID_LIKE = /^[A-Z][A-Z0-9]*(-[A-Za-z0-9_.]+)+$/;
 const minutesBetween = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 60000);
-export const objectTime = (o) => o.at || o.updatedAt || (o.prov && o.prov.extracted_at) || null;
+// the object's own plant-time field first; prov.extracted_at is the wall clock for app-made objects (fix wave 1, T4)
+export const objectTime = (o) => o.at || o.updatedAt || o.startedAt || o.created || (o.prov && o.prov.extracted_at) || null;
 // The asset an action is about: named directly, or through what it targets.
 const assetOf = (ont, p) => {
   if (p.assetId) return p.assetId;

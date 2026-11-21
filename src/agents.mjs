@@ -207,6 +207,18 @@ function specSourceLines(ctx, people) {
   return out;
 }
 
+// Process Watch alerts at this breakthrough risk; a backwash waits for the released backwashMinRisk
+const ALERT_RISK = 0.35;
+// Did the filter's risk fall below the alert line at any minute since `since`? Then a rise is a new episode (fix wave 1, T4).
+// shortcut: replays the 1-minute historian, about one breakthroughRisk per minute since the alert; fine for a day's backlog
+function fellBelow(ctx, tag, since) {
+  const m = Math.max(0, Math.round((Date.parse(ctx.now) - Date.parse(since)) / 60000));
+  const t = ctx.history(`SEN-${tag}-turb`, 240 + m), h = ctx.history(`SEN-${tag}-headloss`, 240 + m);
+  const win = (a, back) => a.slice(Math.max(0, a.length - back - 240), a.length - back);
+  for (let back = 1; back < m && back < t.length; back++) if (F.breakthroughRisk({ turbidity: win(t, back), headloss: win(h, back) }).score < ALERT_RISK) return true;
+  return false;
+}
+
 const LOGIC = {
   // Job brief design §5: read every source, tie each line to an asset, rank the candidates for each spec, and propose
   // one answer when they differ from what is confirmed. It never writes a Spec; the site manager confirms.
@@ -440,27 +452,41 @@ const LOGIC = {
   },
 
   "Process Watch"(ctx) {
+    // the alert and the backwash are checked apart, and every skip says why (fix wave 1, T4)
+    const minRisk = ctx.param("backwashMinRisk");
     for (const f of ctx.list("Asset", (a) => a.assetClass === "Rapid gravity filter")) {
-      const turb = ctx.history(`SEN-${f.positionTag}-turb`, 240), hl = ctx.history(`SEN-${f.positionTag}-headloss`, 240);
+      const tag = f.positionTag, turb = ctx.history(`SEN-${tag}-turb`, 240), hl = ctx.history(`SEN-${tag}-headloss`, 240);
       const r = ctx.fn("breakthroughRisk", { turbidity: turb, headloss: hl });
-      if (r.score < 0.35 || ctx.list("Alert", (a) => a.assetId === f.id && a.state === "active").length) continue;
-      ctx.think(`${f.positionTag} breakthrough risk ${r.score}; hours to 1 NTU ${r.hoursToLimit}.`);
-      ctx.act("raise_alert", { targetId: f.id, title: `${f.positionTag} filter breakthrough risk`, severity: r.score > 0.6 ? "high" : "medium", score: r.score, evidence: [`SEN-${f.positionTag}-turb`, `SEN-${f.positionTag}-headloss`] });
-      if (r.score >= ctx.param("backwashMinRisk")) ctx.act("request_setpoint_change", { targetId: f.positionId, setpoint: "initiate backwash", value: "now", assetId: f.id }, { evidence: [`SEN-${f.positionTag}-turb`], risk: r, snapshot: { filter: f.positionTag, risk: r.score, hoursToLimit: r.hoursToLimit } });
+      if (r.score < ALERT_RISK) continue;
+      ctx.think(`${tag} breakthrough risk ${r.score}; hours to 1 NTU ${r.hoursToLimit}.`);
+      const severity = r.score > 0.6 ? "high" : "medium";
+      // the newest unresolved alert covers this episode, unless the risk has risen to high since or (once acknowledged) fell below the alert line
+      const cur = ctx.list("Alert", (a) => a.assetId === f.id && ["active", "acknowledged"].includes(a.state)).sort((a, b) => String(a.at).localeCompare(String(b.at))).at(-1);
+      if (!cur || (severity === "high" && cur.severity !== "high") || (cur.state === "acknowledged" && fellBelow(ctx, tag, cur.at))) {
+        ctx.act("raise_alert", { targetId: f.id, title: `${tag} filter breakthrough risk`, severity, score: r.score, evidence: [`SEN-${tag}-turb`, `SEN-${tag}-headloss`] });
+      } else ctx.think(`${tag}: alert ${cur.id} (${cur.state}) covers this episode, not re-raised.`);
+      const open = ctx.list("Proposal", (p) => p.action === "request_setpoint_change" && p.assetId === f.id && p.state === "open")[0];
+      if (r.score < minRisk) ctx.think(`${tag} backwash held: risk ${r.score} below the released backwashMinRisk ${minRisk}.`);
+      else if (open) ctx.think(`${tag} backwash already proposed in ${open.id}, not proposed again.`);
+      else ctx.act("request_setpoint_change", { targetId: f.positionId, setpoint: "initiate backwash", value: "now", assetId: f.id }, { evidence: [`SEN-${tag}-turb`], risk: r, snapshot: { filter: tag, risk: r.score, hoursToLimit: r.hoursToLimit } });
     }
     for (const p of ctx.list("Asset", (a) => a.template === "dosing_pump" && a.state === "running")) {
       const flow = ctx.history(`SEN-${p.positionTag}-flow`, 240);
       if (!flow.length) continue;
       const sorted = [...flow].sort((a, b) => a - b), median = sorted[Math.floor(sorted.length / 2)];
-      if (Math.min(...flow) < 0.5 * median && !ctx.list("Alert", (a) => a.assetId === p.id && a.state === "active").length) {
+      if (Math.min(...flow) < 0.5 * median) {
+        const on = ctx.list("Alert", (a) => a.assetId === p.id && a.state === "active")[0];
+        if (on) { ctx.think(`${p.positionTag}: alert ${on.id} already active, not re-raised.`); continue; }
         ctx.think(`${p.positionTag} dose flow dipped to ${Math.min(...flow).toFixed(0)} L/h against a median of ${median.toFixed(0)}.`);
         ctx.act("raise_alert", { targetId: p.id, title: `${p.positionTag} dose flow dropping intermittently`, severity: "medium", evidence: [`SEN-${p.positionTag}-flow`] });
       }
     }
     for (const id of ["SEN-FIN-cl", "SEN-FIN-ph"]) {
       const s = ctx.get(id), l = ctx.latest(id);
-      if (s && l && ((s.alarmLo != null && l.value < s.alarmLo) || (s.alarmHi != null && l.value > s.alarmHi)) && !ctx.list("Alert", (a) => a.targetId === id && a.state === "active").length) {
-        ctx.act("raise_alert", { targetId: id, title: `${s.name} out of band: ${l.value} ${s.unit}`, severity: "high", evidence: [id] });
+      if (s && l && ((s.alarmLo != null && l.value < s.alarmLo) || (s.alarmHi != null && l.value > s.alarmHi))) {
+        const on = ctx.list("Alert", (a) => a.targetId === id && a.state === "active")[0];
+        if (on) ctx.think(`${s.name}: alert ${on.id} already active, not re-raised.`);
+        else ctx.act("raise_alert", { targetId: id, title: `${s.name} out of band: ${l.value} ${s.unit}`, severity: "high", evidence: [id] });
       }
     }
   },
@@ -596,9 +622,13 @@ const LOGIC = {
     const comps = ctx.list("Competency", (c) => c.competency === "reg3630:process-controller");
     const valid = (p) => comps.filter((c) => c.personId === p.id && c.validTo >= ctx.today).map((c) => c.regClass || 0);
     const best = Math.max(0, ...crew.flatMap(valid));
-    const lapsing = ctx.list("Competency", (c) => c.validTo >= ctx.today && c.validTo <= addDays(ctx.today, 30));
     const lines = [`Shift ${next.id} crew ${next.crew}: highest valid process-controller class ${best}; works minimum ${next.minClass}.`];
-    for (const c of lapsing) lines.push(`${c.competency} for ${c.personId} lapses on ${c.validTo}.`);
+    // the crew's own Reg. 3630 competences: lapsing within 30 days, or already lapsed (fix wave 1, T4)
+    for (const c of comps.filter((c) => crew.some((p) => p.id === c.personId)).sort((a, b) => a.validTo.localeCompare(b.validTo))) {
+      const renewed = comps.some((x) => x.personId === c.personId && x.validTo >= ctx.today && (x.regClass || 0) >= (c.regClass || 0));
+      if (c.validTo < ctx.today && !renewed) lines.push(`${c.competency} class ${c.regClass || 0} for ${c.personId} lapsed on ${c.validTo}.`);
+      else if (c.validTo <= addDays(ctx.today, 30)) lines.push(`${c.competency} class ${c.regClass || 0} for ${c.personId} lapses on ${c.validTo}.`);
+    }
     const gap = best < next.minClass;
     if (gap) {
       lines.push("GAP: minimum class not covered.");
@@ -612,7 +642,8 @@ const LOGIC = {
 
   "Permit Guard"(ctx) {
     const comps = ctx.list("Competency");
-    for (const pr of ctx.list("Presence")) {
+    // a presence that starts after plant now is not yet anyone in the zone (fix wave 1, T4)
+    for (const pr of ctx.list("Presence", (p) => !p.since || Date.parse(p.since) <= Date.parse(ctx.now))) {
       const zone = ctx.get(pr.zoneId);
       const needed = zone && HAZARD_COMPETENCE[zone.hazard];
       if (!needed) continue;
@@ -977,8 +1008,9 @@ export function createRuntime({ ont, tel, actions, audit, connectors = null, sta
     // a studio agent runs as the person who built it, whoever starts it: it can never do more than its builder (agents design §6)
     const hs = specFor(ont, name), builder = hs && hs.builderId && ont.get(hs.builderId);
     const opts = builder ? { ...opts0, actingUser: { id: builder.id, kind: "person", clearance: builder.clearance, role: builder.role } } : opts0;
-    const r = {
-      id: `RUN-${String(++n).padStart(5, "0")}`, type: "AgentRun", agent: name, version: spec.version, releaseId: releasedFor(ont, name)?.id ?? null, trigger: opts.trigger || { kind: "manual" },
+    // the run names its release next to its spec's version, so a v2 run reads as v2 (fix wave 1, T4)
+    const rel = releasedFor(ont, name), r = {
+      id: `RUN-${String(++n).padStart(5, "0")}`, type: "AgentRun", agent: name, version: spec.version, releaseId: rel?.id ?? null, releaseVersion: rel?.version ?? null, trigger: opts.trigger || { kind: "manual" },
       mission: opts.mission || null, scope: opts.scope || {}, actingUserId: opts.actingUser.id, triggeredBy: opts0.actingUser.id, startedAt: new Date().toISOString(), plantTime: tel.now(),
       read: [], sources: [], calls: [], reasoning: [], outputs: [], refusals: [], constraintHits: [], status: "running"
     };
