@@ -4,7 +4,7 @@ import { rank, PEOPLE } from "./ontology.mjs";
 import { currentProcedure, stepLock, isolationOf, bandCheck, partNamesIn, stepRequires, staleAfter, reviewEvent, isStale, stepNamed, verifiedIso, assetIsolation, pointIso, qualifies, grantable } from "./functions.mjs";
 import { packageHash, currentPlantModel, writePlant } from "./plant.mjs";
 import { specFor, specId, promotionGap, MODES, checkWrite, approvalTerms, expectedEffect, shadowId } from "./harness.mjs";
-import { REASON_CODES, SETTINGS, releaseHash, releasedFor, casesFor, replayCases } from "./agent-release.mjs";
+import { REASON_CODES, SETTINGS, V1_SKILL, releaseHash, releasedFor, casesFor, replayCases } from "./agent-release.mjs";
 import { digestDoc } from "./digest.mjs";
 import { jobBrief, readingNeed, pastJobs, noteScopeText } from "./brief.mjs";
 import { validateStatement, replay } from "./studio.mjs";
@@ -345,8 +345,9 @@ export const runningJobOf = (src, personId) => src.list("Execution", (e) => e.pe
   .sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)) || String(b.id).localeCompare(String(a.id)))[0] || null;
 // A job follows the procedure version released when it starts; shared by start_execution and the sampling round.
 function openExecution(ont, wo, personId, proc, at) {
-  // performance data: the person, their own supervisor and engineers (the manager sees everything)
-  const audience = [...new Set([personId, ont.get(personId).supervisorId, ...ont.list("Person", (x) => x.clearance === "engineer").map((x) => x.id)].filter(Boolean))];
+  // performance data: the person, their own supervisor and the plant's engineers (the manager sees everything); never
+  // NOVATEK's forward-deployed engineer: individual usage is visible to adapters only with consent
+  const audience = [...new Set([personId, ont.get(personId).supervisorId, ...ont.list("Person", (x) => x.clearance === "engineer" && x.orgId !== "ORG-NOVATEK").map((x) => x.id)].filter(Boolean))];
   const ex = create(ont, { id: nextId("EXE"), type: "Execution", workOrderId: wo.id, assetId: wo.assetId, personId, procedureId: proc.id, procedureVersion: proc.version, startedAt: at, finishedAt: null, state: "running", audience,
     steps: proc.steps.map((s) => ({ step: s.step, state: "todo", at: null, minutes: null, value: null, readingId: null, note: null })) }, [["FOR", wo.id], ["FOLLOWS", proc.id], ["BY", personId]]);
   const undoWo = setProps(ont, wo.id, { state: "in_progress" });
@@ -1546,23 +1547,22 @@ Object.assign(ACTIONS, {
     if (!p.params || typeof p.params !== "object" || Array.isArray(p.params)) throw new Error("params must be an object of setting values");
     for (const [k, v] of Object.entries(p.params)) {
       const s = reg[k];
-      if (!s) throw new Error(`unknown setting ${k.slice(0, 40)} for ${agent}`);
-      if (typeof v !== "number" || !Number.isFinite(v)) throw new Error(`${k} must be a number`);
-      if (v < s.min || v > s.max) throw new Error(`${k} must be between ${s.min} and ${s.max} (${s.unit})`);
+      if (!s) throw new Error(`unknown setting ${k.slice(0, 40)} for ${agent}; its settings are ${Object.keys(reg).join(", ")}`);
+      if (typeof v !== "number" || !Number.isFinite(v) || v < s.min || v > s.max) throw new Error(`${k} must be a number between ${s.min} and ${s.max} (${s.unit})`);
     }
     const all = ont.list("AgentRelease", (r) => r.agent === agent), cur = releasedFor(ont, agent);
     if (all.some((r) => r.state === "draft")) throw new Error(`${agent} already has an open draft; release or withdraw it first`);
-    const params = { ...cur.params, ...p.params };
-    if (same(params, cur.params)) throw new Error("no change from the released version");
+    const base = cur?.params ?? Object.fromEntries(Object.entries(reg).map(([k, s]) => [k, s.default])), params = { ...base, ...p.params };
+    if (same(params, base)) throw new Error("no change from the released version");
     const { cases, unreplayable } = casesFor(ont, agent), rep = replayCases(cases, agent, params);
     if (rep.failed.length && !p.overrideReason) throw new Error(`these settings fail ${rep.failed.length} of ${rep.total} past decisions (${rep.failed.slice(0, 5).join(", ")}); fix them or give an overrideReason`);
-    const version = Math.max(...all.map((r) => r.version)) + 1, skill = typeof p.skill === "string" ? p.skill : cur.skill;
-    const d = create(ont, { id: `AGR-${agent.toLowerCase().replace(/\W+/g, "-")}-v${version}`, type: "AgentRelease", agent, version, state: "draft", skill, params, basedOn: cur.id, proposedBy: ctx.actor.id, proposedRole: ont.get(ctx.actor.id)?.role ?? null,
+    const version = Math.max(0, ...all.map((r) => r.version)) + 1, skill = typeof p.skill === "string" ? p.skill : cur?.skill ?? V1_SKILL[agent];
+    const d = create(ont, { id: `AGR-${agent.toLowerCase().replace(/\W+/g, "-")}-v${version}`, type: "AgentRelease", agent, version, state: "draft", skill, params, basedOn: cur?.id ?? null, proposedBy: ctx.actor.id, proposedRole: ont.get(ctx.actor.id)?.role ?? null,
       releasedBy: null, reason: String(p.reason).slice(0, 500), ...(p.overrideReason ? { overrideReason: String(p.overrideReason).slice(0, 500) } : {}), ...(p.fromSuggestion ? { fromSuggestion: String(p.fromSuggestion).slice(0, 80) } : {}),
-      evidence: cases.map((c) => c.id), tests: { passed: rep.passed, total: rep.total, unreplayable }, hash: releaseHash({ agent, version, skill, params }), minClearance: "engineer", created: ctx.now() }, [["REVISES", cur.id]]);
+      evidence: cases.map((c) => c.id), tests: { passed: rep.passed, total: rep.total, unreplayable }, hash: releaseHash({ agent, version, skill, params }), minClearance: "engineer", created: ctx.now() }, [["REVISES", cur?.id]]);
     const message = `${ont.get(ctx.actor.id)?.name || ctx.actor.id} proposed ${agent} v${version}: ${String(p.reason).slice(0, 300)}. Release it with release_agent_release.`;
     const notes = ont.list("Person", (x) => x.role === "works_manager").map((x) => create(ont, { id: nextId("NTF"), type: "Notification", to: [x.id], audience: [x.id], minClearance: null, message, aboutId: d.id, at: ctx.now() }).id);
-    return { objects: [d.id, ...notes], revert: () => { setProps(ont, d.id, { state: "withdrawn" }); for (const n of notes) if (ont.get(n)) ont.remove(n); } };
+    return { objects: [d.id, ...notes], revert: () => { if (ont.get(d.id).state !== "draft") throw new Error(`${d.id} is ${ont.get(d.id).state}; propose a new version to change it`); setProps(ont, d.id, { state: "withdrawn" }); for (const n of notes) if (ont.get(n)) ont.remove(n); } };
   }, "engineer"),
   release_agent_release: def("act", "human", ["releaseId", "hash"], (ont, p, ctx) => {
     const next = typeof p.releaseId === "string" ? ont.get(p.releaseId) : null;

@@ -5,6 +5,7 @@ import { SETTINGS, V1_SKILL, REASON_CODES, releasedFor, paramOf, ensureReleases,
 import { demoteIfNeeded } from "../src/harness.mjs";
 import { snapshotOf } from "../src/state.mjs";
 import { runEvals } from "../src/evals.mjs";
+import { onShift } from "../src/people.mjs";
 
 const mgr = { id: "P-001", clearance: "manager" };
 const NOW = "2026-11-21T00:00:00Z";
@@ -256,6 +257,8 @@ test("the FDE is a NOVATEK person, not a plant employee, with the c-author compe
   assert.deepEqual([p.role, p.clearance, p.orgId], ["forward_deployed_engineer", "engineer", "ORG-NOVATEK"]);
   assert.equal(sys.ont.get("ORG-NOVATEK").type, "Organisation");
   assert.ok(sys.ont.list("Competency", (c) => c.personId === FDE && c.competency === "c-author" && c.validTo === "2028-12-31").length);
+  assert.equal(p.shift, null);
+  assert.equal(onShift(sys.ont, p, "2026-10-14T07:00:00Z"), null, "a vendor engineer is not on a plant shift");
 });
 
 test("a reliability engineer and the FDE may propose; a technician may not", () => {
@@ -298,9 +301,9 @@ test("out-of-bounds, unknown and non-number settings are refused naming the boun
   const sys = createSystem({ seed: 7 });
   assert.match(propose(sys, { backwashMinRisk: 0.2 }).reason, /backwashMinRisk.*0\.35.*0\.6/);
   assert.match(propose(sys, { backwashMinRisk: 0.7 }).reason, /backwashMinRisk.*0\.35.*0\.6/);
-  assert.match(propose(sys, { backwashMinRisk: "0.4" }).reason, /backwashMinRisk.*number/);
-  assert.match(propose(sys, { backwashMinRisk: NaN }).reason, /backwashMinRisk.*number/);
-  assert.match(propose(sys, { nope: 1 }).reason, /unknown setting nope/);
+  assert.match(propose(sys, { backwashMinRisk: "0.4" }).reason, /backwashMinRisk must be a number between 0\.35 and 0\.6/);
+  assert.match(propose(sys, { backwashMinRisk: NaN }).reason, /backwashMinRisk must be a number between 0\.35 and 0\.6/);
+  assert.match(propose(sys, { nope: 1 }).reason, /unknown setting nope.*its settings are backwashMinRisk/);
   assert.match(propose(sys, {}).reason, /no change/);
   assert.match(propose(sys, { backwashMinRisk: 0.35 }).reason, /no change/);
   assert.match(propose(sys, { backwashMinRisk: 0.4 }, FDE, { agent: "Asset Watch" }).reason, /no adjustable settings/);
@@ -386,4 +389,41 @@ test("a proposal can be reversed and leaves no open draft", () => {
   assert.notEqual(out.status, "refused", JSON.stringify(out));
   assert.equal(sys.ont.get("AGR-process-watch-v2").state, "withdrawn");
   assert.equal(propose(sys, { backwashMinRisk: 0.45 }).status, "done");
+});
+
+test("a released version cannot be reversed away; the release stands and the next proposal works", () => {
+  const sys = createSystem({ seed: 7 });
+  const r = propose(sys, { backwashMinRisk: 0.42 });
+  const id = r.decision.objects[0];
+  assert.equal(releaseOf(sys, id).status, "done");
+  const out = sys.actions.reverse(r.decision.id, { kind: "person", id: FDE, clearance: "engineer" });
+  assert.equal(out.status, "refused", JSON.stringify(out));
+  assert.match(out.reason, /AGR-process-watch-v2 is released; propose a new version/);
+  assert.equal(sys.ont.get(id).state, "released");
+  assert.equal(paramOf(sys.ont, "Process Watch", "backwashMinRisk"), 0.42);
+  assert.equal(propose(sys, { backwashMinRisk: 0.5 }).status, "done");
+});
+
+test("propose works when no version is released (compares against the defaults)", () => {
+  const sys = createSystem({ seed: 7 });
+  sys.ont.remove("AGR-process-watch-v1");
+  assert.match(propose(sys, { backwashMinRisk: 0.35 }).reason, /no change/);
+  const r = propose(sys, { backwashMinRisk: 0.42 });
+  assert.equal(r.status, "done", JSON.stringify(r));
+  const d = sys.ont.get(r.decision.objects[0]);
+  assert.deepEqual([d.version, d.basedOn, d.skill], [1, null, V1_SKILL["Process Watch"]]);
+});
+
+test("a new execution's audience leaves out the NOVATEK FDE but keeps the plant's engineers", () => {
+  const sys = createSystem({ seed: 7 });
+  const hlpb = sys.ont.list("Asset", (a) => a.positionTag === "HLP-B")[0];
+  const wo = sys.ont.list("WorkOrder", (w) => w.title === "HLP-B: 6-monthly vibration survey")[0];
+  const as = (id) => ({ kind: "person", id, clearance: sys.ont.get(id).clearance });
+  const go = (action, params, who) => sys.actions.invoke({ action, params, actor: as(who) });
+  const pt = go("open_permit", { assetId: hlpb.id, kind: "general", holderId: "P-028" }, "P-009").decision.objects[0];
+  go("record_isolation", { permitId: pt, point: "x" }, "P-009");
+  go("verify_isolation", { permitId: pt, point: "x" }, "P-008");
+  const ex = sys.ont.get(go("start_execution", { workOrderId: wo.id, personId: "P-028" }, "P-028").decision.objects[0]);
+  assert.ok(ex.audience.includes("P-002") && ex.audience.includes("P-003") && ex.audience.includes("P-028"), ex.audience.join());
+  assert.ok(!ex.audience.includes(FDE));
 });

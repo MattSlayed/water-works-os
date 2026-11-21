@@ -568,7 +568,7 @@ export function generateWorks(seed = 7) {
     link(`CHN-${id}`, "CHANNEL_OF", id);
   });
   // NOVATEK's forward-deployed engineer: not a plant employee, so no channel, shift or line manager (P-046 is the Odoo emulator's retired millwright)
-  add({ id: "P-047", type: "Person", name: "Sandile Mahlaba", role: "forward_deployed_engineer", clearance: "engineer", trade: null, shift: "DAY", employer: "NOVATEK LLC", orgId: "ORG-NOVATEK", supervisorId: null }, "SYNTH-HR");
+  add({ id: "P-047", type: "Person", name: "Sandile Mahlaba", role: "forward_deployed_engineer", clearance: "engineer", trade: null, shift: null, employer: "NOVATEK LLC", orgId: "ORG-NOVATEK", supervisorId: null }, "SYNTH-HR");
   comp("P-047", "c-author", 1, "2028-12-31");
   // IT's connector catalogue (agents design §7): per connector and operation, the roles that may use it, the most an
   // agent may do with it, and whether one IT administrator must sign it off per role first
