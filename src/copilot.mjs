@@ -1,3 +1,4 @@
+import { runningJobOf } from "./actions.mjs";
 // Technician Copilot (PRD FR-AVZ-005..011): on-scene insight and guided troubleshooting at an asset or part.
 // Deterministic answers from the ontology; when Claude is configured, the answer text is written by the model from the
 // same insight, and the structured checks, citations and look-here stay deterministic.
@@ -54,7 +55,10 @@ export function createCopilot({ ont, tel, actions, runtime, llm = askClaude }) {
     if (!insight) throw new Error("asset not found");
     if (runtime) runtime.run("Technician Copilot", { actingUser: user, scope: { assetId, partId }, chain: false, trigger: { kind: "copilot-open" } });
     const id = `COP-${String(++n).padStart(5, "0")}`;
-    const s = { id, assetId, partId: partId || null, workOrderId: workOrderId || null, step: step || null, user, insight, transcript: [], recorded: [], pendingReading: null };
+    // opened on the asset (no work order) while the artisan's own job runs there: the session works under that job, so a
+    // reading or tag keeps its job link (review round 10: unlinked part readings slipped past the job-history rules)
+    const mine = workOrderId ? null : runningJobOf(ont, user.id);
+    const s = { id, assetId, partId: partId || null, workOrderId: workOrderId || (mine?.assetId === assetId ? mine.workOrderId : null), step: step || null, user, insight, transcript: [], recorded: [], pendingReading: null };
     sessions.set(id, s);
     return { id, insight, ask: (q) => ask(id, q), tag: (a) => tag({ sessionId: id, ...a }) };
   }

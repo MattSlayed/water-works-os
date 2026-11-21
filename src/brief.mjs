@@ -137,7 +137,7 @@ export function jobBrief(view, workOrderId, { execution = null, now = null, jobs
 // does (src/assess.mjs). Shared by the Specs tab and asset_context.
 // jobs: false skips a job's readings (an outside assistant whose role gets no past jobs, review 2026-11-21)
 export function specsWithLatest(view, assetId, { jobs = true } = {}) {
-  const readings = view.list("Reading", (r) => r.assetId === assetId && Number.isFinite(Number(r.value)) && (jobs || !(r.executionId || r.workOrderId))).sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  const readings = view.list("Reading", (r) => r.assetId === assetId && Number.isFinite(Number(r.value)) && (jobs || !(r.executionId || r.workOrderId || view.get(r.targetId)?.type === "Part"))).sort((a, b) => String(b.at).localeCompare(String(a.at)));
   const latestOf = (m) => { const r = readings.find((x) => String(x.measure).toLowerCase() === String(m).toLowerCase()); return r ? { id: r.id, value: r.value, unit: r.unit, at: r.at, source: r.source || "field" } : null; };
   return view.list("Spec", (x) => x.assetId === assetId).map((sp) => ({ ...sp, latest: latestOf(sp.measure) }));
 }

@@ -49,7 +49,9 @@ const fromJob = (o) => !!(o.workOrderId || o.executionId || o.debriefId || o.par
 const NOT_JOB = new Set(["WorkOrder", "Permit", "PermitRequest", "Sample", "HseEvent"]);
 // verified and still standing: a withdrawn note keeps its verified record, but it is no longer plant knowledge (round 8)
 const verifiedNow = (o) => !!o.verified && o.state !== "withdrawn" && o.status !== "deprecated";
-const pastJob = (o) => o.type === "AsFound" || o.type === "Deviation"
+// a reading on a part: a dimension against the part's band needs a strip-down, so it is a job's, linked or not (round 10)
+const partReading = (o, view) => o.type === "Reading" && view.get(o.targetId)?.type === "Part";
+const pastJob = (o, view) => o.type === "AsFound" || o.type === "Deviation" || partReading(o, view)
   || (!NOT_JOB.has(o.type) && !verifiedNow(o) && (fromJob(o) || (o.type === "KnowledgeNote" && o.status === "candidate")))
   || (o.type === "Proposal" && o.action === "raise_deviation");
 // a work order copies its job's results onto itself (failure code, root cause, tech notes, hours: odoo-sync): to a viewer
@@ -64,19 +66,21 @@ const PLAIN = { WorkOrder: new Set([...COMMON, "title", "priority", "requested",
   Proposal: new Set([...COMMON, "action", "at", "actorKind", "objects"]) };
 // Deny by default (review round 6: six rounds each found job data copied onto one more type): a role without job history
 // reads only these plant, operations, safety, compliance and finance types, with the job-linked and unverified ones still
-// out; WaterOS's own workflow records (decisions, proposals, learned cases, shadow actions, drafts...) and any type added
+// out; WaterOS's own workflow records (learned cases, shadow actions, drafts...; decisions and proposals since round 10 with PLAIN fields) and any type added
 // later are not listed, so they stay out until someone lists them on purpose.
 const OPEN_TYPES = new Set(["Site", "Zone", "Region", "RemoteSite", "ProcessUnit", "Structure", "Position", "Asset", "Part", "Line", "Valve",
   "Sensor", "SamplePoint", "Sample", "Chemical", "DoseChange", "Spec", "Document", "Chunk", "Drawing", "Procedure", "ProcedureStep", "PlantModel",
   "MachinePlacement", "GeometryRef", "Scene", "Feature", "Alert", "IsolationPoint", "LiftingEquipment", "Permit", "WorkOrder", "Requirement",
   "StockItem", "Project", "ProgressClaim", "Organisation", "Tracker", "HseEvent", "GeoDetection", "Correction", "KnowledgeNote", "Finding", "Issue", "Reading", "Shift", "AgentSpec",
   // round 9: the records those roles work with (a controller's setpoint requests, permit requests, requisitions, compliance packs, fleet geofences)
-  "SetpointRequest", "PermitRequest", "PurchaseRequisition", "Submission", "GeofenceEvent"]);
+  "SetpointRequest", "PermitRequest", "PurchaseRequisition", "Submission", "GeofenceEvent",
+  // round 10: proposals and decisions with their plain fields (PLAIN, no inputs); job-linked ones stay out through pastJob
+  "Proposal", "Decision"]);
 // what a role's own work adds (product owner: by role and the information the work needs): the IT admin's connectors (round 8)
 const ROLE_TYPES = { it_admin: new Set(["Connector"]) };
-const openToAll = (o, role) => (OPEN_TYPES.has(o.type) || !!ROLE_TYPES[role]?.has(o.type)) && !pastJob(o) && !(["KnowledgeNote", "Finding"].includes(o.type) && !verifiedNow(o));
+const openToAll = (o, role, view) => (OPEN_TYPES.has(o.type) || !!ROLE_TYPES[role]?.has(o.type)) && !pastJob(o, view) && !(["KnowledgeNote", "Finding"].includes(o.type) && !verifiedNow(o));
 const noJobs = (view) => { const v = viewers.get(view); return !!v?.outside && !JOB_HISTORY_ROLES.has(v.role); };
-const sees = (view, id) => { const o = typeof id === "string" && view.get(id); return !!o && !PRIVATE.has(o.type) && !(noJobs(view) && !openToAll(o, viewers.get(view)?.role)) && (!READABLE.has(o.type) || !shut(view) && (Array.isArray(o.audience) || allAudiences(view))); };
+const sees = (view, id) => { const o = typeof id === "string" && view.get(id); return !!o && !PRIVATE.has(o.type) && !(noJobs(view) && !openToAll(o, viewers.get(view)?.role, view)) && (!READABLE.has(o.type) || !shut(view) && (Array.isArray(o.audience) || allAudiences(view))); };
 const kept = (view, items) => items.filter((i) => sees(view, i.id));
 const ID = /\b[A-Z][A-Z0-9]*(?:-[A-Za-z0-9]+)+\b/g;
 const names = (o) => [o.tag, o.positionTag, o.name, o.title].filter((x) => typeof x === "string" && x.length >= 3).map((x) => x.toLowerCase());

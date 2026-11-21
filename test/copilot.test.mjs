@@ -242,3 +242,22 @@ test("the model is given the asset's parts, so it cannot say a real part is not 
   await copilot.open({ assetId: hlpb.id, user: johan }).ask("Tell me about the mechanical seal");
   assert.equal(calls[1].context.part.name, "Mechanical seal");
 });
+
+// review round 10: the asset page opens the Copilot without a work order; a reading taken while the artisan's own job runs
+// on that asset belongs to that job, so its link (and the job-history rules that read it) is not lost
+test("a Copilot opened on an asset with the artisan's job running there records the reading under that job", async () => {
+  const { sys, hlpb } = setup();
+  const wo = sys.ont.list("WorkOrder", (w) => w.assetId === hlpb.id && !["closed", "cancelled"].includes(w.state))[0];
+  sys.ont.upsert({ id: "EXE-T-COP", type: "Execution", personId: johan.id, assetId: hlpb.id, workOrderId: wo.id, state: "running", startedAt: "2026-10-14T05:00:00Z", audience: [johan.id] });
+  const s = sys.copilot.open({ assetId: hlpb.id, partId: "PRT-HLP-B-05", user: johan });
+  await s.ask("bore is 110.020, ok to reuse?");
+  await s.ask("yes");
+  const r = sys.ont.list("Reading", (x) => !x.id.startsWith("RDG-H"))[0];
+  assert.equal(r.workOrderId, wo.id);
+  // on another asset, or with no job running, it stays unlinked
+  sys.ont.upsert({ id: "EXE-T-COP", type: "Execution", state: "done" });
+  const s2 = sys.copilot.open({ assetId: hlpb.id, partId: "PRT-HLP-B-05", user: johan });
+  await s2.ask("bore is 110.021, ok to reuse?");
+  await s2.ask("yes");
+  assert.equal(sys.ont.list("Reading", (x) => x.value === 110.021)[0].workOrderId, null);
+});

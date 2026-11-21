@@ -658,6 +658,19 @@ test("outside asset_context: past jobs only for roles whose work needs them; ins
   for (const o of ops) assert.equal((await run("get", { id: o.id }, as(pc, true))).found, true, `${o.type} is readable`);
   assert.ok(!JSON.stringify(await run("get", { id: "PRQ-T-1" }, as(pc, true))).includes("zz-prq-note"), "a permit request's note stays out");
   for (const o of ops) sys.ont.remove(o.id);
+  // round 10: a reading on a part (a dimension against the part's band needs a strip-down) is a job's, linked or not;
+  // and proposals and decisions are readable with their plain fields (a pending dose change), job-linked ones still out
+  sys.ont.upsert({ id: "RDG-T-PART", type: "Reading", targetId: part.id, assetId: hlpb.id, measure: "Sleeve OD", value: 64.9329, unit: "mm", workOrderId: null, source: "field", at: "2099-01-02T00:00:00Z" });
+  const partSeen = JSON.stringify([await run("get", { id: "RDG-T-PART" }, as(pc, true)), await run("neighbors", { id: part.id }, as(pc, true)), await ac.run({ asset: "HLP-B" }, as(pc, true))]);
+  assert.ok(!partSeen.includes("64.9329"), "an unlinked part reading doesn't reach a process controller's assistant");
+  assert.ok(JSON.stringify(await run("get", { id: "RDG-T-PART" }, as(mw, true))).includes("64.9329"), "a millwright's does");
+  sys.ont.remove("RDG-T-PART");
+  const dose = sys.ont.list("Proposal", (p) => p.action === "propose_dose_change")[0];
+  if (dose) {
+    const g = await run("get", { id: dose.id }, as(pc, true));
+    assert.equal(g.found, true, "a pending dose-change proposal is readable");
+    assert.equal(g.item.params, undefined, "without its inputs");
+  }
   sys.ont.remove("AF-T-RBAC"); sys.ont.remove("RDG-T-RBAC");
   const trade = await ac.run({ asset: "HLP-B" }, as(mw, true));
   assert.ok(trade.asFound.length > 0 && trade.procedure.medians.length > 0, "a millwright's assistant gets them");
