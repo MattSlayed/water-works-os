@@ -37,7 +37,11 @@ const shut = (view) => { const v = viewers.get(view); return !!v?.outside && !v.
 // what was asked (an id's prefix, a kind), never by whether such a record exists or is visible (live run 2026-11-21 D3)
 const RECORD_ID = /^\s*(MSG|EXE|CHN)-/i;
 const stepUp = (viewer, asks) => { if (viewer?.outside?.stepUp && asks) throw Object.assign(new Error("insufficient_scope"), { scope: "wateros.read wateros.private" }); };
-const sees = (view, id) => { const o = typeof id === "string" && view.get(id); return !!o && !PRIVATE.has(o.type) && (!READABLE.has(o.type) || !shut(view) && (Array.isArray(o.audience) || allAudiences(view))); };
+// as-found records and a job's readings are past jobs: an outside assistant whose role's work doesn't read them gets none,
+// by any tool (review 2026-11-21: only asset_context held the rule)
+const pastJob = (o) => o.type === "AsFound" || (o.type === "Reading" && !!(o.executionId || o.workOrderId));
+const noJobs = (view) => { const v = viewers.get(view); return !!v?.outside && !JOB_HISTORY_ROLES.has(v.role); };
+const sees = (view, id) => { const o = typeof id === "string" && view.get(id); return !!o && !PRIVATE.has(o.type) && !(pastJob(o) && noJobs(view)) && (!READABLE.has(o.type) || !shut(view) && (Array.isArray(o.audience) || allAudiences(view))); };
 const kept = (view, items) => items.filter((i) => sees(view, i.id));
 const ID = /\b[A-Z][A-Z0-9]*(?:-[A-Za-z0-9]+)+\b/g;
 const names = (o) => [o.tag, o.positionTag, o.name, o.title].filter((x) => typeof x === "string" && x.length >= 3).map((x) => x.toLowerCase());

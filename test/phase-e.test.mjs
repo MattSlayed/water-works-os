@@ -71,6 +71,14 @@ test("E1: a family scope reaches its assets above the note's level too; each vie
     assert.deepEqual([...boss.reach].sort(), [...reach].sort());
     const list = await fetch(`http://127.0.0.1:${srv.address().port}/api/objects?type=KnowledgeNote`, { headers: { "x-acting-user": "P-032" } }).then((r) => r.json());
     assert.ok(!list.find((n) => n.id === dp).reach.some((id) => hidden.includes(id)), "nor does the list");
+    // nor any other route: the view itself trims reach (review 2026-11-21: the procedure route and the Copilot leaked it)
+    const raw = (r) => r.text();
+    const proc = await fetch(`http://127.0.0.1:${srv.address().port}/api/procedures/PRC-DOSING_PUMP-v3`, { headers: { "x-acting-user": "P-032" } }).then(raw);
+    const cop = await fetch(`http://127.0.0.1:${srv.address().port}/api/copilot/open`, { method: "POST", headers: { "content-type": "application/json", "x-acting-user": "P-032" }, body: JSON.stringify({ assetId: tagged(t.sys, "DP-1").id }) }).then(raw);
+    assert.ok(proc.includes(dp) && cop.includes(dp), "both carry the note");
+    for (const id of hidden) assert.ok(!proc.includes(id) && !cop.includes(id), `${id} is not in either`);
+    assert.ok(!t.o.view({ id: "P-032", clearance: "technician" }).get(dp).reach.some((id) => hidden.includes(id)), "the view's copy is trimmed");
+    assert.equal(t.o.get(dp).reach.length, reach.length, "the stored note keeps its whole reach");
   } finally { srv.close(); }
 });
 

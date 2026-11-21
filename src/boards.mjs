@@ -99,6 +99,10 @@ const noteText = (t) => { if (typeof t !== "string" || t.length > 4000) throw ne
 export const REFUSED = { parts: "a 3D view shows plant items, and these parts have no figure", level: "not on record at this board's level", full: "the board is full", cant: "it can't sit on this board", there: "it is already on the board", none: "no card was proposed" };
 // a reply that says it put something on the board (live run 2026-11-21 D1): with nothing made or refused, the turn says so
 const CLAIMS_CARD = /\b(put|placed|added|pinned|dropped)\b[^.]*\b(on|onto|to) (the|this|your) board\b/i;
+// a card from an earlier turn mentioned in passing ("the trend I added to the board earlier") is not a claim about this one
+// shortcut: words, not tense; if replies still trip it, carry the model's own card intents instead
+const EARLIER = /\b(earlier|already|before|previous(ly)?|last turn)\b/i;
+const claimsCard = (text) => text.split(/(?<=[.!?])\s+/).some((s) => CLAIMS_CARD.test(s) && !EARLIER.test(s));
 // Applies one operation to a copy of the board. Edits to the same card are last-write-wins; an edit to a card that
 // went away after the client's version is stale (409). serverMade: only the assess route and the board agent set it.
 export function applyOp(ont, board, op, { actor, at, version, serverMade = false }) {
@@ -270,7 +274,7 @@ export function applyOp(ont, board, op, { actor, at, version, serverMade = false
         fresh.push({ ...card, ...freeSpot(live, { x: chat.x + chat.w + 40, y: chat.y, w: card.w, h: card.h }),
           opts: { ...card.opts, agent: { model: a.model, from: a.citations.slice(0, 8).map((x) => x.id), chatId: chat.id, by: actor.id, at } } });
       }
-      if (!refused.length && !fresh.some((x) => x !== chat) && CLAIMS_CARD.test(str(t.text, 4000))) refused.push({ kind: "card", why: REFUSED.none });
+      if (!refused.length && !fresh.some((x) => x !== chat) && claimsCard(str(t.text, 4000))) refused.push({ kind: "card", why: REFUSED.none });
       b.cards.push(...fresh);
       b.cardSeq = seq;
       chat.opts = { turns: [...chat.opts.turns, { question: a.question, text: str(t.text, 4000), citations: a.citations, model: a.model, level: b.minClearance,

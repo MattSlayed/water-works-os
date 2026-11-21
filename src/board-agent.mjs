@@ -30,7 +30,7 @@ const cut = (s, n) => { const t = String(s ?? ""); if (t.length <= n) return t; 
 const cardLine = (c, w = (s) => s) => c.kind === "note" ? `note: ${cut(w(String(c.opts?.text ?? "")), 500)}`
   : c.kind === "answer" ? (c.opts?.question == null ? "answer" : `answer to "${cut(w(String(c.opts.question)), 500)}"`)
   : c.kind === "chat" ? (c.opts?.turns?.length ? `chat, last asked "${c.opts.turns.at(-1).question}"` : "chat, empty")
-  : `${c.kind}${c.ref?.sheet ? ` ${c.ref.sheet}` : ""}${c.ref?.ids?.length ? `: ${c.ref.ids.join(", ")}` : ""}`;
+  : `${c.kind}${c.ref?.sheet ? ` ${c.ref.sheet}` : ""}${c.ref?.ids?.length ? `: ${c.ref.ids.join(", ")}` : ""}${c.opts?.parts?.length ? `, parts lit: ${c.opts.parts.join(", ")}` : ""}`;
 const idLine = (c, w) => `${c.id} ${cardLine(c, w)}`;
 const leaves = (v, w) => (typeof v === "string" ? w(v) : Array.isArray(v) ? v.map((x) => leaves(x, w))
   : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, leaves(x, w)])) : v);

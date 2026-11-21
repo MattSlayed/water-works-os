@@ -452,7 +452,21 @@ test("Live run D1: a turn never claims a card it didn't make; what wasn't placed
     ({ turn } = await turnOf(board(), [said(c)]));
     assert.equal(turn.refused?.length, 1, c);
   }
+  // a card from an earlier turn mentioned in passing is not a claim about this one (review 2026-11-21)
+  for (const c of ["As the trend I added to the board earlier shows, it rose [POS-HLP-B].", "The 3D view I already put on the board shows it [POS-HLP-B]."]) {
+    ({ turn } = await turnOf(board(), [said(c)]));
+    assert.equal(turn.refused, undefined, c);
+  }
   // a plain answer that claims nothing gets no footer
   ({ turn } = await turnOf(board(), [said("HLP-B runs at 52 Hz [POS-HLP-B].")]));
   assert.equal(turn.refused, undefined);
+});
+
+test("board preface: a figure card says which parts it lights, so the agent knows what it already put there (live D1, 2026-11-21)", async () => {
+  const { boardPreface } = await import("../src/board-agent.mjs");
+  const s = createSystem({ seed: 7 });
+  const id = s.actions.invoke({ action: "create_board", params: { originId: "AST-85704" }, actor: { kind: "person", id: "P-028", clearance: "technician", role: "millwright" } }).decision.objects[0];
+  const b = s.ont.get(id);
+  s.ont.upsert({ ...b, cards: [...b.cards, { id: "c99", kind: "figure", ref: { ids: ["AST-85704"] }, opts: { parts: ["PRT-HLP-B-13"] }, x: 0, y: 0, w: 1, h: 1 }] });
+  assert.match(boardPreface(s.ont, s.ont.get(id)), /c99 figure: AST-85704, parts lit: PRT-HLP-B-13/);
 });

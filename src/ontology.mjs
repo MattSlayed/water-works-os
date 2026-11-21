@@ -39,14 +39,15 @@ export function createOntology({ objects = [], links = [] } = {}) {
     return hay.includes(q);
   };
 
-  function makeReader(visible) {
+  // shape: what a viewer reads of a visible object (the view trims a note's reach below)
+  function makeReader(visible, shape = (o) => o) {
     const get = (id) => {
       const o = byId.get(id);
-      return o && visible(o) ? o : null;
+      return o && visible(o) ? shape(o) : null;
     };
     const list = (type, pred) => {
       const res = [];
-      for (const o of byId.values()) if ((!type || o.type === type) && visible(o) && (!pred || pred(o))) res.push(o);
+      for (const o of byId.values()) if ((!type || o.type === type) && visible(o)) { const s = shape(o); if (!pred || pred(s)) res.push(s); }
       return res;
     };
     const search = (q, limit = 20) => {
@@ -130,7 +131,10 @@ export function createOntology({ objects = [], links = [] } = {}) {
       const zone = byId.get(z);
       return !zone || rank(zone.clearance) <= r;
     };
-    return Object.freeze(makeReader(visible));
+    // a verified note reaches assets above some of its readers (product owner, 2026-11-21): each reads only the reach they
+    // may see, on every path that reads through a view (review 2026-11-21: two routes spread the raw note)
+    const shape = (o) => (Array.isArray(o.reach) ? { ...o, reach: o.reach.filter((id) => { const x = byId.get(id); return !!x && visible(x); }) } : o);
+    return Object.freeze(makeReader(visible, shape));
   };
 
   return { ...all, upsert, link, unlink, remove, view, on: (fn) => listeners.push(fn) };

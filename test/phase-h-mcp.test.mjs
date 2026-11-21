@@ -567,6 +567,17 @@ test("outside asset_context: past jobs only for roles whose work needs them; ins
   assert.ok(lastOf(inside) && /reading/.test(lastOf(inside)), "inside, the line counts the readings");
   assert.ok(lastOf(out), "the last job is still named");
   assert.doesNotMatch(lastOf(out), /reading|first time right/);
+  // every tool, not just asset_context (review 2026-11-21): as-found records and job readings are job history
+  const hlpb = sys.ont.list("Asset", (a) => a.positionTag === "HLP-B")[0], wo = sys.ont.list("WorkOrder", (w) => w.assetId === hlpb.id && w.state === "closed")[0];
+  sys.ont.upsert({ id: "AF-T-RBAC", type: "AsFound", workOrderId: wo.id, assetId: hlpb.id, at: "2026-07-01T08:00:00Z", readings: [{ key: "Sleeve OD", value: 64.7 }], failureCode: "WEAR", rootCause: "ring worn" });
+  sys.ont.link("AF-T-RBAC", "FOR", wo.id);
+  sys.ont.upsert({ id: "RDG-T-RBAC", type: "Reading", targetId: hlpb.id, assetId: hlpb.id, measure: "wear ring clearance", value: 0.5, unit: "mm", workOrderId: wo.id, executionId: "EXE-T-RBAC", at: "2026-07-01T09:00:00Z", source: "field" });
+  const run = (name, input, v) => tools.find((t) => t.name === name).run(input, v);
+  const leaks = async (v) => JSON.stringify([await run("get", { id: "AF-T-RBAC" }, v), await run("get", { id: "RDG-T-RBAC" }, v), await run("search", { q: "AF-T-RBAC" }, v), await run("search", { q: "AF-T", types: ["AsFound"] }, v), await run("neighbors", { id: wo.id }, v)]);
+  for (const id of ["AF-T-RBAC", "RDG-T-RBAC", "64.7", "ring worn"]) assert.ok(!(await leaks(as(pc, true))).includes(id), `${id} doesn't reach a process controller's assistant`);
+  assert.ok((await leaks(as(mw, true))).includes("AF-T-RBAC") && (await leaks(as(mw, true))).includes("RDG-T-RBAC"), "a millwright's assistant reads them");
+  assert.ok((await leaks(as(pc, false))).includes("AF-T-RBAC"), "inside WaterOS unchanged");
+  sys.ont.remove("AF-T-RBAC"); sys.ont.remove("RDG-T-RBAC");
   const trade = await ac.run({ asset: "HLP-B" }, as(mw, true));
   assert.ok(trade.asFound.length > 0 && trade.procedure.medians.length > 0, "a millwright's assistant gets them");
   assert.equal(trade.withheld, undefined);
