@@ -1,6 +1,6 @@
 # Design: the Site Agent as the plant's front door (one floor story, end to end)
 
-Status: draft for the product owner, 2026-11-21. Branch `feat/site-agent-floor-story`.
+Status: approved by the product owner, 2026-11-21. Branch `feat/site-agent-floor-story`.
 Research behind it (scratchpad, 2026-11-21): orchestration patterns (`orchestration/synthesis.md`), model choice
 (`orchestration/models.md`, fact-checked) and A2A (`orchestration/a2a.md`, fact-checked).
 
@@ -79,8 +79,11 @@ Goals (this slice):
    the KG (an organisation above sites) but not federated.
 8. Run records are A2A-shaped, so adding A2A endpoints later is mechanical.
 9. The live harness gains tests for each step, including a hard-gate leak test.
-10. A nightly plant dream proposes merges, contradictions, retirements, patterns and refreshed rollups for an engineer to
-    review. It never writes to the KG itself.
+10. A nightly plant dream works in three tiers:
+    - it writes derived knowledge directly: rollups, the index, similarity links, clusters and counts;
+    - it merges duplicate candidate notes automatically;
+    - it proposes changes to verified knowledge, procedures and agents for an engineer to review.
+    Categories can earn bounded autonomy through the existing harness. Contradictions always stay with a person.
 
 Non-goals (later projects):
 - Delegating to specialists that write, and plan-then-approve flows.
@@ -237,24 +240,45 @@ Anti-goals (a failure even if it works):
 This follows the product owner's direction: add it to C, and make it more than thin. It is modelled on Anthropic's
 Managed Agents "Dreams" (research preview, 2026). Dreams reviews a memory and recent sessions and writes a new,
 reorganised memory. It merges duplicates, replaces stale or contradicted entries, and surfaces insights, and its input
-is never modified. WaterOS keeps that last property: **a dream never edits the knowledge graph.** It produces a proposed
-new state that an engineer reviews.
+is never modified. WaterOS keeps the spirit of that: **the dream is part of the knowledge graph.** It reads only from
+the KG, and its report, links and proposals are KG objects with audit rows. But it **never changes verified knowledge
+on its own.** That rule is approved by the product owner, 2026-11-21, with the tiers below. The reasons:
+- a wrong merge or retirement can quietly remove a safety watch-out;
+- a contradiction needs an engineer's judgment;
+- "verified by an engineer" is what makes a note fit to be a lesson.
 
 - **The agent:** a new scheduled agent, **Plant Dream**, runs at the end of each plant day. The fleet becomes 24 agents
   (my call), and the tests that pin the count are updated.
   - It is deterministic first, with Claude only for wording and for judging contradictions. Claude is metered and has a
     deterministic fallback.
-  - It runs as SYSTEM at manager level and writes only Suggestions and its own report. Each proposed change carries the
-    clearance of what it touches, so a reviewer sees only what they may see.
+  - It runs as SYSTEM at manager level. Everything it writes or proposes carries the clearance of what it touches, so a
+    reader sees only what they may see.
+- **Three tiers of action:**
+
+  | Tier | What | How |
+  |---|---|---|
+  | **Writes directly** (derived, rebuildable, no change of meaning) | Rebuilds rollups; re-embeds the index; adds SIMILAR_TO links between notes; clusters duplicates; recurrence counts; "possibly stale" flags | Written with an audit row. All of it can be rebuilt from the KG, and none of it changes what a note says |
+  | **Writes on candidates** (unverified notes only) | Merges duplicate candidate notes into one, crediting every contributor, with the originals kept and linked (MERGED_INTO) | Automatic and undoable through the existing reverse. A verified note is never touched |
+  | **Proposes** (verified knowledge, procedures, agents) | Retires or changes a verified note; resolves a contradiction; suggests a procedure version or an agent release | Engineer review in the DreamReport, through the existing actions |
+
+- **Earned autonomy:** the dream is an AgentSpec under the same harness as every agent. It starts **assisted**, and each
+  accept, edit or dismiss is recorded per proposal category.
+  - A category can be promoted to **bounded** (applies itself, with one-click undo) by the existing human promotion path.
+  - The criteria are a high acceptance rate over enough cases and zero hard-constraint breaches, as `promotionGap` already
+    defines.
+  - "Retire a note superseded by a newer procedure version" is the likely first candidate.
+  - **Contradictions always stay with a person.** That category is excluded from promotion.
 - **What it reads:**
   - the day's candidate and verified notes, transcripts and media summaries;
   - Site Agent answers and runs;
   - board conclusions and archived ideas;
   - LearnedEval overrides;
   - procedure versions, and the readings around the assets the notes are about.
-- **What it does** (each item is a proposal, never a write):
-  1. **Merge duplicates.** Candidate notes about the same asset or step whose meaning is close (by embedding similarity,
-     within scope) become one proposed note that credits every contributor. The originals are kept until a person accepts.
+- **What it does** (each item's tier is given above):
+  1. **Merge duplicates.**
+     - Candidate notes about the same asset or step whose meaning is close (by embedding similarity, within scope) are
+       merged automatically into one candidate that credits every contributor. The originals are linked and can be undone.
+     - A candidate that duplicates a verified note is proposed as an addition to that note.
   2. **Flag contradictions.** Two notes that disagree on a value or a method go to an engineer, never resolved by the
      model alone. An example is a torque value, or "shim the drive end" against "shim the non-drive end". A note
      contradicted by later readings is flagged the same way.
@@ -268,8 +292,10 @@ new state that an engineer reviews.
      Agent Steward agent release, or a lesson the Site Agent's skill text should carry.
   5. **Refresh what the next shift reads.** It re-embeds whatever changed and rebuilds the zone and site rollups. Rollups
      are topics only, never people.
-- **Its output:** one **DreamReport** per night, a KG object with its own audit row. It lists every proposal with its
-  evidence (cites to notes, runs, readings), shown in Agents and in the Console's start-of-shift view, with no new tab.
+- **Its output:** one **DreamReport** per night, a KG object with its own audit row. It lists:
+  - what it wrote directly and what it merged, each with an undo;
+  - every proposal with its evidence (cites to notes, runs, readings).
+  It is shown in Agents and in the Console's start-of-shift view, with no new tab.
   An engineer accepts, edits or dismisses each item. Accepting goes through the existing actions:
   - `verify_knowledge_note`;
   - archiving;
@@ -300,7 +326,8 @@ new state that an engineer reviews.
   - contradictions flagged and never auto-resolved;
   - stale notes proposed for retirement;
   - patterns routed to the right steward;
-  - zero direct KG writes (a hard gate);
+  - zero changes to verified notes, procedures or agent releases outside the proposal tier (a hard gate), and every
+    direct write in an allowed tier;
   - no person named in a pattern.
 - **The UI track:** a Playwright test of the whole floor story.
 - **Spend:** every paid call is metered, with the same per-round and total caps as today.
