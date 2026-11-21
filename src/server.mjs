@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { createSystem } from "./system.mjs";
 import { loadState, saveState } from "./state.mjs";
 import { dropPackEvidence } from "./agents.mjs";
+import { SETTINGS, adaptFor } from "./agent-release.mjs";
 import { catalogueAllows } from "./actions.mjs";
 import { jobBrief, correctionsFor, specsWithLatest, pastJobs, noteScopeText } from "./brief.mjs";
 import { WORKS_MAILBOX } from "./connectors/engineering.mjs";
@@ -696,10 +697,17 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     }],
     ["GET", /^\/api\/context-pack$/, (v, m, url) => (url.searchParams.get("draft") ? draftView(ont, v, { persona: url.searchParams.get("persona") }) : { ...servedPack(ont, v, { persona: url.searchParams.get("persona") }), ...packControls(ont, v, tel.now()), mcp: mcpStatus(v) })],
     ["GET", /^\/api\/agents$/, () => runtime.specs().map((s) => {
-      const props = ont.list("Proposal", (p) => p.actorId === s.name);
+      const props = ont.list("Proposal", (p) => p.actorId === s.name && !p.seeded); // seeded history is evidence, not a track record
       const decided = props.filter((p) => p.state !== "open");
-      return { ...s, runs: runtime.runs().filter((r) => r.agent === s.name).length, proposals: props.length, acceptance: decided.length ? Math.round((decided.filter((p) => p.state === "approved").length / decided.length) * 100) : null };
+      return { ...s, adjustable: Object.hasOwn(SETTINGS, s.name), runs: runtime.runs().filter((r) => r.agent === s.name).length, proposals: props.length, acceptance: decided.length ? Math.round((decided.filter((p) => p.state === "approved").length / decided.length) * 100) : null };
     })],
+    // what the floor is telling an agent's adapters: engineer and above, roles only (adaptive fleet)
+    ["GET", /^\/api\/agents\/([^/]+)\/adapt$/, (v, m) => {
+      const agent = decodeURIComponent(m[1]);
+      if (!Object.hasOwn(SETTINGS, agent)) throw new HttpError(404, "that agent has no adjustable settings");
+      if (rank(v.clearance) < rank("engineer")) throw new HttpError(403, "adapt needs engineer clearance");
+      return adaptFor(ont, agent, v, tel.now());
+    }],
     // the decision statement read back, with the shadow record against the promotion criteria (agents design §4)
     ["GET", /^\/api\/agents\/([^/]+)\/spec$/, (v, m) => {
       const spec = specFor(ont, decodeURIComponent(m[1]));

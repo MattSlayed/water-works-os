@@ -1,6 +1,7 @@
 // Agent releases: an agent's adjustable settings and skill text as versioned, human-released KG objects (AgentRelease),
 // modelled on ContextPack. A run reads its setting through ctx.param; with no released version the default applies.
 import { createHash } from "node:crypto";
+import { rank } from "./ontology.mjs";
 
 // The settings a release may adjust, with the bounds a proposal must stay inside. min is today's behaviour: never looser.
 // Why a person overrode a proposal; a fixed list so the replay later can group them.
@@ -85,4 +86,32 @@ export function searchSettings(cases, agent, current) {
   if (!best) return null;
   const change = Object.fromEntries(names.filter((n) => best.params[n] !== current[n]).map((n) => [n, { from: current[n], to: best.params[n] }]));
   return { params: best.params, passed: cases.length, total: cases.length, change };
+}
+
+// What the floor is telling an adapter (GET /api/agents/:name/adapt). Roles only, never a person id or name. The release hash
+// goes to a manager alone (it is what release_agent_release needs). Seeded history is evidence here but not a track record.
+const quarterOf = (t) => { const d = new Date(t); return `${d.getUTCFullYear()}-Q${Math.floor(d.getUTCMonth() / 3) + 1}`; };
+export function adaptFor(ont, agent, v, now) {
+  const view = ont.view(v), role = (id) => ont.get(id)?.role ?? null, manager = rank(v.clearance) >= rank("manager"), today = now.slice(0, 10);
+  const rels = view.list("AgentRelease", (r) => r.agent === agent).sort((a, b) => a.version - b.version), cur = releasedFor(ont, agent);
+  const row = (r) => ({ id: r.id, version: r.version, state: r.state, proposedRole: r.proposedRole ?? null, releasedBy: role(r.releasedBy), reason: r.reason, tests: r.tests });
+  const { cases } = casesFor(ont, agent), by = new Map();
+  for (const c of cases.filter((c) => c.expect === "hold")) { const code = c.reasonCode || "other", g = by.get(code) || { code, label: REASON_LABELS[code] || code, count: 0, last: null }; g.count++; if (c.at && (!g.last || c.at > g.last)) g.last = c.at; by.set(code, g); }
+  const perVersion = rels.map((r) => {
+    const ps = ont.list("Proposal", (p) => p.actorId === agent && p.action === "request_setpoint_change" && ["approved", "edited", "rejected"].includes(p.state) && (p.releaseId || rels[0].id) === r.id), n = (s) => ps.filter((p) => p.state === s).length;
+    return { releaseId: r.id, version: r.version, proposals: ps.length, approved: n("approved"), edited: n("edited"), rejected: n("rejected"), seeded: ps.filter((p) => p.seeded).length };
+  });
+  const byQ = new Map();
+  for (const r of rels.filter((r) => r.proposedRole && ["released", "superseded"].includes(r.state) && r.releasedAt)) {
+    const q = quarterOf(r.releasedAt), h = byQ.get(q) || { quarter: q, byFde: 0, byPlant: 0, fromSteward: 0 };
+    h[r.proposedRole === "forward_deployed_engineer" ? "byFde" : "byPlant"]++; if (r.fromSuggestion) h.fromSteward++; byQ.set(q, h);
+  }
+  const sug = view.list("Suggestion", (x) => x.personId === v.id && x.state === "open" && x.signal === "agent-pattern" && String(x.key).startsWith(`${agent}|`)).at(-1);
+  return {
+    settings: SETTINGS[agent], released: cur && { id: cur.id, version: cur.version, params: cur.params, releasedAt: cur.releasedAt },
+    drafts: rels.filter((r) => r.state === "draft").map((r) => ({ ...row(r), params: r.params, overrideReason: r.overrideReason ?? null, fromSuggestion: !!r.fromSuggestion, created: r.created, ...(manager ? { hash: r.hash } : {}) })),
+    history: rels.map(row), reasons: [...by.values()].sort((a, b) => b.count - a.count), perVersion, handover: [...byQ.values()].sort((a, b) => a.quarter.localeCompare(b.quarter)),
+    suggestion: sug ? { id: sug.id, title: sug.title, basis: sug.basis, proposal: sug.proposal } : null,
+    mayPropose: rank(v.clearance) >= rank("engineer") && ont.list("Competency", (c) => c.personId === v.id && c.competency === "c-author" && c.validTo >= today).length > 0, mayRelease: manager
+  };
 }

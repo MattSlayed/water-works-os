@@ -1,0 +1,60 @@
+// The adapters' view (adaptive agent fleet): what the floor is telling an agent, reason chips on a backwash proposal, the
+// steward's suggestion accepted as the right action, and a manager's "Agent changes". Pure, so node --test can load it;
+// app.js wires the events. Roles only: the payload never carries a person id or name.
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const day = (t) => String(t ?? "").slice(0, 10);
+const roleLabel = (r) => { const s = String(r || "person").replace(/_/g, " "); return s[0].toUpperCase() + s.slice(1); };
+
+// shortcut: a copy of src/agent-release.mjs REASON_LABELS, as the page cannot import src/; keep the two in step.
+export const REASONS = { "already-requested": "backwash already requested", "not-needed-yet": "not needed yet", "sensor-wrong": "sensor looks wrong", other: "other" };
+export const MIN_CASES = 10; // a version with fewer resolved proposals is too thin to read a pattern from
+
+// Process Watch backwash proposals only (the one place a reason code means something today)
+export const chipsHtml = (p) => p?.actorId === "Process Watch" && p.action === "request_setpoint_change"
+  ? `<div class="btns" role="group" aria-label="Why">${Object.entries(REASONS).map(([c, l]) => `<button type="button" class="btn chip" data-chip="${c}" data-id="${esc(p.id)}">${esc(l)}</button>`).join("")}<input type="hidden" data-reasoncode="${esc(p.id)}"></div>`
+  : "";
+export const chipFill = (code, reason) => ({ reasonCode: code, reason: reason.trim() ? reason : REASONS[code] });
+
+// The body for POST /api/proposals/:id/resolve. A reject still needs a reason; the code rides only an override.
+export function resolveBody({ verdict, reason, reasonCode, params }) {
+  if (verdict === "reject" && !reason) return { ok: false, error: "A reason is needed to reject." };
+  return { ok: true, body: { verdict, reason, ...(reasonCode && verdict !== "approve" ? { reasonCode } : {}), ...(params ? { params } : {}) } };
+}
+
+// A suggestion's proposal as the call to make. Legacy CMMS suggestions carry bare procedure-version params, no action.
+export function acceptCall(s) {
+  const pr = s?.proposal;
+  if (!pr) return null;
+  if (!pr.action) return { action: "propose_procedure_version", params: pr };
+  if (pr.action === "propose_agent_release") return { action: pr.action, params: { ...pr.params, fromSuggestion: s.id } };
+  return { error: `This suggestion asks for an action the app does not know (${pr.action}).` };
+}
+
+const val = (st, v) => `${v}${st.unit ? ` (${esc(st.unit)})` : ""}`;
+const changes = (d, a) => Object.entries(d.params).map(([k, v]) => { const st = a.settings[k] || {}, was = a.released?.params?.[k] ?? st.default; return `${esc(st.label || k)}: ${esc(was)} to ${esc(v)}`; }).join("; ");
+const tested = (t) => t ? `replayed against ${t.passed} of ${t.total} past decisions${t.unreplayable ? `, ${t.unreplayable} could not be replayed` : ""}` : "not replayed";
+
+export function adaptHtml(agent, a) {
+  const s = a.suggestion?.proposal?.params, cur = a.released?.params || {};
+  const fields = Object.entries(a.settings).map(([k, st]) => `<label class="field">${esc(st.label)} (${esc(st.min)} to ${esc(st.max)}, ${esc(st.unit)})<input data-setting="${esc(k)}" type="number" step="0.01" min="${esc(st.min)}" max="${esc(st.max)}" value="${esc(s?.params?.[k] ?? cur[k] ?? st.default)}"></label>`).join("");
+  return `<div class="adapt" data-adapt="${esc(agent)}"><h3>What the floor is telling us: ${esc(agent)}</h3>
+    <p class="meta">Released v${esc(a.released?.version ?? "none")}: ${Object.entries(a.settings).map(([k, st]) => `${esc(st.label)} ${val(st, esc(cur[k] ?? st.default))}`).join("; ")}</p>
+    ${a.reasons.length ? `<h4>Why people held its proposals</h4><ul class="list">${a.reasons.map((r) => `<li class="row"><span>${esc(r.label)}</span><span class="meta">${esc(r.count)} time${r.count === 1 ? "" : "s"}, last ${esc(day(r.last))}</span></li>`).join("")}</ul>` : `<p class="meta">Nobody has held a proposal yet.</p>`}
+    <table><thead><tr><th>Version</th><th>Decided</th><th>Approved</th><th>Edited</th><th>Rejected</th><th></th></tr></thead><tbody>${a.perVersion.map((v) => `<tr><td>v${esc(v.version)}</td><td class="val">${esc(v.proposals)}</td><td class="val">${esc(v.approved)}</td><td class="val">${esc(v.edited)}</td><td class="val">${esc(v.rejected)}</td>
+      <td class="meta">${v.seeded ? `${esc(v.seeded)} of these are seeded history. ` : ""}${v.proposals < MIN_CASES ? "too few cases" : ""}</td></tr>`).join("")}</tbody></table>
+    ${a.handover.length ? `<p class="meta">Who adapts it: ${a.handover.map((h) => `${esc(h.quarter)}: ${esc(h.byFde)} by the forward deployed engineer, ${esc(h.byPlant)} by the plant, ${esc(h.fromSteward)} from the steward`).join("; ")}.</p>` : ""}
+    ${a.drafts.length ? `<ul class="list">${a.drafts.map((d) => `<li>${pillish("draft")} v${esc(d.version)}: ${changes(d, a)}, proposed by ${esc(roleLabel(d.proposedRole))}; ${esc(tested(d.tests))}. A works manager releases it in Work, Approvals.</li>`).join("")}</ul>` : ""}
+    ${a.history.length > 1 ? `<details class="stmt"><summary>Release history</summary><ul class="list">${a.history.map((h) => `<li>v${esc(h.version)} ${esc(h.state)}${h.proposedRole ? `, proposed by ${esc(roleLabel(h.proposedRole))}` : ""}${h.releasedBy ? `, released by ${esc(roleLabel(h.releasedBy))}` : ""}: ${esc(h.reason)}</li>`).join("")}</ul></details>` : ""}
+    ${a.mayPropose ? `<form data-propose-release="${esc(agent)}">${a.suggestion ? `<p class="meta">Prefilled from the Agent Steward: ${esc(a.suggestion.title)}</p>` : ""}${fields}
+      <label class="field">Reason<input data-release-reason maxlength="500" required value="${esc(s?.reason ?? "")}"></label>
+      <div class="btns"><button class="btn primary" type="submit">Propose this change</button></div></form>` : `<p class="meta">Proposing a change needs the c-author competence.</p>`}</div>`;
+}
+const pillish = (t) => `<span class="pill">${esc(t)}</span>`;
+
+// Work > Approvals, a manager only: each draft with its test result and the hash it was read at
+export function agentChangesHtml(list) {
+  const rows = list.filter((a) => a.mayRelease).flatMap((a) => a.drafts.map((d) => `<li><div class="row"><b>${esc(a.agent)} v${esc(d.version)}</b><span class="meta">${esc(d.id)}</span></div>
+    <div>${changes(d, a)}</div><div class="meta">Proposed by ${esc(roleLabel(d.proposedRole))}${d.fromSuggestion ? " from the Agent Steward's suggestion" : ""}: ${esc(d.reason)}. ${d.tests ? `${esc(d.tests.passed)} of ${esc(d.tests.total)} past decisions pass.` : "Not replayed."}${d.overrideReason ? ` Override: ${esc(d.overrideReason)}.` : ""}</div>
+    <div class="btns"><button class="btn primary" data-release-id="${esc(d.id)}" data-release-hash="${esc(d.hash)}">Release</button></div></li>`));
+  return rows.length ? `<section class="panel" id="agentchanges" style="margin-bottom:12px"><h2>Agent changes · ${rows.length}</h2><p class="meta">A draft changes how an agent behaves once released. The hash shown is the version you read.</p><ul class="list">${rows.join("")}</ul></section>` : "";
+}

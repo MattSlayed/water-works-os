@@ -1552,6 +1552,7 @@ Object.assign(ACTIONS, {
       if (!s) throw new Error(`unknown setting ${k.slice(0, 40)} for ${agent}; its settings are ${Object.keys(reg).join(", ")}`);
       if (typeof v !== "number" || !Number.isFinite(v) || v < s.min || v > s.max) throw new Error(`${k} must be a number between ${s.min} and ${s.max} (${s.unit})`);
     }
+    if (typeof p.skill === "string" && p.skill.length > 3500) throw new Error(`skill is ${p.skill.length} characters; the limit is 3500`);
     const all = ont.list("AgentRelease", (r) => r.agent === agent), cur = releasedFor(ont, agent);
     if (all.some((r) => r.state === "draft")) throw new Error(`${agent} already has an open draft; release or withdraw it first`);
     const base = cur?.params ?? Object.fromEntries(Object.entries(reg).map(([k, s]) => [k, s.default])), params = { ...base, ...p.params };

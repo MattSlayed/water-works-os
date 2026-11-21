@@ -565,3 +565,52 @@ test("search-row id text meets 4.5:1 on its row backgrounds in the dark and ligh
     assert.ok(ratio(t.muted, t[bg]) >= 4.5, `${name}: --muted ${t.muted} on --${bg} ${t[bg]} is ${ratio(t.muted, t[bg]).toFixed(2)}:1`);
   }
 });
+
+// ---- Task 8: the adapters' view and its chips (web/adapt.js is pure) ----
+test("reason chips show on a Process Watch backwash proposal only, and a chip fills the code and an empty reason", async () => {
+  const { chipsHtml, chipFill } = await import("../web/adapt.js");
+  const pw = { id: "PRP-1", actorId: "Process Watch", action: "request_setpoint_change" };
+  const html = chipsHtml(pw);
+  for (const c of ["already-requested", "not-needed-yet", "sensor-wrong", "other"]) assert.ok(html.includes(`data-chip="${c}"`), c);
+  assert.equal(chipsHtml({ ...pw, actorId: "Scribe" }), "");
+  assert.equal(chipsHtml({ ...pw, action: "close_issue" }), "");
+  assert.deepEqual(chipFill("sensor-wrong", ""), { reasonCode: "sensor-wrong", reason: "sensor looks wrong" });
+  assert.deepEqual(chipFill("sensor-wrong", "turbidity meter drifting"), { reasonCode: "sensor-wrong", reason: "turbidity meter drifting" });
+});
+
+test("reject chip posts reasonCode, and reject still needs a reason", async () => {
+  const { resolveBody } = await import("../web/adapt.js");
+  assert.deepEqual(resolveBody({ verdict: "reject", reason: "backwash already requested", reasonCode: "already-requested" }), { ok: true, body: { verdict: "reject", reason: "backwash already requested", reasonCode: "already-requested" } });
+  assert.deepEqual(resolveBody({ verdict: "approve", reason: "", reasonCode: "" }).body, { verdict: "approve", reason: "" }, "no code, none sent");
+  assert.equal(resolveBody({ verdict: "reject", reason: "", reasonCode: "other" }).ok, false);
+});
+
+test("accept of an agent-pattern suggestion calls propose_agent_release with fromSuggestion; a CMMS one still proposes a procedure version", async () => {
+  const { acceptCall } = await import("../web/adapt.js");
+  const a = acceptCall({ id: "SUG-9", proposal: { action: "propose_agent_release", params: { agent: "Process Watch", params: { backwashMinRisk: 0.42 }, reason: "r" } } });
+  assert.deepEqual(a, { action: "propose_agent_release", params: { agent: "Process Watch", params: { backwashMinRisk: 0.42 }, reason: "r", fromSuggestion: "SUG-9" } });
+  const legacy = { procedureId: "PROC-1", steps: [], reason: "r" };
+  assert.deepEqual(acceptCall({ id: "SUG-1", proposal: legacy }), { action: "propose_procedure_version", params: legacy });
+  assert.deepEqual(acceptCall({ id: "SUG-1", proposal: { action: "delete_everything", params: {} } }), { error: "This suggestion asks for an action the app does not know (delete_everything)." });
+  assert.equal(acceptCall({ id: "SUG-2" }), null, "no proposal: only accept");
+});
+
+test("the adapt panel shows the setting, 'too few cases' under 10 per version, and a release button with the shown hash", async () => {
+  const { adaptHtml, agentChangesHtml } = await import("../web/adapt.js");
+  const draft = { id: "AGR-process-watch-v2", version: 2, params: { backwashMinRisk: 0.42 }, reason: "r", proposedRole: "forward_deployed_engineer", tests: { passed: 10, total: 10 }, hash: "abc" };
+  const payload = { settings: { backwashMinRisk: { default: 0.35, min: 0.35, max: 0.6, unit: "breakthrough risk", label: "Propose a backwash at or above" } }, released: { version: 1, params: { backwashMinRisk: 0.35 } },
+    drafts: [draft], history: [], reasons: [{ code: "not-needed-yet", label: "not needed yet", count: 3, last: "2026-11-01" }],
+    perVersion: [{ releaseId: "AGR-process-watch-v1", version: 1, proposals: 4, approved: 3, edited: 0, rejected: 1, seeded: 4 }, { releaseId: "AGR-process-watch-v2", version: 2, proposals: 12, approved: 12, edited: 0, rejected: 0, seeded: 0 }],
+    handover: [], suggestion: null, mayPropose: true, mayRelease: true };
+  const html = adaptHtml("Process Watch", payload);
+  assert.match(html, /What the floor is telling us/);
+  assert.equal((html.match(/too few cases/g) || []).length, 1, "only v1 has fewer than 10");
+  assert.match(html, /not needed yet/);
+  assert.match(html, /data-propose-release="Process Watch"/);
+  assert.ok(!/data-propose-release/.test(adaptHtml("Process Watch", { ...payload, mayPropose: false })));
+  const rel = agentChangesHtml([{ agent: "Process Watch", ...payload }]);
+  assert.match(rel, /Agent changes/);
+  assert.match(rel, /data-release-id="AGR-process-watch-v2" data-release-hash="abc"/);
+  assert.match(rel, /10 of 10/);
+  assert.equal(agentChangesHtml([{ agent: "Process Watch", ...payload, drafts: [] }]), "", "nothing to release, no section");
+});

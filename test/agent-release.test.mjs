@@ -596,3 +596,100 @@ test("the seeded history keeps v1 behaviour unchanged", () => {
   assert.deepEqual(replayCases(cases, "Process Watch", { backwashMinRisk: 0.42 }).failed, []);
   assert.ok(cases.some((c) => c.role === "shift_supervisor") && cases.some((c) => c.role === "process_controller"));
 });
+
+// ---- Task 8: the adapters' view over HTTP ----
+import { createServer } from "../src/server.mjs";
+const serve = async (sys) => { const srv = createServer(sys); await new Promise((r) => srv.listen(0, r)); const base = `http://127.0.0.1:${srv.address().port}`; return { srv, get: async (p, as = "P-001") => { const r = await fetch(base + p, { headers: { "x-acting-user": as } }); return { status: r.status, body: await r.json() }; }, post: async (p, body, as = "P-001") => { const r = await fetch(base + p, { method: "POST", headers: { "content-type": "application/json", "x-acting-user": as }, body: JSON.stringify(body) }); return { status: r.status, body: await r.json() }; } }; };
+
+test("adapt route refuses below engineer", async () => {
+  const { srv, get } = await serve(createSeeded({ seed: 7 }));
+  try {
+    assert.equal((await get("/api/agents/Process%20Watch/adapt", TECH)).status, 403);
+    assert.equal((await get("/api/agents/Process%20Watch/adapt", ENG)).status, 200);
+    assert.equal((await get("/api/agents/Scribe/adapt")).status, 404, "an agent with no settings has nothing to adapt");
+  } finally { srv.close(); }
+});
+
+test("payload names roles, never person ids or names", async () => {
+  const sys = createSeeded({ seed: 7 });
+  const { srv, get } = await serve(sys);
+  try {
+    const id = propose(sys, { backwashMinRisk: 0.42 }, FDE, { fromSuggestion: "SUG-1" }).decision.objects[0];
+    const { body } = await get("/api/agents/Process%20Watch/adapt", "P-001");
+    const text = JSON.stringify(body);
+    assert.ok(!/\bP-\d{3}\b/.test(text), "no person id");
+    for (const p of sys.ont.list("Person")) assert.ok(!text.includes(p.name), `no name: ${p.name}`);
+    const draft = body.drafts.find((d) => d.id === id);
+    assert.equal(draft.proposedRole, "forward_deployed_engineer");
+    assert.equal(draft.hash, releaseHash(sys.ont.get(id)), "a manager gets the hash to release");
+    assert.equal(body.mayRelease, true);
+    const eng = (await get("/api/agents/Process%20Watch/adapt", ENG)).body;
+    assert.equal(eng.drafts[0].hash, undefined, "an engineer does not");
+    assert.deepEqual([eng.mayRelease, eng.mayPropose], [false, true]);
+    assert.equal(body.history[0].releasedBy, "works_manager");
+  } finally { srv.close(); }
+});
+
+test("perVersion counts match the seeded history, and reasons count its holds", async () => {
+  const { srv, get } = await serve(createSeeded({ seed: 7 }));
+  try {
+    const b = (await get("/api/agents/Process%20Watch/adapt", ENG)).body;
+    const v1 = b.perVersion.find((x) => x.releaseId === "AGR-process-watch-v1");
+    assert.deepEqual([v1.proposals, v1.approved, v1.edited, v1.rejected, v1.seeded], [10, 4, 0, 6, 10]);
+    assert.equal(b.reasons.reduce((n, r) => n + r.count, 0), 6);
+    assert.ok(b.reasons.every((r) => r.label && r.last));
+    assert.deepEqual(b.settings.backwashMinRisk, { default: 0.35, min: 0.35, max: 0.60, unit: "breakthrough risk", label: "Propose a backwash at or above" });
+    assert.equal(b.released.version, 1);
+  } finally { srv.close(); }
+});
+
+test("handover counts a steward-drafted FDE release in 2026-Q4", async () => {
+  const sys = createSeeded({ seed: 7 });
+  const { srv, get } = await serve(sys);
+  try {
+    const id = propose(sys, { backwashMinRisk: 0.42 }, FDE, { fromSuggestion: "SUG-1" }).decision.objects[0];
+    assert.equal(releaseOf(sys, id).status, "done");
+    const h = (await get("/api/agents/Process%20Watch/adapt", ENG)).body.handover;
+    assert.deepEqual(h, [{ quarter: "2026-Q4", byFde: 1, byPlant: 0, fromSteward: 1 }], sys.ont.get(id).releasedAt);
+  } finally { srv.close(); }
+});
+
+test("the steward's suggestion reaches its holder only, as an action and params", async () => {
+  const sys = createSeeded({ seed: 7 });
+  steward(sys);
+  const { srv, get } = await serve(sys);
+  try {
+    const s = (await get("/api/agents/Process%20Watch/adapt", FDE)).body.suggestion;
+    assert.equal(s.proposal.action, "propose_agent_release");
+    assert.deepEqual(s.proposal.params.params, { backwashMinRisk: 0.42 });
+    assert.equal((await get("/api/agents/Process%20Watch/adapt", "P-001")).body.suggestion, null);
+  } finally { srv.close(); }
+});
+
+test("agent acceptance and proposal counts skip the seeded history", async () => {
+  const { srv, get } = await serve(createSeeded({ seed: 7 }));
+  try {
+    const pw = (await get("/api/agents")).body.find((a) => a.name === "Process Watch");
+    assert.equal(pw.acceptance, null, "ten seeded decisions are not a track record");
+    assert.equal(pw.proposals, 0);
+  } finally { srv.close(); }
+});
+
+test("a skill over 3500 characters is refused naming the limit", () => {
+  const sys = createSystem({ seed: 7 });
+  const r = propose(sys, { backwashMinRisk: 0.42 }, FDE, { skill: "x".repeat(3501) });
+  assert.equal(r.status, "refused");
+  assert.match(r.reason, /3500/);
+  assert.equal(propose(sys, { backwashMinRisk: 0.42 }, FDE, { skill: "x".repeat(3500) }).status, "done");
+});
+
+test("a rejection posted with a reasonCode lands on its Feedback", async () => {
+  const sys = createSeeded({ seed: 7 });
+  const { srv, post } = await serve(sys);
+  try {
+    sys.ont.upsert({ ...sys.ont.get("PRP-PW-H01"), id: "PRP-PW-X1", state: "open", seeded: false, resolvedBy: undefined, resolvedAt: undefined });
+    const r = await post("/api/proposals/PRP-PW-X1/resolve", { verdict: "reject", reason: "not needed yet", reasonCode: "not-needed-yet" }, "P-001");
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(sys.ont.list("Feedback", (f) => f.targetId === "PRP-PW-X1")[0].reasonCode, "not-needed-yet");
+  } finally { srv.close(); }
+});

@@ -4,6 +4,7 @@ import { noteHref, notificationsHtml, unreadCount } from "/board-comments.js";
 import { createOfflineApi } from "/offline.js";
 import { PACK_PERSONAS, packSummary, packGroups } from "/context-pack.js";
 import { outsideHtml } from "/mcp-connect.js";
+import { chipsHtml, chipFill, resolveBody, acceptCall, adaptHtml, agentChangesHtml } from "/adapt.js";
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 // a citation reads by its label, its id kept for tracing (Phase C review 1)
@@ -1119,9 +1120,35 @@ const views = {
       </tbody></table></section>
       <section class="panel" id="stmts" style="margin-top:14px"><h2>Decision statements</h2><p class="meta">What each agent may do, who answers it, and its off switches. Open one to read it back.</p>
         ${agents.map((a) => `<details class="stmt" data-spec="${esc(a.name)}"><summary><b>${esc(a.name)}</b></summary><div data-specout="${esc(a.name)}"><span class="meta">loading…</span></div></details>`).join("")}</section>
+      <section class="panel" id="adapt" style="margin-top:14px" hidden></section>
       <section class="panel" style="margin-top:14px"><h2>Recent runs</h2><table><thead><tr><th>Run</th><th>Agent</th><th>Trigger</th><th>Status</th><th>Read</th><th>Calls</th><th>Outputs</th></tr></thead><tbody>${runs.slice(0, 40).map((r) => `<tr><td><a href="#/run/${r.id}">${r.id}</a></td><td>${esc(r.agent)}</td><td class="meta">${esc(r.trigger.kind)}</td><td>${pill(r.status)}</td><td class="val">${r.read.length}</td><td class="val">${r.calls.length}</td><td class="val">${r.outputs.length}</td></tr>`).join("")}</tbody></table></section>
       <section class="panel" id="ctxpack" style="margin-top:14px" aria-label="Connect an assistant"><h2>Connect an assistant</h2><span class="meta">loading…</span></section>`;
     drawPack($("#ctxpack"));
+    // what the floor is telling an agent's adapters: engineer clearance and up, for an agent with an adjustable setting
+    const adaptBox = $("#adapt"), adaptData = {};
+    const drawAdapt = async () => {
+      if (!canDial) return;
+      for (const a of agents.filter((x) => x.adjustable)) adaptData[a.name] = await api(`/api/agents/${encodeURIComponent(a.name)}/adapt`).catch(() => null);
+      const got = Object.entries(adaptData).filter(([, d]) => d);
+      adaptBox.hidden = !got.length;
+      adaptBox.innerHTML = got.map(([n, d]) => adaptHtml(n, d)).join("");
+    };
+    drawAdapt();
+    adaptBox.addEventListener("submit", async (e) => {
+      const f = e.target.closest("form[data-propose-release]");
+      if (!f) return;
+      e.preventDefault();
+      const agent = f.dataset.proposeRelease, sug = adaptData[agent].suggestion, sp = sug?.proposal?.params;
+      const params = Object.fromEntries([...f.querySelectorAll("[data-setting]")].map((i) => [i.dataset.setting, Number(i.value)]));
+      const same = sp && Object.entries(params).every(([k, v]) => sp.params?.[k] === v); // the steward's own numbers: its skill text and id ride along
+      const b = f.querySelector("button[type=submit]"); b.disabled = true;
+      try {
+        await api("/api/actions/propose_agent_release", { method: "POST", body: { params: { agent, params, reason: f.querySelector("[data-release-reason]").value.trim(), ...(same ? { skill: sp.skill, fromSuggestion: sug.id } : {}) } } });
+        if (same) await api("/api/actions/accept_suggestion", { method: "POST", body: { params: { suggestionId: sug.id } } }).catch(() => {});
+        toast("Draft proposed. The works manager releases it.");
+        await drawAdapt();
+      } catch (err) { toast(err.message); b.disabled = false; }
+    });
     view.querySelectorAll("select[data-agent]").forEach((s) => s.addEventListener("change", async () => {
       try { await api(`/api/agents/${encodeURIComponent(s.dataset.agent)}/autonomy`, { method: "PUT", body: { action: s.dataset.action, level: s.value } }); toast(`${s.dataset.agent}: ${s.dataset.action} set to ${s.value}.`); } catch (e) { toast(e.message); }
     }));
@@ -1189,6 +1216,8 @@ const views = {
     const specP = ps.filter((p) => p.state === "open" && p.action === "update_spec"), specData = {};
     for (const p of specP) if (p.params.assetId && !specData[p.params.assetId]) specData[p.params.assetId] = await api(`/api/assets/${encodeURIComponent(p.params.assetId)}/specs`).catch(() => null);
     const orgs = specP.length ? await api("/api/objects?type=Organisation").catch(() => []) : [];
+    // drafts of an agent's settings, for a manager to release: the hash shown is the one read here
+    const changes = state.me?.clearance === "manager" ? await Promise.all((await api("/api/agents").catch(() => [])).filter((a) => a.adjustable).map(async (a) => ({ agent: a.name, ...(await api(`/api/agents/${encodeURIComponent(a.name)}/adapt`).catch(() => ({ drafts: [] }))) }))) : [];
     const specCard = (p) => {
       const d = specData[p.params.assetId], byId = Object.fromEntries((d ? d.candidates : []).map((c) => [c.id, c]));
       const sp = d && d.specs.find((s) => s.id === p.params.specId), win = byId[p.params.candidateId], mine = state.me.id === p.approver;
@@ -1206,13 +1235,13 @@ const views = {
     // unsure sources stay listed until someone deals with them, whether or not a change is open
     const unsure = (await api("/api/objects?type=SpecCandidate").catch(() => [])).filter((c) => c.grade === "AMBIGUOUS" && c.status === "suggested");
     view.innerHTML = `<h2>agents propose, people decide</h2><h1>Proposals</h1>
-      ${specP.length ? `<h2>Spec changes · ${specP.length}</h2>${specP.map(specCard).join("")}` : ""}${unsure.length ? `<section class="panel" style="margin-bottom:12px"><h2>Read these yourself</h2><p class="meta">Triage could not read these, so it proposes nothing from them.</p><ul class="list">${unsure.map((c) => `<li>${esc(c.source.title)} <span class="meta">${link(c.subject)} · ${esc(String(c.source.at || "").slice(0, 10))}</span></li>`).join("")}</ul></section>` : ""}
+      ${agentChangesHtml(changes)}${specP.length ? `<h2>Spec changes · ${specP.length}</h2>${specP.map(specCard).join("")}` : ""}${unsure.length ? `<section class="panel" style="margin-bottom:12px"><h2>Read these yourself</h2><p class="meta">Triage could not read these, so it proposes nothing from them.</p><ul class="list">${unsure.map((c) => `<li>${esc(c.source.title)} <span class="meta">${link(c.subject)} · ${esc(String(c.source.at || "").slice(0, 10))}</span></li>`).join("")}</ul></section>` : ""}
       ${open.map((p) => `<section class="panel" style="margin-bottom:12px"><div class="row"><b>${esc(p.action)}</b><span class="meta">${esc(p.id)} · ${esc(p.actorId)}${p.runId ? ` · <a href="#/run/${esc(p.runId)}">${esc(p.runId)}</a>` : ""}</span></div>
         <pre>${esc(JSON.stringify(p.params, null, 2))}</pre>${p.evidence?.length ? `<p class="meta">Evidence: ${p.evidence.map((e) => esc(typeof e === "string" ? e : JSON.stringify(e))).join(" · ")}</p>` : ""}
         ${p.card ? `<dl class="kv"><dt>Expected effect</dt><dd>${esc(p.card.expectedEffect)}</dd><dt>Evidence age</dt><dd>${p.card.evidence.map((e) => `${esc(e.id)} ${e.ageMin == null ? "" : `(${esc(e.ageMin)} min old)`}`).join(" · ") || "none cited"}</dd>
           <dt>Constraints checked</dt><dd>${esc(p.card.constraintsChecked.join(", "))}</dd><dt>Alternatives</dt><dd>${p.card.alternatives.length ? esc(p.card.alternatives.map((x) => (typeof x === "string" ? x : JSON.stringify(x))).join("; ")) : "none given"}</dd>
           <dt>Approver</dt><dd>${p.approver && p.approver.clearanceOf ? "anyone with the action's clearance" : esc(p.approver)}${p.escalateAt ? ` · ${esc(p.backup)} may answer from ${time(p.escalateAt)}` : ""}${p.timedOut ? " · timed out, held" : ""}</dd></dl>` : ""}
-        <label class="field">Reason (needed to edit or reject)<textarea rows="2" data-reason="${esc(p.id)}"></textarea></label>
+        <label class="field">Reason (needed to edit or reject)<textarea rows="2" data-reason="${esc(p.id)}"></textarea></label>${chipsHtml(p)}
         <label class="field">Edited parameters (JSON, for Edit and approve)<textarea rows="2" data-params="${esc(p.id)}">${esc(JSON.stringify(p.params))}</textarea></label>
         <div class="btns"><button class="btn decide" data-verdict="approve" data-id="${esc(p.id)}">Approve</button><button class="btn decide" data-verdict="edit" data-id="${esc(p.id)}">Edit and approve</button><button class="btn decide" data-verdict="reject" data-id="${esc(p.id)}">Reject</button></div></section>`).join("") || `<p class="empty">Nothing is waiting for you.</p>`}
       <section class="panel"><h2>Resolved</h2><table><thead><tr><th>Proposal</th><th>Action</th><th>By agent</th><th>State</th><th>Resolved by</th></tr></thead><tbody>${done.map((p) => `<tr><td>${link(p.id)}</td><td>${esc(p.action)}</td><td>${esc(p.actorId)}</td><td>${pill(p.state)}</td><td>${esc(p.resolvedBy)}</td></tr>`).join("")}</tbody></table></section>`;
@@ -1237,10 +1266,21 @@ const views = {
       } catch (e) { toast(e.message); }
     }));
     view.querySelectorAll("[data-verdict]").forEach((b) => b.addEventListener("click", async () => {
-      const id = b.dataset.id, reason = view.querySelector(`[data-reason="${CSS.escape(id)}"]`).value.trim();
+      const id = b.dataset.id, reason = view.querySelector(`[data-reason="${CSS.escape(id)}"]`).value.trim(), code = view.querySelector(`[data-reasoncode="${CSS.escape(id)}"]`)?.value || "";
       let params;
       if (b.dataset.verdict === "edit") { try { params = JSON.parse(view.querySelector(`[data-params="${CSS.escape(id)}"]`).value); } catch { return toast("Edited parameters are not valid JSON."); } }
-      try { await api(`/api/proposals/${encodeURIComponent(id)}/resolve`, { method: "POST", body: { verdict: b.dataset.verdict, reason, params } }); toast(`${id}: ${b.dataset.verdict}`); views.proposals(); } catch (e) { toast(e.message); }
+      const r = resolveBody({ verdict: b.dataset.verdict, reason, reasonCode: code, params });
+      if (!r.ok) return toast(r.error);
+      try { await api(`/api/proposals/${encodeURIComponent(id)}/resolve`, { method: "POST", body: r.body }); toast(`${id}: ${b.dataset.verdict}`); views.proposals(); } catch (e) { toast(e.message); }
+    }));
+    view.querySelectorAll("[data-chip]").forEach((c) => c.addEventListener("click", () => {
+      const id = c.dataset.id, box = view.querySelector(`[data-reason="${CSS.escape(id)}"]`), f = chipFill(c.dataset.chip, box.value);
+      view.querySelector(`[data-reasoncode="${CSS.escape(id)}"]`).value = f.reasonCode; box.value = f.reason;
+      c.parentElement.querySelectorAll("[data-chip]").forEach((x) => x.setAttribute("aria-pressed", String(x === c)));
+    }));
+    view.querySelectorAll("[data-release-id]").forEach((b) => b.addEventListener("click", async () => {
+      b.disabled = true;
+      try { await api("/api/actions/release_agent_release", { method: "POST", body: { params: { releaseId: b.dataset.releaseId, hash: b.dataset.releaseHash } } }); toast(`${b.dataset.releaseId} released.`); views.proposals(); } catch (e) { toast(e.message); b.disabled = false; }
     }));
   },
 
@@ -1467,8 +1507,8 @@ const views = {
       <section class="panel" id="suggested"><h2>Suggested for you</h2><p class="meta">Only you see these. Each comes from your own work in the last 30 days; nothing you view or search is recorded.</p>
         <ul class="list">${sugs.map((s) => `<li data-sug="${esc(s.id)}"><b>${esc(s.title)}</b><div class="meta">${esc(s.basis)}${s.savedMinPerWeek ? ` About ${esc(s.savedMinPerWeek)} min a week.` : ""}</div>
           <details><summary class="meta">Evidence (${s.evidence.length})</summary><p class="meta">${s.evidence.slice(0, 40).map(ev).join(" · ")}</p></details>
-          ${s.proposal ? `<details><summary class="meta">The ${s.proposal.steps.length} steps you would propose</summary><ol class="steps">${s.proposal.steps.map((st) => `<li>${esc(st.text)}${st.requires?.permit ? ` ${pill(st.requires.isolation ? "permit and isolation" : "permit", "medium")}` : ""}${st.requires?.reading ? ` ${pill(st.requires.reading.measure, "low")}` : ""}${st.hazard ? ` <span class="meta">Hazard: ${esc(st.hazard)}</span>` : ""}</li>`).join("")}</ol></details>` : ""}
-          <div class="btns"><button class="btn primary" data-accept-sug="${esc(s.id)}">${s.proposal ? "Propose it as the next version" : s.statement ? "Accept: open in the studio" : "Accept"}</button><input aria-label="Reason (optional)" placeholder="Reason (optional)" data-dismiss-reason="${esc(s.id)}"><button class="btn" data-dismiss-sug="${esc(s.id)}">Dismiss</button></div></li>`).join("") || `<li class="empty">Nothing to suggest yet.</li>`}</ul></section>
+          ${s.proposal?.steps ? `<details><summary class="meta">The ${s.proposal.steps.length} steps you would propose</summary><ol class="steps">${s.proposal.steps.map((st) => `<li>${esc(st.text)}${st.requires?.permit ? ` ${pill(st.requires.isolation ? "permit and isolation" : "permit", "medium")}` : ""}${st.requires?.reading ? ` ${pill(st.requires.reading.measure, "low")}` : ""}${st.hazard ? ` <span class="meta">Hazard: ${esc(st.hazard)}</span>` : ""}</li>`).join("")}</ol></details>` : ""}
+          <div class="btns"><button class="btn primary" data-accept-sug="${esc(s.id)}">${s.proposal?.action === "propose_agent_release" ? "Propose this change to the agent" : s.proposal ? "Propose it as the next version" : s.statement ? "Accept: open in the studio" : "Accept"}</button><input aria-label="Reason (optional)" placeholder="Reason (optional)" data-dismiss-reason="${esc(s.id)}"><button class="btn" data-dismiss-sug="${esc(s.id)}">Dismiss</button></div></li>`).join("") || `<li class="empty">Nothing to suggest yet.</li>`}</ul></section>
       <section class="panel" id="studio" style="margin-top:14px">
         <h2>1 · Describe it</h2>
         <label class="field">What do you do by hand?<textarea id="st-text" rows="3" maxlength="2000" placeholder="When a supplier invoice comes into the accounts inbox, read it, check it against the PO and file it in the right supplier folder."></textarea></label>
@@ -1546,8 +1586,11 @@ const views = {
         }
         // a CMMS SOP to review (plan A2, ruling 13): accepting it is the person's own proposal of the next version; a retry
         // after a failed accept only accepts
-        const made = s.proposal && (proposed[id] ||= await api("/api/actions/propose_procedure_version", { method: "POST", body: { params: s.proposal } }));
+        const call = acceptCall(s);
+        if (call?.error) return toast(call.error);
+        const made = call && (proposed[id] ||= await api(`/api/actions/${call.action}`, { method: "POST", body: { params: call.params } }));
         await api("/api/actions/accept_suggestion", { method: "POST", body: { params: { suggestionId: id } } });
+        if (made && call.action === "propose_agent_release") { toast("Draft proposed. The works manager releases it."); location.hash = "#/agents"; return; }
         if (made) { toast("Draft proposed. The works manager releases it."); location.hash = `#/procedure/${encodeURIComponent(made.decision.objects[0])}`; return; }
         $("#suggested").querySelector(`[data-sug="${CSS.escape(id)}"]`).remove();
         if (!s.statement) return toast("Noted.");

@@ -105,7 +105,7 @@ test("M1: the adopt button is disabled while in flight and a retry after a faile
   const block = app.slice(app.indexOf(`$("#suggested").addEventListener`), app.indexOf("// ---------- IT's connector catalogue"));
   assert.match(block, /b\.disabled = true/);
   assert.match(block, /finally \{[^}]*b\.disabled = false/);
-  assert.match(block, /proposed\[id\] \|\|= await api\("\/api\/actions\/propose_procedure_version"/);
+  assert.match(block, /acceptCall\(s\)[\s\S]*proposed\[id\] \|\|= await api\(`\/api\/actions\/\$\{call\.action\}`/);
   // M3: the steps are shown before proposing
   assert.match(app, /<details[^>]*>.*s\.proposal\.steps\.map/s);
 });
