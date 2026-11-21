@@ -15,6 +15,7 @@ There are three modes. Which one runs depends on the environment:
 - **Tools:** the read-only KG tools, at the bound persona's clearance, zones and grants: `search`, `get`, `neighbors`, `upstream`, `downstream`, `readings`, `events`, `documents`, `project_status`, `read`, `locate`, `asset_context`.
 - **The plant's context pack (ICM):** the house rules, zones and hazards, permits, competence, the five personas (project manager, quality, safety, risk, artisan), the work-order stages and skills. It holds rules and routing, never records, and each file is rendered for the bound persona: a technician's pack leaves out the zones a technician can't see. Only the released version is served, never a draft. It comes in two forms, in every mode (local, IAP and OAuth):
   - **Resources:** `resources/list` and `resources/read` on `wateros://context/<path>`, for example `wateros://context/CLAUDE.md` or `wateros://context/personas/safety/AGENT.md`. A path that is not in the pack answers `-32602` to a 2026-07-28 client and `-32002` to a 2025 one.
+  - **Agent files:** the pack now also holds `agents/<slug>.md` (for example `agents/process-watch.md`), each agent's released, human-approved Riverbend instructions. A new release of an agent changes that file and marks the pack as behind until a manager releases a new pack.
   - **The `get_context` tool** (`{persona?, path?}`), for clients that ignore resources, such as ChatGPT. It returns the same files.
 
   For an outside client, a resource's text is the data line, a blank line, then the file exactly.

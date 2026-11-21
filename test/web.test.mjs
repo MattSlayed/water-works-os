@@ -614,3 +614,18 @@ test("the adapt panel shows the setting, 'too few cases' under 10 per version, a
   assert.match(rel, /10 of 10/);
   assert.equal(agentChangesHtml([{ agent: "Process Watch", ...payload, drafts: [] }]), "", "nothing to release, no section");
 });
+
+test("a chip replaces the text when it is another chip's label, and keeps free text", async () => {
+  const { chipFill } = await import("../web/adapt.js");
+  assert.deepEqual(chipFill("sensor-wrong", "not needed yet"), { reasonCode: "sensor-wrong", reason: "sensor looks wrong" });
+  assert.deepEqual(chipFill("other", "  backwash already requested "), { reasonCode: "other", reason: "other" });
+  assert.deepEqual(chipFill("other", "my own words").reason, "my own words");
+});
+
+test("the adapt panel says no version is released when none is", async () => {
+  const { adaptHtml } = await import("../web/adapt.js");
+  const html = adaptHtml("Process Watch", { settings: { backwashMinRisk: { default: 0.35, min: 0.35, max: 0.6, unit: "breakthrough risk", label: "L" } }, released: null, drafts: [], history: [], reasons: [], perVersion: [], handover: [], suggestion: null, mayPropose: false, mayRelease: false });
+  assert.match(html, /No version released/);
+  assert.ok(!/vnone/.test(html));
+});
+

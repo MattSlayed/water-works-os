@@ -13,7 +13,8 @@ export const MIN_CASES = 10; // a version with fewer resolved proposals is too t
 export const chipsHtml = (p) => p?.actorId === "Process Watch" && p.action === "request_setpoint_change"
   ? `<div class="btns" role="group" aria-label="Why">${Object.entries(REASONS).map(([c, l]) => `<button type="button" class="btn chip" data-chip="${c}" data-id="${esc(p.id)}">${esc(l)}</button>`).join("")}<input type="hidden" data-reasoncode="${esc(p.id)}"></div>`
   : "";
-export const chipFill = (code, reason) => ({ reasonCode: code, reason: reason.trim() ? reason : REASONS[code] });
+// free text stays; empty text or another chip's label is replaced, so the words and the code never disagree
+export const chipFill = (code, reason) => ({ reasonCode: code, reason: !reason.trim() || Object.values(REASONS).includes(reason.trim()) ? REASONS[code] : reason });
 
 // The body for POST /api/proposals/:id/resolve. A reject still needs a reason; the code rides only an override.
 export function resolveBody({ verdict, reason, reasonCode, params }) {
@@ -38,7 +39,7 @@ export function adaptHtml(agent, a) {
   const s = a.suggestion?.proposal?.params, cur = a.released?.params || {};
   const fields = Object.entries(a.settings).map(([k, st]) => `<label class="field">${esc(st.label)} (${esc(st.min)} to ${esc(st.max)}, ${esc(st.unit)})<input data-setting="${esc(k)}" type="number" step="0.01" min="${esc(st.min)}" max="${esc(st.max)}" value="${esc(s?.params?.[k] ?? cur[k] ?? st.default)}"></label>`).join("");
   return `<div class="adapt" data-adapt="${esc(agent)}"><h3>What the floor is telling us: ${esc(agent)}</h3>
-    <p class="meta">Released v${esc(a.released?.version ?? "none")}: ${Object.entries(a.settings).map(([k, st]) => `${esc(st.label)} ${val(st, esc(cur[k] ?? st.default))}`).join("; ")}</p>
+    <p class="meta">${a.released ? `Released v${esc(a.released.version)}` : "No version released"}: ${Object.entries(a.settings).map(([k, st]) => `${esc(st.label)} ${val(st, esc(cur[k] ?? st.default))}`).join("; ")}</p>
     ${a.reasons.length ? `<h4>Why people held its proposals</h4><ul class="list">${a.reasons.map((r) => `<li class="row"><span>${esc(r.label)}</span><span class="meta">${esc(r.count)} time${r.count === 1 ? "" : "s"}, last ${esc(day(r.last))}</span></li>`).join("")}</ul>` : `<p class="meta">Nobody has held a proposal yet.</p>`}
     <table><thead><tr><th>Version</th><th>Decided</th><th>Approved</th><th>Edited</th><th>Rejected</th><th></th></tr></thead><tbody>${a.perVersion.map((v) => `<tr><td>v${esc(v.version)}</td><td class="val">${esc(v.proposals)}</td><td class="val">${esc(v.approved)}</td><td class="val">${esc(v.edited)}</td><td class="val">${esc(v.rejected)}</td>
       <td class="meta">${v.seeded ? `${esc(v.seeded)} of these are seeded history. ` : ""}${v.proposals < MIN_CASES ? "too few cases" : ""}</td></tr>`).join("")}</tbody></table>

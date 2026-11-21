@@ -693,3 +693,16 @@ test("a rejection posted with a reasonCode lands on its Feedback", async () => {
     assert.equal(sys.ont.list("Feedback", (f) => f.targetId === "PRP-PW-X1")[0].reasonCode, "not-needed-yet");
   } finally { srv.close(); }
 });
+
+test("a person's name in an engineer's free text is withheld from the adapt payload", async () => {
+  const sys = createSeeded({ seed: 7 });
+  const name = sys.ont.list("Person", (p) => p.role === "process_controller")[0].name;
+  const id = propose(sys, { backwashMinRisk: 0.42 }, FDE, { reason: `${name} asked for this` }).decision.objects[0];
+  sys.ont.upsert({ ...sys.ont.get(id), overrideReason: `${name} agreed` });
+  const { srv, get } = await serve(sys);
+  try {
+    const text = JSON.stringify((await get("/api/agents/Process%20Watch/adapt", "P-001")).body);
+    assert.ok(!text.includes(name) && text.includes("[withheld]"), text);
+  } finally { srv.close(); }
+});
+
