@@ -4,7 +4,7 @@ import { rank, PEOPLE } from "./ontology.mjs";
 import { currentProcedure, procedureFor, stepLock, isolationOf, bandCheck, partNamesIn, stepRequires, staleAfter, reviewEvent, isStale, stepNamed, verifiedIso, assetIsolation, pointIso, qualifies, grantable } from "./functions.mjs";
 import { packageHash, currentPlantModel, writePlant } from "./plant.mjs";
 import { specFor, specId, promotionGap, MODES, checkWrite, approvalTerms, expectedEffect, shadowId, APPROVER_ROLES, answersFor } from "./harness.mjs";
-import { REASON_CODES, SETTINGS, V1_SKILL, releaseHash, releasedFor, casesFor, replayCases, skillFor } from "./agent-release.mjs";
+import { REASON_CODES, SETTINGS, V1_SKILL, releaseHash, releasedFor, casesFor, replayCases, skillFor, searchSettings, STALE_SUGGESTION } from "./agent-release.mjs";
 import { unnamer } from "./kg/tools.mjs";
 import { digestDoc } from "./digest.mjs";
 import { jobBrief, readingNeed, pastJobs, noteScopeText, roleOf } from "./brief.mjs";
@@ -557,7 +557,8 @@ export const ACTIONS = {
       || (by === "Agent Steward" && p.signal === "agent-pattern"));
     if (actorId(ctx) !== p.personId && !steward) throw new Error("a suggestion is only made for the person whose work it reads");
     // once per note and person, whoever the Steward runs for (it may not see another person's suggestions)
-    if (steward && ont.list("Suggestion", (x) => x.signal === p.signal && x.key === p.key && x.personId === p.personId).length) throw new Error("already suggested");
+    // one that a later decision broke (STALE_SUGGESTION) makes way for a fresh one (fix wave 2, U2)
+    if (steward && ont.list("Suggestion", (x) => x.signal === p.signal && x.key === p.key && x.personId === p.personId && x.dismissReason !== STALE_SUGGESTION).length) throw new Error("already suggested");
     const audience = Array.isArray(p.audience) && p.audience.includes(p.personId) ? p.audience.map(String) : [p.personId];
     const s = create(ont, { id: nextId("SUG"), type: "Suggestion", personId: p.personId, signal: p.signal, key: p.key, title: String(p.title), evidence: Array.isArray(p.evidence) ? p.evidence.map(String) : [],
       statement: p.statement || null, savedMinPerWeek: Number(p.savedMinPerWeek) || 0, basis: p.basis || null, ...(steward && p.proposal ? { proposal: p.proposal } : {}), state: "open", audience, at: ctx.now() });
@@ -1469,6 +1470,15 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
     return role && !answersFor(role, roleOf(ont, by.id)) ? `a ${role} approves ${p.action}` : null;
   }
 
+  // a decision the steward's open suggestion now gets wrong closes it, for every holder (fix wave 2, U2)
+  function closeBrokenSuggestions(agent) {
+    if (!SETTINGS[agent]) return;
+    const { cases } = casesFor(ont, agent), cur = releasedFor(ont, agent)?.params;
+    for (const x of ont.list("Suggestion", (x) => x.signal === "agent-pattern" && x.state === "open" && String(x.key).startsWith(`${agent}|`))) {
+      if (replayCases(cases, agent, { ...cur, ...x.proposal?.params?.params }).failed.length) ont.upsert({ id: x.id, type: "Suggestion", state: "dismissed", dismissedAt: now(), dismissReason: STALE_SUGGESTION });
+    }
+  }
+
   function resolve(proposalId, { verdict, params, reason, reasonCode, by }) {
     const p = ont.get(proposalId);
     if (!p || p.type !== "Proposal") return refuse("resolve", by, "proposal not found");
@@ -1488,6 +1498,7 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
     if (verdict === "reject") {
       ont.upsert({ id: proposalId, type: "Proposal", state: "rejected", resolvedBy: by.id, resolvedAt: now() });
       fb("reject");
+      closeBrokenSuggestions(p.actorId);
       log({ actor: by.id, actorKind: "person", signedIn: by?.signedIn ?? null, action: "resolve", outcome: "rejected", ref: proposalId, reason });
       return { status: "rejected" };
     }
@@ -1503,6 +1514,7 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
     ont.upsert({ id: proposalId, type: "Proposal", state: verdict === "edit" ? "edited" : "approved", resolvedBy: by.id, resolvedAt: now() });
     ont.link(proposalId, "RESOLVED_BY", res.decision.id);
     if (reason || verdict === "edit") fb(verdict);
+    closeBrokenSuggestions(p.actorId);
     return res;
   }
 
@@ -1596,7 +1608,12 @@ Object.assign(ACTIONS, {
     const skill = typeof p.skill === "string" ? unnamer(ont)(p.skill) : skillFor(agent, was, params);
     if (same(params, base) && (typeof p.skill !== "string" || skill === was)) throw new Error("no change from the released version");
     const { cases, unreplayable } = casesFor(ont, agent), rep = replayCases(cases, agent, params);
-    if (rep.failed.length && !p.overrideReason) throw new Error(`these settings fail ${rep.failed.length} of ${rep.total} past decisions (${rep.failed.slice(0, 5).join(", ")}); fix them or give an overrideReason`);
+    if (rep.failed.length && !p.overrideReason) {
+      // a steward suggestion accepted after later decisions broke it: say so, and name the setting that passes them all now
+      const fresh = p.fromSuggestion ? searchSettings(cases, agent, base) : null, said = fresh && Object.entries(fresh.params).map(([k, v]) => `${reg[k].label} ${v}`).join(", ");
+      if (p.fromSuggestion) throw new Error(`the Agent Steward's suggestion no longer passes: it fails ${rep.failed.length} of ${rep.total} past decisions (${rep.failed.slice(0, 5).join(", ")}). ${fresh ? `A fresh draft that passes all ${rep.total}: ${said}.` : "No setting passes every past decision now; this needs a person."} Propose that, or give an overrideReason`);
+      throw new Error(`these settings fail ${rep.failed.length} of ${rep.total} past decisions (${rep.failed.slice(0, 5).join(", ")}); fix them or give an overrideReason`);
+    }
     const version = Math.max(0, ...all.map((r) => r.version)) + 1;
     const d = create(ont, { id: `AGR-${agent.toLowerCase().replace(/\W+/g, "-")}-v${version}`, type: "AgentRelease", agent, version, state: "draft", skill, params, basedOn: cur?.id ?? null, proposedBy: ctx.actor.id, proposedRole: ont.get(ctx.actor.id)?.role ?? null,
       releasedBy: null, reason: String(p.reason).slice(0, 500), ...(p.overrideReason ? { overrideReason: String(p.overrideReason).slice(0, 500) } : {}), ...(p.fromSuggestion ? { fromSuggestion: String(p.fromSuggestion).slice(0, 80) } : {}),

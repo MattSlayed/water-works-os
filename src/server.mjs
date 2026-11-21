@@ -6,7 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createSystem } from "./system.mjs";
 import { loadState, saveState } from "./state.mjs";
-import { dropPackEvidence, approverRole } from "./agents.mjs";
+import { dropPackEvidence, approverRole, RUN_SCOPE } from "./agents.mjs";
 import { SETTINGS, adaptFor } from "./agent-release.mjs";
 import { catalogueAllows } from "./actions.mjs";
 import { jobBrief, correctionsFor, specsWithLatest, pastJobs, noteScopeText, roleOf } from "./brief.mjs";
@@ -698,11 +698,12 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       return { id, now: tel.now(), ...(await readHistory({ tel, ont, historian: sys.historian }, id, window, source)) };
     }],
     ["GET", /^\/api\/context-pack$/, (v, m, url) => (url.searchParams.get("draft") ? draftView(ont, v, { persona: url.searchParams.get("persona") }) : { ...servedPack(ont, v, { persona: url.searchParams.get("persona") }), ...packControls(ont, v, tel.now()), mcp: mcpStatus(v) })],
-    ["GET", /^\/api\/agents$/, () => runtime.specs().map((s) => {
+    ["GET", /^\/api\/agents$/, (v) => { const view = ont.view(v); return runtime.specs().map((s) => {
       const props = ont.list("Proposal", (p) => p.actorId === s.name && !p.seeded); // seeded history is evidence, not a track record
       const decided = props.filter((p) => p.state !== "open");
-      return { ...s, adjustable: Object.hasOwn(SETTINGS, s.name), runs: runtime.runs().filter((r) => r.agent === s.name).length, proposals: props.length, acceptance: decided.length ? Math.round((decided.filter((p) => p.state === "approved").length / decided.length) * 100) : null };
-    })],
+      // runs counted as /api/runs lists them, through the viewer's view (fix wave 2, U2)
+      return { ...s, adjustable: Object.hasOwn(SETTINGS, s.name), scope: RUN_SCOPE[s.name] ?? null, runs: runtime.runs().filter((r) => r.agent === s.name && view.get(r.id)).length, proposals: props.length, acceptance: decided.length ? Math.round((decided.filter((p) => p.state === "approved").length / decided.length) * 100) : null };
+    }); }],
     // what the floor is telling an agent's adapters: engineer and above, roles only (adaptive fleet)
     ["GET", /^\/api\/agents\/([^/]+)\/adapt$/, (v, m) => {
       const agent = decodeURIComponent(m[1]);

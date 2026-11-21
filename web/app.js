@@ -4,7 +4,7 @@ import { noteHref, notificationsHtml, unreadCount } from "/board-comments.js";
 import { createOfflineApi } from "/offline.js";
 import { PACK_PERSONAS, packSummary, packGroups } from "/context-pack.js";
 import { outsideHtml } from "/mcp-connect.js";
-import { chipsHtml, chipFill, resolveBody, acceptCall, adaptHtml, agentChangesHtml } from "/adapt.js";
+import { chipsHtml, chipFill, resolveBody, acceptCall, adaptHtml, agentChangesHtml, scopePickerHtml } from "/adapt.js";
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 // a citation reads by its label, its id kept for tracing (Phase C review 1)
@@ -1109,6 +1109,10 @@ const views = {
 
   async agents() {
     const [agents, runs] = await Promise.all([api("/api/agents"), api("/api/runs")]);
+    // what an agent run from here can be pointed at: the alerts and open work orders this person sees (fix wave 2, U2)
+    const needs = new Set(agents.map((a) => a.scope).filter(Boolean)), pick = { alertId: [], workOrderId: [] };
+    if (needs.has("alertId")) pick.alertId = (await api("/api/objects?type=Alert").catch(() => [])).filter((x) => x.state === "active");
+    if (needs.has("workOrderId")) pick.workOrderId = (await api("/api/objects?type=WorkOrder").catch(() => [])).filter((x) => !["closed", "cancelled"].includes(x.state));
     const canDial = ["engineer", "manager"].includes(state.me?.clearance);
     const lv = ["read", "draft", "notify", "propose", "act"];
     view.innerHTML = `<h2>agents on the same ontology as people</h2><h1>Agent Hub</h1><p class="sub">${canDial ? "You can change each agent's autonomy dial." : "Engineer clearance is needed to change the autonomy dial."} The effective level is the lower of the dial and the action's ceiling.</p>
@@ -1116,7 +1120,7 @@ const views = {
       ${agents.map((a) => `<tr><td><b>${esc(a.name)}</b><div class="meta">${esc(a.purpose)}</div></td><td class="meta">${esc(a.trigger.kind)}${a.trigger.every ? " · " + esc(a.trigger.every) : ""}${a.trigger.on ? " · " + esc(a.trigger.on) : ""}</td>
         <td class="dial">${a.tools.map((t) => `<label style="display:flex;gap:6px;align-items:center;margin-bottom:4px"><span class="mono" style="font-size:12px;min-width:170px">${esc(t)}</span><select data-agent="${esc(a.name)}" data-action="${esc(t)}" ${canDial ? "" : "disabled"}>${lv.map((l) => `<option ${a.autonomy[t] === l ? "selected" : ""}>${l}</option>`).join("")}</select></label>`).join("") || `<span class="meta">read-only</span>`}</td>
         <td class="val">${a.runs}</td><td class="val">${a.acceptance == null ? "—" : a.acceptance + "%"}</td>
-        <td><div class="btns"><button class="btn primary" data-run="${esc(a.name)}">Run</button><button class="btn" data-evals="${esc(a.name)}">Evals</button></div><div data-evalout="${esc(a.name)}"></div></td></tr>`).join("")}
+        <td>${scopePickerHtml(a, pick[a.scope] || [])}<div class="btns"><button class="btn primary" data-run="${esc(a.name)}">Run</button><button class="btn" data-evals="${esc(a.name)}">Evals</button></div><div data-evalout="${esc(a.name)}"></div></td></tr>`).join("")}
       </tbody></table></section>
       <section class="panel" id="stmts" style="margin-top:14px"><h2>Decision statements</h2><p class="meta">What each agent may do, who answers it, and its off switches. Open one to read it back.</p>
         ${agents.map((a) => `<details class="stmt" data-spec="${esc(a.name)}"><summary><b>${esc(a.name)}</b></summary><div data-specout="${esc(a.name)}"><span class="meta">loading…</span></div></details>`).join("")}</section>
@@ -1140,15 +1144,26 @@ const views = {
       e.preventDefault();
       const agent = f.dataset.proposeRelease, sug = adaptData[agent].suggestion, sp = sug?.proposal?.params;
       const params = Object.fromEntries([...f.querySelectorAll("[data-setting]")].map((i) => [i.dataset.setting, Number(i.value)]));
-      const same = sp && Object.entries(params).every(([k, v]) => sp.params?.[k] === v); // the steward's own numbers: its skill text and id ride along
+      const same = sp && !sug.stale && Object.entries(params).every(([k, v]) => sp.params?.[k] === v); // the steward's own numbers: its skill text and id ride along
+      const rb = f.dataset.rollback && adaptData[agent].rollback, back = rb && Object.entries(params).every(([k, v]) => rb.params[k] === v); // a rollback carries the old skill text too
       const b = f.querySelector("button[type=submit]"); b.disabled = true;
       try {
         // adopting the steward's own numbers accepts its suggestion in the same action (and closes the colleagues' copies)
         const overrideReason = f.querySelector("[data-override-reason]").value.trim();
-        await api("/api/actions/propose_agent_release", { method: "POST", body: { params: { agent, params, reason: f.querySelector("[data-release-reason]").value.trim(), ...(overrideReason ? { overrideReason } : {}), ...(same ? { skill: sp.skill, fromSuggestion: sug.id } : {}) } } });
+        await api("/api/actions/propose_agent_release", { method: "POST", body: { params: { agent, params, reason: f.querySelector("[data-release-reason]").value.trim(), ...(overrideReason ? { overrideReason } : {}), ...(same ? { skill: sp.skill, fromSuggestion: sug.id } : back ? { skill: rb.skill } : {}) } } });
         toast("Draft proposed. The works manager releases it.");
         await drawAdapt();
-      } catch (err) { toast(/overrideReason/.test(err.message) ? `${err.message.split(";")[0]}. Fill in the override reason to propose it anyway.` : err.message); b.disabled = false; }
+      } catch (err) { toast(/overrideReason/.test(err.message) && !/no longer passes/.test(err.message) ? `${err.message.split(";")[0]}. Fill in the override reason to propose it anyway.` : err.message); b.disabled = false; }
+    });
+    // "Roll back to v<n-1>": the form prefilled with that release's values; the manager releases it as usual (fix wave 2, U2)
+    adaptBox.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-rollback]"), rb = b && adaptData[b.dataset.rollback]?.rollback;
+      if (!rb) return;
+      const f = b.closest("form");
+      for (const i of f.querySelectorAll("[data-setting]")) if (rb.params[i.dataset.setting] != null) i.value = rb.params[i.dataset.setting];
+      f.querySelector("[data-release-reason]").value = `Roll back to v${rb.version}`;
+      f.dataset.rollback = "1";
+      f.querySelector("[data-release-reason]").focus();
     });
     view.querySelectorAll("select[data-agent]").forEach((s) => s.addEventListener("change", async () => {
       try { await api(`/api/agents/${encodeURIComponent(s.dataset.agent)}/autonomy`, { method: "PUT", body: { action: s.dataset.action, level: s.value } }); toast(`${s.dataset.agent}: ${s.dataset.action} set to ${s.value}.`); } catch (e) { toast(e.message); }
@@ -1190,7 +1205,7 @@ const views = {
 
   async run(id) {
     const r = await api(`/api/runs/${encodeURIComponent(id)}`);
-    view.innerHTML = `<h2>Run log · ${esc(r.id)}</h2><h1>${esc(r.agent)} <span class="meta">v${esc(r.version)}</span></h1>
+    view.innerHTML = `<h2>Run log · ${esc(r.id)}</h2><h1>${esc(r.agent)} <span class="meta">v${esc(r.releaseVersion ?? r.version)}</span></h1>
       <p class="sub">Trigger ${esc(r.trigger.kind)}${r.trigger.from ? ` from <a href="#/run/${esc(r.trigger.from)}">${esc(r.trigger.from)}</a>` : ""} · acting for ${esc(r.actingUserId)} · plant time ${time(r.plantTime)} · ${pill(r.status)}</p>
       <div class="grid console"><section class="panel"><h2>Reasoning</h2><ol>${r.reasoning.map((x) => `<li>${esc(x)}</li>`).join("") || `<li class="empty">No reasoning notes.</li>`}</ol>
         <h2>Tool calls</h2><ol>${r.calls.map((c) => `<li><span class="mono">${esc(c.tool)}</span> <span class="meta">${esc(JSON.stringify(c.args)).slice(0, 220)}</span><br><span class="meta">→ ${esc(JSON.stringify(c.result)).slice(0, 220)}</span></li>`).join("")}</ol>
@@ -1704,7 +1719,16 @@ document.addEventListener("click", async (e) => {
   const b = e.target.closest("[data-run]");
   if (!b) return;
   b.disabled = true;
-  try { const r = await api(`/api/agents/${encodeURIComponent(b.dataset.run)}/run`, { method: "POST", body: {} }); toast(`${r.agent}: ${r.status}, ${r.outputs.length} output(s).`); route(); } catch (err) { toast(err.message); } finally { b.disabled = false; }
+  // an agent that needs an alert or a work order runs on the one picked beside its button
+  const sel = document.querySelector(`[data-scope-for="${CSS.escape(b.dataset.run)}"]`), scope = sel ? { [sel.dataset.scopeKey]: sel.value } : undefined;
+  try {
+    const r = await api(`/api/agents/${encodeURIComponent(b.dataset.run)}/run`, { method: "POST", body: scope ? { scope } : {} });
+    const n = Array.isArray(r.outputs) ? r.outputs.length : r.outputs;
+    await route();
+    // a link to the new run (a studio agent's log is its builder's, so none then)
+    toast(`${r.agent}: ${r.status}, ${n} output(s).${r.note ? ` ${r.note}` : ` Open ${r.id}.`}`, r.note ? null : `#/run/${r.id}`);
+    if (!r.note) document.querySelector(`[data-evalout="${CSS.escape(r.agent)}"]`)?.insertAdjacentHTML("afterbegin", `<div class="meta">Last run <a href="#/run/${esc(r.id)}">${esc(r.id)}</a></div>`); // stays after the toast fades
+  } catch (err) { toast(err.message); } finally { b.disabled = false; }
 });
 document.addEventListener("click", async (e) => {
   const b = e.target.closest("[data-rca]");

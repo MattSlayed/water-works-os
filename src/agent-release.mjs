@@ -73,6 +73,9 @@ export function casesFor(ont, agent, { sinceReleaseId } = {}) {
   return { cases, unreplayable };
 }
 
+// why a steward suggestion closed when a later decision broke it; the steward may then draft a fresh one (fix wave 2, U2)
+export const STALE_SUGGESTION = "a new decision fails it";
+
 export const firesUnder = (agent, snapshot, params) => agent === "Process Watch" && snapshot.risk >= params.backwashMinRisk;
 
 export function replayCases(cases, agent, params) {
@@ -110,7 +113,13 @@ export function adaptFor(ont, agent, v, now) {
   const rels = view.list("AgentRelease", (r) => r.agent === agent).sort((a, b) => a.version - b.version), cur = releasedFor(ont, agent);
   const row = (r) => ({ id: r.id, version: r.version, state: r.state, proposedRole: r.proposedRole ?? null, releasedBy: role(r.releasedBy), reason: un(r.reason ?? ""), tests: r.tests });
   const { cases } = casesFor(ont, agent), by = new Map();
-  for (const c of cases.filter((c) => c.expect === "hold")) { const code = c.reasonCode || "other", g = by.get(code) || { code, label: REASON_LABELS[code] || code, count: 0, last: null }; g.count++; if (c.at && (!g.last || c.at > g.last)) g.last = c.at; by.set(code, g); }
+  for (const c of cases.filter((c) => c.expect === "hold")) {
+    const code = c.reasonCode || "other", g = by.get(code) || { code, label: REASON_LABELS[code] || code, count: 0, last: null, roles: [] }, who = c.role || "person";
+    g.count++; if (c.at && (!g.last || c.at > g.last)) g.last = c.at;
+    const r = g.roles.find((x) => x.role === who); if (r) r.count++; else g.roles.push({ role: who, count: 1 });
+    by.set(code, g);
+  }
+  for (const g of by.values()) g.roles.sort((a, b) => b.count - a.count);
   const perVersion = rels.map((r) => {
     const ps = ont.list("Proposal", (p) => p.actorId === agent && p.action === "request_setpoint_change" && ["approved", "edited", "rejected"].includes(p.state) && (p.releaseId || rels[0].id) === r.id), n = (s) => ps.filter((p) => p.state === s).length;
     return { releaseId: r.id, version: r.version, proposals: ps.length, approved: n("approved"), edited: n("edited"), rejected: n("rejected"), seeded: ps.filter((p) => p.seeded).length };
@@ -121,11 +130,16 @@ export function adaptFor(ont, agent, v, now) {
     h[r.proposedRole === "forward_deployed_engineer" ? "byFde" : "byPlant"]++; if (r.fromSuggestion) h.fromSteward++; byQ.set(q, h);
   }
   const sug = view.list("Suggestion", (x) => x.personId === v.id && x.state === "open" && x.signal === "agent-pattern" && x.key === `${agent}|${cur?.id ?? "default"}`).at(-1); // never one for an older release
+  // the suggestion replayed against today's cases, not the ones it was drafted from: stale, with a fresh setting when one exists
+  const sp = sug?.proposal?.params?.params, rep = sp && replayCases(cases, agent, { ...cur?.params, ...sp });
+  const fresh = rep?.failed.length ? searchSettings(cases, agent, cur?.params ?? Object.fromEntries(Object.entries(SETTINGS[agent]).map(([k, s]) => [k, s.default])))?.params ?? null : null;
+  const prev = cur && rels.filter((r) => r.state === "superseded" && r.version < cur.version).at(-1); // a rollback re-proposes the release before
   return {
     settings: SETTINGS[agent], released: cur && { id: cur.id, version: cur.version, params: cur.params, releasedAt: cur.releasedAt, skill: un(cur.skill ?? "") },
     drafts: rels.filter((r) => r.state === "draft").map((r) => ({ ...row(r), params: r.params, skill: un(r.skill ?? ""), overrideReason: r.overrideReason ? un(r.overrideReason) : null, fromSuggestion: !!r.fromSuggestion, created: r.created, ...(manager ? { hash: r.hash } : {}) })),
     history: rels.map(row), reasons: [...by.values()].sort((a, b) => b.count - a.count), perVersion, handover: [...byQ.values()].sort((a, b) => a.quarter.localeCompare(b.quarter)),
-    suggestion: sug ? { id: sug.id, title: sug.title, basis: sug.basis, proposal: sug.proposal } : null,
+    suggestion: sug ? { id: sug.id, title: sug.title, basis: un(sug.basis ?? ""), proposal: sug.proposal, tests: rep && { passed: rep.passed, total: rep.total }, stale: !!rep?.failed.length, ...(rep?.failed.length ? { fresh } : {}) } : null,
+    rollback: prev ? { version: prev.version, params: prev.params, skill: un(prev.skill ?? "") } : null,
     mayPropose: rank(v.clearance) >= rank("engineer") && ont.list("Competency", (c) => c.personId === v.id && c.competency === "c-author" && c.validTo >= today).length > 0, mayRelease: manager
   };
 }
