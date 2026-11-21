@@ -55,6 +55,8 @@ const verifiedNow = (o) => !!o.verified && o.state !== "withdrawn" && o.status !
 const partReading = (o, view) => o.type === "Reading" && view.get(o.targetId)?.type === "Part";
 const pastJob = (o, view) => o.type === "AsFound" || o.type === "Deviation" || partReading(o, view)
   || (!NOT_JOB.has(o.type) && !verifiedNow(o) && (fromJob(o) || (o.type === "KnowledgeNote" && o.status === "candidate")))
+  // a capture's transcript passage goes with its note: plant knowledge only once an engineer verifies it (floor story §3)
+  || (o.type === "Chunk" && !!o.noteId && !verifiedNow(view.get(o.noteId) || {}))
   || (o.type === "Proposal" && o.action === "raise_deviation");
 // a work order copies its job's results onto itself (failure code, root cause, tech notes, hours: odoo-sync): to a viewer
 // without job history it shows only these plain fields, so a field added later stays out by default (review round 3)

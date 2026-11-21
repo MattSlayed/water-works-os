@@ -17,6 +17,7 @@ import { aboutIds, applyOp, freeSpot, neededLevel } from "./boards.mjs";
 import { assess, ASSESS_KINDS } from "./assess.mjs";
 import { llmEnabled } from "./llm.mjs";
 import { createMediaStore } from "./media.mjs";
+import { perceiveMedia, captureFrom, expireCaptures, CAPTURE_NOTICE } from "./capture.mjs";
 import { dueStudioAgents, screen, planFromText, composeWithClaude, validateStatement, statementFromSentences, replay } from "./studio.mjs";
 import { currentProcedure, isStale, performanceFor, projectStatus, graphFrom, upstreamOf, downstreamOf, processPaths, travelWindow } from "./functions.mjs";
 import { currentPlantModel, plantId } from "./plant.mjs";
@@ -166,14 +167,14 @@ export async function odooFor(sys, env = process.env, { log: log0 = console.log,
 // iap ({ audience, keys, operators }, hosted behind Google IAP): the acting persona must be one the signed-in email may act as.
 // now: the wall clock board presence expires on (a test passes its own).
 // siteAgentClient: a Claude-shaped client for the Site Agent, for tests only (plan phase 4, ruling 20).
-// media: where capture bytes are kept (src/media.mjs; WWOS_MEDIA_DIR, default ./media), a test passes a temporary one.
+// media: where capture bytes are kept (src/media.mjs; WWOS_MEDIA_DIR, default ./media): the system's, which a test sets.
 // mcpAuth (src/mcp-auth.mjs, WWOS_MCP_ISSUER): /mcp takes OAuth bearer tokens only, bound to personas (Phase H1).
 // mcpOnly: serve /mcp and its discovery documents and nothing else (the carve-out service outside IAP).
 // mcpResources: the MCP resources provider {list(viewer), read(uri, viewer)}; H2's released context pack by default, in
 // every mode (local, IAP, OAuth and the carve-out), with its get_context tool beside the KG tools on /mcp.
 // mcpResource: the outside /mcp URL (WWOS_MCP_RESOURCE) when another service verifies its tokens (the main service behind
 // IAP, with the carve-out outside it): the Agents panel then offers binding. With mcpAuth it is that resource.
-export function createServer(sys, { kgTools = createKgTools({ backend: createMemoryBackend(sys), ont: sys.ont, tel: sys.tel, crosswalk: loadCrosswalk() }), iap, now = Date.now, siteAgentClient = null, mcpAuth = null, mcpOnly = false, mcpResources = contextResources(sys.ont), mcpResource = null, media = createMediaStore() } = {}) {
+export function createServer(sys, { kgTools = createKgTools({ backend: createMemoryBackend(sys), ont: sys.ont, tel: sys.tel, crosswalk: loadCrosswalk() }), iap, now = Date.now, siteAgentClient = null, mcpAuth = null, mcpOnly = false, mcpResources = contextResources(sys.ont), mcpResource = null, media = sys.media || createMediaStore() } = {}) {
   const { ont, tel, actions, runtime, copilot, audit, channels } = sys;
   const mcpTools = [...kgTools, getContextTool(ont)];
   // The panel's "Outside assistants": whether MCP sign-in is set up, my own active binding (ids and dates only: the
@@ -847,17 +848,34 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       return ont.view(v).get(id);
     }],
     ["POST", /^\/api\/plant\/ask$/, async (v, m, url, req) => {
-      const q = (await body(req)).question;
-      if (typeof q !== "string" || !q.trim() || q.length > 500) throw new HttpError(400, "question must be 1-500 characters");
+      // an ask may carry the asker's own uploads (floor story design §3): each is perceived once and becomes a candidate
+      // note, and with them the words are optional
+      const b = await body(req), q = b.question ?? "", ids = b.mediaIds ?? [];
+      if (!Array.isArray(ids) || ids.length > 10 || ids.some((x) => typeof x !== "string")) throw new HttpError(400, "mediaIds is a list of up to 10 media ids");
+      if (typeof q !== "string" || q.length > 500 || (!q.trim() && !ids.length)) throw new HttpError(400, "question must be 1-500 characters");
+      const mds = [...new Set(ids)].map((id) => {
+        const md = ont.get(id);
+        if (md?.type !== "Media" || md.contributorId !== v.id || md.state !== "live") throw new HttpError(404, `media ${id} not found`);
+        if (md.noteId) throw new HttpError(409, `${md.id} is already shared as ${md.noteId}`);
+        return md;
+      });
       countAsk(v);
       // each ask is a Site Agent run, read by the asker (managers see every audience); like an Answer it never keeps the question
       const run = runtime.open("Site Agent", { actingUser: v, trigger: { kind: "ask" }, audience: [v.id] });
       if (run.status === "skipped") { runtime.close(run, { status: "skipped" }); throw new HttpError(503, `${run.reasoning[0]} A manager can turn it back on.`); }
       let r;
-      try { r = await siteAgent.ask({ question: q.trim(), viewer: v, runId: run.id }); }
-      catch (e) { runtime.close(run, { status: "failed" }); throw e; }
-      runtime.close(run, { outputs: [{ kind: "answer", ref: r.answerId, cites: r.citations.map((c) => c.id) }], answerId: r.answerId });
-      return { ...r, runId: run.id };
+      const captured = [];
+      try {
+        for (const md of mds) {
+          const perception = await perceiveMedia({ media, spend: sys.spend, perceive: sys.perceive }, md);
+          captured.push({ noteId: captureFrom(sys, { media: md, perception, contributor: v, text: q.trim() || null, runId: run.id }), mediaId: md.id });
+        }
+        // with no words, the transcripts are the question (the asker's own), else a plain one
+        const question = q.trim() || captured.map((c) => ont.get(c.noteId)?.transcript).filter(Boolean).join(" ").slice(0, 500) || "I shared a field capture. What should I check first?";
+        r = await siteAgent.ask({ question, viewer: v, runId: run.id });
+      } catch (e) { runtime.close(run, { status: "failed" }); throw e.status ? new HttpError(e.status, e.message) : e; }
+      runtime.close(run, { outputs: [{ kind: "answer", ref: r.answerId, cites: r.citations.map((c) => c.id) }, ...captured.map((c) => ({ kind: "capture", ref: c.noteId }))], answerId: r.answerId });
+      return { ...r, runId: run.id, ...(captured.length ? { captured, notice: CAPTURE_NOTICE } : {}) };
     }],
     ["POST", /^\/api\/copilot\/open$/, async (v, m, url, req) => {
       const b = await body(req);
@@ -1018,7 +1036,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     for (const name of dueStudioAgents(ont, tel.now(), last)) runtime.run(name, { actingUser: SYSTEM_USER, trigger: { kind: "schedule" } }); // as their builders
     if (dueScenes() > before) runtime.run("Geo Watch", { actingUser: SYSTEM_USER, trigger: { kind: "event", on: "Scene ingested" } });
     if (tel.now().slice(0, 13) !== hour) { hour = tel.now().slice(0, 13); runtime.run("Project Watch", { actingUser: SYSTEM_USER, trigger: { kind: "schedule" } }); }
-    if (tel.now().slice(0, 10) !== day) { day = tel.now().slice(0, 10); runtime.run("Procedure Steward", { actingUser: SYSTEM_USER, trigger: { kind: "schedule" } }); runtime.run("Agent Steward", { actingUser: SYSTEM_USER, trigger: { kind: "schedule" } }); recommendAll(); triageSpecs(); }
+    if (tel.now().slice(0, 10) !== day) { day = tel.now().slice(0, 10); runtime.run("Procedure Steward", { actingUser: SYSTEM_USER, trigger: { kind: "schedule" } }); runtime.run("Agent Steward", { actingUser: SYSTEM_USER, trigger: { kind: "schedule" } }); recommendAll(); triageSpecs(); expireCaptures(ont, tel.now(), audit); }
     since += minutes;
     if (since >= 15) {
       since = 0;

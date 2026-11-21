@@ -13,6 +13,7 @@ import { TEMPLATES } from "./templates.mjs";
 import { applyOp, prefill, neededLevel, procedureLevel, refIds, aboutIds } from "./boards.mjs";
 import { subjectHash, policyId } from "./mcp-auth.mjs";
 import { packSources, renderPack, packHash, REF_VIEWER, draftHash } from "./context-pack.mjs";
+import { transcriptChunk } from "./capture.mjs";
 
 export const LEVELS = ["read", "draft", "notify", "propose", "act"];
 const lv = (l) => LEVELS.indexOf(l);
@@ -993,6 +994,62 @@ export const ACTIONS = {
     const kn = create(ont, { id: nextId("KN"), type: "KnowledgeNote", text: String(p.text), authorId: actorId(ctx), partId: p.partId || null, assetId: p.assetId || (part && part.assetId) || null, procedureId: p.procedureId || null, step: p.step ?? null, executionId: p.executionId || null, messageId: p.messageId || null, status: "draft", stale_after: staleAfter(ctx.now()), sources: [{ id: "field", resource: p.executionId || p.messageId || p.partId || p.assetId || "field report", title: "Field observation" }], at: ctx.now() }, [["ABOUT", p.partId || p.assetId], ["ON", p.procedureId]]);
     return { objects: [kn.id], revert: () => withdrawNote(ont, kn.id) };
   }),
+  // A field capture (floor story design §3): one or more of the sender's own media and what perception read of them become
+  // one candidate note, never fact until an engineer verifies it. Its asset comes from the asset named, the tags perception
+  // read or the words said, as the sender's view holds them; its step from the words (as a debrief's). No revert: the
+  // sender withdraws it with withdraw_capture, which needs nothing kept in memory.
+  capture_knowledge: { ...def("act", "act", ["mediaIds", "contributorId"], (ont, p, ctx) => {
+    const by = actorId(ctx);
+    if (p.contributorId !== by) throw new Error("a capture is the sender's own");
+    if (!Array.isArray(p.mediaIds) || !p.mediaIds.length || p.mediaIds.length > 10) throw new Error("mediaIds is a list of 1 to 10 media");
+    const media = [...new Set(p.mediaIds.map(String))].map((id) => [id, ont.get(id)]).map(([id, m]) => {
+      if (m?.type !== "Media" || m.contributorId !== by || m.state !== "live") throw new Error(`media ${id} not found`);
+      if (m.noteId) throw new Error(`${m.id} is already shared as ${m.noteId}`);
+      return m;
+    });
+    const seen = p.perception && typeof p.perception === "object" ? p.perception : null;
+    const text = typeof p.text === "string" ? p.text.trim().slice(0, 2000) : "";
+    const transcript = typeof seen?.transcript === "string" && seen.transcript.trim() ? seen.transcript.trim() : null;
+    const view = ont.view({ id: by, clearance: ctx.actor.clearance });
+    const tags = new Set([...(Array.isArray(seen?.assetTags) ? seen.assetTags : []), ...(`${text} ${transcript || ""}`.match(/\b[A-Z]{1,6}-[A-Z0-9]{1,6}\b/gi) || [])].map((t) => String(t).toUpperCase()));
+    const asset = (p.assetId && view.get(p.assetId)) || view.list("Asset", (a) => tags.has(String(a.positionTag).toUpperCase()))[0] || null;
+    const proc = p.procedureId ? ont.get(p.procedureId) : asset?.template ? currentProcedure(ont.list("Procedure"), asset.template) : null;
+    const named = !p.procedureId && proc ? stepNamed(proc, ont.list("Part", (x) => x.assetId === asset.id), `${text}\n${transcript || ""}`) : { partId: null, step: null };
+    const step = p.procedureId ? p.step ?? null : named.step, who = ont.get(by);
+    const kn = create(ont, { id: nextId("KN"), type: "KnowledgeNote", text: text || transcript || `Needs a transcript (${media[0].contentType})`, authorId: by, partId: p.partId || named.partId, assetId: asset?.id ?? null,
+      procedureId: step != null ? proc?.id ?? null : null, step, executionId: null, messageId: p.messageId || null, status: "candidate", source: "capture", mediaIds: media.map((m) => m.id), transcript, needsTranscript: !transcript,
+      perception: seen ? { model: seen.model ?? null, language: seen.language ?? null, uncertain: Array.isArray(seen.uncertain) ? seen.uncertain.map(String) : [] } : null,
+      contributorId: by, contributorRole: who?.role ?? null, capturedAt: ctx.now(), stale_after: staleAfter(ctx.now()), sources: [{ id: "capture", resource: media[0].id, title: "Field capture" }], at: ctx.now() },
+    [["ABOUT", asset?.id], ...media.map((m) => ["FROM", m.id])]);
+    for (const m of media) ont.upsert({ id: m.id, type: "Media", noteId: kn.id, assetId: kn.assetId });
+    const chunk = transcript ? create(ont, transcriptChunk(kn)) : null;
+    return { objects: [kn.id, ...(chunk ? [chunk.id] : [])], noteId: kn.id };
+  }), redact: (p, res) => ({ mediaIds: Array.isArray(p.mediaIds) ? p.mediaIds.map(String).slice(0, 10) : null, contributorId: p.contributorId ?? null, noteId: res?.noteId ?? null }) },
+  // The sender takes a capture back until an engineer verifies it (product owner ruling 2). Archive (the default) keeps the
+  // note, withdrawn, with its transcript, and archives its media; Delete leaves no content, bytes included. Data-driven, so
+  // it works after a restart (the in-memory reverts do not).
+  withdraw_capture: def("act", "human", ["noteId"], (ont, p, ctx) => {
+    const n = ont.get(p.noteId), mode = p.mode ?? "archive";
+    if (!["archive", "delete"].includes(mode)) throw new Error("mode is archive or delete");
+    if (n.source !== "capture") throw new Error(`${n.id} is not a capture`);
+    if (n.contributorId !== actorId(ctx)) throw new Error("only the person who shared a capture withdraws it");
+    if (n.verified) throw new Error(`${n.id} is verified; an engineer retires it now`);
+    if (mode === "archive" && n.state === "withdrawn") throw new Error(`${n.id} is already withdrawn`);
+    const media = (n.mediaIds || []).map((id) => ont.get(id)).filter((m) => m?.type === "Media");
+    for (const c of ont.list("Chunk", (x) => x.noteId === n.id)) ont.remove(c.id);
+    if (mode === "archive") {
+      ont.upsert({ id: n.id, type: n.type, state: "withdrawn", status: "deprecated", withdrawnAt: ctx.now() });
+      for (const m of media) ont.upsert({ id: m.id, type: "Media", state: "archived", archivedAt: ctx.now() });
+      return { objects: [n.id, ...media.map((m) => m.id)] };
+    }
+    for (const m of media) {
+      ont.remove(m.id);
+      if (!ont.list("Media", (x) => x.sha === m.sha).length) ctx.media?.remove(m.sha); // the same file shared twice stays for the other
+    }
+    ont.upsert({ id: n.id, type: n.type, text: "", transcript: null, perception: null }); // blanked first, as delete_comment does
+    ont.remove(n.id);
+    return { objects: [n.id] };
+  }),
   // A Debrief's answers, each a candidate note by the person answering, at the step it names (Phase E ruling 8)
   answer_debrief: def("act", "human", ["documentId", "answers"], (ont, p, ctx) => {
     const d = ont.get(p.documentId), wo = ont.get(d.aboutId ?? ""), by = actorId(ctx);
@@ -1308,7 +1365,8 @@ export const ACTIONS = {
   }, "manager")
 };
 
-export function createActionService({ ont, audit, clock = wallClock, tel = null, connectors = null }) {
+// media: the capture media store (src/media.mjs), so a deleted capture takes its bytes with it
+export function createActionService({ ont, audit, clock = wallClock, tel = null, connectors = null, media = null }) {
   const now = clock;
   const reverts = new Map();
   const log = (entry) => audit && audit.append(entry);
@@ -1368,7 +1426,7 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
   }
 
   function apply(action, params, actor, extra = {}) {
-    const res = ACTIONS[action].apply(ont, params, { actor, now, connectors, tel, approvedBy: extra.approvedBy || null, serverMade: extra.serverMade === true });
+    const res = ACTIONS[action].apply(ont, params, { actor, now, connectors, tel, media, approvedBy: extra.approvedBy || null, serverMade: extra.serverMade === true });
     // a grant stands only on a standing reason, after every action and inside every undo (G2 review rounds 4-5). The undo
     // restores no grant itself: an undo that brings someone back runs the gate (regate); this drops what no reason holds,
     // the decision being undone counting as reversed. rev: the person reversing, passed on to the action's revert.
