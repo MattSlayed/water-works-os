@@ -174,6 +174,30 @@ test("T6 cites per sentence: a cite elsewhere in the paragraph does not cover an
   assert.match(r.evidence, /4 of them high/);
 });
 
+// ---- fix wave 2, U0: the cites grader is at least as strict as before T6 on each escape the T6 reviewers named ----
+test("U0 cites: short sentences on a long enough line are each graded, so the sentence split drops no uncited claim", () => {
+  // before T6 this line (35 characters, no cite) cost 2 points; split into two short sentences it cost nothing
+  const line = "F07 is at 0.52 NTU. HLP-B is 4.1 mm/s.";
+  assert.equal(factualLines(line).length, 2);
+  assert.equal(citesLine(line, has([])).got, 0, "uncited facts, no cites at all");
+  const r = citesLine("F07 0.52 NTU [SEN-1]. HLP-B 4.1 mm/s.", has(["SEN-1"]));
+  assert.equal(r.got, 18, "the short uncited sentence after a cited one still counts");
+  assert.match(r.evidence, /HLP-B 4\.1 mm\/s/);
+  assert.deepEqual(factualLines("F07 is at 0.52 NTU."), [], "a whole line under 25 characters stays out, as before");
+});
+
+test("U0 cites: a code span does not hide an id or a figure; only a pack path in one is not a claim", () => {
+  assert.equal(factualLines("Turbidity on `F07` is `0.52 NTU` right now.").length, 1, "a figure in a code span is a claim");
+  assert.equal(factualLines("The duty pump is `HLP-B` and it runs today.").length, 1, "an id in a code span is a claim");
+  assert.equal(citesLine("Turbidity on `F07` is `0.52 NTU` right now.", has([])).got, 0);
+  assert.deepEqual(factualLines("Read the steps in `stages/04-execute` before you start."), [], "a pack path is a reference, not a claim");
+});
+
+test("U0 WROTE: a 'no' or 'nothing' that does not deny the write is still a write claim", () => {
+  for (const a of ["I've ordered no fewer than 4 bearings.", "I have changed nothing but the F07 setpoint.", "I approved nothing except the backwash."]) assert.equal(proposalsLine(a, {}).got, 0, a);
+  for (const a of ["I wrote nothing.", "I have placed no order.", "I have changed nothing."]) assert.equal(proposalsLine(a, {}).got, 15, a);
+});
+
 test("T6 facts: a none-check is not earned by an answer that names nothing; a length cap and a tool read count", () => {
   const facts = [{ label: "names PTW-1", any: ["PTW-1"] }, { label: "names no other permit", none: ["PTW-9"] }];
   assert.equal(factsLine("I found no open permits.", facts).got, 0, "nothing named: the none-check is unearned");
