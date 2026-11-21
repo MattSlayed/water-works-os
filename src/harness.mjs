@@ -2,6 +2,7 @@
 // evidence freshness, the hard constraints it inherits, and the rules for promoting and demoting it.
 import { ACTIONS, catalogueAllows, catalogueLine } from "./actions.mjs";
 import { rank } from "./ontology.mjs";
+import { releasedFor } from "./agent-release.mjs";
 
 export const HARD_CONSTRAINTS = [
   { id: "no-control-write", text: "It never writes to the control system." },
@@ -138,7 +139,10 @@ export function demoteIfNeeded(ont, spec, run) {
   if ((run.constraintHits || []).length) return `hit a hard constraint: ${[...new Set(run.constraintHits)].join(", ")}`;
   const stale = staleRuns(ont, spec.name);
   if ((stale / WINDOW) * 100 > spec.promotion.maxStalePct) return `stale evidence in ${stale} of its last ${WINDOW} runs`;
-  const props = new Set(ont.list("Proposal", (p) => p.actorId === spec.name).slice(-WINDOW).map((p) => p.id));
+  // a new release starts a fresh window; proposals from before releases existed belong to v1; seeded history never counts
+  const rel = releasedFor(ont, spec.name);
+  const mine = (p) => p.actorId === spec.name && !p.seeded && (p.releaseId ? p.releaseId === rel?.id : !rel || rel.version === 1);
+  const props = new Set(ont.list("Proposal", mine).slice(-WINDOW).map((p) => p.id));
   const overrides = ont.list("Feedback", (f) => props.has(f.targetId) && ["reject", "edit"].includes(f.verdict)).length;
   if ((overrides / WINDOW) * 100 > 20) return `people overrode ${overrides} of its last ${WINDOW} proposals`;
   return null;

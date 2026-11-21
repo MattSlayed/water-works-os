@@ -1,7 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createSystem } from "../src/system.mjs";
-import { SETTINGS, V1_SKILL, releasedFor, paramOf, ensureReleases, releaseHash } from "../src/agent-release.mjs";
+import { SETTINGS, V1_SKILL, REASON_CODES, releasedFor, paramOf, ensureReleases, releaseHash } from "../src/agent-release.mjs";
+import { demoteIfNeeded } from "../src/harness.mjs";
+import { snapshotOf } from "../src/state.mjs";
 
 const mgr = { id: "P-001", clearance: "manager" };
 const NOW = "2026-11-21T00:00:00Z";
@@ -62,4 +64,80 @@ test("AgentRun records releaseId", () => {
   const sys = createSystem({ seed: 7 });
   assert.equal(pw(sys).releaseId, "AGR-process-watch-v1");
   assert.equal(sys.runtime.run("Asset Watch", { actingUser: mgr, chain: false }).releaseId, null);
+});
+
+test("resuming saved state with the release removed re-seeds v1 and Process Watch uses 0.35", () => {
+  const sys = createSystem({ seed: 7 });
+  sys.ont.remove("AGR-process-watch-v1");
+  const saved = JSON.parse(JSON.stringify(snapshotOf(sys)));
+  assert.ok(saved.ont.removed.includes("AGR-process-watch-v1"));
+  const again = createSystem({ seed: 7, state: saved });
+  const r = again.ont.get("AGR-process-watch-v1");
+  assert.equal(r?.state, "released");
+  assert.equal(paramOf(again.ont, "Process Watch", "backwashMinRisk"), 0.35);
+  assert.equal(pw(again).releaseId, "AGR-process-watch-v1");
+  assert.ok(outs(again).props.some((p) => p[0] === "request_setpoint_change"));
+});
+
+const backwashProposal = (sys) => { pw(sys); return sys.ont.list("Proposal", (p) => p.action === "request_setpoint_change")[0]; };
+
+test("a backwash proposal carries its snapshot and releaseId", () => {
+  const sys = createSystem({ seed: 7 });
+  const p = backwashProposal(sys);
+  assert.equal(p.releaseId, "AGR-process-watch-v1");
+  assert.deepEqual(Object.keys(p.snapshot).sort(), ["filter", "hoursToLimit", "risk"]);
+  assert.equal(p.snapshot.filter, sys.ont.get(p.params.assetId).positionTag);
+  assert.ok(p.snapshot.risk >= 0.35);
+  const manual = sys.actions.invoke({ action: "request_setpoint_change", params: p.params, actor: { kind: "person", ...mgr } });
+  assert.equal((manual.proposal || manual.decision || manual).snapshot ?? null, null);
+});
+
+test("reject with reasonCode stores it on Feedback and LearnedEval with the snapshot", () => {
+  const sys = createSystem({ seed: 7 });
+  const p = backwashProposal(sys);
+  const r = sys.actions.resolve(p.id, { verdict: "reject", reason: "already backwashing", reasonCode: "already-requested", by: { kind: "person", ...mgr } });
+  assert.equal(r.status, "rejected");
+  const fb = sys.ont.list("Feedback", (f) => f.targetId === p.id)[0], le = sys.ont.list("LearnedEval", (e) => e.from === p.id)[0];
+  assert.equal(fb.reasonCode, "already-requested");
+  assert.equal(le.reasonCode, "already-requested");
+  assert.deepEqual(le.snapshot, p.snapshot);
+  assert.equal(le.releaseId, "AGR-process-watch-v1");
+  assert.ok(REASON_CODES.includes("already-requested"));
+});
+
+test("an unknown reasonCode is refused", () => {
+  const sys = createSystem({ seed: 7 });
+  const p = backwashProposal(sys);
+  const r = sys.actions.resolve(p.id, { verdict: "reject", reason: "no", reasonCode: "because", by: { kind: "person", ...mgr } });
+  assert.equal(r.status, "refused");
+  assert.match(r.reason, /reasonCode/);
+  assert.equal(sys.ont.get(p.id).state, "open");
+  assert.equal(sys.actions.resolve(p.id, { verdict: "reject", reason: "no", by: { kind: "person", ...mgr } }).status, "rejected");
+});
+
+test("edit-and-approve counts as an override but keeps the snapshot as a should-fire case", () => {
+  const sys = createSystem({ seed: 7 });
+  const p = backwashProposal(sys);
+  const r = sys.actions.resolve(p.id, { verdict: "edit", params: { value: "later" }, reason: "wait for the next shift", reasonCode: "not-needed-yet", by: { kind: "person", ...mgr } });
+  assert.notEqual(r.status, "refused");
+  const fb = sys.ont.list("Feedback", (f) => f.targetId === p.id)[0];
+  assert.equal(fb.verdict, "edit");
+  assert.equal(fb.reasonCode, "not-needed-yet");
+  const after = sys.ont.get(p.id);
+  assert.equal(after.state, "edited");
+  assert.deepEqual(after.snapshot, p.snapshot);
+});
+
+test("a new release starts a fresh demotion window; seeded proposals are ignored", () => {
+  const sys = createSystem({ seed: 7 });
+  const spec = { name: "Process Watch", mode: "bounded", promotion: { maxStalePct: 100 } };
+  const prop = (i, extra = {}) => { const id = `PRP-T${i}`; sys.ont.upsert({ id, type: "Proposal", action: "request_setpoint_change", actorId: "Process Watch", actorKind: "agent", state: "rejected", releaseId: "AGR-process-watch-v1", ...extra });
+    sys.ont.upsert({ id: `FBK-T${i}`, type: "Feedback", targetId: id, verdict: "reject" }); };
+  for (let i = 0; i < 5; i++) prop(i, i === 4 ? { seeded: true } : {});
+  assert.equal(demoteIfNeeded(sys.ont, spec, {}), null, "4 real + 1 seeded: seeded is ignored");
+  prop(9, {});
+  assert.match(demoteIfNeeded(sys.ont, spec, {}), /overrode 5 of its last 20/);
+  const v1 = sys.ont.get("AGR-process-watch-v1");
+  sys.ont.upsert({ ...v1, id: "AGR-process-watch-v2", version: 2 });
+  assert.equal(demoteIfNeeded(sys.ont, spec, {}), null);
 });

@@ -4,6 +4,7 @@ import { rank, PEOPLE } from "./ontology.mjs";
 import { currentProcedure, stepLock, isolationOf, bandCheck, partNamesIn, stepRequires, staleAfter, reviewEvent, isStale, stepNamed, verifiedIso, assetIsolation, pointIso, qualifies, grantable } from "./functions.mjs";
 import { packageHash, currentPlantModel, writePlant } from "./plant.mjs";
 import { specFor, specId, promotionGap, MODES, checkWrite, approvalTerms, expectedEffect, shadowId } from "./harness.mjs";
+import { REASON_CODES } from "./agent-release.mjs";
 import { digestDoc } from "./digest.mjs";
 import { jobBrief, readingNeed, pastJobs, noteScopeText } from "./brief.mjs";
 import { validateStatement, replay } from "./studio.mjs";
@@ -1376,7 +1377,7 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
   }
 
   // serverMade: set only by the server's own assess route, never from a request; it reaches a person's act alone
-  function invoke({ action, params = {}, actor, autonomy, runId, evidence, risk, alternatives, serverMade = false }) {
+  function invoke({ action, params = {}, actor, autonomy, runId, evidence, risk, alternatives, snapshot, releaseId, serverMade = false }) {
     const a = ACTIONS[action], no = (reason) => refuse(action, actor, reason, params);
     if (!a) return no(`unknown action ${action}`);
     if (!actor || !actor.id) return no("no actor");
@@ -1426,7 +1427,7 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
         const prp = ont.upsert({
           zoneId: zoneFor(params), audience: audienceFor(params), minClearance: null, id: nextId("PRP"), type: "Proposal", action, params, actorId: actor.id, actorKind: actor.kind, runId: runId || null,
           assetId: params.assetId || (params.partIds && ont.get(params.partIds[0]) && ont.get(params.partIds[0]).assetId) || null,
-          evidence: evidence || [], risk: risk || null, state: "open", created: now(), ...stamp, ...approvalTerms(spec, now()),
+          evidence: evidence || [], risk: risk || null, snapshot: snapshot || null, releaseId: releaseId ?? (runId && ont.get(runId)?.releaseId) ?? null, state: "open", created: now(), ...stamp, ...approvalTerms(spec, now()),
           card: { evidence: chk.ages, constraintsChecked: chk.checked, expectedEffect: expectedEffect(action), alternatives: Array.isArray(alternatives) ? alternatives : [] }
         });
         log({ actor: actor.id, actorKind: actor.kind, action, outcome: "proposed", ref: prp.id, ...(hits.length ? { constraints: hits } : {}) });
@@ -1438,22 +1439,23 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
     }
   }
 
-  function resolve(proposalId, { verdict, params, reason, by }) {
+  function resolve(proposalId, { verdict, params, reason, reasonCode, by }) {
     const p = ont.get(proposalId);
     if (!p || p.type !== "Proposal") return refuse("resolve", by, "proposal not found");
     if (p.state !== "open") return refuse("resolve", by, `proposal already ${p.state}`);
     if (!by || by.kind !== "person") return refuse("resolve", by, "only a person resolves a proposal");
     if (!["approve", "edit", "reject"].includes(verdict)) return refuse("resolve", by, "verdict must be approve, edit or reject");
     if (verdict !== "approve" && !reason) return refuse("resolve", by, "a reason is required to edit or reject");
+    if (reasonCode != null && !REASON_CODES.includes(reasonCode)) return refuse("resolve", by, `reasonCode must be one of ${REASON_CODES.join(", ")}`);
     if (rank(by.clearance) < rank(ACTIONS[p.action].minClearance)) return refuse("resolve", by, "insufficient clearance");
     // a named approver answers; the backup only once the escalation time has passed (agents design §4.5)
     const backupNow = p.backup && by.id === p.backup && p.escalateAt && Date.parse(now()) >= Date.parse(p.escalateAt);
     if (typeof p.approver === "string" && by.id !== p.approver && !backupNow) return refuse("resolve", by, `waiting for ${p.approver}${p.backup ? ` (${p.backup} may answer from ${p.escalateAt})` : ""}`);
     const fb = (v) => {
-      const f = ont.upsert({ id: nextId("FBK"), type: "Feedback", targetId: proposalId, runId: p.runId, verdict: v, comment: reason || null, authorId: by.id, at: now() });
+      const f = ont.upsert({ id: nextId("FBK"), type: "Feedback", targetId: proposalId, runId: p.runId, verdict: v, comment: reason || null, reasonCode: reasonCode || null, authorId: by.id, at: now() });
       ont.link(f.id, "ON", proposalId);
       // an override with a reason becomes an eval case for the agent
-      if (reason && v !== "approve" && p.actorKind === "agent") ont.upsert({ id: nextId("LEV"), type: "LearnedEval", agent: p.actorId, case: { action: p.action, params: p.params }, expect: `not ${p.action}`, reason, from: proposalId, at: now() });
+      if (reason && v !== "approve" && p.actorKind === "agent") ont.upsert({ id: nextId("LEV"), type: "LearnedEval", agent: p.actorId, case: { action: p.action, params: p.params }, expect: `not ${p.action}`, reason, reasonCode: reasonCode || null, snapshot: p.snapshot || null, releaseId: p.releaseId || null, from: proposalId, at: now() });
     };
     if (verdict === "reject") {
       ont.upsert({ id: proposalId, type: "Proposal", state: "rejected", resolvedBy: by.id, resolvedAt: now() });

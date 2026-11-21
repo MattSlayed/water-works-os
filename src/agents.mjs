@@ -422,7 +422,7 @@ const LOGIC = {
       if (r.score < 0.35 || ctx.list("Alert", (a) => a.assetId === f.id && a.state === "active").length) continue;
       ctx.think(`${f.positionTag} breakthrough risk ${r.score}; hours to 1 NTU ${r.hoursToLimit}.`);
       ctx.act("raise_alert", { targetId: f.id, title: `${f.positionTag} filter breakthrough risk`, severity: r.score > 0.6 ? "high" : "medium", score: r.score, evidence: [`SEN-${f.positionTag}-turb`, `SEN-${f.positionTag}-headloss`] });
-      if (r.score >= ctx.param("backwashMinRisk")) ctx.act("request_setpoint_change", { targetId: f.positionId, setpoint: "initiate backwash", value: "now", assetId: f.id }, { evidence: [`SEN-${f.positionTag}-turb`], risk: r });
+      if (r.score >= ctx.param("backwashMinRisk")) ctx.act("request_setpoint_change", { targetId: f.positionId, setpoint: "initiate backwash", value: "now", assetId: f.id }, { evidence: [`SEN-${f.positionTag}-turb`], risk: r, snapshot: { filter: f.positionTag, risk: r.score, hoursToLimit: r.hoursToLimit } });
     }
     for (const p of ctx.list("Asset", (a) => a.template === "dosing_pump" && a.state === "running")) {
       const flow = ctx.history(`SEN-${p.positionTag}-flow`, 240);
@@ -867,7 +867,7 @@ export function createRuntime({ ont, tel, actions, audit, connectors = null, sta
         if (!spec.tools.includes(action)) return no(`${action} not in manifest`);
         // the action service applies the decision statement's mode and switches (agents design §4.2, §4.6)
         const autonomy = spec.autonomy[action] || "propose";
-        const r = actions.invoke({ action, params, actor: { kind: "agent", id: spec.name, clearance: opts.actingUser.clearance, onBehalfOf: opts.actingUser.id }, autonomy, runId: run.id, ...meta });
+        const r = actions.invoke({ action, params, actor: { kind: "agent", id: spec.name, clearance: opts.actingUser.clearance, onBehalfOf: opts.actingUser.id }, autonomy, runId: run.id, releaseId: run.releaseId, ...meta }); // the AgentRun is saved only after the run ends, so its release rides along
         if (r.hits) run.constraintHits.push(...r.hits);
         if (r.status === "refused") run.refusals.push({ action, reason: r.reason });
         else run.outputs.push({ action, status: r.status, ref: (r.decision || r.proposal || r.shadow).id });

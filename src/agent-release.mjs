@@ -3,6 +3,9 @@
 import { createHash } from "node:crypto";
 
 // The settings a release may adjust, with the bounds a proposal must stay inside. min is today's behaviour: never looser.
+// Why a person overrode a proposal; a fixed list so the replay later can group them.
+export const REASON_CODES = ["already-requested", "not-needed-yet", "sensor-wrong", "other"];
+
 export const SETTINGS = {
   "Process Watch": { backwashMinRisk: { default: 0.35, min: 0.35, max: 0.60, unit: "breakthrough risk", label: "Propose a backwash at or above" } }
 };

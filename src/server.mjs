@@ -795,7 +795,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       const id = decodeURIComponent(m[1]);
       if (!ont.view(v).get(id)) throw new HttpError(404, "not found");
       const b = await body(req);
-      const r = actions.resolve(id, { verdict: b.verdict, params: b.params, reason: b.reason, by: v });
+      const r = actions.resolve(id, { verdict: b.verdict, params: b.params, reason: b.reason, reasonCode: b.reasonCode, by: v });
       if (r.status === "refused") throw new HttpError(/already/.test(r.reason) ? 409 : 400, r.reason);
       if (r.status === "done") runtime.debriefClosed(r.decision.objects, v); // an approved close too (Phase E ruling 8)
       return r;
