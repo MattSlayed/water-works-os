@@ -263,3 +263,35 @@ test("every capture is metered once", async () => {
     assert.equal(calls(), 3);
   } finally { srv.close(); }
 });
+
+// Fix round 1: a paused Chat Intake captures nothing and makes no paid perception call, as /api/plant/ask honours it
+test("a paused Chat Intake captures nothing and spends nothing", async () => {
+  let fetched = 0;
+  const canned = { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: JSON.stringify({ ...SEEN, model: undefined }) }] } }], usageMetadata: { promptTokenCount: 1000, candidatesTokenCount: 200 } }) };
+  const sys = system({ perceive: (input, o) => perceive(input, { ...o, env: { WWOS_GEMINI_API_KEY: "test-key-not-real" }, fetch: async () => { fetched++; return canned; } }) });
+  assert.equal(act(sys, "set_agent_state", { agent: "Chat Intake", state: "paused" }, "P-003").status, "done");
+  const m = mediaOf(sys, "P-028", "audio/ogg", "paused voice");
+  const out = await sys.channels.inbound("CHN-P-028", "P-028", { text: "", media: [m] });
+  assert.equal(sys.ont.get(out.runId).status, "skipped");
+  assert.equal(sys.ont.list("KnowledgeNote", (x) => x.mediaIds?.includes(m)).length, 0, "no note");
+  assert.equal(fetched, 0, "no perception call");
+  assert.equal(sys.ont.list("Spend").length, 0, "no Spend row");
+  assert.equal(sys.ont.get(m).noteId, undefined);
+});
+
+// Fix round 1: a group capture is never silent; the sender is told, with the note id to withdraw it, one-to-one
+test("a media message in a group is captured and the sender is told one-to-one", async () => {
+  const sys = system({ perceive: fakePerceive() });
+  const m = mediaOf(sys, "P-004", "image/jpeg", "a group photo");
+  const out = await sys.channels.inbound("CHN-GRP-CL4", "P-004", { text: "", media: [m] });
+  assert.notEqual(out.outcome, "dropped");
+  const n = sys.ont.list("KnowledgeNote", (x) => x.mediaIds?.includes(m))[0];
+  assert.ok(n, "a candidate note");
+  assert.equal(n.status, "candidate");
+  assert.equal(sys.ont.list("Message", (x) => x.channelId === "CHN-GRP-CL4" && x.direction === "out" && x.sentBy === "Chat Intake").length, 0, "the group stays quiet");
+  const told = sys.ont.list("Message", (x) => x.channelId === "CHN-P-004" && x.direction === "out");
+  assert.equal(told.length, 1, "the sender is told in their own chat");
+  assert.ok(told[0].text.includes(NOTICE));
+  assert.ok(told[0].text.includes(n.id), "with the note id to withdraw it");
+  assert.equal(act(sys, "withdraw_capture", { noteId: n.id }, "P-004").status, "done", "and can withdraw it");
+});

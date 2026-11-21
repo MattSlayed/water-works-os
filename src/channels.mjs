@@ -70,14 +70,22 @@ export function createChannels({ ont, tel, actions, runtime, copilot, audit, sen
     }
 
     // the sender's own uploads (MED-) are each perceived once and become candidate notes (floor story design §3), as Chat
-    // Intake for the sender; outside the run, since perception is async and the run's stored calls would keep the transcript
-    const caught = [];
-    for (const md of ont.get(id).media.map((x) => ont.get(x)).filter((x) => x?.type === "Media" && x.contributorId === senderId && x.state === "live" && !x.noteId)) {
+    // Intake for the sender; outside the run, since perception is async and the run's stored calls would keep the transcript.
+    // A skipped (paused, retired) or failed run captures nothing and pays for no perception. In a group the sender is told
+    // in their own chat, with the note ids to withdraw; with no own chat to tell them in, nothing is captured.
+    const caught = [], own = ch.groupName ? ont.get(`CHN-${senderId}`) : ch;
+    const live = !["skipped", "failed"].includes(run.status) && own?.type === "Channel";
+    for (const md of live ? ont.get(id).media.map((x) => ont.get(x)).filter((x) => x?.type === "Media" && x.contributorId === senderId && x.state === "live" && !x.noteId) : []) {
       const perception = sense ? await sense(md) : null;
       try { caught.push(captureFrom({ actions }, { media: md, perception, contributor: user, actor: { kind: "agent", id: "Chat Intake", clearance: user.clearance, onBehalfOf: user.id }, text: String(text ?? "").trim() || null, messageId: id, runId: run.id })); }
       catch (e) { console.warn(`[channels] ${md.id} not captured: ${e.message}`); }
     }
-    if (caught.length && !ch.groupName) reply("Chat Intake", { text: CAPTURE_NOTICE }); // a group stays quiet
+    let toldId = null;
+    if (caught.length && !ch.groupName) reply("Chat Intake", { text: CAPTURE_NOTICE });
+    else if (caught.length) {
+      const r = actions.invoke({ action: "send_message", params: { channelId: own.id, text: `${CAPTURE_NOTICE} From ${ch.groupName}: ${caught.join(", ")}.` }, actor: { kind: "agent", id: "Chat Intake", clearance: user.clearance, onBehalfOf: user.id }, autonomy: "act" });
+      toldId = r.decision?.objects?.[0] ?? null;
+    }
 
     const outcome = (run.outputs.find((o) => o.kind === "outcome") || {}).outcome || (run.status === "failed" ? "failed" : "recorded");
     ont.upsert({ id, type: "Message", outcome, runId: run.id });
@@ -85,6 +93,7 @@ export function createChannels({ ont, tel, actions, runtime, copilot, audit, sen
     const replies = fresh.filter((m) => m.inReplyTo === id), followUps = fresh.filter((m) => m.inReplyTo !== id);
     emit({ kind: "message", channelId: ch.id, id });
     for (const r of fresh) emit({ kind: "message", channelId: ch.id, id: r.id });
+    if (toldId) emit({ kind: "message", channelId: own.id, id: toldId });
     return { message: ont.get(id), outcome, replies, followUps, runId: run.id };
   }
 
