@@ -394,10 +394,11 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
   const nodeOf = (g, id) => { const n = g.alias.get(id) || id; if (!id || !g.nodes.has(n)) throw new HttpError(404, "not found"); return n; };
 
   // A PlantModel's cells describe every zone; the generic routes give its summary only (cells come from /api/plant/models/:id, pruned).
-  const shown = (o) => (o && o.type === "PlantModel" ? modelSummary(o) : o);
+  // a verified note's reach names only the assets this viewer may see (product owner, 2026-11-21: RBAC filters, quietly)
+  const shown = (o, view) => (o && o.type === "PlantModel" ? modelSummary(o) : Array.isArray(o?.reach) ? { ...o, reach: o.reach.filter((id) => view.get(id)) } : o);
   function objectPayload(v, id) {
     const view = ont.view(v);
-    const o = shown(view.get(id));
+    const o = shown(view.get(id), view);
     if (!o) throw new HttpError(404, "not found");
     const links = view.links(id).map((l) => ({ rel: l.rel, dir: l.from === id ? "out" : "in", props: l.props || null, other: brief(view.get(l.from === id ? l.to : l.from)) }));
     const sensors = tel.sensorsFor(id).filter((s) => view.get(s.id)).map(latest);
@@ -677,7 +678,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       const flowMlD = given || Math.round(meas * 10) / 10 || CAPACITY_MLD;
       return { path, flowMlD, measured: !given && !!meas, window: travelWindow(path, g, { flowMlD, lagMin: Number(url.searchParams.get("lag")) || 0 }) };
     }],
-    ["GET", /^\/api\/objects$/, (v, m, url) => { const view = ont.view(v); const q = url.searchParams.get("q"); const type = url.searchParams.get("type"); return (q ? view.search(q, 50) : view.list(type || null)).filter((o) => !type || o.type === type).slice(0, 500).map(shown); }],
+    ["GET", /^\/api\/objects$/, (v, m, url) => { const view = ont.view(v); const q = url.searchParams.get("q"); const type = url.searchParams.get("type"); return (q ? view.search(q, 50) : view.list(type || null)).filter((o) => !type || o.type === type).slice(0, 500).map((o) => shown(o, view)); }],
     ["GET", /^\/api\/objects\/([^/]+)$/, (v, m) => objectPayload(v, decodeURIComponent(m[1]))],
     ["GET", /^\/api\/schema$/, (v) => { const view = ont.view(v); const types = {}; for (const o of view.list()) types[o.type] = (types[o.type] || 0) + 1; return { types }; }],
     ["GET", /^\/api\/assets\/([^/]+)\/model$/, (v, m) => {

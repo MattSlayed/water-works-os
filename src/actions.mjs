@@ -126,18 +126,17 @@ const commentOn = (ont, p) => { const c = ont.get(p.commentId); if (c.boardId !=
 // a removed comment takes its notifications with it: its mentions, and any notify about it
 const dropNotes = (ont, ids) => { for (const n of ont.list("Notification", (x) => ids.has(x.commentId) || ids.has(x.aboutId))) ont.remove(n.id); };
 const atLeast = (ctx, c) => rank(ctx.actor.clearance) >= rank(c);
-// The assets a verified note reaches (Phase E rulings 2-3), never one above the note's own level: a family holding one is
-// refused, naming none; the site leaves them out.
+// The assets a verified note reaches (Phase E rulings 2-3): every asset in its scope, above the note's own level too. The
+// knowledge is about the asset, so each person's own access decides what they see of it, quietly (product owner,
+// 2026-11-21); the object routes show each viewer only the reach they may see.
 const NOTE_SCOPES = ["asset", "family", "site"];
 const noteReach = (ont, n, scope) => {
-  const level = rank(neededLevel(ont, n.id)), src = n.assetId ? ont.get(n.assetId) : null, fits = (a) => rank(neededLevel(ont, a.id)) <= level;
-  if (scope === "site") return ont.list("Asset", fits).map((a) => a.id);
+  const src = n.assetId ? ont.get(n.assetId) : null;
+  if (scope === "site") return ont.list("Asset").map((a) => a.id);
   if (!src) throw new Error(`${n.id} is on no asset; verify it for the site`);
   if (scope === "asset") return [src.id];
   if (!src.template) throw new Error(`${src.positionTag || src.id} has no family; verify it for the asset or the site`);
-  const fam = ont.list("Asset", (a) => a.template === src.template);
-  if (!fam.every(fits)) throw new Error(`the ${src.template.replace(/_/g, " ")} family has assets above this note's level`);
-  return fam.map((a) => a.id);
+  return ont.list("Asset", (a) => a.template === src.template).map((a) => a.id);
 };
 // Each assignee of open or upcoming work in a verified note's reach is told once, if their own view holds the note and
 // the work (Phase E ruling 4). Returns the notification ids.

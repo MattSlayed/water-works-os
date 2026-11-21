@@ -28,6 +28,10 @@ const viewFor = (ont, viewer) => { const v = ont.view(viewer); viewers.set(v, vi
 const allAudiences = (view) => { const v = viewers.get(view); return v?.id != null && rank(v.clearance) >= rank("manager"); };
 // An outside assistant (a token-authenticated MCP client, Phase H1) reads chats and jobs only when its client's policy and
 // its token's scope both allow them (viewer.outside.private, set by the server)
+// The roles whose work reads past jobs on an asset (as-found readings, step medians): an outside assistant acting for anyone
+// else gets the briefing without them (product owner, 2026-11-21: RBAC by role and the information the work needs).
+// Inside WaterOS, unchanged.
+export const JOB_HISTORY_ROLES = new Set(["works_manager", "reliability_engineer", "planner", "shift_supervisor", "lab_analyst", "millwright", "fitter", "electrician", "instrument_technician", "contractor"]);
 const shut = (view) => { const v = viewers.get(view); return !!v?.outside && !v.outside.private; };
 // the client's policy would let it read chats and jobs, but its token lacks the scope: the client must step up. Decided by
 // what was asked (an id's prefix, a kind), never by whether such a record exists or is visible (live run 2026-11-21 D3)
@@ -436,8 +440,9 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
       description: "Everything about one asset for a maintenance job, at your level, in one call: specs (band, version, latest reading), parts with stock (stores on hand, bin, lead time and reservations, or the part's own count), open issues, field notes and verified findings from it and its make-and-model sisters (each with sourceTag), past as-found readings, permit, isolation points and zone hazard, the open work order's brief, and the released procedure's steps (hazard, permit and isolation, expected minutes) with step medians, the safety pack (safety.pack: the isolation list and which points are applied, step hazards, JSA and PPE, lifting masses and beam SWL, MSDS, and its gaps, each document line cited by chunk id), and the OEM manual chapters to read and cite (manual). asset is an asset id, a position id or a tag such as HLP-B.",
       inputSchema: schema({ asset: str }, ["asset"]),
       async run({ asset }, viewer) {
-        const a = assetFor(viewFor(ont, viewer), asset), c = a && assetContext(ont, viewer, a.id, { now: tel.now() });
-        return c ? { found: true, ...c, cite: a.id } : { found: false };
+        const jobs = !viewer?.outside || JOB_HISTORY_ROLES.has(viewer.role);
+        const a = assetFor(viewFor(ont, viewer), asset), c = a && assetContext(ont, viewer, a.id, { now: tel.now(), jobs });
+        return c ? { found: true, ...c, ...(!jobs && { withheld: `past jobs (as-found readings, step medians): not part of a ${String(viewer.role).replace(/_/g, " ")}'s work` }), cite: a.id } : { found: false };
       }
     },
     {

@@ -87,7 +87,8 @@ export function assetInsight(ctx, assetId, partId) {
 // and the procedure. Fields are picked, never spread, so no person id rides along, and the brief is built without the
 // confirmer's name (review 1, M2); Executions only as pastJobs summaries and step medians. null when the viewer cannot
 // see the asset.
-export function assetContext(ont, viewer, assetId, { now = null } = {}) {
+// jobs: false leaves past jobs out (asFound, step medians, the brief's "last time"): an outside assistant whose role's work doesn't read them
+export function assetContext(ont, viewer, assetId, { now = null, jobs: withJobs = true } = {}) {
   const view = ont.view(viewer), asset = view.get(assetId);
   if (!asset || asset.type !== "Asset") return null;
   // sensors are the readings tool's: none are read here
@@ -100,10 +101,10 @@ export function assetContext(ont, viewer, assetId, { now = null } = {}) {
   // the job to brief (review 1, I1): the one under way, then scheduled or open, then requested; the earlier planned breaks a tie
   const rank = (w) => ({ in_progress: 0, scheduled: 1, open: 1, requested: 2 })[w.state] ?? 3;
   const openWork = view.list("WorkOrder", (w) => w.assetId === asset.id && !["closed", "cancelled"].includes(w.state)).sort((a, b) => rank(a) - rank(b) || String(a.planned).localeCompare(String(b.planned)));
-  const open = openWork[0], jobs = pastJobs(ont, view, asset.id), brief = open && jobBrief(view, open.id, { now, jobs, names: false });
+  const open = openWork[0], jobs = withJobs ? pastJobs(ont, view, asset.id) : [], brief = open && jobBrief(view, open.id, { now, jobs, names: false });
   const proc = F.currentProcedure(view.list("Procedure"), asset.template);
   // medians over the done runs on assets and work orders the viewer sees (as pastJobs); performanceFor names no person for a procedure scope
-  const perf = proc && F.performanceFor({ procedureId: proc.id }, ont.list("Execution", (e) => !!view.get(e.assetId) && !!view.get(e.workOrderId)), [proc], [], []);
+  const perf = proc && withJobs && F.performanceFor({ procedureId: proc.id }, ont.list("Execution", (e) => !!view.get(e.assetId) && !!view.get(e.workOrderId)), [proc], [], []);
   const { permit, zone } = ins;
   return {
     asset: { id: asset.id, tag: asset.positionTag, name: asset.name, template: asset.template || null, make: asset.make || null, model: asset.model || null, positionId: asset.positionId || null, zoneId: asset.zoneId || null, state: asset.state || null, criticality: asset.criticality || null },
@@ -132,7 +133,7 @@ export function assetContext(ont, viewer, assetId, { now = null } = {}) {
     procedure: proc ? {
       id: proc.id, title: proc.title, version: proc.version, documentId: proc.documentId || null,
       steps: proc.steps.map((st) => ({ id: st.id, step: st.step, text: st.text, hazard: st.hazard || null, intrusive: !!st.intrusive, requires: st.requires || null, expectedMinutes: st.expectedMinutes ?? null, partNames: st.partNames || [] })),
-      medians: perf.steps.map((x) => ({ step: x.step, expectedMinutes: x.expected, medianMinutes: x.median }))
+      medians: !perf ? [] : perf.steps.map((x) => ({ step: x.step, expectedMinutes: x.expected, medianMinutes: x.median }))
     } : null
   };
 }

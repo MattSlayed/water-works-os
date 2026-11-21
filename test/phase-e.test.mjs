@@ -44,26 +44,34 @@ test("E1: Megan verifies for the HSC 350-500 family: it reaches the 11 split-cas
   assert.equal(t.act("verify_knowledge_note", { noteId: t.nomsaNote("x"), scope: "galaxy" }, "P-002").reason, "scope is one of asset, family, site");
 });
 
-test("E1: an asset scope reaches its own asset; a site scope every asset at or below the note's level, never the chlorine house", () => {
+test("E1: an asset scope reaches its own asset; a site scope every asset, the chlorine house too", () => {
   const t = setup(), a = t.nomsaNote("a"), s = t.nomsaNote("s");
   t.ok(t.act("verify_knowledge_note", { noteId: a, scope: "asset" }, "P-002"));
   assert.deepEqual(t.o.get(a).reach, [tagged(t.sys, "HLP-B").id]);
   t.ok(t.act("verify_knowledge_note", { noteId: s, scope: "site" }, "P-002"));
   const reach = t.o.get(s).reach.map((x) => t.o.get(x).positionTag);
   assert.ok(reach.includes("DP-1") && reach.includes("BLW-A") && reach.includes("HLP-D"));
-  assert.ok(!reach.includes("CHL-A") && !reach.includes("CHL-B"), "CHL-A/B sit in the supervisor-only chlorine zone");
+  // product owner, 2026-11-21: the knowledge is about the asset, so it reaches every asset in scope; each person's own
+  // access (RBAC) decides what they see of it, quietly
+  assert.ok(reach.includes("CHL-A") && reach.includes("CHL-B"), "the chlorine zone's crew get the lesson too");
 });
 
-test("E1: a family scope with assets above the note's level is refused, naming none of them", () => {
+test("E1: a family scope reaches its assets above the note's level too; each viewer sees only the reach they may see", async () => {
   const t = setup();
   const [dp] = t.ok(t.act("add_knowledge_note", { text: "Ball first, then diaphragm.", assetId: tagged(t.sys, "DP-1").id, procedureId: "PRC-DOSING_PUMP-v3", step: 2 }, "P-032"));
-  const r = t.act("verify_knowledge_note", { noteId: dp, scope: "family" }, "P-002");
-  assert.equal(r.status, "refused");
-  assert.equal(r.reason, "the dosing pump family has assets above this note's level");
-  assert.ok(!t.o.get(dp).verified);
-  // the note itself is not lost: the asset or the site (as far as its level) still verify
-  t.ok(t.act("verify_knowledge_note", { noteId: dp, scope: "site" }, "P-002"));
-  assert.ok(!t.o.get(dp).reach.includes(tagged(t.sys, "CHL-A").id));
+  t.ok(t.act("verify_knowledge_note", { noteId: dp, scope: "family" }, "P-002"));
+  const reach = t.o.get(dp).reach, hidden = reach.filter((id) => !t.o.view({ id: "P-032", clearance: "technician" }).get(id));
+  assert.ok(hidden.length > 0, "the dosing family has assets a technician can't see, and the note reaches them");
+  const { createServer } = await import("../src/server.mjs");
+  const srv = createServer(t.sys); await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  try {
+    const get = (who) => fetch(`http://127.0.0.1:${srv.address().port}/api/objects/${dp}`, { headers: { "x-acting-user": who } }).then((r) => r.json());
+    const tech = (await get("P-032")).object, boss = (await get("P-001")).object;
+    assert.ok(!tech.reach.some((id) => hidden.includes(id)), "a technician's copy names none of the assets they can't see");
+    assert.deepEqual([...boss.reach].sort(), [...reach].sort());
+    const list = await fetch(`http://127.0.0.1:${srv.address().port}/api/objects?type=KnowledgeNote`, { headers: { "x-acting-user": "P-032" } }).then((r) => r.json());
+    assert.ok(!list.find((n) => n.id === dp).reach.some((id) => hidden.includes(id)), "nor does the list");
+  } finally { srv.close(); }
 });
 
 test("E1: verification tells each assignee of open work in reach who can read the note, once, and its undo takes the notices back", () => {

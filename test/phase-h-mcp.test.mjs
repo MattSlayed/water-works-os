@@ -546,3 +546,23 @@ test("carve-out: every refresh rebuilds from the main service's latest save, and
     assert.equal((await mcp("tools/list", {}, { at, bearer: tok(SUP_EMAIL) })).status, 200, "and it recovers on the next good save");
   } finally { carve.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+// Product owner, 2026-11-21: an outside assistant reads past-job summaries as its person's role needs them (RBAC), not all
+test("outside asset_context: past jobs only for roles whose work needs them; inside WaterOS unchanged", async () => {
+  const { JOB_HISTORY_ROLES } = await import("../src/kg/tools.mjs");
+  const tools = createKgTools({ backend: createMemoryBackend(sys), ont: sys.ont, tel: sys.tel });
+  const ac = tools.find((t) => t.name === "asset_context");
+  const pc = sys.ont.list("Person", (p) => p.role === "process_controller")[0], mw = sys.ont.get(TECH);
+  const as = (p, outside) => ({ id: p.id, kind: "person", role: p.role, clearance: p.clearance, ...(outside && { outside: { clientId: "c", private: false } }) });
+  assert.ok(JOB_HISTORY_ROLES.has("millwright") && !JOB_HISTORY_ROLES.has("process_controller"));
+  const inside = await ac.run({ asset: "HLP-B" }, as(pc, false));
+  assert.ok(inside.asFound.length > 0 && inside.procedure.medians.length > 0, "inside WaterOS a process controller still gets them");
+  const out = await ac.run({ asset: "HLP-B" }, as(pc, true));
+  assert.deepEqual(out.asFound, []);
+  assert.deepEqual(out.procedure.medians, []);
+  assert.match(out.withheld, /past jobs/i, "the assistant is told why, so it does not guess");
+  assert.ok(out.specs.length && out.safety, "the rest of the briefing stays");
+  const trade = await ac.run({ asset: "HLP-B" }, as(mw, true));
+  assert.ok(trade.asFound.length > 0 && trade.procedure.medians.length > 0, "a millwright's assistant gets them");
+  assert.equal(trade.withheld, undefined);
+});
