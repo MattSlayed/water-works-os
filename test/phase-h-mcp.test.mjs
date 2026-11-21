@@ -610,13 +610,20 @@ test("outside asset_context: past jobs only for roles whose work needs them; ins
     { id: "ISS-T-JOB", type: "Issue", assetId: hlpb.id, workOrderId: wo.id, title: "clearance 111.999 mm, eye scored", state: "open", at: "2026-07-01T09:00:00Z" },
     { id: "DEC-T-JOB", type: "Decision", action: "tag_part", params: { partId: part.id, note: "ring 0.913777 mm", reading: 0.913777, workOrderId: wo.id }, objects: ["FND-T-JOB"], at: "2026-07-01T09:00:00Z" },
     { id: "DEC-T-HRS", type: "Decision", action: "update_work_order", params: { workOrderId: wo.id, patch: { hours: 4.125777 } }, objects: [wo.id], at: "2026-07-01T09:00:00Z" },
-    { id: "ISS-T-OK", type: "Issue", assetId: hlpb.id, title: "zz-open-issue seal weeping", state: "open", at: "2026-07-01T09:00:00Z" }
+    { id: "ISS-T-OK", type: "Issue", assetId: hlpb.id, title: "zz-open-issue seal weeping", state: "open", at: "2026-07-01T09:00:00Z" },
+    // round 6: a draft note and an unlinked unverified finding, a rejected proposal's learned case, a shadow action, and a
+    // type nobody has met yet: deny by default (only listed plant types reach a role without job history)
+    { id: "KN-T-DRAFT", type: "KnowledgeNote", partId: part.id, assetId: hlpb.id, status: "draft", text: "as found 94.444 C, grease cooked", at: "2026-07-01T09:00:00Z" },
+    { id: "FND-T-LOOSE", type: "Finding", partId: part.id, assetId: hlpb.id, text: "fretting 9.111 mm/s", reading: 9.111, verified: false, at: "2026-07-01T09:00:00Z" },
+    { id: "LEV-T-JOB", type: "LearnedEval", case: { action: "complete_step", params: { step: 7, value: 110.0619 } }, from: "PRP-T-JOB", at: "2026-07-01T09:00:00Z" },
+    { id: "SHA-T-JOB", type: "ShadowAction", action: "raise_deviation", params: { targetId: part.id, finding: "bore 110.0777 over" }, assetId: hlpb.id, at: "2026-07-01T09:00:00Z" },
+    { id: "ZZZ-T-NEW", type: "SomethingNew", assetId: hlpb.id, text: "zz-unknown-type 42.4242", at: "2026-07-01T09:00:00Z" }
   ];
   for (const o of planted) sys.ont.upsert(o);
   sys.ont.link("PTW-T-JOB", "COVERS", hlpb.id);
   const sweep = async (v) => JSON.stringify(await Promise.all([...planted.map((o) => run("get", { id: o.id }, v)), run("neighbors", { id: part.id }, v), run("neighbors", { id: hlpb.id }, v), run("search", { q: "T-JOB" }, v), run("events", { scope: "HLP-B" }, v), ac.run({ asset: "HLP-B" }, v)]));
   const pcAll = await sweep(as(pc, true));
-  for (const x of ["555.111", "444.222", "333.444", "222.333", "9.75", "zz-permit-wait", "111.999", "0.913777", "4.125777"]) assert.ok(!pcAll.includes(x), `${x} doesn't reach a process controller's assistant`);
+  for (const x of ["555.111", "444.222", "333.444", "222.333", "9.75", "zz-permit-wait", "111.999", "0.913777", "4.125777", "94.444", "9.111", "110.0619", "110.0777", "42.4242"]) assert.ok(!pcAll.includes(x), `${x} doesn't reach a process controller's assistant`);
   assert.ok(pcAll.includes("PTW-T-JOB") && pcAll.includes("666.777") && pcAll.includes("zz-open-issue"), "the open permit, verified knowledge and an issue not from a job still do");
   const mwAll = await sweep(as(mw, true));
   for (const x of ["555.111", "444.222", "333.444", "222.333", "9.75", "111.999", "0.913777", "4.125777"]) assert.ok(mwAll.includes(x), `a millwright's assistant reads ${x}`);

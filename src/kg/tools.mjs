@@ -56,8 +56,17 @@ const PLAIN = { WorkOrder: new Set([...COMMON, "title", "priority", "requested",
   // an audit record or a proposal carries its action's inputs (a reading, a note, hours): without them by default (round 5)
   Decision: new Set([...COMMON, "action", "at", "actorKind", "objects", "reversed", "reversedBy"]),
   Proposal: new Set([...COMMON, "action", "at", "actorKind", "objects"]) };
+// Deny by default (review round 6: six rounds each found job data copied onto one more type): a role without job history
+// reads only these plant, operations, safety, compliance and finance types, with the job-linked and unverified ones still
+// out; WaterOS's own workflow records (decisions, proposals, learned cases, shadow actions, drafts...) and any type added
+// later are not listed, so they stay out until someone lists them on purpose.
+const OPEN_TYPES = new Set(["Site", "Zone", "Region", "RemoteSite", "ProcessUnit", "Structure", "Position", "Asset", "Part", "Line", "Valve",
+  "Sensor", "SamplePoint", "Sample", "Chemical", "DoseChange", "Spec", "Document", "Chunk", "Drawing", "Procedure", "ProcedureStep", "PlantModel",
+  "MachinePlacement", "GeometryRef", "Scene", "Feature", "Alert", "IsolationPoint", "LiftingEquipment", "Permit", "WorkOrder", "Requirement",
+  "StockItem", "Project", "ProgressClaim", "Organisation", "Tracker", "HseEvent", "GeoDetection", "Correction", "KnowledgeNote", "Finding", "Issue", "Reading"]);
+const openToAll = (o) => OPEN_TYPES.has(o.type) && !pastJob(o) && !(["KnowledgeNote", "Finding"].includes(o.type) && !o.verified);
 const noJobs = (view) => { const v = viewers.get(view); return !!v?.outside && !JOB_HISTORY_ROLES.has(v.role); };
-const sees = (view, id) => { const o = typeof id === "string" && view.get(id); return !!o && !PRIVATE.has(o.type) && !(pastJob(o) && noJobs(view)) && (!READABLE.has(o.type) || !shut(view) && (Array.isArray(o.audience) || allAudiences(view))); };
+const sees = (view, id) => { const o = typeof id === "string" && view.get(id); return !!o && !PRIVATE.has(o.type) && !(noJobs(view) && !openToAll(o)) && (!READABLE.has(o.type) || !shut(view) && (Array.isArray(o.audience) || allAudiences(view))); };
 const kept = (view, items) => items.filter((i) => sees(view, i.id));
 const ID = /\b[A-Z][A-Z0-9]*(?:-[A-Za-z0-9]+)+\b/g;
 const names = (o) => [o.tag, o.positionTag, o.name, o.title].filter((x) => typeof x === "string" && x.length >= 3).map((x) => x.toLowerCase());
