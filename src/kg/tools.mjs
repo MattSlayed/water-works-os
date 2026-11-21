@@ -324,13 +324,15 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
   const tools = [
     {
       name: "search",
-      description: "Find plant objects by id, tag, name or kind. Returns {id, type, label, score}.",
-      inputSchema: schema({ q: str, types: { type: "array", items: str }, limit: { type: "integer", minimum: 1, maximum: 100 } }, ["q"]),
+      description: "Find plant objects. q is split into words (common words such as the, of, and are dropped; a word over four letters loses a trailing s, es, ed or ing, so 'chemicals' finds Chemical), each matched case-blind as a substring of an object's id, tag, name, title, KKS, serial, type (for example Chemical, Permit, Project) or kind, or a document passage's text. Objects holding every word are returned; only when none does, objects holding any word, most words first. types keeps only those object types; an empty q with types lists every object of those types you may see. limit defaults to 20 (max 100); more: true means there were more hits than limit, so raise limit or narrow q before treating the list as complete. Returns {items: [{id, type, label, score, cite}], more?}; score is 1 for an exact id or tag, 0.5 when every word hits, less for fewer words.",
+      inputSchema: schema({ q: str, types: { type: "array", items: str }, limit: { type: "integer", minimum: 1, maximum: 100 } }),
       async run({ q, types, limit = 20 }, viewer) {
         stepUp(viewer, RECORD_ID.test(String(q ?? "")) || [].concat(types ?? []).some((t) => READABLE.has(t)));
         // shortcut: over-fetches 10x and then prunes, so a viewer behind many hidden hits can get fewer than limit; page if that bites
         const hits = await backend.search(q, types, limit * 10);
-        return { items: kept(viewFor(ont, viewer), hits).slice(0, limit).map((h) => ({ ...h, cite: h.id })) };
+        // the backend ranks every zone with partial hits included; every-word or any-word is decided here, in the viewer's view
+        const seen = kept(viewFor(ont, viewer), hits), full = seen.filter((h) => h.score >= 0.5), shown = full.length ? full : seen;
+        return { items: shown.slice(0, limit).map((h) => ({ ...h, cite: h.id })), ...(shown.length > limit ? { more: true } : {}) };
       }
     },
     {

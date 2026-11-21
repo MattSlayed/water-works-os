@@ -678,7 +678,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       const flowMlD = given || Math.round(meas * 10) / 10 || CAPACITY_MLD;
       return { path, flowMlD, measured: !given && !!meas, window: travelWindow(path, g, { flowMlD, lagMin: Number(url.searchParams.get("lag")) || 0 }) };
     }],
-    ["GET", /^\/api\/objects$/, (v, m, url) => { const view = ont.view(v); const q = url.searchParams.get("q"); const type = url.searchParams.get("type"); return (q ? view.search(q, 50) : view.list(type || null)).filter((o) => !type || o.type === type).slice(0, 500).map(shown); }],
+    ["GET", /^\/api\/objects$/, (v, m, url) => { const view = ont.view(v); const q = url.searchParams.get("q"); const type = url.searchParams.get("type"); return (q ? view.search(q, 50, type ? [type] : null) : view.list(type || null)).filter((o) => !type || o.type === type).slice(0, 500).map(shown); }],
     ["GET", /^\/api\/objects\/([^/]+)$/, (v, m) => objectPayload(v, decodeURIComponent(m[1]))],
     ["GET", /^\/api\/schema$/, (v) => { const view = ont.view(v); const types = {}; for (const o of view.list()) types[o.type] = (types[o.type] || 0) + 1; return { types }; }],
     ["GET", /^\/api\/assets\/([^/]+)\/model$/, (v, m) => {

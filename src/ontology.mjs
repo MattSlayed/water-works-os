@@ -11,6 +11,43 @@ export const PEOPLE = new Set(["Person", "Competency", "Presence", "Participant"
 const nowIso = () => new Date().toISOString();
 const appProv = (id) => ({ source: "APP", source_uri: `app://${id}`, source_version: "v1", extracted_at: nowIso(), confidence: 1 });
 
+const STOP = new Set(["the", "a", "an", "of", "and", "or", "in", "on", "at", "to", "for", "by", "with", "is", "are", "all", "any", "which"]);
+// q's words, each by its stem as the documents tool does ("chemicals" finds "chemical"); "*" and stop words drop out
+export const searchWords = (q) => {
+  const ws = String(q ?? "").toLowerCase().split(/\s+/).map((w) => w.replace(/^\W+|\W+$/g, "")).filter(Boolean);
+  const kept = ws.filter((w) => !STOP.has(w));
+  return (kept.length ? kept : ws).map((w) => (w.length > 4 ? w.replace(/(ing|ed|es|s)$/, "") : w));
+};
+const searchKey = (o) => [o.id, o.name, o.tag, o.positionTag, o.title, o.kks, o.serial, o.type, o.kind, o.label].filter(Boolean).join(" ").toLowerCase();
+const searchHits = (o, words) => {
+  const key = searchKey(o), body = typeof o.text === "string" ? o.text.toLowerCase() : "";
+  return { hit: words.filter((w) => key.includes(w) || body.includes(w)).length, inKey: words.filter((w) => key.includes(w)).length };
+};
+const isExact = (o, s) => [o.id, o.tag, o.positionTag, o.label].some((x) => x && String(x).toLowerCase() === s);
+// 1 for an exact id or tag, 0.5 when every word hits, less for fewer words
+export const searchScore = (o, q) => {
+  const s = String(q ?? "").trim().toLowerCase(), words = searchWords(s);
+  return isExact(o, s) ? 1 : words.length ? Math.round((50 * searchHits(o, words).hit) / words.length) / 100 : 0.5;
+};
+// Search over id, name, tag, position tag, title, KKS, serial, type, kind and label, and a passage's text. Objects holding
+// every word win; when none does, any word, ranked by words hit. An empty q lists the types asked for, else nothing.
+// The memory and Atlas backends both rank with this, so they agree. every: false keeps the partial hits too (most words
+// first), for a caller that prunes to a viewer and must decide every-or-any in that viewer's view.
+// shortcut: lexical substring match, a scan of every object; upgrade to an index when the plant outgrows a scan
+export function rankSearch(objs, q, { types, limit = 20, every = true } = {}) {
+  const typed = types?.length ? objs.filter((o) => types.includes(o.type)) : objs;
+  const words = searchWords(q);
+  if (!words.length) return types?.length ? typed.slice(0, limit) : [];
+  const s = String(q).trim().toLowerCase();
+  const scored = [];
+  for (const o of typed) {
+    const h = searchHits(o, words);
+    if (h.hit) scored.push({ o, ...h, exact: isExact(o, s) ? 1 : 0 });
+  }
+  const all = every ? scored.filter((x) => x.hit === words.length) : [];
+  return (all.length ? all : scored).sort((a, b) => b.exact - a.exact || b.hit - a.hit || b.inKey - a.inKey).slice(0, limit).map((x) => x.o);
+}
+
 export function createOntology({ objects = [], links = [] } = {}) {
   const byId = new Map(objects.map((o) => [o.id, o]));
   const out = new Map(); // id -> links from id
@@ -34,11 +71,6 @@ export function createOntology({ objects = [], links = [] } = {}) {
     return null;
   };
 
-  const matches = (o, q) => {
-    const hay = [o.id, o.name, o.tag, o.positionTag, o.title, o.text, o.kks, o.serial].filter(Boolean).join(" ").toLowerCase();
-    return hay.includes(q);
-  };
-
   // shape: what a viewer reads of a visible object (the view trims a note's reach below)
   function makeReader(visible, shape = (o) => o) {
     const get = (id) => {
@@ -50,13 +82,7 @@ export function createOntology({ objects = [], links = [] } = {}) {
       for (const o of byId.values()) if ((!type || o.type === type) && visible(o)) { const s = shape(o); if (!pred || pred(s)) res.push(s); }
       return res;
     };
-    const search = (q, limit = 20) => {
-      const s = String(q || "").trim().toLowerCase();
-      if (!s) return [];
-      const hits = list(null, (o) => matches(o, s));
-      const exact = (o) => [o.id, o.tag, o.positionTag].some((x) => x && x.toLowerCase() === s) ? 0 : 1;
-      return hits.sort((a, b) => exact(a) - exact(b)).slice(0, limit);
-    };
+    const search = (q, limit = 20, types) => rankSearch(list(null, (o) => !types?.length || types.includes(o.type)), q, { types, limit });
     const linksOf = (id, { rel, dir = "both" } = {}) => {
       if (!get(id)) return [];
       const ls = [...(dir !== "in" ? out.get(id) || [] : []), ...(dir !== "out" ? inc.get(id) || [] : [])];

@@ -332,7 +332,10 @@ export function generateWorks(seed = 7) {
   for (const [id, name, levelPct, reorderPct, zoneId, daysAtUse] of [
     ["CHEM-COAG", "Coagulant (polyaluminium chloride)", 34, 30, "Z09", 6], ["CHEM-LIME", "Hydrated lime", 61, 25, "Z09", 14],
     ["CHEM-POLY", "Polymer flocculant aid", 22, 25, "Z09", 3], ["CHEM-CL2", "Chlorine (1-tonne drums)", 45, 30, "Z06", 9]
-  ]) add({ id, type: "Chemical", name, levelPct, reorderPct, zoneId, daysAtUse }, "SYNTH-HIST");
+  ]) {
+    add({ id, type: "Chemical", name, levelPct, reorderPct, zoneId, daysAtUse }, "SYNTH-HIST");
+    link(zoneId, "CONTAINS", id); // so the store reaches its stock through neighbors (live round 1, C-3)
+  }
 
   // People and competencies
   let pn = 1;
