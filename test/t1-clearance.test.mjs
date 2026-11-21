@@ -49,6 +49,36 @@ test("T1: across a plant's run, no one sees a Decision whose produced objects ar
     for (const p of people) if (viewOf(s, p.id).get(dec.id)) assert.ok(rank(p.clearance) >= rank(o.minClearance), `${p.id} sees ${dec.id} (${dec.action}) but ${id} is ${o.minClearance}`);
   }
   assert.ok(checked > 0);
+  // and no one sees a Decision about an object they cannot open (its words name it), whatever makes it hidden: its level,
+  // its zone or its audience (fix round 1)
+  let about = 0;
+  for (const dec of s.ont.list("Decision", (d) => typeof d.params?.aboutId === "string" && s.ont.get(d.params.aboutId))) {
+    about++;
+    for (const p of people) if (viewOf(s, p.id).get(dec.id)) assert.ok(viewOf(s, p.id).get(dec.params.aboutId), `${p.id} sees ${dec.id} (${dec.action}) but not ${dec.params.aboutId}`);
+  }
+  assert.ok(about > 0);
+});
+
+test("T1 fix round 1: Permit Guard's notice about a Presence row is not seen by those who cannot see the row", () => {
+  const s = createSystem({ seed: 7 });
+  s.runtime.run("Permit Guard", { actingUser: mgr, chain: false });
+  const decs = s.ont.list("Decision", (d) => d.action === "notify" && s.ont.get(d.params?.aboutId)?.type === "Presence");
+  assert.ok(decs.length, "Permit Guard told someone");
+  for (const dec of decs) {
+    assert.equal(viewOf(s, "P-005").get(dec.params.aboutId), null, "a technician does not see the Presence row");
+    assert.equal(viewOf(s, "P-005").get(dec.id), null, `nor ${dec.id}, which names it`);
+    assert.ok(viewOf(s, dec.params.to[0]).get(dec.id), "the supervisor told still sees it");
+  }
+});
+
+test("T1 fix round 1: the supervisor who approves a sampling round sees its Decision and can undo it", () => {
+  const s = createSystem();
+  const sup = s.ont.list("Person", (p) => p.role === "shift_supervisor").sort((a, b) => a.id.localeCompare(b.id))[0];
+  const prp = s.ont.list("Proposal", (p) => p.action === "start_sampling_round" && p.state === "open")[0];
+  const r = s.actions.resolve(prp.id, { verdict: "approve", by: as(s, sup.id) });
+  assert.equal(r.status, "done", r.reason);
+  assert.ok(viewOf(s, sup.id).get(r.decision.id), "the approver sees the round they approved");
+  assert.equal(s.actions.reverse(r.decision.id, as(s, sup.id)).status, "done");
 });
 
 test("T1: an agent's notice with no one named is levelled at the agent, and its decision with it", () => {

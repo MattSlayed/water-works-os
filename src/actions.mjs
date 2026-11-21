@@ -1341,8 +1341,8 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
     if (boardAbout(ont, params.aboutId) && !view.get(params.aboutId)) return `aboutId ${params.aboutId} not found`;
     return null;
   }
-  // The ids a decision or proposal is about.
-  const targetsOf = (params) => Object.keys(TARGET_TYPES).flatMap((k) => (params[k] == null ? [] : [].concat(params[k])));
+  // The ids a decision or proposal is about; aboutId too, since its words (a notice's message) name it (T1 fix round 1).
+  const targetsOf = (params) => [...Object.keys(TARGET_TYPES).flatMap((k) => (params[k] == null ? [] : [].concat(params[k]))), ...(typeof params.aboutId === "string" ? [params.aboutId] : [])];
   // The strictest clearance among these objects (and from), or null.
   const strictest = (ids, from = null) => ids.map((id) => (typeof id === "string" ? ont.get(id)?.minClearance : null)).reduce((a, c) => (rank(c) > rank(a) ? c : a), from);
   // The strictest zone among the objects a decision or proposal is about, so it is pruned like its targets.
@@ -1376,7 +1376,8 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
     if (revert) res.revert = (rev) => { const out = revert(rev); reconcileGrants(ont, decId); return out; };
     // a decision carries what it acted on and produced (a draft's body, a notice's words), so it is never levelled below
     // them; an action whose output is private to some people names that audience (fix wave 1, T1)
-    const dec = ont.upsert({ zoneId: zoneFor(params), audience: res.audience ?? audienceFor(params),
+    // the person who approved it sees it too: a proposal's actor is the agent (T1 fix round 1)
+    const dec = ont.upsert({ zoneId: zoneFor(params), audience: res.audience ? [...new Set([...res.audience, extra.approvedBy].filter(Boolean))] : audienceFor(params),
       minClearance: strictest([...targetsOf(params), ...res.objects], res.minClearance ?? null), id: nextId("DEC"), type: "Decision", action, params: ACTIONS[action].redact ? ACTIONS[action].redact(params, res) : res.params ?? params, actorId: actor.id, actorKind: actor.kind, onBehalfOf: actor.onBehalfOf || null, autonomy: extra.autonomy || null,
       approvedBy: extra.approvedBy || null, proposalId: extra.proposalId || null, runId: extra.runId || null,
       constraintsChecked: extra.constraintsChecked || null, evidenceAges: extra.evidenceAges || null,
