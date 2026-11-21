@@ -47,8 +47,10 @@ const fromJob = (o) => !!(o.workOrderId || o.executionId || o.debriefId || o.par
 // a sample (water quality, a sampling round's included) and an HSE event are plant and safety records, not a job's results
 // (review round 7: process controllers and the safety officer lost them)
 const NOT_JOB = new Set(["WorkOrder", "Permit", "Sample", "HseEvent"]);
+// verified and still standing: a withdrawn note keeps its verified record, but it is no longer plant knowledge (round 8)
+const verifiedNow = (o) => !!o.verified && o.state !== "withdrawn" && o.status !== "deprecated";
 const pastJob = (o) => o.type === "AsFound" || o.type === "Deviation"
-  || (!NOT_JOB.has(o.type) && !o.verified && (fromJob(o) || (o.type === "KnowledgeNote" && o.status === "candidate")))
+  || (!NOT_JOB.has(o.type) && !verifiedNow(o) && (fromJob(o) || (o.type === "KnowledgeNote" && o.status === "candidate")))
   || (o.type === "Proposal" && o.action === "raise_deviation");
 // a work order copies its job's results onto itself (failure code, root cause, tech notes, hours: odoo-sync): to a viewer
 // without job history it shows only these plain fields, so a field added later stays out by default (review round 3)
@@ -66,10 +68,12 @@ const PLAIN = { WorkOrder: new Set([...COMMON, "title", "priority", "requested",
 const OPEN_TYPES = new Set(["Site", "Zone", "Region", "RemoteSite", "ProcessUnit", "Structure", "Position", "Asset", "Part", "Line", "Valve",
   "Sensor", "SamplePoint", "Sample", "Chemical", "DoseChange", "Spec", "Document", "Chunk", "Drawing", "Procedure", "ProcedureStep", "PlantModel",
   "MachinePlacement", "GeometryRef", "Scene", "Feature", "Alert", "IsolationPoint", "LiftingEquipment", "Permit", "WorkOrder", "Requirement",
-  "StockItem", "Project", "ProgressClaim", "Organisation", "Tracker", "HseEvent", "GeoDetection", "Correction", "KnowledgeNote", "Finding", "Issue", "Reading", "Shift"]);
-const openToAll = (o) => OPEN_TYPES.has(o.type) && !pastJob(o) && !(["KnowledgeNote", "Finding"].includes(o.type) && !o.verified);
+  "StockItem", "Project", "ProgressClaim", "Organisation", "Tracker", "HseEvent", "GeoDetection", "Correction", "KnowledgeNote", "Finding", "Issue", "Reading", "Shift", "AgentSpec"]);
+// what a role's own work adds (product owner: by role and the information the work needs): the IT admin's connectors (round 8)
+const ROLE_TYPES = { it_admin: new Set(["Connector"]) };
+const openToAll = (o, role) => (OPEN_TYPES.has(o.type) || !!ROLE_TYPES[role]?.has(o.type)) && !pastJob(o) && !(["KnowledgeNote", "Finding"].includes(o.type) && !verifiedNow(o));
 const noJobs = (view) => { const v = viewers.get(view); return !!v?.outside && !JOB_HISTORY_ROLES.has(v.role); };
-const sees = (view, id) => { const o = typeof id === "string" && view.get(id); return !!o && !PRIVATE.has(o.type) && !(noJobs(view) && !openToAll(o)) && (!READABLE.has(o.type) || !shut(view) && (Array.isArray(o.audience) || allAudiences(view))); };
+const sees = (view, id) => { const o = typeof id === "string" && view.get(id); return !!o && !PRIVATE.has(o.type) && !(noJobs(view) && !openToAll(o, viewers.get(view)?.role)) && (!READABLE.has(o.type) || !shut(view) && (Array.isArray(o.audience) || allAudiences(view))); };
 const kept = (view, items) => items.filter((i) => sees(view, i.id));
 const ID = /\b[A-Z][A-Z0-9]*(?:-[A-Za-z0-9]+)+\b/g;
 const names = (o) => [o.tag, o.positionTag, o.name, o.title].filter((x) => typeof x === "string" && x.length >= 3).map((x) => x.toLowerCase());

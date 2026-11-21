@@ -635,6 +635,16 @@ test("outside asset_context: past jobs only for roles whose work needs them; ins
   const mwAll = await sweep(as(mw, true));
   for (const x of ["555.111", "444.222", "333.444", "222.333", "9.75", "111.999", "0.913777", "4.125777"]) assert.ok(mwAll.includes(x), `a millwright's assistant reads ${x}`);
   for (const o of planted) sys.ont.remove(o.id);
+  // round 8: a verified job note later withdrawn is no longer verified knowledge; the IT admin's assistant reads the
+  // connectors (its own work); agent names stay readable, so "Root cause" in an HSE report isn't blanked
+  sys.ont.upsert({ id: "KN-T-WD", type: "KnowledgeNote", assetId: hlpb.id, workOrderId: wo.id, debriefId: "DBF-T", status: "deprecated", state: "withdrawn", verified: [{ by: "P-002", at: "2026-07-03T09:00:00Z" }], text: "QZJWD sleeve 0.4242 mm", at: "2026-07-03T09:00:00Z" });
+  assert.equal((await run("get", { id: "KN-T-WD" }, as(pc, true))).found, false, "a withdrawn job note is hidden from a process controller's assistant");
+  assert.equal((await run("get", { id: "KN-T-WD" }, as(mw, true))).found, true, "a millwright's assistant still reads it, as inside");
+  sys.ont.remove("KN-T-WD");
+  const it = sys.ont.list("Person", (p) => p.role === "it_admin")[0], con = sys.ont.list("Connector")[0], ags = sys.ont.list("AgentSpec")[0];
+  assert.equal((await run("get", { id: con.id }, as(it, true))).found, true, "the IT admin's assistant reads a connector");
+  assert.equal((await run("get", { id: con.id }, as(pc, true))).found, false, "a process controller's doesn't");
+  assert.equal((await run("get", { id: ags.id }, as(pc, true))).found, true, "agent specs are readable, so their names aren't withheld as words");
   sys.ont.remove("AF-T-RBAC"); sys.ont.remove("RDG-T-RBAC");
   const trade = await ac.run({ asset: "HLP-B" }, as(mw, true));
   assert.ok(trade.asFound.length > 0 && trade.procedure.medians.length > 0, "a millwright's assistant gets them");
