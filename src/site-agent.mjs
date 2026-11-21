@@ -13,6 +13,9 @@ import { ARTIFACT_KINDS } from "./boards.mjs";
 import { ASSESS_KINDS } from "./assess.mjs";
 
 const MAX_TURNS = 8;
+// asks to the Site Agent per person per day, a cost guard counted like the board cap (board-agent.mjs ASK_LIMIT)
+export const SITE_AGENT_DAILY = 30;
+export const SITE_AGENT_CAP_REFUSAL = `You have asked the Site Agent ${SITE_AGENT_DAILY} times today; you can ask again tomorrow.`;
 const SEVERITY = { high: 3, medium: 2, low: 1 };
 const ITEM_TYPES = new Set(["Structure", "MachinePlacement", "Valve"]);
 // On a board (plan phase 4, ruling 32): the model proposes cards; the board agent checks and places them.
@@ -177,7 +180,8 @@ Boards are where people worked a problem together: documents also finds a board'
   // propose: true (a board ask) offers put_on_board and returns its proposals, an empty list when Claude didn't answer
   // scrub: applied to all Claude reads, the first message and each tool result; by default the withholder and the
   // unnamer at the asker's view (Phase E review 2, K1), a board ask passes its own
-  async function ask({ question, viewer, preface = null, record = true, propose = false, scrub = forClaude(ont, ont.view(viewer)) }) {
+  // runId: the AgentRun this ask is recorded on, which delegated runs will hang off (floor story plan, Task 3)
+  async function ask({ question, viewer, preface = null, record = true, propose = false, scrub = forClaude(ont, ont.view(viewer)), runId = null }) {
     let r = null;
     if (client || llmEnabled()) {
       try { r = await claudeBrief(question, viewer, preface, propose, scrub); }

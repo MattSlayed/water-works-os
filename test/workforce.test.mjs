@@ -143,9 +143,9 @@ test("Procedure Steward flags steps, not people, once a week", () => {
   assert.deepEqual([...n[0].to].sort(), ["P-002", "P-003"]);
 });
 
-test("Ask answers where a project stands", () => {
+test("the Site Agent answers where a project stands", () => {
   const sys = createSystem({ seed: 7 });
-  const r = sys.runtime.run("Ask", { actingUser: SYS, mission: "Where is the CL-4 refurb?" });
+  const r = sys.runtime.run("Site Agent", { actingUser: SYS, mission: "Where is the CL-4 refurb?" });
   const a = r.outputs[0];
   assert.match(a.text, /Clarifier 4 scraper drive refurbishment/);
   assert.match(a.text, /2026-11-06/);

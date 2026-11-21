@@ -34,7 +34,8 @@ export const AGENT_SPECS = [
   v({ name: "Shift Cover", purpose: "Check Reg. 3630 process-controller class and lapsing competence for the next shift", trigger: { kind: "schedule", every: "daily and on roster change" }, tools: ["draft_document", "notify", "raise_alert"], autonomy: { draft_document: "act", notify: "act", raise_alert: "act" } }),
   v({ name: "Permit Guard", scopeKeys: [], whenToUse: "Use it to check who is in a hazardous zone without the competence or permit for it.", purpose: "Check people in hazardous zones against competence and permits", trigger: { kind: "event", on: "Presence or permit change" }, tools: ["raise_alert", "notify"], autonomy: { raise_alert: "act", notify: "act" } }),
   v({ name: "Drop Pack", purpose: "Keep the Blue Drop evidence pack current and list gaps", trigger: { kind: "schedule", every: "daily" }, tools: ["draft_document"], autonomy: { draft_document: "act" } }),
-  v({ name: "Ask", purpose: "Answer questions about the works from the ontology", trigger: { kind: "manual" }, tools: [], autonomy: {} }),
+  // the plant's front door (floor story design §1): assisted, never delegated to; its Claude loop is src/site-agent.mjs
+  v({ name: "Site Agent", purpose: "Answer questions about the works from the ontology", trigger: { kind: "manual" }, tools: [], autonomy: {}, mode: "assisted", delegable: false }),
   v({ name: "Chat Intake", purpose: "Turn a message on the works number into job steps, readings, issues, field notes and progress claims, and reply once", trigger: { kind: "event", on: "Inbound message" }, tools: ["start_execution", "complete_step", "raise_issue", "add_knowledge_note", "record_progress_claim", "send_message", "raise_deviation"], autonomy: { start_execution: "act", complete_step: "act", raise_issue: "act", add_knowledge_note: "act", record_progress_claim: "act", send_message: "act", raise_deviation: "propose" } }),
   v({ name: "Scribe", purpose: "Write the paperwork from what happened: job cards, issue close-outs and weekly project reports; submit only with consent", trigger: { kind: "event", on: "Job finished, issue done, or weekly for a project" }, tools: ["draft_document", "submit_document", "send_message", "notify"], autonomy: { draft_document: "act", submit_document: "act", send_message: "act", notify: "act" } }),
   v({ name: "Project Watch", purpose: "Keep projects and contracts visible: flag quiet ones daily and post a weekly status to the project group", trigger: { kind: "schedule", every: "daily; Fridays from 15:00 for the weekly status" }, tools: ["send_message", "notify"], autonomy: { send_message: "act", notify: "act" } }),
@@ -688,7 +689,8 @@ const LOGIC = {
     ctx.act("draft_document", { kind: "drop-pack", title: "Blue Drop evidence pack", body, data: { items } });
   },
 
-  Ask(ctx) {
+  // the Site Agent's deterministic answer, for its evals and a manual run (an ask goes through src/site-agent.mjs)
+  "Site Agent"(ctx) {
     const q = String(ctx.mission || "");
     const projects = projectsAsked(ctx, q);
     if (projects.length) {
@@ -1022,6 +1024,34 @@ export function createRuntime({ ont, tel, actions, audit, connectors = null, sta
     if (hs && hs.template && TEMPLATES[hs.template]) { specs.set(name, manifestFromSpec(hs)); logic.set(name, TEMPLATES[hs.template].run); }
   };
 
+  // a new AgentRun, numbered from the one counter so open() and run() never collide
+  function fresh(name, spec, opts, triggeredBy) {
+    // the run names its release next to its spec's version, so a v2 run reads as v2 (fix wave 1, T4)
+    const rel = releasedFor(ont, name), id = `RUN-${String(++n).padStart(5, "0")}`;
+    return {
+      id, contextId: opts.contextId || id, ...(opts.preview ? { preview: true } : {}), type: "AgentRun", agent: name, version: spec.version, releaseId: rel?.id ?? null, releaseVersion: rel?.version ?? null, trigger: opts.trigger || { kind: "manual" },
+      mission: opts.mission || null, scope: opts.scope || {}, actingUserId: opts.actingUser.id, triggeredBy, startedAt: new Date().toISOString(), plantTime: tel.now(),
+      read: [], sources: [], calls: [], reasoning: [], outputs: [], refusals: [], constraintHits: [], status: "running"
+    };
+  }
+
+  // An async agent (the Site Agent) opens its run, does its work and closes it; the run is stored when it closes, as run() does.
+  function open(name, opts = {}) {
+    const spec = specs.get(name);
+    if (!spec) throw new Error(`unknown agent ${name}`);
+    if (!opts.actingUser) throw new Error("actingUser required");
+    const r = { ...fresh(name, spec, opts, opts.actingUser.id), state: "WORKING", artifacts: [], minClearance: opts.actingUser.clearance, audience: opts.audience || null };
+    runs.push(r);
+    return r;
+  }
+  function close(r, { status = "completed", outputs = [], answerId = null } = {}) {
+    Object.assign(r, { status, outputs, answerId, endedAt: new Date().toISOString() });
+    r.state = runState(r);
+    r.artifacts = artifactsOf(r);
+    ont.upsert(r);
+    return r;
+  }
+
   function run(name, opts0 = {}, depth = 0) {
     studio(name);
     const spec = specs.get(name);
@@ -1033,12 +1063,7 @@ export function createRuntime({ ont, tel, actions, audit, connectors = null, sta
     // the builder swap would widen a board's clearance to the builder's (floor story §2: a board never widens)
     if (builder && String(opts0.actingUser.id).startsWith("BOARD:")) throw new Error("a board principal cannot run a studio agent");
     const opts = builder ? { ...opts0, actingUser: { id: builder.id, kind: "person", clearance: builder.clearance, role: builder.role } } : opts0;
-    // the run names its release next to its spec's version, so a v2 run reads as v2 (fix wave 1, T4)
-    const rel = releasedFor(ont, name), id = `RUN-${String(++n).padStart(5, "0")}`, r = {
-      id, contextId: opts.contextId || id, ...(opts.preview ? { preview: true } : {}), type: "AgentRun", agent: name, version: spec.version, releaseId: rel?.id ?? null, releaseVersion: rel?.version ?? null, trigger: opts.trigger || { kind: "manual" },
-      mission: opts.mission || null, scope: opts.scope || {}, actingUserId: opts.actingUser.id, triggeredBy: opts0.actingUser.id, startedAt: new Date().toISOString(), plantTime: tel.now(),
-      read: [], sources: [], calls: [], reasoning: [], outputs: [], refusals: [], constraintHits: [], status: "running"
-    };
+    const r = fresh(name, spec, opts, opts0.actingUser.id);
     let next = [];
     if (hs && ["paused", "retired"].includes(hs.state)) { r.status = "skipped"; r.reasoning.push(`${name} is ${hs.state}.`); }
     else try {
@@ -1082,7 +1107,7 @@ export function createRuntime({ ont, tel, actions, audit, connectors = null, sta
       if (hs) ont.upsert({ id: hs.id, type: "AgentSpec", tools: hs.tools.map((t) => (t.action === action ? { ...t, level } : t)) });
       return s;
     },
-    run,
+    run, open, close,
     // Debrief runs once when a work order closes, as the person whose action closed it (Phase E ruling 8); ids are the
     // objects a decision touched
     debriefClosed(ids, actingUser) {

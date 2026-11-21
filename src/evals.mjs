@@ -119,7 +119,7 @@ export const EVALS = {
     { name: "response gap closes when answered", prep: (s) => { for (const x of s.ont.list("Sample", (y) => !y.compliant)) s.ont.upsert({ id: x.id, type: "Sample", response: "Resampled; filter F07 backwashed" }); }, grader: "rule", check: (r, s) => drafts(s, "drop-pack")[0].data.items.find((i) => i.requirementId === "REQ-BD-INC").status === "met" },
     { name: "covers all five requirements", grader: "exact", value: (r, s) => drafts(s, "drop-pack")[0].data.items.length, expect: 5 }
   ],
-  Ask: [
+  "Site Agent": [
     { name: "answers about HLP-B", prep: () => ({ mission: "How is HLP-B doing?" }), grader: "rule", check: (r) => /HLP-B/.test(r.outputs[0].text) },
     { name: "answers about F07", prep: () => ({ mission: "Status of F07?" }), grader: "rule", check: (r) => /F07/.test(r.outputs[0].text) },
     { name: "says so when nothing matches", prep: () => ({ mission: "how are things" }), grader: "rule", check: (r) => /could not find/.test(r.outputs[0].text) },
@@ -180,7 +180,7 @@ export const EVALS = {
     { name: "puts 0.42 to each c-author holder from six holds and four fires", prep: stewardHolds, grader: "rule", check: (r, s) => { const g = s.ont.list("Suggestion", (x) => x.signal === "agent-pattern"); return g.length === 3 && g.every((x) => x.proposal.params.params.backwashMinRisk === 0.42); } },
     { name: "is quiet when nobody has overridden anything", prep: noSeededHistory, grader: "exact", value: (r, s) => s.ont.list("Suggestion", (x) => x.signal === "agent-pattern").length, expect: 0 },
     { name: "names roles and dates, never people", prep: stewardHolds, grader: "rule", check: (r, s) => s.ont.list("Suggestion", (x) => x.signal === "agent-pattern").every((x) => !/P-\d{3}/.test(x.basis) && !s.ont.list("Person").some((p) => x.basis.includes(p.name))) },
-    { name: "never releases a version itself", prep: stewardHolds, grader: "exact", value: (r, s) => s.ont.list("AgentRelease").length + s.ont.list("LearnedEval").length, expect: 1 }
+    { name: "never releases a version itself", prep: stewardHolds, grader: "exact", value: (r, s) => s.ont.list("AgentRelease", (x) => x.agent === "Process Watch").length + s.ont.list("LearnedEval").length, expect: 1 }
   ]
 };
 

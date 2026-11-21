@@ -133,7 +133,8 @@ export function packSources(ont) {
     requirements: v.list("Requirement", (r) => !r.projectId).map((r) => ({ id: r.id, framework: r.framework, criterion: r.criterion })).sort(sortBy("id")),
     frameworks: [...new Map(v.list("Requirement", (r) => r.projectId).map((r) => [`${r.framework}|${r.zoneId}`, { framework: r.framework, zoneId: r.zoneId ?? null }])).values()].sort((a, b) => `${a.framework}|${a.zoneId}`.localeCompare(`${b.framework}|${b.zoneId}`)),
     agents: v.list("AgentSpec", (s) => !s.builderId).map((s) => ({ id: s.id, name: s.name, purpose: s.purpose })).sort(sortBy("name")),
-    agentSkills: [...new Set(ont.list("AgentRelease").map((r) => r.agent))].map((a) => releasedFor(ont, a)).filter(Boolean)
+    // the Site Agent's skill is its own loop's text (delegation, its tools), not for an outside assistant, and stays out of the 4 KB layer 0
+    agentSkills: [...new Set(ont.list("AgentRelease", (r) => r.agent !== "Site Agent").map((r) => r.agent))].map((a) => releasedFor(ont, a)).filter(Boolean)
       .map((r) => ({ agent: r.agent, slug: r.agent.toLowerCase().replace(/\W+/g, "-"), version: r.version, skill: r.skill })).sort(sortBy("slug")),
     constraints: HARD_CONSTRAINTS.map((c) => ({ ...c })),
     verifiers: [...VERIFIERS],

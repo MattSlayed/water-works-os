@@ -28,8 +28,8 @@ import { sceneGrid } from "./scenes.mjs";
 import { liveStats } from "./geolive.mjs";
 import { handleMcp } from "./mcp-server.mjs";
 import { createKgTools } from "./kg/tools.mjs";
-import { createSiteAgent } from "./site-agent.mjs";
-import { createBoardAgent, ASK_LIMIT } from "./board-agent.mjs";
+import { createSiteAgent, SITE_AGENT_DAILY, SITE_AGENT_CAP_REFUSAL } from "./site-agent.mjs";
+import { createBoardAgent, ASK_LIMIT, saToday } from "./board-agent.mjs";
 import { projectIndicators } from "./project-indicators.mjs";
 import { figureFor } from "./figures.mjs";
 import { nOf, changedAreas } from "./project-snapshot.mjs";
@@ -183,6 +183,14 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     policies: rank(v.clearance) >= rank("manager") ? ont.list("McpClientPolicy").map((p) => ({ clientId: p.clientId, privateRecords: p.privateRecords === true, at: p.at })) : null
   });
   const siteAgent = createSiteAgent({ ont, tel, tools: kgTools, client: siteAgentClient });
+  // shortcut: the Site Agent's daily cap lives in memory like the board cap, so a restart resets it (a cost guard, not a safety rule)
+  const asks = new Map();
+  const countAsk = (v) => {
+    const d = saToday(), k = `${v.id}|${d}`, n = asks.get(k) || 0;
+    if (n >= SITE_AGENT_DAILY) throw new HttpError(429, SITE_AGENT_CAP_REFUSAL);
+    for (const x of asks.keys()) if (!x.endsWith(`|${d}`)) asks.delete(x);
+    asks.set(k, n + 1);
+  };
   // an assessment artifact reads the board's own trend source, as the assess route does
   const boardAgent = createBoardAgent({ ont, tel, actions, siteAgent, read: (id, w) => readHistory({ tel, ont, historian: sys.historian }, id, w) });
   const workforce = () => [ont.list("Execution"), ont.list("Procedure"), ont.list("Issue"), ont.list("KnowledgeNote")];
@@ -824,7 +832,14 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     ["POST", /^\/api\/plant\/ask$/, async (v, m, url, req) => {
       const q = (await body(req)).question;
       if (typeof q !== "string" || !q.trim() || q.length > 500) throw new HttpError(400, "question must be 1-500 characters");
-      return siteAgent.ask({ question: q.trim(), viewer: v });
+      countAsk(v);
+      // each ask is a Site Agent run; the question is the asker's, so the run is theirs to read (managers see every audience)
+      const run = runtime.open("Site Agent", { actingUser: v, trigger: { kind: "ask" }, mission: q.trim(), audience: [v.id] });
+      let r;
+      try { r = await siteAgent.ask({ question: q.trim(), viewer: v, runId: run.id }); }
+      catch (e) { runtime.close(run, { status: "failed" }); throw e; }
+      runtime.close(run, { outputs: [{ kind: "answer", ref: r.answerId, cites: r.citations.map((c) => c.id) }], answerId: r.answerId });
+      return { ...r, runId: run.id };
     }],
     ["POST", /^\/api\/copilot\/open$/, async (v, m, url, req) => {
       const b = await body(req);

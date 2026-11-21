@@ -23,7 +23,7 @@ export function specFromManifest(m) {
     reads: [{ source: "telemetry", freshnessMin: 30 }, { source: "objects", freshnessMin: null }, ...(m.reads || []).map((r) => ({ freshnessMin: null, ...r }))],
     tools: m.tools.map((action) => ({ action, level: m.autonomy[action], enabled: true })),
     constraints: [...HARD_IDS], approver: m.approver || { clearanceOf: "action" }, backup: null, escalateAfterMin: null, onTimeout: "hold",
-    exclusions: [], mode: "bounded", promotion: { minCases: 20, minAgreePct: 90, maxBreaches: 0, maxStalePct: 5 },
+    exclusions: [], mode: m.mode || "bounded", promotion: { minCases: 20, minAgreePct: 90, maxBreaches: 0, maxStalePct: 5 },
     state: "live", killedAt: null, killedBy: null
   };
 }

@@ -29,7 +29,7 @@ test("v1 is seeded once with today's value", () => {
   assert.match(r.hash, /^[0-9a-f]{64}$/);
   assert.equal(releasedFor(sys.ont, "Process Watch").id, r.id);
   assert.deepEqual(ensureReleases(sys.ont, NOW), []);
-  assert.equal(sys.ont.list("AgentRelease").length, 1);
+  assert.equal(sys.ont.list("AgentRelease").length, 2); // Process Watch and the Site Agent
 });
 
 test("paramOf falls back to the default with no release", () => {
@@ -310,7 +310,7 @@ test("out-of-bounds, unknown and non-number settings are refused naming the boun
   assert.match(propose(sys, {}).reason, /no change/);
   assert.match(propose(sys, { backwashMinRisk: 0.35 }).reason, /no change/);
   assert.match(propose(sys, { backwashMinRisk: 0.4 }, FDE, { agent: "Asset Watch" }).reason, /no adjustable settings/);
-  assert.equal(sys.ont.list("AgentRelease").length, 1);
+  assert.equal(sys.ont.list("AgentRelease").length, 2); // Process Watch and the Site Agent
 });
 
 test("a second open draft is refused", () => {
@@ -325,7 +325,7 @@ test("a failing replay is refused without overrideReason and accepted with it", 
   const no = propose(sys, { backwashMinRisk: 0.36 });
   assert.equal(no.status, "refused");
   assert.ok(no.reason.includes(hold) && /fail 1 of 1 past decisions/.test(no.reason), no.reason);
-  assert.equal(sys.ont.list("AgentRelease").length, 1);
+  assert.equal(sys.ont.list("AgentRelease").length, 2); // Process Watch and the Site Agent
   const ok = propose(sys, { backwashMinRisk: 0.36 }, FDE, { overrideReason: "the sensor on F1 was wrong that day" });
   assert.equal(ok.status, "done", JSON.stringify(ok));
   const d = sys.ont.get(ok.decision.objects[0]);
@@ -379,7 +379,7 @@ test("rollback releases the old value as v3, and the history records proposedRol
   assert.equal(v3.decision.objects[0], "AGR-process-watch-v3", JSON.stringify(v3));
   assert.equal(releaseOf(sys, "AGR-process-watch-v3").status, "done");
   assert.equal(paramOf(sys.ont, "Process Watch", "backwashMinRisk"), 0.35);
-  const hist = sys.ont.list("AgentRelease").sort((a, b) => a.version - b.version);
+  const hist = sys.ont.list("AgentRelease", (r) => r.agent === "Process Watch").sort((a, b) => a.version - b.version);
   assert.deepEqual(hist.map((r) => r.state), ["superseded", "superseded", "released"]);
   assert.deepEqual(hist.map((r) => r.proposedRole), [null, "forward_deployed_engineer", "forward_deployed_engineer"]);
   assert.equal(sys.ont.get("AGR-process-watch-v3").basedOn, "AGR-process-watch-v2");
@@ -755,7 +755,7 @@ test("F4: reversing an older release once a newer one is released is refused; on
   const out = reverseBy(sys, r2.decision.id);
   assert.equal(out.status, "refused", JSON.stringify(out));
   assert.match(out.reason, /a newer version is released; propose a new version to change it/);
-  assert.deepEqual(sys.ont.list("AgentRelease", (r) => r.state === "released").map((r) => r.id), ["AGR-process-watch-v3"]);
+  assert.deepEqual(sys.ont.list("AgentRelease", (r) => r.agent === "Process Watch" && r.state === "released").map((r) => r.id), ["AGR-process-watch-v3"]);
   // the latest release still reverses
   const s2 = createSystem({ seed: 7 }), r = releaseOf(s2, propose(s2, { backwashMinRisk: 0.42 }).decision.objects[0]);
   assert.notEqual(reverseBy(s2, r.decision.id).status, "refused");
