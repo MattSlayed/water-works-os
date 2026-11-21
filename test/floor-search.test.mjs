@@ -172,3 +172,15 @@ test("the search schema offers semantic", () => {
   assert.deepEqual(t.inputSchema.properties.semantic, { type: "boolean" });
   assert.match(t.description, /semantic/i);
 });
+
+test("more is set when semantic hits overflow limit", async () => {
+  const notes = ["KN-MORE-1", "KN-MORE-2", "KN-MORE-3", "KN-MORE-4"];
+  for (const id of notes) sys.ont.upsert({ id, type: "KnowledgeNote", text: `note ${id}`, status: "stable", verified: [{ by: "P-002" }] });
+  // an index that honours k, as createIndex does: every hit is above the floor and no word of q matches lexically
+  const fake = (n) => ({ query: async (view, q, k) => notes.slice(0, n).filter((id) => view.get(id)).map((id, i) => ({ id, score: 0.9 - i / 10 })).slice(0, k) });
+  const op = as("P-043"), q = "zzqxw";
+  const over = await search({ q, limit: 3 }, op, kit(sys, fake(4)));
+  assert.deepEqual(ids(over), notes.slice(0, 3));
+  assert.equal(over.more, true, "a fourth hit above the floor exists");
+  assert.equal((await search({ q, limit: 3 }, op, kit(sys, fake(3)))).more, undefined, "exactly limit hits is complete");
+});

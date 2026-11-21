@@ -349,7 +349,8 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
         // semantic recall scores only what this viewer sees, of the types asked for: filtered first, ranked and counted after.
         // An embedder that is down leaves the lexical answer (floor story Review Focus 5)
         const want = [].concat(types ?? []), mine = { get: (id) => (sees(view, id) && (!want.length || want.includes(view.get(id).type)) ? view.get(id) : null) };
-        const near = index && semantic !== false && String(q ?? "").trim() ? await index.query(mine, q, limit).catch(() => []) : [];
+        // limit + 1: one hit past limit is what tells more apart from a complete list
+        const near = index && semantic !== false && String(q ?? "").trim() ? await index.query(mine, q, limit + 1).catch(() => []) : [];
         const merged = new Map(lexical.map((h) => [h.id, h]));
         for (const n of near) {
           const h = merged.get(n.id), o = view.get(n.id);
