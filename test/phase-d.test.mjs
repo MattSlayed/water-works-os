@@ -447,6 +447,11 @@ test("Live run D1: a turn never claims a card it didn't make; what wasn't placed
   assert.deepEqual(r.made, []);
   assert.equal(turn.refused?.length, 1);
   assert.match(html(turn), /Not put on the board: card \(no card was proposed\)/);
+  // other wordings of the same claim (live re-check 2026-11-21: "added … to the board" slipped past)
+  for (const c of ["I've added a figure of HLP-B to the board [POS-HLP-B].", "Placed a 3D view onto your board [POS-HLP-B].", "Added the wear ring to this board [POS-HLP-B]."]) {
+    ({ turn } = await turnOf(board(), [said(c)]));
+    assert.equal(turn.refused?.length, 1, c);
+  }
   // a plain answer that claims nothing gets no footer
   ({ turn } = await turnOf(board(), [said("HLP-B runs at 52 Hz [POS-HLP-B].")]));
   assert.equal(turn.refused, undefined);

@@ -562,6 +562,11 @@ test("outside asset_context: past jobs only for roles whose work needs them; ins
   assert.deepEqual(out.procedure.medians, []);
   assert.match(out.withheld, /past jobs/i, "the assistant is told why, so it does not guess");
   assert.ok(out.specs.length && out.safety, "the rest of the briefing stays");
+  // the brief's last-time line keeps the job but says nothing of its readings, rather than a false "no readings" (live re-check R-B1)
+  const lastOf = (c) => (c.brief?.lines || []).map((l) => l.text ?? l).find((t) => /^Last time:/.test(t));
+  assert.ok(lastOf(inside) && /reading/.test(lastOf(inside)), "inside, the line counts the readings");
+  assert.ok(lastOf(out), "the last job is still named");
+  assert.doesNotMatch(lastOf(out), /reading|first time right/);
   const trade = await ac.run({ asset: "HLP-B" }, as(mw, true));
   assert.ok(trade.asFound.length > 0 && trade.procedure.medians.length > 0, "a millwright's assistant gets them");
   assert.equal(trade.withheld, undefined);

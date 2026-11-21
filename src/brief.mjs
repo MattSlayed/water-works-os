@@ -43,7 +43,9 @@ const item = (text, refs) => ({ text, refs: refs.filter(Boolean) });
 // Source text never enters it: only titles, dates and names. jobs are the asset's pastJobs summaries; a caller holding the
 // whole ontology passes pastJobs(ont, view, assetId), so a job the view cannot see as an Execution still counts its readings.
 // names: false leaves the confirmer's name out, for asset_context, which goes to the agents (review 1, M2).
-export function jobBrief(view, workOrderId, { execution = null, now = null, jobs = null, names = true } = {}) {
+// readings: false when the reader's role doesn't get past jobs (an outside assistant, product owner 2026-11-21): the last
+// job is still named, its readings left unsaid rather than told as "no readings" (live re-check R-B1)
+export function jobBrief(view, workOrderId, { execution = null, now = null, jobs = null, names = true, readings = true } = {}) {
   const wo = view.get(workOrderId);
   if (!wo || wo.type !== "WorkOrder") return null;
   const asset = view.get(wo.assetId);
@@ -84,7 +86,7 @@ export function jobBrief(view, workOrderId, { execution = null, now = null, jobs
     // as-found readings are what was found before the work, not its result (review 1, M3); the year when it is not this one (M6)
     const year = now && String(last.at).slice(0, 4) !== String(now).slice(0, 4) ? ` ${String(last.at).slice(0, 4)}` : "";
     const told = !n ? "no readings" : sum.from === "AsFound" ? `${n} as-found reading${s}, ${out} outside band` : `${n} reading${s}, ${out ? "not first time right" : "first time right"}`;
-    lastText = `Last time: ${last.workOrderId} "${lw.title}" in ${MONTHS[Number(String(last.at).slice(5, 7)) - 1]}${year}, ${told}.`;
+    lastText = `Last time: ${last.workOrderId} "${lw.title}" in ${MONTHS[Number(String(last.at).slice(5, 7)) - 1]}${year}${readings ? `, ${told}` : ""}.`;
     lastAt = last.at; lastRef = last.workOrderId;
   }
   const finding = last && view.list("Finding", (f) => f.verified && f.workOrderId === last.workOrderId).sort(newestFirst("at"))[0];

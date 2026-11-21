@@ -98,7 +98,7 @@ const noteText = (t) => { if (typeof t !== "string" || t.length > 4000) throw ne
 
 export const REFUSED = { parts: "a 3D view shows plant items, and these parts have no figure", level: "not on record at this board's level", full: "the board is full", cant: "it can't sit on this board", there: "it is already on the board", none: "no card was proposed" };
 // a reply that says it put something on the board (live run 2026-11-21 D1): with nothing made or refused, the turn says so
-const CLAIMS_CARD = /\b(put|placed|added)\b[^.]*\bon (the|this|your) board\b/i;
+const CLAIMS_CARD = /\b(put|placed|added|pinned|dropped)\b[^.]*\b(on|onto|to) (the|this|your) board\b/i;
 // Applies one operation to a copy of the board. Edits to the same card are last-write-wins; an edit to a card that
 // went away after the client's version is stale (409). serverMade: only the assess route and the board agent set it.
 export function applyOp(ont, board, op, { actor, at, version, serverMade = false }) {

@@ -101,7 +101,7 @@ export function assetContext(ont, viewer, assetId, { now = null, jobs: withJobs 
   // the job to brief (review 1, I1): the one under way, then scheduled or open, then requested; the earlier planned breaks a tie
   const rank = (w) => ({ in_progress: 0, scheduled: 1, open: 1, requested: 2 })[w.state] ?? 3;
   const openWork = view.list("WorkOrder", (w) => w.assetId === asset.id && !["closed", "cancelled"].includes(w.state)).sort((a, b) => rank(a) - rank(b) || String(a.planned).localeCompare(String(b.planned)));
-  const open = openWork[0], jobs = withJobs ? pastJobs(ont, view, asset.id) : [], brief = open && jobBrief(view, open.id, { now, jobs, names: false });
+  const open = openWork[0], jobs = withJobs ? pastJobs(ont, view, asset.id) : [], brief = open && jobBrief(view, open.id, { now, jobs, names: false, readings: withJobs });
   const proc = F.currentProcedure(view.list("Procedure"), asset.template);
   // medians over the done runs on assets and work orders the viewer sees (as pastJobs); performanceFor names no person for a procedure scope
   const perf = proc && withJobs && F.performanceFor({ procedureId: proc.id }, ont.list("Execution", (e) => !!view.get(e.assetId) && !!view.get(e.workOrderId)), [proc], [], []);
