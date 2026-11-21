@@ -4,7 +4,8 @@ import { rank, PEOPLE } from "./ontology.mjs";
 import { currentProcedure, stepLock, isolationOf, bandCheck, partNamesIn, stepRequires, staleAfter, reviewEvent, isStale, stepNamed, verifiedIso, assetIsolation, pointIso, qualifies, grantable } from "./functions.mjs";
 import { packageHash, currentPlantModel, writePlant } from "./plant.mjs";
 import { specFor, specId, promotionGap, MODES, checkWrite, approvalTerms, expectedEffect, shadowId } from "./harness.mjs";
-import { REASON_CODES, SETTINGS, V1_SKILL, releaseHash, releasedFor, casesFor, replayCases } from "./agent-release.mjs";
+import { REASON_CODES, SETTINGS, V1_SKILL, releaseHash, releasedFor, casesFor, replayCases, skillFor } from "./agent-release.mjs";
+import { unnamer } from "./kg/tools.mjs";
 import { digestDoc } from "./digest.mjs";
 import { jobBrief, readingNeed, pastJobs, noteScopeText } from "./brief.mjs";
 import { validateStatement, replay } from "./studio.mjs";
@@ -1515,6 +1516,10 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
 // graph holds it now (a snapshot of its sources, rendered per viewer when served); a manager releases it, by hand, and the
 // released one before it is superseded. The snapshot holds every zone, so the pack object is kept at engineer and above.
 export { VERIFIERS };
+// An agent's open steward suggestions close for every holder once one is adopted (the adopter's own is accepted) or a new
+// version is released (their key names the old one); returns the undos, so reversing the action reopens them.
+const closeAgentSuggestions = (ont, agent, ctx, why, adoptedId = null) => ont.list("Suggestion", (x) => x.signal === "agent-pattern" && x.state === "open" && String(x.key).startsWith(`${agent}|`))
+  .map((x) => x.id === adoptedId && x.personId === ctx.actor.id ? setProps(ont, x.id, { state: "accepted", acceptedAt: ctx.now() }) : setProps(ont, x.id, { state: "dismissed", dismissedAt: ctx.now(), dismissReason: why }));
 Object.assign(ACTIONS, {
   propose_context_pack: def("act", "human", ["reason"], (ont, p, ctx) => {
     const today = ctx.now().slice(0, 10);
@@ -1555,17 +1560,21 @@ Object.assign(ACTIONS, {
     if (typeof p.skill === "string" && p.skill.length > 3500) throw new Error(`skill is ${p.skill.length} characters; the limit is 3500`);
     const all = ont.list("AgentRelease", (r) => r.agent === agent), cur = releasedFor(ont, agent);
     if (all.some((r) => r.state === "draft")) throw new Error(`${agent} already has an open draft; release or withdraw it first`);
-    const base = cur?.params ?? Object.fromEntries(Object.entries(reg).map(([k, s]) => [k, s.default])), params = { ...base, ...p.params };
-    if (same(params, base)) throw new Error("no change from the released version");
+    const base = cur?.params ?? Object.fromEntries(Object.entries(reg).map(([k, s]) => [k, s.default])), params = { ...base, ...p.params }, was = cur?.skill ?? V1_SKILL[agent];
+    // an engineer's own text may name a person, and it reaches the pack and outside assistants; without one, the backwash line
+    // is rebuilt from the new setting so the skill never says another number than the agent runs
+    const skill = typeof p.skill === "string" ? unnamer(ont)(p.skill) : skillFor(agent, was, params);
+    if (same(params, base) && (typeof p.skill !== "string" || skill === was)) throw new Error("no change from the released version");
     const { cases, unreplayable } = casesFor(ont, agent), rep = replayCases(cases, agent, params);
     if (rep.failed.length && !p.overrideReason) throw new Error(`these settings fail ${rep.failed.length} of ${rep.total} past decisions (${rep.failed.slice(0, 5).join(", ")}); fix them or give an overrideReason`);
-    const version = Math.max(0, ...all.map((r) => r.version)) + 1, skill = typeof p.skill === "string" ? p.skill : cur?.skill ?? V1_SKILL[agent];
+    const version = Math.max(0, ...all.map((r) => r.version)) + 1;
     const d = create(ont, { id: `AGR-${agent.toLowerCase().replace(/\W+/g, "-")}-v${version}`, type: "AgentRelease", agent, version, state: "draft", skill, params, basedOn: cur?.id ?? null, proposedBy: ctx.actor.id, proposedRole: ont.get(ctx.actor.id)?.role ?? null,
       releasedBy: null, reason: String(p.reason).slice(0, 500), ...(p.overrideReason ? { overrideReason: String(p.overrideReason).slice(0, 500) } : {}), ...(p.fromSuggestion ? { fromSuggestion: String(p.fromSuggestion).slice(0, 80) } : {}),
-      evidence: cases.map((c) => c.id), tests: { passed: rep.passed, total: rep.total, unreplayable }, hash: releaseHash({ agent, version, skill, params }), minClearance: "engineer", created: ctx.now() }, [["REVISES", cur?.id]]);
+      evidence: cases.map((c) => c.id), tests: { passed: rep.passed, total: rep.total, unreplayable, seeded: cases.filter((c) => ont.get(c.id)?.seeded).length }, hash: releaseHash({ agent, version, skill, params }), minClearance: "engineer", created: ctx.now() }, [["REVISES", cur?.id]]);
     const message = `${ont.get(ctx.actor.id)?.name || ctx.actor.id} proposed ${agent} v${version}: ${String(p.reason).slice(0, 300)}. Release it with release_agent_release.`;
     const notes = ont.list("Person", (x) => x.role === "works_manager").map((x) => create(ont, { id: nextId("NTF"), type: "Notification", to: [x.id], audience: [x.id], minClearance: null, message, aboutId: d.id, at: ctx.now() }).id);
-    return { objects: [d.id, ...notes], revert: () => { if (ont.get(d.id).state !== "draft") throw new Error(`${d.id} is ${ont.get(d.id).state}; propose a new version to change it`); setProps(ont, d.id, { state: "withdrawn" }); for (const n of notes) if (ont.get(n)) ont.remove(n); } };
+    const reopen = p.fromSuggestion ? closeAgentSuggestions(ont, agent, ctx, "adopted by a colleague", String(p.fromSuggestion)) : [];
+    return { objects: [d.id, ...notes], revert: () => { if (ont.get(d.id).state !== "draft") throw new Error(`${d.id} is ${ont.get(d.id).state}; propose a new version to change it`); setProps(ont, d.id, { state: "withdrawn" }); for (const n of notes) if (ont.get(n)) ont.remove(n); reopen.forEach((f) => f()); } };
   }, "engineer"),
   release_agent_release: def("act", "human", ["releaseId", "hash"], (ont, p, ctx) => {
     const next = typeof p.releaseId === "string" ? ont.get(p.releaseId) : null;
@@ -1576,6 +1585,11 @@ Object.assign(ACTIONS, {
     if (p.hash !== releaseHash(next)) throw new Error(`${next.id} changed since you read it; reload it before releasing`);
     const undo = [setProps(ont, next.id, { state: "released", releasedBy: ctx.actor.id, releasedAt: ctx.now() })];
     if (prev) undo.push(setProps(ont, prev.id, { state: "superseded" }));
-    return { objects: [next.id, ...(prev ? [prev.id] : [])], revert: () => undo.forEach((f) => f()) };
+    undo.push(...closeAgentSuggestions(ont, next.agent, ctx, "a new version was released"));
+    return { objects: [next.id, ...(prev ? [prev.id] : [])], revert: () => {
+      // undoing an older release once a newer one stands would leave two versions released
+      if (releasedFor(ont, next.agent)?.id !== next.id) throw new Error("a newer version is released; propose a new version to change it");
+      undo.forEach((f) => f());
+    } };
   }, "manager")
 });

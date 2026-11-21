@@ -1143,11 +1143,12 @@ const views = {
       const same = sp && Object.entries(params).every(([k, v]) => sp.params?.[k] === v); // the steward's own numbers: its skill text and id ride along
       const b = f.querySelector("button[type=submit]"); b.disabled = true;
       try {
-        await api("/api/actions/propose_agent_release", { method: "POST", body: { params: { agent, params, reason: f.querySelector("[data-release-reason]").value.trim(), ...(same ? { skill: sp.skill, fromSuggestion: sug.id } : {}) } } });
-        if (same) await api("/api/actions/accept_suggestion", { method: "POST", body: { params: { suggestionId: sug.id } } }).catch(() => {});
+        // adopting the steward's own numbers accepts its suggestion in the same action (and closes the colleagues' copies)
+        const overrideReason = f.querySelector("[data-override-reason]").value.trim();
+        await api("/api/actions/propose_agent_release", { method: "POST", body: { params: { agent, params, reason: f.querySelector("[data-release-reason]").value.trim(), ...(overrideReason ? { overrideReason } : {}), ...(same ? { skill: sp.skill, fromSuggestion: sug.id } : {}) } } });
         toast("Draft proposed. The works manager releases it.");
         await drawAdapt();
-      } catch (err) { toast(err.message); b.disabled = false; }
+      } catch (err) { toast(/overrideReason/.test(err.message) ? `${err.message.split(";")[0]}. Fill in the override reason to propose it anyway.` : err.message); b.disabled = false; }
     });
     view.querySelectorAll("select[data-agent]").forEach((s) => s.addEventListener("change", async () => {
       try { await api(`/api/agents/${encodeURIComponent(s.dataset.agent)}/autonomy`, { method: "PUT", body: { action: s.dataset.action, level: s.value } }); toast(`${s.dataset.agent}: ${s.dataset.action} set to ${s.value}.`); } catch (e) { toast(e.message); }

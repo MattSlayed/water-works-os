@@ -11,7 +11,7 @@ export const MIN_CASES = 10; // a version with fewer resolved proposals is too t
 
 // Process Watch backwash proposals only (the one place a reason code means something today)
 export const chipsHtml = (p) => p?.actorId === "Process Watch" && p.action === "request_setpoint_change"
-  ? `<div class="btns" role="group" aria-label="Why">${Object.entries(REASONS).map(([c, l]) => `<button type="button" class="btn chip" data-chip="${c}" data-id="${esc(p.id)}">${esc(l)}</button>`).join("")}<input type="hidden" data-reasoncode="${esc(p.id)}"></div>`
+  ? `<div class="btns" role="group" aria-label="Why">${Object.entries(REASONS).map(([c, l]) => `<button type="button" class="btn chip" data-chip="${c}" data-id="${esc(p.id)}" aria-pressed="false">${esc(l)}</button>`).join("")}<input type="hidden" data-reasoncode="${esc(p.id)}"></div>`
   : "";
 // free text stays; empty text or another chip's label is replaced, so the words and the code never disagree
 export const chipFill = (code, reason) => ({ reasonCode: code, reason: !reason.trim() || Object.values(REASONS).includes(reason.trim()) ? REASONS[code] : reason });
@@ -46,8 +46,9 @@ export function adaptHtml(agent, a) {
     ${a.handover.length ? `<p class="meta">Who adapts it: ${a.handover.map((h) => `${esc(h.quarter)}: ${esc(h.byFde)} by the forward deployed engineer, ${esc(h.byPlant)} by the plant, ${esc(h.fromSteward)} from the steward`).join("; ")}.</p>` : ""}
     ${a.drafts.length ? `<ul class="list">${a.drafts.map((d) => `<li>${pillish("draft")} v${esc(d.version)}: ${changes(d, a)}, proposed by ${esc(roleLabel(d.proposedRole))}; ${esc(tested(d.tests))}. A works manager releases it in Work, Approvals.</li>`).join("")}</ul>` : ""}
     ${a.history.length > 1 ? `<details class="stmt"><summary>Release history</summary><ul class="list">${a.history.map((h) => `<li>v${esc(h.version)} ${esc(h.state)}${h.proposedRole ? `, proposed by ${esc(roleLabel(h.proposedRole))}` : ""}${h.releasedBy ? `, released by ${esc(roleLabel(h.releasedBy))}` : ""}: ${esc(h.reason)}</li>`).join("")}</ul></details>` : ""}
-    ${a.mayPropose ? `<form data-propose-release="${esc(agent)}">${a.suggestion ? `<p class="meta">Prefilled from the Agent Steward: ${esc(a.suggestion.title)}</p>` : ""}${fields}
+    ${a.drafts.length ? `<p class="meta">Draft v${esc(a.drafts.at(-1).version)} waiting for release.</p>` : a.mayPropose ? `<form data-propose-release="${esc(agent)}">${a.suggestion ? `<p class="meta">Prefilled from the Agent Steward: ${esc(a.suggestion.title)}</p>` : ""}${fields}
       <label class="field">Reason<input data-release-reason maxlength="500" required value="${esc(s?.reason ?? "")}"></label>
+      <label class="field">Override reason (needed if past decisions fail)<input data-override-reason maxlength="500"></label>
       <div class="btns"><button class="btn primary" type="submit">Propose this change</button></div></form>` : `<p class="meta">Proposing a change needs the c-author competence.</p>`}</div>`;
 }
 const pillish = (t) => `<span class="pill">${esc(t)}</span>`;
@@ -55,7 +56,9 @@ const pillish = (t) => `<span class="pill">${esc(t)}</span>`;
 // Work > Approvals, a manager only: each draft with its test result and the hash it was read at
 export function agentChangesHtml(list) {
   const rows = list.filter((a) => a.mayRelease).flatMap((a) => a.drafts.map((d) => `<li><div class="row"><b>${esc(a.agent)} v${esc(d.version)}</b><span class="meta">${esc(d.id)}</span></div>
-    <div>${changes(d, a)}</div><div class="meta">Proposed by ${esc(roleLabel(d.proposedRole))}${d.fromSuggestion ? " from the Agent Steward's suggestion" : ""}: ${esc(d.reason)}. ${d.tests ? `${esc(d.tests.passed)} of ${esc(d.tests.total)} past decisions pass.` : "Not replayed."}${d.overrideReason ? ` Override: ${esc(d.overrideReason)}.` : ""}</div>
+    <div>${changes(d, a)}</div><div class="meta">Proposed by ${esc(roleLabel(d.proposedRole))}${d.fromSuggestion ? " from the Agent Steward's suggestion" : ""}: ${esc(d.reason)}. ${d.tests ? `${esc(d.tests.passed)} of ${esc(d.tests.total)} past decisions pass${d.tests.seeded ? ` (${esc(d.tests.seeded)} seeded history)` : ""}.` : "Not replayed."}${d.overrideReason ? ` Override: ${esc(d.overrideReason)}.` : ""} Hash ${esc(String(d.hash ?? "").slice(0, 12))}.</div>
+    ${d.skill != null ? `<div class="meta">The skill text it releases:</div><pre class="skill" style="white-space:pre-wrap">${esc(d.skill)}</pre>` : ""}
+    ${a.released?.skill && a.released.skill !== d.skill ? `<details class="stmt"><summary>Released v${esc(a.released.version)} text, to compare</summary><pre class="skill" style="white-space:pre-wrap">${esc(a.released.skill)}</pre></details>` : ""}
     <div class="btns"><button class="btn primary" data-release-id="${esc(d.id)}" data-release-hash="${esc(d.hash)}">Release</button></div></li>`));
   return rows.length ? `<section class="panel" id="agentchanges" style="margin-bottom:12px"><h2>Agent changes · ${rows.length}</h2><p class="meta">A draft changes how an agent behaves once released. The hash shown is the version you read.</p><ul class="list">${rows.join("")}</ul></section>` : "";
 }

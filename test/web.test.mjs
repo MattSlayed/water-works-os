@@ -574,6 +574,7 @@ test("reason chips show on a Process Watch backwash proposal only, and a chip fi
   for (const c of ["already-requested", "not-needed-yet", "sensor-wrong", "other"]) assert.ok(html.includes(`data-chip="${c}"`), c);
   assert.equal(chipsHtml({ ...pw, actorId: "Scribe" }), "");
   assert.equal(chipsHtml({ ...pw, action: "close_issue" }), "");
+  assert.equal((html.match(/aria-pressed="false"/g) || []).length, 4, "F8: each chip starts unpressed");
   assert.deepEqual(chipFill("sensor-wrong", ""), { reasonCode: "sensor-wrong", reason: "sensor looks wrong" });
   assert.deepEqual(chipFill("sensor-wrong", "turbidity meter drifting"), { reasonCode: "sensor-wrong", reason: "turbidity meter drifting" });
 });
@@ -606,12 +607,19 @@ test("the adapt panel shows the setting, 'too few cases' under 10 per version, a
   assert.match(html, /What the floor is telling us/);
   assert.equal((html.match(/too few cases/g) || []).length, 1, "only v1 has fewer than 10");
   assert.match(html, /not needed yet/);
-  assert.match(html, /data-propose-release="Process Watch"/);
-  assert.ok(!/data-propose-release/.test(adaptHtml("Process Watch", { ...payload, mayPropose: false })));
+  assert.ok(!/data-propose-release/.test(html) && /Draft v2 waiting for release/.test(html), "no second proposal while a draft is open (F5)");
+  const open = adaptHtml("Process Watch", { ...payload, drafts: [] });
+  assert.match(open, /data-propose-release="Process Watch"/);
+  assert.match(open, /Override reason \(needed if past decisions fail\)<input data-override-reason maxlength="500">/, "F3");
+  assert.ok(!/data-propose-release/.test(adaptHtml("Process Watch", { ...payload, drafts: [], mayPropose: false })));
   const rel = agentChangesHtml([{ agent: "Process Watch", ...payload }]);
   assert.match(rel, /Agent changes/);
   assert.match(rel, /data-release-id="AGR-process-watch-v2" data-release-hash="abc"/);
   assert.match(rel, /10 of 10/);
+  const withSkill = agentChangesHtml([{ agent: "Process Watch", ...payload, released: { ...payload.released, skill: "# PW\n- old <line>" }, drafts: [{ ...draft, skill: "# PW\n- new <line>", tests: { passed: 10, total: 10, seeded: 10 } }] }]);
+  assert.match(withSkill, /<pre[^>]*># PW\n- new &lt;line&gt;<\/pre>/, "F1: the skill text the manager releases, escaped, line breaks kept");
+  assert.match(withSkill, /# PW\n- old &lt;line&gt;/, "F1: the released text to compare");
+  assert.match(withSkill, /10 of 10 past decisions pass \(10 seeded history\)/, "F6");
   assert.equal(agentChangesHtml([{ agent: "Process Watch", ...payload, drafts: [] }]), "", "nothing to release, no section");
 });
 

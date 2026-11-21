@@ -12,7 +12,7 @@ import { manifestFromSpec } from "./studio.mjs";
 import { signalsFor } from "./recommend.mjs";
 import { matchAssets, readValue, authorityOf, rank, decide } from "./specs.mjs";
 import { correctionsFor, jobBrief, readingNeed, pastJobs, specsWithLatest, notesReaching, noteScopeText, verifiedLive } from "./brief.mjs";
-import { paramOf, releasedFor, SETTINGS, V1_SKILL, REASON_LABELS, casesFor, searchSettings } from "./agent-release.mjs";
+import { paramOf, releasedFor, SETTINGS, V1_SKILL, REASON_LABELS, casesFor, searchSettings, skillFor } from "./agent-release.mjs";
 import { unnamer } from "./kg/tools.mjs";
 import { neededLevel, procedureLevel } from "./boards.mjs";
 import { rank as clearanceRank } from "./ontology.mjs";
@@ -747,7 +747,6 @@ const LOGIC = {
     const un = unnamer(ctx); // operators' free text may name a person; evidence names roles only
     const said = (c) => un(String(c.reason || REASON_LABELS[c.reasonCode] || c.reasonCode || "no reason given").trim());
     const holders = [...new Set(ctx.list("Competency", (c) => c.competency === "c-author" && c.validTo >= ctx.today).map((c) => c.personId))];
-    const engineers = ctx.list("Person", (p) => p.role === "reliability_engineer").map((p) => p.id);
     for (const agent of Object.keys(SETTINGS)) {
       const rel = releasedFor(ctx, agent), key = `${agent}|${rel?.id ?? "default"}`;
       const all = casesFor(ctx, agent, { sinceReleaseId: rel?.id }).cases;
@@ -761,14 +760,12 @@ const LOGIC = {
       if (found && !Object.keys(found.change).length) continue; // today's setting already gets every case right
       if (!found) {
         if (!ctx.list("Notification", (n) => n.aboutId === (rel?.id ?? agent) && /needs a person/.test(n.message) && weekOf(n.at) === weekOf(ctx.now)).length) {
-          ctx.act("notify", { to: engineers, message: `${agent}: ${holds.length} proposals were held in the last 14 days and no setting satisfies every past decision. The pattern needs a person: a skill or connector change, not a setting.`, aboutId: rel?.id ?? agent });
+          ctx.act("notify", { to: holders, message: `${agent}: ${holds.length} proposals were held in the last 14 days and no setting satisfies every past decision. The pattern needs a person: a skill or connector change, not a setting.`, aboutId: rel?.id ?? agent });
         }
         continue;
       }
       const v = found.params.backwashMinRisk, topSaid = said(top.find((c) => c.reason) || top[0] || holds[0]).replace(/[.!?\s]+$/, "");
-      // the current skill keeps its heading and rules; only its "propose a backwash" line is replaced
-      const line = `- At Riverbend, propose a backwash only at breakthrough risk ${v} or above; the alert still fires at 0.35. Operators said: ${topSaid}.`, was = rel?.skill ?? V1_SKILL[agent];
-      const skill = /^- (?:At Riverbend, )?[Pp]ropose a backwash.*$/m.test(was) ? was.replace(/^- (?:At Riverbend, )?[Pp]ropose a backwash.*$/m, () => line) : `${was.trimEnd()}\n${line}\n`;
+      const skill = skillFor(agent, rel?.skill ?? V1_SKILL[agent], found.params, topSaid);
       const basis = holds.map((c) => `${c.role || "operator"}, ${c.at.slice(0, 10)}, ${said(c)}: risk ${c.snapshot.risk} would hold at ${v}`).join("\n");
       const reason = `${holds.length} held proposals in 14 days; ${v} satisfies all ${found.total} past decisions.`;
       for (const personId of holders.filter((pid) => !ctx.list("Suggestion", (x) => x.signal === "agent-pattern" && x.key === key && x.personId === pid).length)) {

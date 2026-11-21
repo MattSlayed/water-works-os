@@ -24,6 +24,17 @@ Watch each rapid gravity filter's turbidity and headloss for breakthrough risk.
 `
 };
 
+// The skill's "propose a backwash" line, rebuilt from the setting so the text never says another number than the agent runs;
+// the heading and every other rule stay. said: what the operators gave as their reason, when the Agent Steward drafts it.
+const BACKWASH_LINE = /^- (?:At Riverbend, )?[Pp]ropose a backwash.*$/m;
+export function skillFor(agent, base, params, said) {
+  if (agent !== "Process Watch") return base;
+  const line = `- At Riverbend, propose a backwash only at breakthrough risk ${params.backwashMinRisk} or above; the alert still fires at 0.35.${said ? ` Operators said: ${said}.` : ""}`;
+  return BACKWASH_LINE.test(base) ? base.replace(BACKWASH_LINE, () => line) : `${base.trimEnd()}
+${line}
+`;
+}
+
 const canon = (v) => Array.isArray(v) ? `[${v.map(canon)}]` : v && typeof v === "object" ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canon(v[k])}`)}}` : JSON.stringify(v ?? null);
 export const releaseHash = ({ agent, version, skill, params }) => createHash("sha256").update(canon({ agent, version, skill, params })).digest("hex");
 
@@ -107,10 +118,10 @@ export function adaptFor(ont, agent, v, now) {
     const q = quarterOf(r.releasedAt), h = byQ.get(q) || { quarter: q, byFde: 0, byPlant: 0, fromSteward: 0 };
     h[r.proposedRole === "forward_deployed_engineer" ? "byFde" : "byPlant"]++; if (r.fromSuggestion) h.fromSteward++; byQ.set(q, h);
   }
-  const sug = view.list("Suggestion", (x) => x.personId === v.id && x.state === "open" && x.signal === "agent-pattern" && String(x.key).startsWith(`${agent}|`)).at(-1);
+  const sug = view.list("Suggestion", (x) => x.personId === v.id && x.state === "open" && x.signal === "agent-pattern" && x.key === `${agent}|${cur?.id ?? "default"}`).at(-1); // never one for an older release
   return {
-    settings: SETTINGS[agent], released: cur && { id: cur.id, version: cur.version, params: cur.params, releasedAt: cur.releasedAt },
-    drafts: rels.filter((r) => r.state === "draft").map((r) => ({ ...row(r), params: r.params, overrideReason: r.overrideReason ? un(r.overrideReason) : null, fromSuggestion: !!r.fromSuggestion, created: r.created, ...(manager ? { hash: r.hash } : {}) })),
+    settings: SETTINGS[agent], released: cur && { id: cur.id, version: cur.version, params: cur.params, releasedAt: cur.releasedAt, skill: un(cur.skill ?? "") },
+    drafts: rels.filter((r) => r.state === "draft").map((r) => ({ ...row(r), params: r.params, skill: un(r.skill ?? ""), overrideReason: r.overrideReason ? un(r.overrideReason) : null, fromSuggestion: !!r.fromSuggestion, created: r.created, ...(manager ? { hash: r.hash } : {}) })),
     history: rels.map(row), reasons: [...by.values()].sort((a, b) => b.count - a.count), perVersion, handover: [...byQ.values()].sort((a, b) => a.quarter.localeCompare(b.quarter)),
     suggestion: sug ? { id: sug.id, title: sug.title, basis: sug.basis, proposal: sug.proposal } : null,
     mayPropose: rank(v.clearance) >= rank("engineer") && ont.list("Competency", (c) => c.personId === v.id && c.competency === "c-author" && c.validTo >= today).length > 0, mayRelease: manager

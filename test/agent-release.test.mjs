@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createSystem as createSeeded } from "../src/system.mjs";
-import { SETTINGS, V1_SKILL, REASON_CODES, releasedFor, paramOf, ensureReleases, releaseHash, casesFor, firesUnder, replayCases, searchSettings } from "../src/agent-release.mjs";
+import { SETTINGS, V1_SKILL, REASON_CODES, releasedFor, paramOf, ensureReleases, releaseHash, casesFor, firesUnder, replayCases, searchSettings, skillFor } from "../src/agent-release.mjs";
 import { demoteIfNeeded } from "../src/harness.mjs";
 import { snapshotOf } from "../src/state.mjs";
 import { runEvals } from "../src/evals.mjs";
@@ -272,7 +272,8 @@ test("a reliability engineer and the FDE may propose; a technician may not", () 
     assert.deepEqual([d.id, d.type, d.state, d.version, d.basedOn, d.proposedBy, d.minClearance], ["AGR-process-watch-v2", "AgentRelease", "draft", 2, "AGR-process-watch-v1", by, "engineer"]);
     assert.equal(d.hash, releaseHash(d));
     assert.deepEqual(d.params, { backwashMinRisk: 0.42 });
-    assert.equal(d.skill, V1_SKILL["Process Watch"]);
+    assert.equal(d.skill, skillFor("Process Watch", V1_SKILL["Process Watch"], { backwashMinRisk: 0.42 }), "the backwash line says the new setting (F2)");
+    assert.match(d.skill, /propose a backwash only at breakthrough risk 0\.42 or above; the alert still fires at 0\.35\.\n/);
     assert.equal(d.tests.passed, d.tests.total);
     assert.ok(sys.ont.list("Notification", (n) => n.aboutId === d.id && n.to.includes("P-001")).length);
   }
@@ -413,7 +414,7 @@ test("propose works when no version is released (compares against the defaults)"
   const r = propose(sys, { backwashMinRisk: 0.42 });
   assert.equal(r.status, "done", JSON.stringify(r));
   const d = sys.ont.get(r.decision.objects[0]);
-  assert.deepEqual([d.version, d.basedOn, d.skill], [1, null, V1_SKILL["Process Watch"]]);
+  assert.deepEqual([d.version, d.basedOn, d.skill], [1, null, skillFor("Process Watch", V1_SKILL["Process Watch"], { backwashMinRisk: 0.42 })]);
 });
 
 test("a new execution's audience leaves out the NOVATEK FDE but keeps the plant's engineers", () => {
@@ -494,14 +495,14 @@ test("it groups free-text reasons when no code", () => {
   assert.deepEqual(sugs[0].proposal.params.params, { backwashMinRisk: 0.39 });
 });
 
-test("when nothing passes it notifies the reliability engineers instead", () => {
+test("when nothing passes it notifies the current c-author holders instead", () => {
   const sys = createSystem({ seed: 7 });
   fill(sys, HOLDS, [...FIRES, 0.36], () => ({ code: "other" })); // a fire among the holds: no setting satisfies everyone
   steward(sys);
   assert.equal(sugsOf(sys).length, 0);
   const ns = sys.ont.list("Notification", (n) => /needs a person: a skill or connector change, not a setting/.test(n.message));
   assert.equal(ns.length, 1);
-  assert.ok([].concat(ns[0].to).includes("P-002"));
+  assert.deepEqual([].concat(ns[0].to).sort(), ["P-002", "P-003", FDE].sort(), "every current c-author holder, the FDE included (F7)");
   steward(sys);
   assert.equal(sys.ont.list("Notification", (n) => /needs a person/.test(n.message)).length, 1, "once a week");
 });
@@ -706,3 +707,91 @@ test("a person's name in an engineer's free text is withheld from the adapt payl
   } finally { srv.close(); }
 });
 
+
+// ---- Final review fixes ----
+import { buildPack } from "../src/context-pack.mjs";
+const reverseBy = (sys, decisionId, by = "P-001") => sys.actions.reverse(decisionId, { kind: "person", id: by, clearance: sys.ont.get(by).clearance });
+
+test("F1: an engineer's skill naming a person is stored withheld, and the manager's draft carries the skill and the released one", async () => {
+  const sys = createSeeded({ seed: 7 });
+  const name = sys.ont.list("Person", (p) => p.role === "process_controller")[0].name;
+  const id = propose(sys, { backwashMinRisk: 0.42 }, FDE, { skill: `# Process Watch\n\n- Ask ${name} first.\n` }).decision.objects[0];
+  assert.ok(!sys.ont.get(id).skill.includes(name) && sys.ont.get(id).skill.includes("[withheld]"), sys.ont.get(id).skill);
+  const { srv, get } = await serve(sys);
+  try {
+    const body = (await get("/api/agents/Process%20Watch/adapt", "P-001")).body;
+    assert.equal(body.drafts.find((d) => d.id === id).skill, sys.ont.get(id).skill);
+    assert.equal(body.released.skill, V1_SKILL["Process Watch"]);
+    assert.ok(!JSON.stringify(body).includes(name));
+  } finally { srv.close(); }
+});
+
+test("F2: a rollback without a skill rebuilds the backwash line, so the served skill says 0.35, not 0.42", () => {
+  const sys = createSeeded({ seed: 7 });
+  steward(sys);
+  const sug = sugsOf(sys).find((s) => s.personId === FDE);
+  assert.equal(releaseOf(sys, act(sys, FDE, "propose_agent_release", { ...sug.proposal.params, fromSuggestion: sug.id }).decision.objects[0]).status, "done");
+  const v3 = propose(sys, { backwashMinRisk: 0.35 }, FDE, { reason: "roll back", overrideReason: "the filters ran dirty" });
+  assert.equal(v3.status, "done", JSON.stringify(v3));
+  assert.equal(releaseOf(sys, "AGR-process-watch-v3").status, "done");
+  const md = buildPack(sys.ont, mgr)["agents/process-watch.md"];
+  assert.match(md, /propose a backwash only at breakthrough risk 0\.35 or above/);
+  assert.ok(!md.includes("0.42"), md);
+  assert.match(md, /Never write to the control system/);
+});
+
+test("F2: a skill-only change is a change; the same params and skill are not", () => {
+  const sys = createSystem({ seed: 7 });
+  assert.match(propose(sys, { backwashMinRisk: 0.35 }).reason, /no change/);
+  assert.match(propose(sys, { backwashMinRisk: 0.35 }, FDE, { skill: V1_SKILL["Process Watch"] }).reason, /no change/);
+  const r = propose(sys, { backwashMinRisk: 0.35 }, FDE, { skill: `${V1_SKILL["Process Watch"]}- Say which filter.\n` });
+  assert.equal(r.status, "done", JSON.stringify(r));
+});
+
+test("F4: reversing an older release once a newer one is released is refused; only the newer stays released", () => {
+  const sys = createSystem({ seed: 7 });
+  const r2 = releaseOf(sys, propose(sys, { backwashMinRisk: 0.42 }).decision.objects[0]);
+  assert.equal(releaseOf(sys, propose(sys, { backwashMinRisk: 0.45 }).decision.objects[0]).status, "done");
+  const out = reverseBy(sys, r2.decision.id);
+  assert.equal(out.status, "refused", JSON.stringify(out));
+  assert.match(out.reason, /a newer version is released; propose a new version to change it/);
+  assert.deepEqual(sys.ont.list("AgentRelease", (r) => r.state === "released").map((r) => r.id), ["AGR-process-watch-v3"]);
+  // the latest release still reverses
+  const s2 = createSystem({ seed: 7 }), r = releaseOf(s2, propose(s2, { backwashMinRisk: 0.42 }).decision.objects[0]);
+  assert.notEqual(reverseBy(s2, r.decision.id).status, "refused");
+  assert.equal(releasedFor(s2.ont, "Process Watch").id, "AGR-process-watch-v1");
+});
+
+test("F5: once the FDE adopts the suggestion and v2 is released, nobody has it open and P-002's payload shows none", async () => {
+  const sys = createSeeded({ seed: 7 });
+  steward(sys);
+  const sug = sugsOf(sys).find((s) => s.personId === FDE), key = sug.key;
+  const p = act(sys, FDE, "propose_agent_release", { ...sug.proposal.params, fromSuggestion: sug.id });
+  assert.equal(sys.ont.get(sug.id).state, "accepted");
+  assert.equal(sugsOf(sys).filter((s) => s.key === key && s.state === "open").length, 0, "the siblings close");
+  const undo = reverseBy(sys, p.decision.id, FDE);
+  assert.notEqual(undo.status, "refused", JSON.stringify(undo));
+  assert.equal(sugsOf(sys).filter((s) => s.key === key && s.state === "open").length, 3, "undo restores them");
+  const p2 = act(sys, FDE, "propose_agent_release", { ...sug.proposal.params, fromSuggestion: sug.id });
+  assert.equal(releaseOf(sys, p2.decision.objects[0]).status, "done");
+  const { srv, get } = await serve(sys);
+  try {
+    assert.equal((await get("/api/agents/Process%20Watch/adapt", ENG)).body.suggestion, null);
+    assert.equal(sugsOf(sys).filter((s) => s.state === "open").length, 0);
+  } finally { srv.close(); }
+});
+
+test("F5: a suggestion for an older release is not shown, and a release closes it", () => {
+  const sys = createSeeded({ seed: 7 });
+  steward(sys);
+  const id = propose(sys, { backwashMinRisk: 0.45 }, FDE, { overrideReason: "x" }).decision.objects[0];
+  assert.equal(sugsOf(sys).filter((s) => s.state === "open").length, 3, "a propose not from the suggestion leaves it open");
+  releaseOf(sys, id);
+  assert.equal(sugsOf(sys).filter((s) => s.state === "open").length, 0);
+});
+
+test("F6: a release keeps how many replayed cases are seeded history", () => {
+  const sys = createSeeded({ seed: 7 });
+  const d = sys.ont.get(propose(sys, { backwashMinRisk: 0.42 }).decision.objects[0]);
+  assert.deepEqual([d.tests.passed, d.tests.total, d.tests.seeded], [10, 10, 10]);
+});
