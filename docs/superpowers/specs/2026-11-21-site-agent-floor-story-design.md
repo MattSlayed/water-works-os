@@ -58,7 +58,11 @@ What exists today:
 8. **Rollup.** A supervisor looking at Z07 (the high-lift zone) sees "Z07 today": the topics captured and the cases
    raised there, by asset. For example, "HLP-B: soft foot recurring, 1 capture, 1 verified". It is rolled up to what
    their clearance allows and never names who asked or captured. The works manager sees the same across the site.
-9. **Record.** Every step is a KG object with an audit row. The question appears in the console as a run tree: the Site
+9. **Dream.** That night the plant dream sees the two other soft-foot captures on HLP pumps from earlier in the week. It
+   proposes merging them into the verified note, crediting all three contributors. It flags a note on HLP-C that gives a
+   different shim location, and suggests a Procedure Steward change to the HLP alignment step. The reliability engineer
+   reviews the DreamReport at start of shift.
+10. **Record.** Every step is a KG object with an audit row. The question appears in the console as a run tree: the Site
    Agent at the top, the specialist runs beneath it.
 
 ## Goals, non-goals, anti-goals
@@ -75,6 +79,8 @@ Goals (this slice):
    the KG (an organisation above sites) but not federated.
 8. Run records are A2A-shaped, so adding A2A endpoints later is mechanical.
 9. The live harness gains tests for each step, including a hard-gate leak test.
+10. A nightly plant dream proposes merges, contradictions, retirements, patterns and refreshed rollups for an engineer to
+    review. It never writes to the KG itself.
 
 Non-goals (later projects):
 - Delegating to specialists that write, and plan-then-approve flows.
@@ -227,7 +233,55 @@ Anti-goals (a failure even if it works):
 - **Proposals:** a proposal waiting for a person is `COMPLETED` with a pending-approval artifact, not `INPUT_REQUIRED`
   (the A2A brief, §3).
 
-### 8. Live harness
+### 8. The plant dream (overnight consolidation, full for one site)
+This follows the product owner's direction: add it to C, and make it more than thin. It is modelled on Anthropic's
+Managed Agents "Dreams" (research preview, 2026). Dreams reviews a memory and recent sessions and writes a new,
+reorganised memory. It merges duplicates, replaces stale or contradicted entries, and surfaces insights, and its input
+is never modified. WaterOS keeps that last property: **a dream never edits the knowledge graph.** It produces a proposed
+new state that an engineer reviews.
+
+- **The agent:** a new scheduled agent, **Plant Dream**, runs at the end of each plant day. The fleet becomes 24 agents
+  (my call), and the tests that pin the count are updated.
+  - It is deterministic first, with Claude only for wording and for judging contradictions. Claude is metered and has a
+    deterministic fallback.
+  - It runs as SYSTEM at manager level and writes only Suggestions and its own report. Each proposed change carries the
+    clearance of what it touches, so a reviewer sees only what they may see.
+- **What it reads:**
+  - the day's candidate and verified notes, transcripts and media summaries;
+  - Site Agent answers and runs;
+  - board conclusions and archived ideas;
+  - LearnedEval overrides;
+  - procedure versions, and the readings around the assets the notes are about.
+- **What it does** (each item is a proposal, never a write):
+  1. **Merge duplicates.** Candidate notes about the same asset or step whose meaning is close (by embedding similarity,
+     within scope) become one proposed note that credits every contributor. The originals are kept until a person accepts.
+  2. **Flag contradictions.** Two notes that disagree on a value or a method go to an engineer, never resolved by the
+     model alone. An example is a torque value, or "shim the drive end" against "shim the non-drive end". A note
+     contradicted by later readings is flagged the same way.
+  3. **Retire stale knowledge.** A note superseded by a newer procedure version, or by a newer verified note, is proposed
+     for archiving.
+  4. **Surface patterns.** It looks for:
+     - the same fault recurring across assets of one family;
+     - the same rejection reason recurring on an agent's proposals;
+     - the same question asked repeatedly.
+     These become Suggestions to the stewards who already own those changes: a Procedure Steward procedure version, an
+     Agent Steward agent release, or a lesson the Site Agent's skill text should carry.
+  5. **Refresh what the next shift reads.** It re-embeds whatever changed and rebuilds the zone and site rollups. Rollups
+     are topics only, never people.
+- **Its output:** one **DreamReport** per night, a KG object with its own audit row. It lists every proposal with its
+  evidence (cites to notes, runs, readings), shown in Agents and in the Console's start-of-shift view, with no new tab.
+  An engineer accepts, edits or dismisses each item. Accepting goes through the existing actions:
+  - `verify_knowledge_note`;
+  - archiving;
+  - the stewards' propose and release flows.
+- **Limits:**
+  - At most 20 proposals a night, ranked by impact: contradictions first, then safety-related, then the rest. The count
+    of anything left over is shown, never silently dropped.
+  - A nightly spend cap.
+  - People are never scored or compared: patterns are about assets, steps and agents.
+- **Next slice:** cross-site patterns across the owner organisation's sites, once a second site exists.
+
+### 9. Live harness
 - **Track E, orchestration:** about 20 golden questions, scored on four things:
   - the right specialist;
   - the right scope;
@@ -241,6 +295,13 @@ Anti-goals (a failure even if it works):
   - A real Riverbend bake-off comes when the plant supplies artefacts.
 - **Retrieval leak test:** a hard gate. Zero hidden objects in results, scores or counts for lower roles, across every
   persona.
+- **Track G, the dream:** a planted week of captures, scored on:
+  - duplicates found;
+  - contradictions flagged and never auto-resolved;
+  - stale notes proposed for retirement;
+  - patterns routed to the right steward;
+  - zero direct KG writes (a hard gate);
+  - no person named in a pattern.
 - **The UI track:** a Playwright test of the whole floor story.
 - **Spend:** every paid call is metered, with the same per-round and total caps as today.
 
@@ -287,4 +348,4 @@ My calls (the product owner can overrule them):
 Before shipping, not before planning:
 - **Voice languages and note length:** the slice uses synthetic South African English.
 - **Credit by name or by role:** this is one rendering switch. The code has been moving to roles.
-- **The overnight "plant dream" consolidation:** whether it joins this slice.
+- (Settled 2026-11-21: the plant dream joins this slice, full for one site. See §8.)
