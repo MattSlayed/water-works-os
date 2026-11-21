@@ -181,3 +181,16 @@
 - [ ] **Step 2: Run** — PASS once Tasks 1-8 are in (fix anything it finds in the owning file).
 - [ ] **Step 3: Full suite** `node --test` — all pass.
 - [ ] **Step 4: Commit** the story test, docs and ledger — "Adaptive fleet: the Riverbend backwash story end to end".
+
+---
+
+## Outcome (2026-11-21)
+
+Built test-first with a fresh implementer and reviewer per task, a whole-branch review and one fix wave (commits 74a2e9c..7560723, suite 1479/1479).
+
+### Follow-ups for the next slice
+- Require `fromSuggestion` to be the proposer's own open agent-pattern suggestion with the current key (today any c-author engineer can close colleagues' copies and inflate the "from steward" handover count; audited and undoable).
+- Refuse a supplied skill whose backwash line states a threshold different from the proposed params (the manager now sees the text, but nothing enforces it).
+- List suggestions closed by adopt/release in the decision's objects.
+- Gate replay: decide whether seeded demo cases stay in the propose gate permanently, or only until enough live cases exist.
+- Smaller: "ORG-NOVATEK" hard-coded in three places (a vendor-org predicate); the same revert-after-release flaw pre-exists in `propose_context_pack`; `block()` has no unit test and caps code points, not bytes; agentSkills/packPaths sort orders differ; the v2 story approval proposal is hand-written (no seed-7 filter reaches 0.42); "other"-coded holds group as one; no browser click-through of the new panels yet.
