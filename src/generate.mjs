@@ -606,6 +606,20 @@ export function generateWorks(seed = 7) {
     add({ id, type: "Proposal", action: "start_sampling_round", params: { detectionId: `GEO-H${i + 1}` }, actorId: "Geo Watch", actorKind: "agent", runId: null, assetId: null, evidence: [], risk: null, state: "approved",
       created: new Date(created).toISOString(), resolvedBy: cSup.id, resolvedAt: new Date(created + wait * 60000).toISOString(), zoneId: null, audience: null }, "APP");
   });
+  // two plant weeks of Process Watch backwash proposals on the rapid gravity filters (adaptive agent fleet demo): six held as
+  // not needed yet, four fired. Fixed values; "seeded" keeps them out of demotion. Recorded with no Decision (resolve would link one).
+  const pcs = people.filter((p) => p.role === "process_controller");
+  [[0.35, 0], [0.36, 1], [0.37, 2], [0.45, 3], [0.38, 4], [0.52, 5], [0.40, 6], [0.61, 7], [0.41, 8], [0.70, 9]].forEach(([risk, k], i) => {
+    const n = String(i + 1).padStart(2, "0"), id = `PRP-PW-H${n}`, tag = `F0${(i % 8) + 1}`, hold = risk < 0.42;
+    const created = `2026-10-${String(1 + i + (i > 6 ? 2 : 0)).padStart(2, "0")}T09:00:00Z`, resolvedAt = `${created.slice(0, 11)}09:20:00Z`;
+    const by = hold ? (i === 4 ? sups[1] : pcs[k % pcs.length]).id : pcs[(k + 3) % pcs.length].id;
+    add({ id, type: "Proposal", action: "request_setpoint_change", params: { targetId: `POS-${tag}`, setpoint: "initiate backwash", value: "now", assetId: `AST-FLT-${tag}` }, actorId: "Process Watch", actorKind: "agent", runId: null, assetId: `AST-FLT-${tag}`,
+      evidence: [`SEN-${tag}-turb`], risk: null, snapshot: { filter: tag, risk, hoursToLimit: hold ? 9 : 4 }, releaseId: "AGR-process-watch-v1", seeded: true, state: hold ? "rejected" : "approved", created, resolvedBy: by, resolvedAt, zoneId: "Z05", audience: null }, "APP");
+    if (!hold) return;
+    add({ id: `FBK-PW-H${n}`, type: "Feedback", targetId: id, runId: null, verdict: "reject", comment: "Not needed yet: headloss still low", authorId: by, at: resolvedAt, reasonCode: "not-needed-yet" }, "APP");
+    link(`FBK-PW-H${n}`, "ON", id);
+    add({ id: `LEV-PW-H${n}`, type: "LearnedEval", agent: "Process Watch", case: { action: "request_setpoint_change", params: { targetId: `POS-${tag}`, setpoint: "initiate backwash", value: "now", assetId: `AST-FLT-${tag}` } }, expect: "not request_setpoint_change", reason: "Not needed yet: headloss still low", reasonCode: "not-needed-yet", snapshot: { filter: tag, risk, hoursToLimit: 9 }, releaseId: "AGR-process-watch-v1", from: id, at: resolvedAt }, "APP");
+  });
   // the supplier queries waiting on the clerk; the bank-change one is the invoice in the accounts inbox (connectors)
   [["new bank details on a resent invoice", "2026-09-26T10:00:00Z"], ["credit note missing for returned bearings", "2026-09-29T09:00:00Z"], ["statement does not reconcile for September", "2026-10-02T11:30:00Z"], ["VAT number missing on invoice", "2026-10-06T14:00:00Z"]].forEach(([what, at], i) =>
     add({ id: `ISS-A${String(i + 1).padStart(2, "0")}`, type: "Issue", title: `Supplier query: ${what}`, state: "open", raisedBy: "P-043", assetId: null, partId: null, workOrderId: null, projectId: null, procedureId: null, step: null, evidence: [], assigneeId: "P-043", audience: ["P-043", "P-044"], at }, "APP"));

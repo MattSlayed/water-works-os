@@ -1,12 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createSystem } from "../src/system.mjs";
+import { createSystem as createSeeded } from "../src/system.mjs";
 import { SETTINGS, V1_SKILL, REASON_CODES, releasedFor, paramOf, ensureReleases, releaseHash, casesFor, firesUnder, replayCases, searchSettings } from "../src/agent-release.mjs";
 import { demoteIfNeeded } from "../src/harness.mjs";
 import { snapshotOf } from "../src/state.mjs";
 import { runEvals } from "../src/evals.mjs";
 import { onShift } from "../src/people.mjs";
 
+// Tasks 1-5 test from an empty backwash history; Task 6 (at the end) tests the history a fresh server ships with.
+const createSystem = (o) => { const sys = createSeeded(o); for (const t of ["Proposal", "Feedback", "LearnedEval"]) for (const x of sys.ont.list(t, (x) => /^(PRP|FBK|LEV)-PW-H/.test(x.id))) sys.ont.remove(x.id); return sys; };
 const mgr = { id: "P-001", clearance: "manager" };
 const NOW = "2026-11-21T00:00:00Z";
 const outs = (sys) => ({
@@ -565,4 +567,32 @@ test("a reason that names a person reaches neither the basis nor the skill text;
   fill(sys2, HOLDS, FIRES, () => ({ code: "sensor-wrong" }));
   steward(sys2);
   assert.match(sugsOf(sys2)[0].proposal.params.skill, /Operators said: sensor looks wrong\./);
+});
+
+// ---- Task 6: seeded backwash history for a fresh server ----
+test("a fresh system's Agent Steward drafts 0.42", () => {
+  const sys = createSeeded({ seed: 7 });
+  steward(sys);
+  const sugs = sugsOf(sys);
+  assert.equal(sugs.length, 3, "every current c-author holder");
+  assert.deepEqual(sugs[0].proposal.params.params, { backwashMinRisk: 0.42 });
+  assert.equal(sugs[0].evidence.length, 10);
+  assert.match(sugs[0].proposal.params.skill, /Operators said: Not needed yet: headloss still low\./);
+});
+
+test("the seeded history keeps v1 behaviour unchanged", () => {
+  const sys = createSeeded({ seed: 7 });
+  const props = sys.ont.list("Proposal", (p) => /^PRP-PW-H\d\d$/.test(p.id));
+  assert.equal(props.length, 10);
+  assert.ok(props.every((p) => p.seeded === true && p.releaseId === "AGR-process-watch-v1" && p.actorId === "Process Watch" && p.params.setpoint === "initiate backwash"));
+  assert.equal(sys.ont.list("Feedback", (f) => /^FBK-PW-H/.test(f.id)).length, 6);
+  assert.equal(sys.ont.list("LearnedEval", (l) => /^LEV-PW-H/.test(l.id)).length, 6);
+  assert.equal(sys.ont.get("AGR-process-watch-v1").params.backwashMinRisk, 0.35);
+  const spec = { name: "Process Watch", mode: "bounded", promotion: { maxStalePct: 100 } };
+  assert.equal(demoteIfNeeded(sys.ont, spec, {}), null, "seeded rejections never demote");
+  const { cases } = casesFor(sys.ont, "Process Watch");
+  assert.equal(cases.length, 10);
+  assert.deepEqual(replayCases(cases, "Process Watch", { backwashMinRisk: 0.35 }).failed.length, 6);
+  assert.deepEqual(replayCases(cases, "Process Watch", { backwashMinRisk: 0.42 }).failed, []);
+  assert.ok(cases.some((c) => c.role === "shift_supervisor") && cases.some((c) => c.role === "process_controller"));
 });

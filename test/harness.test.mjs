@@ -279,10 +279,10 @@ test("overrides are learnt: a rejection with a reason becomes an eval case", asy
   const s = createSystem();
   const p = setpointProposal(s);
   assert.equal(resolveAs(s, p.id, "P-004", "reject", "artisan on leave").status, "rejected");
-  const learned = s.ont.list("LearnedEval");
+  const learned = s.ont.list("LearnedEval", (l) => !/^LEV-PW-H/.test(l.id)); // the fresh server's seeded history is also learnt
   assert.equal(learned.length, 1);
   assert.deepEqual([learned[0].agent, learned[0].expect, learned[0].reason], ["Process Watch", "not request_setpoint_change", "artisan on leave"]);
-  assert.deepEqual((await runEvals(() => createSystem(), "Process Watch", s.ont)).learned, { total: 1, replayable: 1 });
+  assert.deepEqual((await runEvals(() => createSystem(), "Process Watch", s.ont)).learned, { total: 11, replayable: 11 }); // the new case and the 10 seeded decisions
 });
 
 test("relative revert: reversing an agent's change keeps a person's later edit of the same field", () => {
