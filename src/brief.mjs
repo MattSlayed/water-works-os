@@ -112,7 +112,8 @@ export function jobBrief(view, workOrderId, { execution = null, now = null, jobs
   const said = [finding, ...cors.slice(0, 3).map((c) => c.fromId && view.get(c.fromId))].filter((f) => f && f.type === "Finding");
   const sameProc = (n) => n.procedureId && (view.get(n.procedureId) || {}).template === asset.template;
   const far = (n) => (n.assetId === asset.id ? 0 : 1); // a sister's, or another make's
-  const notes = notesReaching(view, asset).filter((n) => n.reach || sameProc(n))
+  // readings: false (an outside role without job history): only verified notes, since a draft note is a job's own words (review round 7)
+  const notes = notesReaching(view, asset).filter((n) => (n.reach || sameProc(n)) && (readings || n.verified))
     .filter((n) => !said.some((f) => n.assetId === f.assetId && n.partId === f.partId))
     .sort((a, b) => far(a) - far(b) || (a.verified ? 0 : 1) - (b.verified ? 0 : 1) || String(b.at).localeCompare(String(a.at)));
   const where = (n) => { const tag = (view.get(n.assetId) || {}).positionTag || n.assetId; return n.step == null ? (far(n) ? `On ${tag}` : "Note") : far(n) ? `On ${tag}, step ${n.step}` : `Step ${n.step}`; };

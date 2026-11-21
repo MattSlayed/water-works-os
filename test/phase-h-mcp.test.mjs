@@ -617,14 +617,21 @@ test("outside asset_context: past jobs only for roles whose work needs them; ins
     { id: "FND-T-LOOSE", type: "Finding", partId: part.id, assetId: hlpb.id, text: "fretting 9.111 mm/s", reading: 9.111, verified: false, at: "2026-07-01T09:00:00Z" },
     { id: "LEV-T-JOB", type: "LearnedEval", case: { action: "complete_step", params: { step: 7, value: 110.0619 } }, from: "PRP-T-JOB", at: "2026-07-01T09:00:00Z" },
     { id: "SHA-T-JOB", type: "ShadowAction", action: "raise_deviation", params: { targetId: part.id, finding: "bore 110.0777 over" }, assetId: hlpb.id, at: "2026-07-01T09:00:00Z" },
-    { id: "ZZZ-T-NEW", type: "SomethingNew", assetId: hlpb.id, text: "zz-unknown-type 42.4242", at: "2026-07-01T09:00:00Z" }
+    { id: "ZZZ-T-NEW", type: "SomethingNew", assetId: hlpb.id, text: "zz-unknown-type 42.4242", at: "2026-07-01T09:00:00Z" },
+    // round 7: a job's draft note at a procedure step (a watch-out in the brief), a board's note and conclusion (the read
+    // tool); and the other way, a sampling round's sample, a job's HSE event and a shift stay readable
+    { id: "KN-T-STEP", type: "KnowledgeNote", partId: part.id, assetId: hlpb.id, procedureId: "PRC-CENTRIFUGAL_PUMP-v3", step: 4, executionId: "EXE-T-RBAC", status: "draft", text: "sleeve read 64.9137, 2.75 h lost", at: "2026-07-02T09:00:00Z" },
+    { id: "BRD-T-JOB", type: "Board", title: "job board", status: "archived", minClearance: "technician", origin: { type: "WorkOrder", id: wo.id }, conclusion: { text: "ZZBEND ring 0.9137 mm", at: "2026-07-02T09:00:00Z" }, cards: [{ id: "c1", kind: "note", opts: { text: "ZZBNOTE downtime 4.2525 h" } }], archived: [] },
+    { id: "SMP-T-RND", type: "Sample", point: "Raw water", zoneId: "Z01", analyte: "turbidity", value: 88.8, unit: "NTU", executionId: "EXE-T-RBAC", takenAt: "2026-07-02T09:00:00Z" },
+    { id: "HSE-T-JOB", type: "HseEvent", assetId: hlpb.id, workOrderId: wo.id, kind: "near-miss", text: "zz-hse lifting near-miss", at: "2026-07-02T09:00:00Z" }
   ];
   for (const o of planted) sys.ont.upsert(o);
   sys.ont.link("PTW-T-JOB", "COVERS", hlpb.id);
-  const sweep = async (v) => JSON.stringify(await Promise.all([...planted.map((o) => run("get", { id: o.id }, v)), run("neighbors", { id: part.id }, v), run("neighbors", { id: hlpb.id }, v), run("search", { q: "T-JOB" }, v), run("events", { scope: "HLP-B" }, v), ac.run({ asset: "HLP-B" }, v)]));
+  const sweep = async (v) => JSON.stringify(await Promise.all([...planted.map((o) => run("get", { id: o.id }, v)), run("neighbors", { id: part.id }, v), run("neighbors", { id: hlpb.id }, v), run("search", { q: "T-JOB" }, v), run("events", { scope: "HLP-B" }, v), ac.run({ asset: "HLP-B" }, v), run("read", { chunkId: "BRD-T-JOB#conclusion" }, v), run("read", { chunkId: "BRD-T-JOB#c1" }, v), run("get", { id: "SHF-DAY" }, v)]));
   const pcAll = await sweep(as(pc, true));
-  for (const x of ["555.111", "444.222", "333.444", "222.333", "9.75", "zz-permit-wait", "111.999", "0.913777", "4.125777", "94.444", "9.111", "110.0619", "110.0777", "42.4242"]) assert.ok(!pcAll.includes(x), `${x} doesn't reach a process controller's assistant`);
+  for (const x of ["555.111", "444.222", "333.444", "222.333", "9.75", "zz-permit-wait", "111.999", "0.913777", "4.125777", "94.444", "9.111", "110.0619", "110.0777", "42.4242", "64.9137", "ZZBEND", "ZZBNOTE"]) assert.ok(!pcAll.includes(x), `${x} doesn't reach a process controller's assistant`);
   assert.ok(pcAll.includes("PTW-T-JOB") && pcAll.includes("666.777") && pcAll.includes("zz-open-issue"), "the open permit, verified knowledge and an issue not from a job still do");
+  for (const x of ["88.8", "zz-hse", "SHF-DAY"]) assert.ok(pcAll.includes(x), `${x}: a sample, an HSE event and a shift still reach them`);
   const mwAll = await sweep(as(mw, true));
   for (const x of ["555.111", "444.222", "333.444", "222.333", "9.75", "111.999", "0.913777", "4.125777"]) assert.ok(mwAll.includes(x), `a millwright's assistant reads ${x}`);
   for (const o of planted) sys.ont.remove(o.id);

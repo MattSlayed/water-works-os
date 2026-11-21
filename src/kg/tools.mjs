@@ -44,15 +44,18 @@ const stepUp = (viewer, asks) => { if (viewer?.outside?.stepUp && asks) throw Ob
 // themselves: they show plain fields instead (PLAIN). Verified knowledge stays shared: the engineer's verify is what makes
 // a job's lesson plant knowledge (Phase E).
 const fromJob = (o) => !!(o.workOrderId || o.executionId || o.debriefId || o.params?.workOrderId || o.params?.executionId);
+// a sample (water quality, a sampling round's included) and an HSE event are plant and safety records, not a job's results
+// (review round 7: process controllers and the safety officer lost them)
+const NOT_JOB = new Set(["WorkOrder", "Permit", "Sample", "HseEvent"]);
 const pastJob = (o) => o.type === "AsFound" || o.type === "Deviation"
-  || (o.type !== "WorkOrder" && o.type !== "Permit" && !o.verified && (fromJob(o) || (o.type === "KnowledgeNote" && o.status === "candidate")))
+  || (!NOT_JOB.has(o.type) && !o.verified && (fromJob(o) || (o.type === "KnowledgeNote" && o.status === "candidate")))
   || (o.type === "Proposal" && o.action === "raise_deviation");
 // a work order copies its job's results onto itself (failure code, root cause, tech notes, hours: odoo-sync): to a viewer
 // without job history it shows only these plain fields, so a field added later stays out by default (review round 3)
 const COMMON = ["id", "type", "kind", "assetId", "state", "cite", "label", "score", "rel", "dir"];
 // a permit stays visible (a process controller must know a pump is under permit) without the job's wait hours or notes
 const PLAIN = { WorkOrder: new Set([...COMMON, "title", "priority", "requested", "planned", "closed", "permitId", "source"]),
-  Permit: new Set([...COMMON, "zoneId", "workOrderId", "opened", "closed", "expires", "isolations"]),
+  Permit: new Set([...COMMON, "zoneId", "workOrderId", "projectId", "opened", "closed", "expires", "isolations"]),
   // an audit record or a proposal carries its action's inputs (a reading, a note, hours): without them by default (round 5)
   Decision: new Set([...COMMON, "action", "at", "actorKind", "objects", "reversed", "reversedBy"]),
   Proposal: new Set([...COMMON, "action", "at", "actorKind", "objects"]) };
@@ -63,7 +66,7 @@ const PLAIN = { WorkOrder: new Set([...COMMON, "title", "priority", "requested",
 const OPEN_TYPES = new Set(["Site", "Zone", "Region", "RemoteSite", "ProcessUnit", "Structure", "Position", "Asset", "Part", "Line", "Valve",
   "Sensor", "SamplePoint", "Sample", "Chemical", "DoseChange", "Spec", "Document", "Chunk", "Drawing", "Procedure", "ProcedureStep", "PlantModel",
   "MachinePlacement", "GeometryRef", "Scene", "Feature", "Alert", "IsolationPoint", "LiftingEquipment", "Permit", "WorkOrder", "Requirement",
-  "StockItem", "Project", "ProgressClaim", "Organisation", "Tracker", "HseEvent", "GeoDetection", "Correction", "KnowledgeNote", "Finding", "Issue", "Reading"]);
+  "StockItem", "Project", "ProgressClaim", "Organisation", "Tracker", "HseEvent", "GeoDetection", "Correction", "KnowledgeNote", "Finding", "Issue", "Reading", "Shift"]);
 const openToAll = (o) => OPEN_TYPES.has(o.type) && !pastJob(o) && !(["KnowledgeNote", "Finding"].includes(o.type) && !o.verified);
 const noJobs = (view) => { const v = viewers.get(view); return !!v?.outside && !JOB_HISTORY_ROLES.has(v.role); };
 const sees = (view, id) => { const o = typeof id === "string" && view.get(id); return !!o && !PRIVATE.has(o.type) && !(noJobs(view) && !openToAll(o)) && (!READABLE.has(o.type) || !shut(view) && (Array.isArray(o.audience) || allAudiences(view))); };
@@ -443,10 +446,11 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
       description: "One passage in full: a chunk id, a <procedureId>#<stepId> citation, or a board's <boardId>#conclusion, <boardId>#<cardId> (a note) or <commentId>.",
       inputSchema: schema({ chunkId: str }, ["chunkId"]),
       async run({ chunkId }, viewer) {
-        const view = viewFor(ont, viewer), c = view.get(chunkId);
+        // each passage only when its record passes sees(), as every other tool reads (review round 7: board passages didn't)
+        const view = viewFor(ont, viewer), c = sees(view, chunkId) ? view.get(chunkId) : null;
         if (c?.type === "Chunk") return { found: true, id: c.id, documentId: c.documentId, heading: c.heading, text: c.text, cite: c.id };
-        const [pid, sid] = String(chunkId).split("#"), p = view.get(pid), st = p?.type === "Procedure" && (p.steps || []).find((x) => x.id === sid);
-        const b = c?.type === "BoardComment" ? view.get(c.boardId) : p?.type === "Board" ? p : null, bp = b && passagesOf(view, b).find((x) => x.cite === chunkId);
+        const [pid, sid] = String(chunkId).split("#"), p = sees(view, pid) ? view.get(pid) : null, st = p?.type === "Procedure" && (p.steps || []).find((x) => x.id === sid);
+        const b = c?.type === "BoardComment" ? (sees(view, c.boardId) ? view.get(c.boardId) : null) : p?.type === "Board" ? p : null, bp = b && passagesOf(view, b).find((x) => x.cite === chunkId);
         if (bp) return { found: true, id: bp.id, boardId: bp.boardId, heading: bp.heading, text: bp.text, archived: bp.archived, cite: bp.cite };
         return st ? { found: true, id: p.id, documentId: p.documentId, step: st.step, text: st.text, ...stepFields(st), cite: chunkId } : { found: false };
       }
