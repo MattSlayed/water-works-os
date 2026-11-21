@@ -85,6 +85,18 @@ test("U0: an asset's own permit past expiry is not its permit, and unlocks no st
   assert.equal(stepLock(step, assetIsolation(s.ont, pt.assetId, s.tel.now())).locked, true);
 });
 
+test("U0 fix 1: an expired permit still open on an asset is still a clash with its valid permit, so the step stays locked", () => {
+  const s = createSystem({ seed: 7 });
+  const pt = s.ont.get("PTW-0412"), now = s.tel.now();
+  s.ont.upsert({ ...pt, id: "PTW-OLD", expires: "2026-10-01T00:00:00Z" });
+  const iso = assetIsolation(s.ont, pt.assetId, now);
+  assert.equal(iso.permit?.id, "PTW-0412", "the valid permit is the covering one");
+  assert.match(iso.clash || "", /2 open permits on .*\(PTW-0412, PTW-OLD\): close one/);
+  assert.equal(iso.isolated, false);
+  assert.equal(stepLock({ step: 1, requires: { permit: true } }, iso).locked, true);
+  assert.equal(assetIsolation(s.ont, pt.assetId).clash, iso.clash, "the clash reads the same with or without the plant time");
+});
+
 test("U0: Permit Guard flags an open permit past expiry with one alert, and treats it as no cover", () => {
   const s = createSystem({ seed: 7 });
   s.runtime.run("Permit Guard", { actingUser: mgr, chain: false });

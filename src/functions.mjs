@@ -131,8 +131,9 @@ export function assetIsolation(src, assetId, now = null) {
   const all = src.list("Permit", (x) => x.assetId === assetId && x.state === "open").sort((a, b) => String(a.id).localeCompare(String(b.id)));
   const open = all.filter((p) => !permitExpired(p, now)), expired = all.filter((p) => permitExpired(p, now));
   const iso = { ...isolationOf(open[0], src.list("IsolationPoint", (x) => x.assetId === assetId)), expired };
-  if (open.length < 2) return { ...iso, clash: null };
-  return { ...iso, isolated: false, clash: `${open.length} open permits on ${src.get(assetId)?.positionTag || assetId} (${open.map((p) => p.id).join(", ")}): close one` };
+  // the clash counts every open permit, expired or not: an expired one still open is unfinished paperwork (U0 fix round 1)
+  if (all.length < 2) return { ...iso, clash: null };
+  return { ...iso, isolated: false, clash: `${all.length} open permits on ${src.get(assetId)?.positionTag || assetId} (${all.map((p) => p.id).join(", ")}): close one` };
 }
 // The open permits with no asset that still cover an asset (fix wave 1, T3): a project's permit, zone-bound, on the asset
 // its project targets (covers "project"), or any such permit in the asset's zone (covers "zone"). assetIsolation keeps
