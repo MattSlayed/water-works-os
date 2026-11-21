@@ -161,6 +161,13 @@ test("T6 factual lines: headings, table headers, step numbers, imperatives on id
   assert.deepEqual(factualLines("Confirm the crew holds trade:millwright at level 2 before the job."), ["Confirm the crew holds trade:millwright at level 2 before the job."], "an imperative that states a figure is still a claim");
 });
 
+test("T6 factual lines: a claim written in bold is still graded; only a bold label is skipped", () => {
+  const claim = "**F07 reads 0.52 NTU, above its 0.5 NTU band.**";
+  assert.equal(factualLines(claim).length, 1, "a bold sentence with a figure is a claim");
+  assert.equal(citesLine(claim, has([])).got, 0, "uncited bold claim earns nothing");
+  assert.deepEqual(factualLines("**Status at 07:32Z**:"), [], "a bold label with the colon outside is not a claim");
+});
+
 test("T6 cites per sentence: a cite elsewhere in the paragraph does not cover an uncited claim", () => {
   const r = citesLine("There have been six alerts since midnight, 4 of them high. F07 is at 79% within 1.6 days [ALT-1].", has(["ALT-1"]));
   assert.equal(r.got, 18);

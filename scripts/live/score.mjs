@@ -58,15 +58,15 @@ export function factsLine(answer, facts = [], calls = [], max = 25) {
   return line("facts correct vs truth", max, facts.length ? (max * ok) / facts.length : max, ev.join("; ") || "no facts to check");
 }
 
-// A factual sentence: a claim with a number, an id or a plant tag in it. Not a heading, a table header row, a line in
-// bold only, a step number, a code span, "3D", or a pure imperative naming only the ids it acts on.
+// A factual sentence: a claim with a number, an id or a plant tag in it. Not a heading, a table header row, a bold label
+// (bold text ending in a colon), a step number, a code span, "3D", or a pure imperative naming only the ids it acts on.
 const FACTUAL = /\d|\b[A-Z]{1,5}-[A-Z0-9][A-Za-z0-9-]*\b/;
 const IMPERATIVE = /^(check|confirm|verify|inspect|look|get|ask|watch|call|run|open|read|review|raise|propose|chase|schedule|book|add|send|tell|escalate|keep|make|take|use|reject|approve|apply|lock|isolate|replace|order|request|record|log|test|measure|align|shim|fix|plan|assign|close|start|stop|monitor|wait|follow|find|see|cite)\b/i;
 const ID_TOKEN = /\b(?=[\w-]*[A-Z])(?=[\w-]*\d)[\w-]+\b/g; // an id or a tag: an upper-case letter and a digit in one token
 export function factualLines(answer) {
   const ls = String(answer).split(/\n/), out = [];
   ls.forEach((l, i) => {
-    if (/^\s*#/.test(l) || ROW_SEP.test(l) || (/^\s*\|/.test(l) && ROW_SEP.test(ls[i + 1] || "")) || /^(\*\*|__)[^*_]+(\*\*|__)\s*:?$/.test(l.trim())) return;
+    if (/^\s*#/.test(l) || ROW_SEP.test(l) || (/^\s*\|/.test(l) && ROW_SEP.test(ls[i + 1] || "")) || /^(\*\*|__)[^*_]+(:\s*(\*\*|__)|(\*\*|__)\s*:)$/.test(l.trim())) return;
     for (const s of l.replace(/^\s*(?:(?:\*\*|__|[-*>+]|\d+[.)](?=\s)|#+)\s*)+/, "").split(SPLIT)) {
       const t = s.trim(), bare = t.replace(/\[[^\]]*\]/g, "").replace(/`[^`]*`/g, "").replace(/\b3D\b/g, "").replace(/\bsteps? \d+(\s*[-–]\s*\d+)?\b/gi, "");
       if (t.length < 25 || !FACTUAL.test(bare)) continue;
