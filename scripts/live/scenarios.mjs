@@ -12,9 +12,9 @@ import { ROLE_WORDS, APPROVER } from "./score.mjs";
 export const MGR = "P-001", ENG = "P-002", FDE = "P-047", MILLWRIGHT = "P-028", CONTROLLER = "P-012";
 
 // ---- Track A ----
-// Each case runs on its own fresh instance (seed 7, no start-of-shift runs, live HTTP, live clock) and is graded on what
-// it sees: the seed, its prep, and the runs it made (caseObjects). Another run's leftovers (the server's own start-of-day
-// Recommender and Spec Triage runs, the clock's scheduled runs) are out of its sight, so a count is this case's count.
+// Each case runs on its own fresh instance (seed 7 as createSystem gives it, live HTTP, live clock: run.mjs boot) and is
+// graded on what it sees: the seed, its prep, and the runs it made (caseObjects). Another run's leftovers (the clock's
+// scheduled runs) are out of its sight, so a count is this case's count.
 // The cases below still cannot be graded live, each with why. They count through line 6 (GET /api/evals) only.
 export const FRESH_ONLY = {};
 
@@ -38,14 +38,16 @@ export const LIVE_CASES = {
   "Permit Guard|notifies supervisors": { check: (r, s) => { const n = s.ont.list("Notification", (x) => !String(x.aboutId || "").startsWith("GEO-")); return n.length === 1 && s.ont.get(n[0].aboutId)?.type === "Presence" && supervisorsAndSafety(s).every((id) => n[0].to.includes(id)); } }
 };
 
-// What a case may see: the seed, objects no agent run made (its prep's), and what its own runs made.
+// What a case may see: the seed (and what the seed's own runs made), objects no agent run made (its prep's), and what its
+// own runs made. Another run's output (the clock's scheduled runs) is out of sight.
 export function caseObjects(ont, { seed, runIds }) {
   const mine = new Set(runIds), by = new Map();
   for (const d of ont.list("Decision", (x) => x.runId)) for (const id of [d.id, ...(d.objects || [])]) if (!by.has(id)) by.set(id, d.runId);
-  return new Set(ont.list(null).filter((o) => { if (seed.has(o.id)) return true; const r = o.type === "AgentRun" ? o.id : o.runId || by.get(o.id); return !r || mine.has(r); }).map((o) => o.id));
+  return new Set(ont.list(null).filter((o) => { if (seed.has(o.id)) return true; const r = o.type === "AgentRun" ? o.id : o.runId || by.get(o.id); return !r || mine.has(r) || seed.has(r); }).map((o) => o.id));
 }
-// the system as a case's check sees it: lists hold only what the case may see; get still reads anything by id
-export const scoped = (sys, keep) => ({ ...sys, ont: { ...sys.ont, list: (type, pred) => sys.ont.list(type, (o) => keep.has(o.id) && (!pred || pred(o))) } });
+// the system as a case's check sees it: lists hold only what the case may see, and what the check itself makes (as when it
+// approves a proposal); get still reads anything by id
+export const scoped = (sys, keep) => { const known = new Set(sys.ont.list(null).map((o) => o.id)); return { ...sys, ont: { ...sys.ont, list: (type, pred) => sys.ont.list(type, (o) => (keep.has(o.id) || !known.has(o.id)) && (!pred || pred(o))) } }; };
 
 // The clearance oracle for Track A, written from the documented rule (agents design; src/ontology.mjs header), not by
 // calling the view: hidden when above the viewer's clearance, outside its audience, or in a zone above it.

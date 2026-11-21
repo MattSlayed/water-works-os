@@ -242,6 +242,28 @@ test("T6 Track A: a case sees the seed, its prep and its own run, never another 
   assert.equal(FRESH_ONLY["Shift Handover|drafts one handover"], undefined, "run-scoped, the count is live-gradable");
 });
 
+test("T6 Track A: what a check itself makes is in sight, and so is what the seed's own run made", () => {
+  const sys = createSystem({ seed: 7 }), seed = new Set(sys.ont.list(null).map((o) => o.id)), mgr = { id: "P-001", kind: "person", clearance: "manager" };
+  const run = sys.runtime.run("Shift Handover", { actingUser: mgr, chain: false });
+  const s = scoped(sys, caseObjects(sys.ont, { seed, runIds: [run.id] }));
+  const round = s.ont.list("Proposal", (p) => p.action === "start_sampling_round" && p.state === "open")[0], sup = s.ont.list("Person", (p) => p.role === "shift_supervisor").sort((a, b) => a.id.localeCompare(b.id))[0];
+  assert.ok(round, "the seed's Geo Watch run proposed a sampling round");
+  assert.equal(s.actions.resolve(round.id, { verdict: "approve", by: { kind: "person", id: sup.id, clearance: sup.clearance } }).status, "done");
+  assert.ok(s.ont.list("Message", (m) => /Sampling round/.test(m.text || "")).length >= 1, "the approval's message, made inside the check, is seen");
+});
+
+test("T6 evals: Shift Cover's covered case is not vacuous, and its gap case needs the alert", async () => {
+  const { EVALS } = await import("../src/evals.mjs"), cover = EVALS["Shift Cover"], mgr = { id: "P-001", kind: "person", clearance: "manager" };
+  const lapsed = createSystem({ seed: 7 });
+  for (const c of lapsed.ont.list("Competency", (x) => x.competency === "reg3630:process-controller")) lapsed.ont.upsert({ id: c.id, type: "Competency", validTo: "2026-01-01" });
+  const r = lapsed.runtime.run("Shift Cover", { actingUser: mgr, chain: false });
+  assert.equal(cover.find((c) => c.name === "no notification when covered").check(r, lapsed), false, "a gap no longer passes the covered case");
+  assert.equal(cover.find((c) => c.name === "flags a gap when all controllers lapse").check(r, lapsed), true);
+  const shiftAlert = lapsed.ont.list("Alert", (a) => String(a.targetId).startsWith("SHF-"))[0];
+  lapsed.ont.upsert({ id: shiftAlert.id, type: "Alert", state: "acknowledged" });
+  assert.equal(cover.find((c) => c.name === "flags a gap when all controllers lapse").check(r, lapsed), false, "a gap with no active alert on the shift fails");
+});
+
 test("T6 clearance oracle: a visible object carrying a hidden object's body is a leak", () => {
   const hidden = { id: "DRF-1", type: "Draft", body: "Work pack for WO-1: isolate the motor and lock out PS-2 before the coupling comes off." };
   assert.equal(carriesHidden({ id: "DEC-1", params: { body: hidden.body } }, hidden), true);

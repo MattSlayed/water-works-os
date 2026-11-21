@@ -13,6 +13,8 @@ const inbound = (s, channelId, from, text, ctx = {}) => {
   return { scope: { messageId: "MSG-EVAL" }, actingUser: p.type === "Person" ? { id: p.id, clearance: p.clearance } : { id: p.id, clearance: "technician" } };
 };
 const outbound = (s, channelId) => s.ont.list("Message", (m) => m.channelId === channelId && m.direction === "out" && m.inReplyTo === "MSG-EVAL");
+// the reply carries the started job's own brief, line for line
+const briefSent = (s, who) => { const e = s.ont.list("Execution", (x) => x.personId === who && x.state === "running")[0], b = e && s.ont.list("Brief", (x) => x.executionId === e.id)[0], m = outbound(s, `CHN-${who}`)[0]; return !!b && !!m && b.lines.every((l) => m.text.includes(l)); };
 const tech = { id: "P-023", clearance: "technician" };
 const drafts = (sys, kind) => sys.ont.list("Draft", (d) => d.kind === kind);
 // the F07 alert, raised by Process Watch at the clock
@@ -102,8 +104,9 @@ export const EVALS = {
   ],
   "Shift Cover": [
     { name: "drafts a cover check", grader: "exact", value: (r, s) => drafts(s, "cover").length, expect: 1 },
-    { name: "flags a gap when all controllers lapse", prep: (s) => { for (const c of s.ont.list("Competency", (x) => x.competency === "reg3630:process-controller")) s.ont.upsert({ id: c.id, type: "Competency", validTo: "2026-01-01" }); }, grader: "rule", check: (r, s) => drafts(s, "cover")[0].data.gap === true && plantNotes(s).length === 1 },
-    { name: "no notification when covered", grader: "rule", check: (r, s) => drafts(s, "cover")[0].data.gap || plantNotes(s).length === 0 }
+    { name: "flags a gap when all controllers lapse", prep: (s) => { for (const c of s.ont.list("Competency", (x) => x.competency === "reg3630:process-controller")) s.ont.upsert({ id: c.id, type: "Competency", validTo: "2026-01-01" }); }, grader: "rule", check: (r, s) => { const d = drafts(s, "cover")[0]; return d.data.gap === true && plantNotes(s).length === 1 && plantAlerts(s).filter((a) => a.targetId === d.data.shiftId && a.severity === "high" && a.state === "active").length === 1; } },
+    // the seeded plant is covered: a gap here would make the case vacuous, so it must say covered and notify no one
+    { name: "no notification when covered", grader: "rule", check: (r, s) => drafts(s, "cover")[0].data.gap === false && plantNotes(s).length === 0 }
   ],
   "Permit Guard": [
     { name: "alerts on contractor in Z06", grader: "rule", check: (r, s) => s.ont.list("Alert", (a) => a.zoneId === "Z06").length === 1 },
@@ -123,7 +126,7 @@ export const EVALS = {
     { name: "is read-only", prep: () => ({ mission: "HLP-B" }), grader: "exact", value: (r, s) => s.ont.list("Decision", (d) => d.runId === r.id).length, expect: 0 }
   ],
   "Chat Intake": [
-    { name: "start begins the assigned job and replies with its brief before step 1", prep: (s) => inbound(s, "CHN-P-028", "P-028", "start"), grader: "rule", check: (r, s) => s.ont.list("Execution", (e) => e.personId === "P-028" && e.state === "running").length === 1 && outbound(s, "CHN-P-028").length === 1 && /Before you start:[\s\S]*Reply "brief" for the full brief, "start step 1" to begin\./.test(outbound(s, "CHN-P-028")[0].text) },
+    { name: "start begins the assigned job and replies with its brief before step 1", prep: (s) => inbound(s, "CHN-P-028", "P-028", "start"), grader: "rule", check: (r, s) => s.ont.list("Execution", (e) => e.personId === "P-028" && e.state === "running").length === 1 && outbound(s, "CHN-P-028").length === 1 && /Before you start:[\s\S]*Reply "brief" for the full brief, "start step 1" to begin\./.test(outbound(s, "CHN-P-028")[0].text) && briefSent(s, "P-028") },
     { name: "done without a job asks once and writes nothing else", prep: (s) => inbound(s, "CHN-P-030", "P-030", "done"), grader: "rule", check: (r, s) => outbound(s, "CHN-P-030").length === 1 && r.outputs.filter((o) => o.action && o.action !== "send_message").length === 0 },
     { name: "a contractor's progress is a claim, never a confirmation", prep: (s) => inbound(s, "CHN-GRP-CL4", "PAR-001", "Bearings out and slewing ring replaced"), grader: "rule", check: (r, s) => s.ont.list("ProgressClaim", (c) => c.milestoneId === "M3" && c.by === "PAR-001").length === 1 && !s.ont.get("PRJ-CL4").milestones.find((m) => m.id === "M3").confirmedAt && outbound(s, "CHN-GRP-CL4").length === 0 }
   ],
