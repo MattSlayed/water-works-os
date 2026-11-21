@@ -3,9 +3,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { claudeClient } from "../../src/llm.mjs";
+import { costOf, geminiCostOf } from "../../src/spend.mjs";
 
-// USD per token: $4 in, $20 out per MTok; cache writes at 1.25x input, cache reads at 0.05x
-export const costOf = (u = {}) => ((u.input_tokens || 0) * 4 + (u.output_tokens || 0) * 20 + (u.cache_creation_input_tokens || 0) * 5 + (u.cache_read_input_tokens || 0) * 0.2) / 1e6;
+// the prices live with the product's spend meter (src/spend.mjs), so the harness and the product agree
+export { costOf, geminiCostOf };
 
 const load = (f) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return { total: 0, rounds: {}, calls: [] }; } };
 const save = (f, s) => { fs.mkdirSync(path.dirname(f), { recursive: true }); const tmp = `${f}.${process.pid}.tmp`; fs.writeFileSync(tmp, JSON.stringify(s, null, 2)); fs.renameSync(tmp, f); };
@@ -40,4 +41,25 @@ export async function createMeteredClient({ capRound = 1.0, capTotal = 5.0, spen
     return r;
   }
   return { beta: { messages: { create } }, meter };
+}
+
+// The same spend file and caps for Gemini perception (Track F): perceive's meter, { allow(kind), record({ kind, usd }) },
+// refusing before the call once the round or total cap is spent.
+export function createGeminiMeter({ capRound = 1.0, capTotal = 5.0, spendFile = ".superpowers/live/spend.json", round } = {}) {
+  const meter = {
+    budgetStopped: false,
+    allow() {
+      const s = load(spendFile);
+      if ((s.rounds[round] || 0) >= capRound || s.total >= capTotal) meter.budgetStopped = true;
+      return !meter.budgetStopped;
+    },
+    record({ kind = "gemini", usd = 0 } = {}) {
+      const now = load(spendFile);
+      now.total += usd;
+      now.rounds[round] = (now.rounds[round] || 0) + usd;
+      now.calls.push({ round, at: new Date().toISOString(), kind, usd });
+      save(spendFile, now);
+    }
+  };
+  return meter;
 }

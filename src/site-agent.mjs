@@ -12,6 +12,7 @@ import { answerEvidence, writeAnswer, audienceOf } from "./answer-evidence.mjs";
 import { ARTIFACT_KINDS } from "./boards.mjs";
 import { ASSESS_KINDS } from "./assess.mjs";
 import { specFor } from "./harness.mjs";
+import { costOf } from "./spend.mjs";
 
 const MAX_TURNS = 8;
 // asks to the Site Agent per person per day, a cost guard counted like the board cap (board-agent.mjs ASK_LIMIT)
@@ -134,7 +135,8 @@ function projectBrief(ont, tel, viewer, question) {
   return { answer, citations: citationsIn(ont.view(viewer), answer), focus: projectFocus(ont, viewer, ind), model: false, project: { id, title, header, areas } };
 }
 
-export function createSiteAgent({ ont, tel, tools, client = null, runtime = null }) {
+// spend: the product spend meter ({ allow, record }); each Claude turn is checked against it first and recorded after
+export function createSiteAgent({ ont, tel, tools, client = null, runtime = null, spend = null }) {
   const system = (propose) => `You are the Site Agent in the 3D twin of the Riverbend water treatment works. The plant clock is ${tel.now()}: "now" means that time, and due or late is judged against it.
 Investigate the operator's question with the tools: find the alert or reading it concerns, check the live data around it, and read the relevant documents.${propose ? "" : "\nCall show_on_map once with the ids of the place it concerns (assets, positions, sensors or zones), so the 3D view flies there."}
 Then brief the operator: what happened, where, what the readings show, and what to check first. At most six short sentences.
@@ -204,7 +206,10 @@ Boards are where people worked a problem together: documents also finds a board'
       // the last turn must answer with what it has, never end on a tool call
       const last = turn === MAX_TURNS - 1;
       if (last) messages.at(-1).content.push({ type: "text", text: "No more tool calls are allowed. Write the brief now from what you have." });
+      // at the monthly cap the ask answers deterministically (spend: src/spend.mjs)
+      if (spend && !spend.allow("claude")) return null;
       const r = await c.client.beta.messages.create({ model: c.model, max_tokens: 8000, ...requestExtras(c.provider), output_config: { effort: "low" }, system: system(propose), tools: defs, messages, ...(last ? { tool_choice: { type: "none" } } : {}) });
+      spend?.record({ kind: "claude", usd: costOf(r.usage) });
       if (r.stop_reason === "refusal") return null;
       messages.push({ role: "assistant", content: r.content });
       if (r.stop_reason !== "tool_use") {

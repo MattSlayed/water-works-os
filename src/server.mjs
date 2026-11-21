@@ -16,6 +16,7 @@ import { rank, CLEARANCES } from "./ontology.mjs";
 import { aboutIds, applyOp, freeSpot, neededLevel } from "./boards.mjs";
 import { assess, ASSESS_KINDS } from "./assess.mjs";
 import { llmEnabled } from "./llm.mjs";
+import { createMediaStore } from "./media.mjs";
 import { dueStudioAgents, screen, planFromText, composeWithClaude, validateStatement, statementFromSentences, replay } from "./studio.mjs";
 import { currentProcedure, isStale, performanceFor, projectStatus, graphFrom, upstreamOf, downstreamOf, processPaths, travelWindow } from "./functions.mjs";
 import { currentPlantModel, plantId } from "./plant.mjs";
@@ -165,13 +166,14 @@ export async function odooFor(sys, env = process.env, { log: log0 = console.log,
 // iap ({ audience, keys, operators }, hosted behind Google IAP): the acting persona must be one the signed-in email may act as.
 // now: the wall clock board presence expires on (a test passes its own).
 // siteAgentClient: a Claude-shaped client for the Site Agent, for tests only (plan phase 4, ruling 20).
+// media: where capture bytes are kept (src/media.mjs; WWOS_MEDIA_DIR, default ./media), a test passes a temporary one.
 // mcpAuth (src/mcp-auth.mjs, WWOS_MCP_ISSUER): /mcp takes OAuth bearer tokens only, bound to personas (Phase H1).
 // mcpOnly: serve /mcp and its discovery documents and nothing else (the carve-out service outside IAP).
 // mcpResources: the MCP resources provider {list(viewer), read(uri, viewer)}; H2's released context pack by default, in
 // every mode (local, IAP, OAuth and the carve-out), with its get_context tool beside the KG tools on /mcp.
 // mcpResource: the outside /mcp URL (WWOS_MCP_RESOURCE) when another service verifies its tokens (the main service behind
 // IAP, with the carve-out outside it): the Agents panel then offers binding. With mcpAuth it is that resource.
-export function createServer(sys, { kgTools = createKgTools({ backend: createMemoryBackend(sys), ont: sys.ont, tel: sys.tel, crosswalk: loadCrosswalk() }), iap, now = Date.now, siteAgentClient = null, mcpAuth = null, mcpOnly = false, mcpResources = contextResources(sys.ont), mcpResource = null } = {}) {
+export function createServer(sys, { kgTools = createKgTools({ backend: createMemoryBackend(sys), ont: sys.ont, tel: sys.tel, crosswalk: loadCrosswalk() }), iap, now = Date.now, siteAgentClient = null, mcpAuth = null, mcpOnly = false, mcpResources = contextResources(sys.ont), mcpResource = null, media = createMediaStore() } = {}) {
   const { ont, tel, actions, runtime, copilot, audit, channels } = sys;
   const mcpTools = [...kgTools, getContextTool(ont)];
   // The panel's "Outside assistants": whether MCP sign-in is set up, my own active binding (ids and dates only: the
@@ -182,7 +184,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     bindings: ont.list("McpBinding", (b) => b.personId === v.id && b.state === "active").map((b) => ({ id: b.id, personId: b.personId, role: ont.get(b.personId)?.role ?? null, at: b.at })),
     policies: rank(v.clearance) >= rank("manager") ? ont.list("McpClientPolicy").map((p) => ({ clientId: p.clientId, privateRecords: p.privateRecords === true, at: p.at })) : null
   });
-  const siteAgent = createSiteAgent({ ont, tel, tools: kgTools, client: siteAgentClient, runtime });
+  const siteAgent = createSiteAgent({ ont, tel, tools: kgTools, client: siteAgentClient, runtime, spend: sys.spend });
   // shortcut: the Site Agent's daily cap lives in memory like the board cap, so a restart resets it (a cost guard, not a safety rule)
   const asks = new Map();
   const countAsk = (v) => {
@@ -240,10 +242,13 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     const policy = !!ont.get(policyId(t.clientId))?.privateRecords, scoped = t.scopes.includes("wateros.private");
     return { ...asViewer(b.personId), outside: { clientId: t.clientId, private: policy && scoped, stepUp: policy && !scoped } };
   };
-  const body = (req) => new Promise((resolve, reject) => {
-    let data = "";
-    req.on("data", (c) => { data += c; if (data.length > 1e6) { reject(new HttpError(413, "body too large")); req.destroy(); } });
-    req.on("end", () => { try { resolve(data ? JSON.parse(data) : {}); } catch { reject(new HttpError(400, "malformed JSON")); } });
+  // max: bytes for this call (an upload carries base64 media); kept as Buffers so a multibyte character split across
+  // chunks still decodes
+  const body = (req, max = 1e6) => new Promise((resolve, reject) => {
+    const chunks = [];
+    let n = 0;
+    req.on("data", (c) => { n += c.length; if (n > max) { reject(new HttpError(413, "body too large")); req.destroy(); } else chunks.push(c); });
+    req.on("end", () => { const data = Buffer.concat(chunks).toString("utf8"); try { resolve(data ? JSON.parse(data) : {}); } catch { reject(new HttpError(400, "malformed JSON")); } });
     req.on("error", reject);
   });
   const latest = (s) => ({ id: s.id, name: s.name, unit: s.unit, ...(tel.latest(s.id) || {}), alarmHi: s.alarmHi ?? null, alarmLo: s.alarmLo ?? null });
@@ -829,6 +834,18 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       return r;
     }],
     ["POST", /^\/api\/decisions\/([^/]+)\/reverse$/, (v, m) => { const r = actions.reverse(decodeURIComponent(m[1]), v); if (r.status === "refused") throw new HttpError(409, r.reason); return r; }],
+    // a capture's media: bytes to the store by hash, a Media record to the KG; the answer carries no bytes and no URL
+    // (floor story design §3). 34e6 fits 25 MB of media as base64 in its JSON.
+    ["POST", /^\/api\/media$/, async (v, m, url, req) => {
+      const b = await body(req, 34e6);
+      let put;
+      try { put = media.put(b); } catch (e) { throw new HttpError(e.status || 400, e.message); }
+      const n = Math.max(0, ...ont.list("Media").map((x) => Number(x.id.slice(4)) || 0)) + 1, id = `MED-${String(n).padStart(5, "0")}`;
+      // the contributor's own until a note takes it in: a file name or a voice is personal data
+      ont.upsert({ id, type: "Media", sha: put.sha, contentType: b.contentType, size: put.size, name: String(b.name || "capture").slice(0, 200), contributorId: v.id, at: tel.now(), minClearance: v.clearance, audience: [v.id], state: "live" });
+      audit.append({ actor: v.id, action: "upload_media", ref: id });
+      return ont.view(v).get(id);
+    }],
     ["POST", /^\/api\/plant\/ask$/, async (v, m, url, req) => {
       const q = (await body(req)).question;
       if (typeof q !== "string" || !q.trim() || q.length > 500) throw new HttpError(400, "question must be 1-500 characters");
@@ -1071,6 +1088,17 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
         clients.set(res, sv);
         req.on("close", () => clients.delete(res));
         return;
+      }
+      // a raw recording or photo: only its contributor, or an engineer or above who can see the note it belongs to (the
+      // verifier); everyone else, and an archived or missing one, gets the same 404 (floor story design, my calls)
+      const raw = req.method === "GET" && url.pathname.match(/^\/api\/media\/([^/]+)\/raw$/);
+      if (raw) {
+        const v = capLevel(await viewerOf(req, url), url), md = ont.get(decodeURIComponent(raw[1]));
+        const may = md?.type === "Media" && md.state === "live" && (md.contributorId === v.id || (rank(v.clearance) >= rank("engineer") && !!md.noteId && !!ont.view(v).get(md.noteId)));
+        const bytes = may && media.read(md.sha);
+        if (!bytes) throw new HttpError(404, "not found");
+        res.writeHead(200, { "content-type": md.contentType, "content-length": bytes.length, "cache-control": "private, no-store", "x-content-type-options": "nosniff", "content-security-policy": "sandbox" });
+        return res.end(bytes);
       }
       const route = routes.find(([mth, re]) => mth === req.method && re.test(url.pathname));
       if (!route) throw new HttpError(404, "no such route");
