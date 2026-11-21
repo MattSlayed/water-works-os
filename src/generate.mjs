@@ -567,6 +567,9 @@ export function generateWorks(seed = 7) {
     add({ id: `CHN-${id}`, type: "Channel", kind: "whatsapp", address: `+27 60 000 ${1000 + people.length + i}`, personId: id, members: [id], audience: [id], noticePosted: true }, "CHANNEL-STUB");
     link(`CHN-${id}`, "CHANNEL_OF", id);
   });
+  // NOVATEK's forward-deployed engineer: not a plant employee, so no channel, shift or line manager (P-046 is the Odoo emulator's retired millwright)
+  add({ id: "P-047", type: "Person", name: "Sandile Mahlaba", role: "forward_deployed_engineer", clearance: "engineer", trade: null, shift: "DAY", employer: "NOVATEK LLC", orgId: "ORG-NOVATEK", supervisorId: null }, "SYNTH-HR");
+  comp("P-047", "c-author", 1, "2028-12-31");
   // IT's connector catalogue (agents design §7): per connector and operation, the roles that may use it, the most an
   // agent may do with it, and whether one IT administrator must sign it off per role first
   const ALL = ["*"], line = (op, action, roles, maxLevel, itSignOff = false) => ({ op, action, roles, maxLevel, itSignOff, signedOff: {} });
@@ -624,7 +627,7 @@ export function generateWorks(seed = 7) {
       sourceRefs: [{ kind: "m365.files", id: "ATT-ENG-01", title: "owner spec rev B", at: "2026-03-02", authorId: null }], confirmedBy: "P-001", confirmedAt: "2026-03-05T09:00:00Z", reason: "Owner specification revision B",
       history: [{ version: 1, lo: 100, hi: 140, target: null, sourceRefs: [sop("dosing_pump")], ...fromSop }] }, "SYNTH-DOCS");
   }
-  [["ORG-OWNER", "Riverbend Water Board", "owner"], ["ORG-SYNCON", "Synthetic Contractor (Pty) Ltd", "contractor"], ["ORG-DOSATEC", "Dosatec", "oem"]]
+  [["ORG-OWNER", "Riverbend Water Board", "owner"], ["ORG-SYNCON", "Synthetic Contractor (Pty) Ltd", "contractor"], ["ORG-DOSATEC", "Dosatec", "oem"], ["ORG-NOVATEK", "NOVATEK LLC", "vendor"]]
     .forEach(([id, name, kind]) => add({ id, type: "Organisation", name, kind }, "SYNTH-ERP"));
   const dp1 = astOf("DP-1"), dp2a = astOf("DP-2");
   add({ id: "PRJ-H2025-DOSE", type: "Project", title: "Coagulant dosing upgrade", kind: "contract", state: "closed", start: "2025-04-01", end: "2025-07-31", ownerId: "P-004",

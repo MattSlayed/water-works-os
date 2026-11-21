@@ -143,7 +143,7 @@ test("I4: SOP rev D becomes one open suggestion per c-author holder; the holder 
   const { emu, sys } = await synced(), o = sys.ont;
   assert.ok(!o.get("PRC-CENTRIFUGAL_PUMP-v4"));
   assert.ok(!o.list("Decision", (d) => d.actorId === "P-002" || d.action === "propose_procedure_version").length);
-  const holders = [...new Set(o.list("Competency", (c) => c.competency === "c-author" && c.validTo >= sys.tel.now().slice(0, 10)).map((c) => c.personId))];
+  const holders = [...new Set(o.list("Competency", (c) => c.competency === "c-author" && c.validTo >= sys.tel.now().slice(0, 10)).map((c) => c.personId))].filter((id) => o.get(id).orgId !== "ORG-NOVATEK"); // the plant's authors
   assert.deepEqual(holders.sort(), ["P-002", "P-003"]);
   const open = (id) => o.list("Suggestion", (s) => s.personId === id && s.state === "open" && s.signal === "odoo-sop");
   const sopD = o.list("Document", (d) => d.prov?.source === "ODOO" && d.kind === "SOP" && d.revision === "D")[0];

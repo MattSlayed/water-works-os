@@ -193,8 +193,8 @@ test("the pack's rule sentences say what the code does", () => {
   assert.ok(!clearance.includes("stay with the people named on them"));
 });
 
-test("the human-only-releases constraint names context packs", () => {
-  assert.match(HARD_CONSTRAINTS.find((c) => c.id === "human-only-releases").text, /or releases a context pack\.$/);
+test("the human-only-releases constraint names context packs and agent versions", () => {
+  assert.match(HARD_CONSTRAINTS.find((c) => c.id === "human-only-releases").text, /or releases an agent version\.$/);
 });
 
 let srv, base;

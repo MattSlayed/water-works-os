@@ -31,7 +31,7 @@ const allAudiences = (view) => { const v = viewers.get(view); return v?.id != nu
 // The roles whose work reads past jobs on an asset (as-found readings, step medians): an outside assistant acting for anyone
 // else gets the briefing without them (product owner, 2026-11-21: RBAC by role and the information the work needs).
 // Inside WaterOS, unchanged.
-export const JOB_HISTORY_ROLES = new Set(["works_manager", "reliability_engineer", "planner", "shift_supervisor", "lab_analyst", "millwright", "fitter", "electrician", "instrument_technician", "contractor"]);
+export const JOB_HISTORY_ROLES = new Set(["works_manager", "reliability_engineer", "forward_deployed_engineer", "planner", "shift_supervisor", "lab_analyst", "millwright", "fitter", "electrician", "instrument_technician", "contractor"]);
 const shut = (view) => { const v = viewers.get(view); return !!v?.outside && !v.outside.private; };
 // the client's policy would let it read chats and jobs, but its token lacks the scope: the client must step up. Decided by
 // what was asked (an id's prefix, a kind), never by whether such a record exists or is visible (live run 2026-11-21 D3)

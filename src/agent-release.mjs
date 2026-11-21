@@ -48,7 +48,8 @@ export function ensureReleases(ont, nowIso) {
 export function casesFor(ont, agent, { sinceReleaseId } = {}) {
   const cases = [];
   let unreplayable = 0;
-  for (const p of ont.list("Proposal", (p) => p.actorId === agent && ["approved", "edited", "rejected"].includes(p.state) && (!sinceReleaseId || p.releaseId === sinceReleaseId))) {
+  if (!SETTINGS[agent]) return { cases, unreplayable };
+  for (const p of ont.list("Proposal", (p) => p.actorId === agent && p.action === "request_setpoint_change" && ["approved", "edited", "rejected"].includes(p.state) && (!sinceReleaseId || p.releaseId === sinceReleaseId))) {
     if (!p.snapshot) { unreplayable++; continue; }
     const fb = ont.list("Feedback", (f) => f.targetId === p.id)[0];
     cases.push({ id: p.id, snapshot: p.snapshot, expect: p.state === "rejected" ? "hold" : "fire", reasonCode: fb?.reasonCode ?? null, reason: fb?.comment ?? null, role: ont.get(p.resolvedBy)?.role ?? null, at: p.resolvedAt ?? null });
@@ -65,6 +66,7 @@ export function replayCases(cases, agent, params) {
 
 // Grid over each setting's bounds in hundredths (no float drift); ascending order with a strict < keeps the lower value on a tie.
 export function searchSettings(cases, agent, current) {
+  if (!SETTINGS[agent]) return null;
   let best = null;
   const names = Object.keys(SETTINGS[agent]);
   const grid = (i, picked) => {

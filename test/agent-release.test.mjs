@@ -4,6 +4,7 @@ import { createSystem } from "../src/system.mjs";
 import { SETTINGS, V1_SKILL, REASON_CODES, releasedFor, paramOf, ensureReleases, releaseHash, casesFor, firesUnder, replayCases, searchSettings } from "../src/agent-release.mjs";
 import { demoteIfNeeded } from "../src/harness.mjs";
 import { snapshotOf } from "../src/state.mjs";
+import { runEvals } from "../src/evals.mjs";
 
 const mgr = { id: "P-001", clearance: "manager" };
 const NOW = "2026-11-21T00:00:00Z";
@@ -213,4 +214,176 @@ test("casesFor counts snapshotless resolved proposals as unreplayable and keeps 
   const r = casesFor(sys.ont, "Process Watch");
   assert.equal(r.unreplayable, 1);
   assert.deepEqual(r.cases.map((c) => c.id), ["PRP-S1"]);
+});
+
+test("casesFor and searchSettings ignore an agent with no settings and a Process Watch proposal that is not a backwash", () => {
+  const sys = createSystem({ seed: 7 });
+  const base = { type: "Proposal", actorKind: "agent", state: "rejected", resolvedBy: "P-001", snapshot: { filter: "F1", risk: 0.4, hoursToLimit: 3 } };
+  sys.ont.upsert({ id: "PRP-X1", ...base, action: "request_setpoint_change", actorId: "Asset Watch" });
+  sys.ont.upsert({ id: "PRP-X2", ...base, action: "create_work_order", actorId: "Process Watch" });
+  sys.ont.upsert({ id: "PRP-X3", ...base, action: "create_work_order", actorId: "Process Watch", snapshot: undefined });
+  assert.deepEqual(casesFor(sys.ont, "Asset Watch"), { cases: [], unreplayable: 0 });
+  assert.deepEqual(casesFor(sys.ont, "Process Watch").cases.filter((c) => c.id.startsWith("PRP-X")), []);
+  assert.equal(casesFor(sys.ont, "Process Watch").unreplayable, 0);
+  assert.equal(searchSettings([], "Asset Watch", {}), null);
+});
+
+test("learned stays 0/0 for an agent without settings", async () => {
+  const sys = createSystem({ seed: 7 });
+  assert.deepEqual((await runEvals(() => createSystem({ seed: 7 }), "Asset Watch", sys.ont)).learned, { total: 0, replayable: 0 });
+});
+
+test("an edited verdict is a should-fire case, and sinceReleaseId leaves out a legacy proposal with no releaseId", () => {
+  const sys = createSystem({ seed: 7 });
+  const base = { type: "Proposal", action: "request_setpoint_change", actorId: "Process Watch", actorKind: "agent", resolvedBy: "P-001", snapshot: { filter: "F1", risk: 0.4, hoursToLimit: 3 } };
+  sys.ont.upsert({ id: "PRP-E1", ...base, state: "edited", releaseId: "AGR-process-watch-v1" });
+  sys.ont.upsert({ id: "PRP-E2", ...base, state: "approved" });
+  const all = casesFor(sys.ont, "Process Watch").cases.filter((c) => c.id.startsWith("PRP-E"));
+  assert.deepEqual(all.map((c) => c.expect), ["fire", "fire"]);
+  assert.deepEqual(casesFor(sys.ont, "Process Watch", { sinceReleaseId: "AGR-process-watch-v1" }).cases.filter((c) => c.id.startsWith("PRP-E")).map((c) => c.id), ["PRP-E1"]);
+});
+
+// ---- Task 4: propose and release an agent version ----
+const act = (sys, actor, action, params) => sys.actions.invoke({ action, params, actor: { kind: "person", clearance: sys.ont.get(actor).clearance, id: actor } });
+const FDE = "P-047", ENG = "P-002", TECH = "P-028";
+const propose = (sys, params, by = FDE, extra = {}) => act(sys, by, "propose_agent_release", { agent: "Process Watch", params, reason: "tune the backwash threshold", ...extra });
+const releaseOf = (sys, id, by = "P-001", hash = releaseHash(sys.ont.get(id))) => act(sys, by, "release_agent_release", { releaseId: id, hash });
+const holdAt = (sys, i, risk) => { const id = `PRP-H${i}`; sys.ont.upsert({ id, type: "Proposal", action: "request_setpoint_change", actorId: "Process Watch", actorKind: "agent", state: "rejected", resolvedBy: "P-001", snapshot: { filter: "F1", risk, hoursToLimit: 5 } }); return id; };
+
+test("the FDE is a NOVATEK person, not a plant employee, with the c-author competence", () => {
+  const sys = createSystem({ seed: 7 });
+  const p = sys.ont.get(FDE);
+  assert.deepEqual([p.role, p.clearance, p.orgId], ["forward_deployed_engineer", "engineer", "ORG-NOVATEK"]);
+  assert.equal(sys.ont.get("ORG-NOVATEK").type, "Organisation");
+  assert.ok(sys.ont.list("Competency", (c) => c.personId === FDE && c.competency === "c-author" && c.validTo === "2028-12-31").length);
+});
+
+test("a reliability engineer and the FDE may propose; a technician may not", () => {
+  for (const by of [ENG, FDE]) {
+    const sys = createSystem({ seed: 7 });
+    const r = propose(sys, { backwashMinRisk: 0.42 }, by);
+    assert.equal(r.status, "done", JSON.stringify(r));
+    const d = sys.ont.get(r.decision.objects[0]);
+    assert.deepEqual([d.id, d.type, d.state, d.version, d.basedOn, d.proposedBy, d.minClearance], ["AGR-process-watch-v2", "AgentRelease", "draft", 2, "AGR-process-watch-v1", by, "engineer"]);
+    assert.equal(d.hash, releaseHash(d));
+    assert.deepEqual(d.params, { backwashMinRisk: 0.42 });
+    assert.equal(d.skill, V1_SKILL["Process Watch"]);
+    assert.equal(d.tests.passed, d.tests.total);
+    assert.ok(sys.ont.list("Notification", (n) => n.aboutId === d.id && n.to.includes("P-001")).length);
+  }
+  const sys = createSystem({ seed: 7 });
+  assert.equal(propose(sys, { backwashMinRisk: 0.42 }, TECH).status, "refused");
+});
+
+test("an engineer without a current c-author competence is refused", () => {
+  const sys = createSystem({ seed: 7 });
+  for (const c of sys.ont.list("Competency", (c) => c.personId === FDE)) sys.ont.upsert({ ...c, validTo: "2020-01-01" });
+  assert.match(propose(sys, { backwashMinRisk: 0.42 }).reason, /c-author/);
+});
+
+test("the FDE cannot release, and an agent cannot release (human-only)", () => {
+  const sys = createSystem({ seed: 7 });
+  const id = propose(sys, { backwashMinRisk: 0.42 }).decision.objects[0];
+  assert.equal(releaseOf(sys, id, FDE).status, "refused");
+  assert.equal(releaseOf(sys, id, ENG).status, "refused");
+  const hash = releaseHash(sys.ont.get(id));
+  const agent = sys.actions.invoke({ action: "release_agent_release", params: { releaseId: id, hash }, actor: { kind: "agent", id: "Process Watch", clearance: "manager" } });
+  assert.notEqual(agent.status, "done");
+  assert.equal(sys.ont.get(id).state, "draft");
+  assert.equal(releaseOf(sys, id).status, "done");
+  assert.equal(propose(sys, { backwashMinRisk: 0.45 }).status, "done");
+});
+
+test("out-of-bounds, unknown and non-number settings are refused naming the bounds", () => {
+  const sys = createSystem({ seed: 7 });
+  assert.match(propose(sys, { backwashMinRisk: 0.2 }).reason, /backwashMinRisk.*0\.35.*0\.6/);
+  assert.match(propose(sys, { backwashMinRisk: 0.7 }).reason, /backwashMinRisk.*0\.35.*0\.6/);
+  assert.match(propose(sys, { backwashMinRisk: "0.4" }).reason, /backwashMinRisk.*number/);
+  assert.match(propose(sys, { backwashMinRisk: NaN }).reason, /backwashMinRisk.*number/);
+  assert.match(propose(sys, { nope: 1 }).reason, /unknown setting nope/);
+  assert.match(propose(sys, {}).reason, /no change/);
+  assert.match(propose(sys, { backwashMinRisk: 0.35 }).reason, /no change/);
+  assert.match(propose(sys, { backwashMinRisk: 0.4 }, FDE, { agent: "Asset Watch" }).reason, /no adjustable settings/);
+  assert.equal(sys.ont.list("AgentRelease").length, 1);
+});
+
+test("a second open draft is refused", () => {
+  const sys = createSystem({ seed: 7 });
+  assert.equal(propose(sys, { backwashMinRisk: 0.42 }).status, "done");
+  assert.match(propose(sys, { backwashMinRisk: 0.45 }, ENG).reason, /open draft/);
+});
+
+test("a failing replay is refused without overrideReason and accepted with it", () => {
+  const sys = createSystem({ seed: 7 });
+  const hold = holdAt(sys, 1, 0.40);
+  const no = propose(sys, { backwashMinRisk: 0.36 });
+  assert.equal(no.status, "refused");
+  assert.ok(no.reason.includes(hold) && /fail 1 of 1 past decisions/.test(no.reason), no.reason);
+  assert.equal(sys.ont.list("AgentRelease").length, 1);
+  const ok = propose(sys, { backwashMinRisk: 0.36 }, FDE, { overrideReason: "the sensor on F1 was wrong that day" });
+  assert.equal(ok.status, "done", JSON.stringify(ok));
+  const d = sys.ont.get(ok.decision.objects[0]);
+  assert.equal(d.overrideReason, "the sensor on F1 was wrong that day");
+  assert.equal(d.tests.passed, d.tests.total - 1);
+  assert.ok(d.evidence.includes(hold));
+});
+
+test("a draft keeps the suggestion id it came from", () => {
+  const sys = createSystem({ seed: 7 });
+  assert.equal(sys.ont.get(propose(sys, { backwashMinRisk: 0.42 }, FDE, { fromSuggestion: "SUG-00001" }).decision.objects[0]).fromSuggestion, "SUG-00001");
+  const sys2 = createSystem({ seed: 7 });
+  assert.equal(sys2.ont.get(propose(sys2, { backwashMinRisk: 0.42 }).decision.objects[0]).fromSuggestion ?? null, null);
+});
+
+test("release needs the shown hash", () => {
+  const sys = createSystem({ seed: 7 });
+  const id = propose(sys, { backwashMinRisk: 0.42 }).decision.objects[0];
+  assert.match(releaseOf(sys, id, "P-001", "0".repeat(64)).reason, /changed since you read it/);
+  assert.match(act(sys, "P-001", "release_agent_release", { releaseId: id }).reason, /missing params: hash/);
+  const shown = sys.ont.get(id).hash;
+  sys.ont.upsert({ ...sys.ont.get(id), params: { backwashMinRisk: 0.5 } });
+  assert.match(releaseOf(sys, id, "P-001", shown).reason, /changed since you read it/);
+  assert.equal(sys.ont.get(id).state, "draft");
+});
+
+test("releasing supersedes the previous version and Process Watch reads the new value", () => {
+  const sys = createSystem({ seed: 7 });
+  const id = propose(sys, { backwashMinRisk: 0.42 }).decision.objects[0];
+  const r = releaseOf(sys, id);
+  assert.equal(r.status, "done", JSON.stringify(r));
+  assert.deepEqual([sys.ont.get(id).state, sys.ont.get(id).releasedBy, sys.ont.get("AGR-process-watch-v1").state], ["released", "P-001", "superseded"]);
+  assert.ok(sys.ont.get(id).releasedAt);
+  assert.equal(paramOf(sys.ont, "Process Watch", "backwashMinRisk"), 0.42);
+  assert.match(releaseOf(sys, id).reason, /not a draft/);
+  assert.match(act(sys, "P-001", "release_agent_release", { releaseId: "nope", hash: "x" }).reason, /not found/);
+});
+
+test("releasing an older version is refused", () => {
+  const sys = createSystem({ seed: 7 });
+  const id = propose(sys, { backwashMinRisk: 0.42 }).decision.objects[0];
+  sys.ont.upsert({ ...sys.ont.get("AGR-process-watch-v1"), id: "AGR-process-watch-v3", version: 3 });
+  assert.match(releaseOf(sys, id).reason, /older than the released v3/);
+  assert.equal(sys.ont.get(id).state, "draft");
+});
+
+test("rollback releases the old value as v3, and the history records proposedRole forward_deployed_engineer", () => {
+  const sys = createSystem({ seed: 7 });
+  releaseOf(sys, propose(sys, { backwashMinRisk: 0.42 }).decision.objects[0]);
+  const v3 = propose(sys, { backwashMinRisk: 0.35 }, FDE, { reason: "roll back: the filters ran dirty" });
+  assert.equal(v3.decision.objects[0], "AGR-process-watch-v3", JSON.stringify(v3));
+  assert.equal(releaseOf(sys, "AGR-process-watch-v3").status, "done");
+  assert.equal(paramOf(sys.ont, "Process Watch", "backwashMinRisk"), 0.35);
+  const hist = sys.ont.list("AgentRelease").sort((a, b) => a.version - b.version);
+  assert.deepEqual(hist.map((r) => r.state), ["superseded", "superseded", "released"]);
+  assert.deepEqual(hist.map((r) => r.proposedRole), [null, "forward_deployed_engineer", "forward_deployed_engineer"]);
+  assert.equal(sys.ont.get("AGR-process-watch-v3").basedOn, "AGR-process-watch-v2");
+});
+
+test("a proposal can be reversed and leaves no open draft", () => {
+  const sys = createSystem({ seed: 7 });
+  const r = propose(sys, { backwashMinRisk: 0.42 });
+  const out = sys.actions.reverse(r.decision.id, { kind: "person", id: FDE, clearance: "engineer" });
+  assert.notEqual(out.status, "refused", JSON.stringify(out));
+  assert.equal(sys.ont.get("AGR-process-watch-v2").state, "withdrawn");
+  assert.equal(propose(sys, { backwashMinRisk: 0.45 }).status, "done");
 });

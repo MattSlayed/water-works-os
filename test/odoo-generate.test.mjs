@@ -36,7 +36,7 @@ test("18 months of history: every month from 2025-04 to 2026-10 has closed work,
 });
 
 test("employees: the 45 WaterOS people by id, name, clearance and supervisor, plus the retired millwright", () => {
-  const people = wos.list("Person");
+  const people = wos.list("Person", (p) => p.orgId !== "ORG-NOVATEK"); // NOVATEK's forward-deployed engineer is not a plant employee
   assert.equal(people.length, 45);
   const emps = recs("hr.employee");
   assert.equal(emps.length, 46);
@@ -270,7 +270,7 @@ test("drift: WaterOS's work orders, EXE readings and competencies match a live c
     }
   }
   const skills = recs("hr.employee.skill");
-  for (const c of wos.list("Competency")) {
+  for (const c of wos.list("Competency", (c) => wos.get(c.personId).orgId !== "ORG-NOVATEK")) {
     const e = recs("hr.employee").find((x) => x.x_wwos_person === c.personId);
     const s = skills.find((x) => x.employee_id === e.id && byId("hr.skill", x.skill_id).x_key === c.competency);
     assert.ok(s, `${c.personId} ${c.competency}`);

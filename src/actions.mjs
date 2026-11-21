@@ -4,7 +4,7 @@ import { rank, PEOPLE } from "./ontology.mjs";
 import { currentProcedure, stepLock, isolationOf, bandCheck, partNamesIn, stepRequires, staleAfter, reviewEvent, isStale, stepNamed, verifiedIso, assetIsolation, pointIso, qualifies, grantable } from "./functions.mjs";
 import { packageHash, currentPlantModel, writePlant } from "./plant.mjs";
 import { specFor, specId, promotionGap, MODES, checkWrite, approvalTerms, expectedEffect, shadowId } from "./harness.mjs";
-import { REASON_CODES } from "./agent-release.mjs";
+import { REASON_CODES, SETTINGS, releaseHash, releasedFor, casesFor, replayCases } from "./agent-release.mjs";
 import { digestDoc } from "./digest.mjs";
 import { jobBrief, readingNeed, pastJobs, noteScopeText } from "./brief.mjs";
 import { validateStatement, replay } from "./studio.mjs";
@@ -1534,6 +1534,44 @@ Object.assign(ACTIONS, {
     const hash = draftHash(ont, next);
     if (p.hash !== hash) throw new Error(`${next.id} changed since you read it; reload it before releasing`);
     const undo = [setProps(ont, next.id, { hash, state: "released", releasedBy: ctx.actor.id, releasedAt: ctx.now() })];
+    if (prev) undo.push(setProps(ont, prev.id, { state: "superseded" }));
+    return { objects: [next.id, ...(prev ? [prev.id] : [])], revert: () => undo.forEach((f) => f()) };
+  }, "manager"),
+  // Agent releases (adaptive fleet): an engineer with c-author proposes new settings for an agent, replayed first against
+  // every resolved proposal the agent has; a manager releases the draft by hand. Rollback is a new version with the old values.
+  propose_agent_release: def("act", "human", ["agent", "params", "reason"], (ont, p, ctx) => {
+    const today = ctx.now().slice(0, 10), agent = p.agent, reg = SETTINGS[agent];
+    if (!ont.list("Competency", (c) => c.personId === ctx.actor.id && c.competency === "c-author" && c.validTo >= today).length) throw new Error("needs the c-author competence");
+    if (!reg) throw new Error(`${String(agent).slice(0, 40)} has no adjustable settings`);
+    if (!p.params || typeof p.params !== "object" || Array.isArray(p.params)) throw new Error("params must be an object of setting values");
+    for (const [k, v] of Object.entries(p.params)) {
+      const s = reg[k];
+      if (!s) throw new Error(`unknown setting ${k.slice(0, 40)} for ${agent}`);
+      if (typeof v !== "number" || !Number.isFinite(v)) throw new Error(`${k} must be a number`);
+      if (v < s.min || v > s.max) throw new Error(`${k} must be between ${s.min} and ${s.max} (${s.unit})`);
+    }
+    const all = ont.list("AgentRelease", (r) => r.agent === agent), cur = releasedFor(ont, agent);
+    if (all.some((r) => r.state === "draft")) throw new Error(`${agent} already has an open draft; release or withdraw it first`);
+    const params = { ...cur.params, ...p.params };
+    if (same(params, cur.params)) throw new Error("no change from the released version");
+    const { cases, unreplayable } = casesFor(ont, agent), rep = replayCases(cases, agent, params);
+    if (rep.failed.length && !p.overrideReason) throw new Error(`these settings fail ${rep.failed.length} of ${rep.total} past decisions (${rep.failed.slice(0, 5).join(", ")}); fix them or give an overrideReason`);
+    const version = Math.max(...all.map((r) => r.version)) + 1, skill = typeof p.skill === "string" ? p.skill : cur.skill;
+    const d = create(ont, { id: `AGR-${agent.toLowerCase().replace(/\W+/g, "-")}-v${version}`, type: "AgentRelease", agent, version, state: "draft", skill, params, basedOn: cur.id, proposedBy: ctx.actor.id, proposedRole: ont.get(ctx.actor.id)?.role ?? null,
+      releasedBy: null, reason: String(p.reason).slice(0, 500), ...(p.overrideReason ? { overrideReason: String(p.overrideReason).slice(0, 500) } : {}), ...(p.fromSuggestion ? { fromSuggestion: String(p.fromSuggestion).slice(0, 80) } : {}),
+      evidence: cases.map((c) => c.id), tests: { passed: rep.passed, total: rep.total, unreplayable }, hash: releaseHash({ agent, version, skill, params }), minClearance: "engineer", created: ctx.now() }, [["REVISES", cur.id]]);
+    const message = `${ont.get(ctx.actor.id)?.name || ctx.actor.id} proposed ${agent} v${version}: ${String(p.reason).slice(0, 300)}. Release it with release_agent_release.`;
+    const notes = ont.list("Person", (x) => x.role === "works_manager").map((x) => create(ont, { id: nextId("NTF"), type: "Notification", to: [x.id], audience: [x.id], minClearance: null, message, aboutId: d.id, at: ctx.now() }).id);
+    return { objects: [d.id, ...notes], revert: () => { setProps(ont, d.id, { state: "withdrawn" }); for (const n of notes) if (ont.get(n)) ont.remove(n); } };
+  }, "engineer"),
+  release_agent_release: def("act", "human", ["releaseId", "hash"], (ont, p, ctx) => {
+    const next = typeof p.releaseId === "string" ? ont.get(p.releaseId) : null;
+    if (next?.type !== "AgentRelease") throw new Error(`releaseId ${String(p.releaseId).slice(0, 40)} not found`);
+    if (next.state !== "draft") throw new Error(`${next.id} is ${next.state}, not a draft`);
+    const prev = releasedFor(ont, next.agent);
+    if (prev && next.version < prev.version) throw new Error(`v${next.version} is older than the released v${prev.version}; propose a new version instead`);
+    if (p.hash !== releaseHash(next)) throw new Error(`${next.id} changed since you read it; reload it before releasing`);
+    const undo = [setProps(ont, next.id, { state: "released", releasedBy: ctx.actor.id, releasedAt: ctx.now() })];
     if (prev) undo.push(setProps(ont, prev.id, { state: "superseded" }));
     return { objects: [next.id, ...(prev ? [prev.id] : [])], revert: () => undo.forEach((f) => f()) };
   }, "manager")

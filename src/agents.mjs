@@ -721,7 +721,8 @@ const LOGIC = {
     }
     // a verified family or site note on a released step is put to each SOP author as that step's change; the author's
     // own propose_procedure_version is the decision, never the agent's (Phase E ruling 9)
-    const authors = [...new Set(ctx.list("Competency", (c) => c.competency === "c-author" && c.validTo >= ctx.today).map((c) => c.personId))];
+    // NOVATEK's forward-deployed engineer holds c-author to propose agent versions, but is not a plant SOP author
+    const authors = [...new Set(ctx.list("Competency", (c) => c.competency === "c-author" && c.validTo >= ctx.today).map((c) => c.personId))].filter((id) => ctx.get(id)?.orgId !== "ORG-NOVATEK");
     for (const pr of all.procedures.filter((p) => p.state === "released")) {
       for (const n of all.notes.filter((x) => x.procedureId === pr.id && verifiedLive(x) && x.step != null && ["family", "site"].includes(x.scope) && pr.steps.some((s) => s.step === x.step))) {
         if (all.procedures.some((p) => String(p.reason || "").includes(n.id))) continue; // already proposed
