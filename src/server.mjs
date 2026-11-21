@@ -182,7 +182,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     bindings: ont.list("McpBinding", (b) => b.personId === v.id && b.state === "active").map((b) => ({ id: b.id, personId: b.personId, role: ont.get(b.personId)?.role ?? null, at: b.at })),
     policies: rank(v.clearance) >= rank("manager") ? ont.list("McpClientPolicy").map((p) => ({ clientId: p.clientId, privateRecords: p.privateRecords === true, at: p.at })) : null
   });
-  const siteAgent = createSiteAgent({ ont, tel, tools: kgTools, client: siteAgentClient });
+  const siteAgent = createSiteAgent({ ont, tel, tools: kgTools, client: siteAgentClient, runtime });
   // shortcut: the Site Agent's daily cap lives in memory like the board cap, so a restart resets it (a cost guard, not a safety rule)
   const asks = new Map();
   const countAsk = (v) => {
@@ -274,7 +274,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       train,
       alerts: view.list("Alert", (a) => a.state === "active").sort((a, b) => (b.score || 0) - (a.score || 0)),
       proposals: view.list("Proposal", (p) => p.state === "open").map(mayResolve(v)),
-      runs: runtime.runs().filter((r) => view.get(r.id)).slice(-15).reverse().map((r) => ({ id: r.id, agent: r.agent, status: r.status, plantTime: r.plantTime, outputs: r.outputs.length, refusals: r.refusals.length, reasoning: r.reasoning.slice(0, 2) })),
+      runs: runtime.runs().filter((r) => view.get(r.id)).slice(-15).reverse().map((r) => ({ id: r.id, agent: r.agent, trigger: r.trigger, contextId: r.contextId, status: r.status, plantTime: r.plantTime, outputs: r.outputs.length, refusals: r.refusals.length, reasoning: r.reasoning.slice(0, 2) })),
       people,
       chemicals: view.list("Chemical"),
       workOrders: view.list("WorkOrder", (w) => !["closed", "cancelled"].includes(w.state)),

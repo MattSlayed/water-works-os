@@ -1,8 +1,8 @@
 // The service worker (plan 2026-11-20, Phase D ruling 13): the app's own files, network first, kept so the app loads
 // offline. It never answers /api/, /mcp or the event stream: those carry a person's data, which only that person's pack
 // in the page holds (web/offline.js). No build step; bump SHELL when the shell's file list changes.
-const SHELL = "wwos-shell-v5";
-const FILES = ["/", "/index.html", "/app.js", "/styles.css", "/board.js", "/board-comments.js", "/board-agent.js", "/offline.js", "/undo.js", "/context-pack.js", "/mcp-connect.js", "/adapt.js"];
+const SHELL = "wwos-shell-v6";
+const FILES = ["/", "/index.html", "/app.js", "/styles.css", "/board.js", "/board-comments.js", "/board-agent.js", "/offline.js", "/undo.js", "/context-pack.js", "/mcp-connect.js", "/adapt.js", "/runs.js"];
 self.addEventListener("install", (e) => { self.skipWaiting(); e.waitUntil(caches.open(SHELL).then((c) => c.addAll(FILES)).catch(() => {})); });
 self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
 self.addEventListener("fetch", (e) => {

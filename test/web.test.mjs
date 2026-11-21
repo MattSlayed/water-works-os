@@ -637,3 +637,36 @@ test("the adapt panel says no version is released when none is", async () => {
   assert.ok(!/vnone/.test(html));
 });
 
+
+test("runTree nests children under their parent by trigger.from", async () => {
+  const { runTree, runTreeHtml } = await import("../web/runs.js");
+  const runs = [
+    { id: "RUN-4", agent: "Tag Matcher", trigger: { kind: "manual" }, status: "completed", outputs: 1 },
+    { id: "RUN-3", agent: "Technician Copilot", trigger: { kind: "orchestrator", from: "RUN-1" }, status: "completed", outputs: 1 },
+    { id: "RUN-2", agent: "Root Cause", trigger: { kind: "orchestrator", from: "RUN-1" }, status: "completed", outputs: 1 },
+    { id: "RUN-1", agent: "Site Agent", trigger: { kind: "ask" }, status: "completed", outputs: 1 },
+    { id: "RUN-0", agent: "Scheduler", trigger: { kind: "orchestrator", from: "RUN-GONE" }, status: "completed", outputs: 0 }
+  ];
+  assert.deepEqual(runTree(runs).map((x) => [x.run.id, x.depth]), [["RUN-4", 0], ["RUN-1", 0], ["RUN-3", 1], ["RUN-2", 1], ["RUN-0", 0]]);
+  const esc = (v) => String(v).replace(/</g, "&lt;");
+  const html = runTreeHtml(runTree([{ ...runs[3], agent: "<b>" }, runs[2]]), esc);
+  assert.match(html, /href="#\/run\/RUN-1"/);
+  assert.match(html, /&lt;b>/);
+  assert.match(html, /<li data-depth="1"[^>]*><div class="row">↳ <a href="#\/run\/RUN-2"/);
+});
+
+test("the console payload carries trigger.from", async () => {
+  const sys = createSystem({ seed: 7 });
+  const s2 = createServer(sys, { siteAgentClient: { beta: { messages: { create: async () => ({ stop_reason: "end_turn", content: [{ type: "text", text: "ok" }] }) } } } });
+  await new Promise((r) => s2.listen(0, r));
+  try {
+    const b2 = `http://127.0.0.1:${s2.address().port}`, h = { "content-type": "application/json", "x-acting-user": "P-028" };
+    const a = await (await fetch(`${b2}/api/plant/ask`, { method: "POST", headers: h, body: JSON.stringify({ question: "why is HLP-B vibrating?" }) })).json();
+    const c = await (await fetch(`${b2}/api/console`, { headers: h })).json();
+    const kid = c.runs.find((r) => r.trigger?.from === a.runId);
+    assert.ok(kid, JSON.stringify(c.runs.map((r) => [r.id, r.trigger])));
+    assert.equal(kid.contextId, a.runId);
+    const js = await (await fetch(`${b2}/app.js`)).text();
+    assert.ok(js.includes('from "/runs.js"') && js.includes("runTreeHtml(") && js.includes("Delegated runs"), "the console, run log and agents use the tree");
+  } finally { s2.close(); }
+});
