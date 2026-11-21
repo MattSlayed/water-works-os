@@ -12,6 +12,7 @@ import { manifestFromSpec } from "./studio.mjs";
 import { signalsFor } from "./recommend.mjs";
 import { matchAssets, readValue, authorityOf, rank, decide } from "./specs.mjs";
 import { correctionsFor, jobBrief, readingNeed, pastJobs, specsWithLatest, notesReaching, noteScopeText, verifiedLive } from "./brief.mjs";
+import { paramOf, releasedFor } from "./agent-release.mjs";
 import { neededLevel, procedureLevel } from "./boards.mjs";
 import { rank as clearanceRank } from "./ontology.mjs";
 import { WORKS_MAILBOX, DOSE_SHEET } from "./connectors/engineering.mjs";
@@ -421,7 +422,7 @@ const LOGIC = {
       if (r.score < 0.35 || ctx.list("Alert", (a) => a.assetId === f.id && a.state === "active").length) continue;
       ctx.think(`${f.positionTag} breakthrough risk ${r.score}; hours to 1 NTU ${r.hoursToLimit}.`);
       ctx.act("raise_alert", { targetId: f.id, title: `${f.positionTag} filter breakthrough risk`, severity: r.score > 0.6 ? "high" : "medium", score: r.score, evidence: [`SEN-${f.positionTag}-turb`, `SEN-${f.positionTag}-headloss`] });
-      ctx.act("request_setpoint_change", { targetId: f.positionId, setpoint: "initiate backwash", value: "now", assetId: f.id }, { evidence: [`SEN-${f.positionTag}-turb`], risk: r });
+      if (r.score >= ctx.param("backwashMinRisk")) ctx.act("request_setpoint_change", { targetId: f.positionId, setpoint: "initiate backwash", value: "now", assetId: f.id }, { evidence: [`SEN-${f.positionTag}-turb`], risk: r });
     }
     for (const p of ctx.list("Asset", (a) => a.template === "dosing_pump" && a.state === "running")) {
       const flow = ctx.history(`SEN-${p.positionTag}-flow`, 240);
@@ -839,7 +840,7 @@ export function createRuntime({ ont, tel, actions, audit, connectors = null, sta
     const call = (tool, args, result) => { run.calls.push({ tool, args, result }); return result; };
     const now = tel.now(), statement = specFor(ont, spec.name) || {};
     const ctxApi = {
-      spec, statement, params: statement.params || {}, now, who: opts.actingUser.id,
+      spec, statement, params: statement.params || {}, param: (name) => paramOf(ont, spec.name, name), now, who: opts.actingUser.id,
       // the Recommender's signals, only ever for the person the run is for (agents design §9)
       signals: () => signalsFor(ont, connectors, opts.actingUser.id, now), today: now.slice(0, 10), mission: opts.mission || null, scope: opts.scope || {},
       get: (id) => read(view.get(id)),
@@ -912,7 +913,7 @@ export function createRuntime({ ont, tel, actions, audit, connectors = null, sta
     const hs = specFor(ont, name), builder = hs && hs.builderId && ont.get(hs.builderId);
     const opts = builder ? { ...opts0, actingUser: { id: builder.id, kind: "person", clearance: builder.clearance, role: builder.role } } : opts0;
     const r = {
-      id: `RUN-${String(++n).padStart(5, "0")}`, type: "AgentRun", agent: name, version: spec.version, trigger: opts.trigger || { kind: "manual" },
+      id: `RUN-${String(++n).padStart(5, "0")}`, type: "AgentRun", agent: name, version: spec.version, releaseId: releasedFor(ont, name)?.id ?? null, trigger: opts.trigger || { kind: "manual" },
       mission: opts.mission || null, scope: opts.scope || {}, actingUserId: opts.actingUser.id, triggeredBy: opts0.actingUser.id, startedAt: new Date().toISOString(), plantTime: tel.now(),
       read: [], sources: [], calls: [], reasoning: [], outputs: [], refusals: [], constraintHits: [], status: "running"
     };

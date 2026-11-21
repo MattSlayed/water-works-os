@@ -12,6 +12,7 @@ import { seedKg } from "./kg/seed.mjs";
 import { seedContextPack } from "./context-pack.mjs";
 import { createTrackers } from "./trackers.mjs";
 import { createConnectors } from "./connectors/index.mjs";
+import { ensureReleases } from "./agent-release.mjs";
 import { overlay, trackChanges } from "./state.mjs";
 
 // state: a saved snapshot (src/state.mjs), laid over a fresh seed so a redeploy's new seed objects still appear.
@@ -23,6 +24,7 @@ export function createSystem({ seed = 7, state = null } = {}) {
   const changes = trackChanges(ont);
   if (state) { overlay(ont, state.ont, changes); actionIds.reserve(state.ids.actions); channelIds.reserve(state.ids.channels); }
   if (!ont.get("CTX-v1")) seedContextPack(ont); // tracked, so it is saved with the hash it was released with
+  ensureReleases(ont, "2026-10-01T00:00:00Z"); // after the state overlay, so a resumed system has it too
   const tel = createTelemetry({ ont, seed, start: "2026-10-01T00:00:00Z", startCursorMin: state?.cursor });
   const trackers = createTrackers({ ont, seed, start: "2026-10-01T00:00:00Z", minutes: 14 * 24 * 60 });
   const audit = createAudit(state?.audit);
