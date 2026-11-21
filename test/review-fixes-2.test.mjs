@@ -135,7 +135,10 @@ test("#21: a run that read someone's private records is visible only to that aud
 test("#22: only the person who acted, or a supervisor, reverses a decision", () => {
   const t = setup();
   const d = t.act("start_execution", { workOrderId: t.survey.id, personId: "P-028" }).decision.id;
-  assert.match(t.sys.actions.reverse(d, as(t.sys, "P-029")).reason, /person who did it or a supervisor/);
+  // a job's decision is seen as the job is (fix wave 1, T1): another technician does not even see it
+  assert.match(t.sys.actions.reverse(d, as(t.sys, "P-029")).reason, /decision not found/);
+  const issue = t.act("raise_issue", { title: "guard loose", assetId: t.hlpb.id }).decision.id;
+  assert.match(t.sys.actions.reverse(issue, as(t.sys, "P-029")).reason, /person who did it or a supervisor/);
   assert.equal(t.sys.actions.reverse(d, as(t.sys, "P-009")).status, "done");
 });
 

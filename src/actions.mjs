@@ -450,7 +450,7 @@ export const ACTIONS = {
     const r = digestDoc(att, { erp: c.erp, moves: c.m365.files.moves(), seen: seenOf(ont, { attachmentId: att.id, receivedAt: at }), at, asOf: ctx.now(), tolerancePct: tol, cells: Array.isArray(p.cells) ? p.cells : null });
     const d = create(ont, { id: nextId("DIN"), type: "DocumentIntake", attachmentId: att.id, name: att.name, messageId: p.fromMessage || null, source: p.source, receivedAt: at, tolerancePct: tol, ...r,
       builderId: who.builder, approverId: who.approver, audience: [...new Set([who.builder, who.approver].filter(Boolean))], reviews: [], state: "digested", at: ctx.now() }, [["FROM", p.fromMessage]]);
-    return { objects: [d.id], revert: () => setProps(ont, d.id, { state: "withdrawn" }) };
+    return { objects: [d.id], audience: d.audience, revert: () => setProps(ont, d.id, { state: "withdrawn" }) };
   }),
   file_document: def("act", "act", ["attachmentId", "path"], (ont, p, ctx) => {
     const d = intakeOf(ont, p);
@@ -561,7 +561,7 @@ export const ACTIONS = {
     const audience = Array.isArray(p.audience) && p.audience.includes(p.personId) ? p.audience.map(String) : [p.personId];
     const s = create(ont, { id: nextId("SUG"), type: "Suggestion", personId: p.personId, signal: p.signal, key: p.key, title: String(p.title), evidence: Array.isArray(p.evidence) ? p.evidence.map(String) : [],
       statement: p.statement || null, savedMinPerWeek: Number(p.savedMinPerWeek) || 0, basis: p.basis || null, ...(steward && p.proposal ? { proposal: p.proposal } : {}), state: "open", audience, at: ctx.now() });
-    return { objects: [s.id], revert: () => setProps(ont, s.id, { state: "withdrawn" }) };
+    return { objects: [s.id], audience: s.audience, revert: () => setProps(ont, s.id, { state: "withdrawn" }) };
   }),
   accept_suggestion: def("act", "human", ["suggestionId"], (ont, p, ctx) => {
     const s = ont.get(p.suggestionId);
@@ -634,8 +634,12 @@ export const ACTIONS = {
     const own = ctx.actor.kind === "agent" ? ctx.actor.clearance : null, level = own && p.minClearance != null ? p.minClearance : own;
     // a level it names needs something it is about that resolves (review 2)
     if (level !== own && (rank(level) < 0 || rank(level) > rank(own) || !p.aboutId || [p.aboutId, p.assetId].some((id) => id && (!ont.get(id) || rank(level) < rank(neededLevel(ont, id)))))) throw new Error("a draft's level lies between what it is about and the agent's own");
-    const d = create(ont, { id: nextId("DRF"), type: "Draft", minClearance: level, audience: Array.isArray(p.audience) ? p.audience.map(String) : null, kind: p.kind, title: p.title, body: p.body, data: p.data || null, aboutId: p.aboutId || null, assetId: p.assetId || null, created: ctx.now(), state: "draft" }, [["ABOUT", p.aboutId]]);
-    return { objects: [d.id], revert: () => setProps(ont, d.id, { state: "withdrawn" }) };
+    // supersede: the open drafts of its kind about the same object, that the actor sees, are withdrawn, so a re-run leaves
+    // one draft, and come back with the undo (fix wave 1, T1)
+    const old = p.supersede === true && p.aboutId ? ont.view({ id: actorId(ctx), clearance: ctx.actor.clearance }).list("Draft", (x) => x.kind === p.kind && x.aboutId === p.aboutId && x.state === "draft") : [];
+    const d = create(ont, { id: nextId("DRF"), type: "Draft", minClearance: level, audience: Array.isArray(p.audience) ? p.audience.map(String) : null, kind: p.kind, title: p.title, body: p.body, data: p.data || null, aboutId: p.aboutId || null, assetId: p.assetId || null, ...(old.length ? { supersedes: old.map((x) => x.id) } : {}), created: ctx.now(), state: "draft" }, [["ABOUT", p.aboutId]]);
+    const undoOld = old.map((x) => setProps(ont, x.id, { state: "withdrawn", supersededBy: d.id }));
+    return { objects: [d.id], revert: () => { setProps(ont, d.id, { state: "withdrawn" }); undoOld.forEach((f) => f()); } };
   }),
   reserve_parts: def("act", "act", ["partIds"], (ont, p, ctx) => {
     // check every part before changing any, so a refusal leaves stock untouched; reverts are relative
@@ -892,7 +896,8 @@ export const ACTIONS = {
     if (gid && br) ont.upsert({ id: gid, type: "Grant", objects: [...new Set([...ont.get(gid).objects, br.id])] });
     const own = gid ? create(ont, { id: `GRT-${ex.id}`, type: "Grant", kind: "own", to: person.id, wo: wo.id, objects: [ex.id], audience: [person.id], minClearance: null, at: ctx.now() }).id : null;
     // the undo never deletes the job grant: apply's wrapper drops it when no reason holds it any more
-    return { objects: [ex.id, wo.id, ...(br ? [br.id] : [])], ...(gid ? { params: { ...p, grantedSight: ont.get(gid).objects } } : {}), revert: () => { revert(); if (br) ont.remove(br.id); if (own && ont.get(own)) ont.remove(own); } };
+    // its decision names the job, so it is seen as the job is, and by whoever started it (fix wave 1, T1)
+    return { objects: [ex.id, wo.id, ...(br ? [br.id] : [])], audience: [...new Set([...ex.audience, actorId(ctx)])], ...(gid ? { params: { ...p, grantedSight: ont.get(gid).objects } } : {}), revert: () => { revert(); if (br) ont.remove(br.id); if (own && ont.get(own)) ont.remove(own); } };
   }),
   // a job left running (after a restart its start can no longer be undone) is cancelled by a supervisor, with a reason (review 2, I-1)
   abandon_execution: def("act", "human", ["executionId", "reason"], (ont, p, ctx) => {
@@ -1065,7 +1070,7 @@ export const ACTIONS = {
     const { ex, revert } = openExecution(ont, wo, who.id, proc, ctx.now());
     const st = proc.steps[0], area = ont.get(det.aoiId);
     const msg = ACTIONS.send_message.apply(ont, { channelId: `CHN-${who.id}`, text: `Sampling round ${wo.id}: satellite ${det.kind} suggested in the ${area ? area.name.toLowerCase() : det.aoiId} (${det.sceneId}, index not calibrated). Step 1/${proc.steps.length}: ${st.text}. Reply with the turbidity in NTU.` }, ctx);
-    return { objects: [wo.id, ex.id, ...msg.objects], revert: () => { revert(); setProps(ont, wo.id, { state: "cancelled" }); cancelJobs(ont, wo.id); } };
+    return { objects: [wo.id, ex.id, ...msg.objects], audience: [...new Set([...ex.audience, actorId(ctx)])], revert: () => { revert(); setProps(ont, wo.id, { state: "cancelled" }); cancelJobs(ont, wo.id); } };
   }, "supervisor"),
   review_detection: def("act", "human", ["detectionId", "verdict"], (ont, p, ctx) => {
     const d = ont.get(p.detectionId);
@@ -1336,10 +1341,14 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
     if (boardAbout(ont, params.aboutId) && !view.get(params.aboutId)) return `aboutId ${params.aboutId} not found`;
     return null;
   }
+  // The ids a decision or proposal is about.
+  const targetsOf = (params) => Object.keys(TARGET_TYPES).flatMap((k) => (params[k] == null ? [] : [].concat(params[k])));
+  // The strictest clearance among these objects (and from), or null.
+  const strictest = (ids, from = null) => ids.map((id) => (typeof id === "string" ? ont.get(id)?.minClearance : null)).reduce((a, c) => (rank(c) > rank(a) ? c : a), from);
   // The strictest zone among the objects a decision or proposal is about, so it is pruned like its targets.
   function zoneFor(params) {
     let best = null;
-    for (const id of Object.keys(TARGET_TYPES).flatMap((k) => (params[k] == null ? [] : [].concat(params[k])))) {
+    for (const id of targetsOf(params)) {
       const z = typeof id === "string" ? ont.zoneOf(id) : null;
       if (z && ont.get(z) && (!best || rank(ont.get(z).clearance) > rank(ont.get(best).clearance))) best = z;
     }
@@ -1349,7 +1358,7 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
   // A decision or proposal about an audience-limited object (a private chat, a person's job) is limited the same way.
   function audienceFor(params) {
     if (Array.isArray(params.audience) && params.audience.length) return params.audience.map(String);
-    for (const id of Object.keys(TARGET_TYPES).flatMap((k) => (params[k] == null ? [] : [].concat(params[k])))) {
+    for (const id of targetsOf(params)) {
       const o = typeof id === "string" ? ont.get(id) : null;
       if (o && o.audience) return o.audience;
     }
@@ -1365,8 +1374,10 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
     let decId = null;
     const revert = res.revert;
     if (revert) res.revert = (rev) => { const out = revert(rev); reconcileGrants(ont, decId); return out; };
-    const dec = ont.upsert({ zoneId: zoneFor(params), audience: audienceFor(params),
-      minClearance: res.minClearance ?? null, id: nextId("DEC"), type: "Decision", action, params: ACTIONS[action].redact ? ACTIONS[action].redact(params, res) : res.params ?? params, actorId: actor.id, actorKind: actor.kind, onBehalfOf: actor.onBehalfOf || null, autonomy: extra.autonomy || null,
+    // a decision carries what it acted on and produced (a draft's body, a notice's words), so it is never levelled below
+    // them; an action whose output is private to some people names that audience (fix wave 1, T1)
+    const dec = ont.upsert({ zoneId: zoneFor(params), audience: res.audience ?? audienceFor(params),
+      minClearance: strictest([...targetsOf(params), ...res.objects], res.minClearance ?? null), id: nextId("DEC"), type: "Decision", action, params: ACTIONS[action].redact ? ACTIONS[action].redact(params, res) : res.params ?? params, actorId: actor.id, actorKind: actor.kind, onBehalfOf: actor.onBehalfOf || null, autonomy: extra.autonomy || null,
       approvedBy: extra.approvedBy || null, proposalId: extra.proposalId || null, runId: extra.runId || null,
       constraintsChecked: extra.constraintsChecked || null, evidenceAges: extra.evidenceAges || null,
       assetId: params.assetId || null, objects: res.objects, reversible: !!res.revert && !extra.final, reversed: false, at: now()
@@ -1429,7 +1440,7 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
       if (lv(eff) >= lv(a.needs)) return { ...apply(action, params, actor, { autonomy: eff, runId, ...stamp }), hits };
       if (lv(eff) >= lv("propose")) {
         const prp = ont.upsert({
-          zoneId: zoneFor(params), audience: audienceFor(params), minClearance: null, id: nextId("PRP"), type: "Proposal", action, params, actorId: actor.id, actorKind: actor.kind, runId: runId || null,
+          zoneId: zoneFor(params), audience: audienceFor(params), minClearance: strictest(targetsOf(params)), id: nextId("PRP"), type: "Proposal", action, params, actorId: actor.id, actorKind: actor.kind, runId: runId || null,
           assetId: params.assetId || (params.partIds && ont.get(params.partIds[0]) && ont.get(params.partIds[0]).assetId) || null,
           evidence: evidence || [], risk: risk || null, snapshot: snapshot || null, releaseId: releaseId ?? (runId && ont.get(runId)?.releaseId) ?? null, state: "open", created: now(), ...stamp, ...approvalTerms(spec, now()),
           card: { evidence: chk.ages, constraintsChecked: chk.checked, expectedEffect: expectedEffect(action), alternatives: Array.isArray(alternatives) ? alternatives : [] }

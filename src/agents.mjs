@@ -481,25 +481,30 @@ const LOGIC = {
     const alert = ctx.get(ctx.scope.alertId);
     if (!alert) return ctx.think("No alert in scope.");
     const asset = ctx.get(alert.assetId);
-    const ins = assetInsight(ctx, asset.id);
     let wo = ctx.list("WorkOrder", (w) => w.assetId === asset.id && w.kind === "CM" && !["closed", "cancelled"].includes(w.state))[0];
     if (!wo) {
       const r = ctx.act("create_work_order", { assetId: asset.id, title: `${asset.positionTag}: ${alert.title}`, kind: "CM", priority: alert.priority || "P2", source: alert.id });
       if (r.status !== "done") return;
       wo = ctx.get(r.objects[0]);
     }
-    const pack = safetyPack(ctx, asset, { workOrderId: wo.id, today: ctx.today }), applied = pack.isolation.filter((x) => x.applied).length;
+    // drafted at the order's (or its asset's) level from only what that level reads, so whoever does the job opens it and
+    // it never says more than the order shows (fix wave 1, T1)
+    const level = [ctx.levelOf(wo.id), ctx.levelOf(asset.id)].reduce((a, c) => (clearanceRank(c) > clearanceRank(a) ? c : a));
+    const fits = (o) => !!o && clearanceRank(ctx.levelOf(o.id)) <= clearanceRank(level);
+    const at = { ...ctx, get: (id) => { const o = ctx.get(id); return fits(o) ? o : null; }, list: (type, pred) => ctx.list(type, pred).filter(fits) };
+    const ins = assetInsight(at, asset.id);
+    const pack = safetyPack(at, asset, { workOrderId: wo.id, today: ctx.today }), applied = pack.isolation.filter((x) => x.applied).length;
     const faults = ins.manual && ins.manual.faultTree ? Object.entries(ins.manual.faultTree).map(([k, causes]) => `${k}: ${causes.join("; ")}`) : [];
     const body = [
       `Work order ${wo.id} for ${asset.name} (${asset.positionTag}, serial ${asset.serial}).`,
-      `Why: ${alert.title}.`,
+      `Why: ${fits(alert) ? alert.title : alert.id}.`,
       `Likely causes (OEM manual ${ins.manual ? ins.manual.id : "n/a"}): ${faults.join(" | ")}`,
-      ...ins.findings.map((f) => `Similar finding ${f.id} on ${ctx.get(f.assetId) ? ctx.get(f.assetId).positionTag : f.assetId}: ${f.text}`),
+      ...ins.findings.map((f) => `Similar finding ${f.id} on ${at.get(f.assetId) ? at.get(f.assetId).positionTag : f.assetId}: ${f.text}`),
       "Steps:",
       ...ins.allSteps.map((s) => `${s.step}. ${s.text}${s.intrusive ? " [needs permit and isolation]" : ""}`),
       `Safety: ${pack.isolation.length ? `${pack.isolation.length} isolation points (${applied} applied)` : "no isolation list"}; JSA: ${pack.jsa ? pack.jsa.title : "none"}; gaps: ${pack.gaps.join("; ") || "none"}.`
     ].join("\n");
-    ctx.act("draft_document", { kind: "work-pack", title: `Work pack ${wo.id}`, body, aboutId: wo.id, assetId: asset.id, data: { safetyPack: pack } });
+    ctx.act("draft_document", { kind: "work-pack", title: `Work pack ${wo.id}`, body, aboutId: wo.id, assetId: asset.id, minClearance: level, supersede: true, data: { safetyPack: pack } });
     return [{ agent: "Parts Readiness", scope: { workOrderId: wo.id } }, { agent: "Scheduler", scope: { workOrderId: wo.id } }];
   },
 
@@ -579,7 +584,8 @@ const LOGIC = {
       ctx.act("raise_alert", { targetId: next.id, title: `Shift ${next.id} below minimum process-controller class`, severity: "high" });
       ctx.act("notify", { to: sups, message: lines[0], aboutId: next.id });
     }
-    ctx.act("draft_document", { kind: "cover", title: `Cover check ${next.id}`, body: lines.join("\n"), aboutId: next.id, data: { shiftId: next.id, best, min: next.minClass, gap } });
+    // at supervisor level, so the shift supervisors it is for open it (fix wave 1, T1)
+    ctx.act("draft_document", { kind: "cover", title: `Cover check ${next.id}`, body: lines.join("\n"), aboutId: next.id, minClearance: "supervisor", data: { shiftId: next.id, best, min: next.minClass, gap } });
   },
 
   "Permit Guard"(ctx) {
