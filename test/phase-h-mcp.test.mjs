@@ -605,16 +605,21 @@ test("outside asset_context: past jobs only for roles whose work needs them; ins
     { id: "DEV-T-JOB", type: "Deviation", targetId: part.id, assetId: hlpb.id, finding: "bore 333.444 mm over band", state: "raised", at: "2026-07-01T09:00:00Z" },
     { id: "PRP-T-JOB", type: "Proposal", action: "raise_deviation", params: { targetId: part.id, finding: "bore 222.333 mm over band" }, state: "pending", assetId: hlpb.id, at: "2026-07-01T09:00:00Z" },
     { id: "PTW-T-JOB", type: "Permit", kind: "mechanical", state: "open", assetId: hlpb.id, zoneId: hlpb.zoneId, workOrderId: wo.id, waitH: 9.75, note: "zz-permit-wait", opened: "2026-07-01T07:00:00Z", isolations: [] },
-    { id: "FND-T-OK", type: "Finding", partId: part.id, assetId: hlpb.id, text: "verified 666.777 lesson", verified: true, at: "2026-07-01T09:00:00Z" }
+    { id: "FND-T-OK", type: "Finding", partId: part.id, assetId: hlpb.id, text: "verified 666.777 lesson", verified: true, at: "2026-07-01T09:00:00Z" },
+    // round 5: an issue raised on a job, and the audit record of a job action, carry the job's words and values
+    { id: "ISS-T-JOB", type: "Issue", assetId: hlpb.id, workOrderId: wo.id, title: "clearance 111.999 mm, eye scored", state: "open", at: "2026-07-01T09:00:00Z" },
+    { id: "DEC-T-JOB", type: "Decision", action: "tag_part", params: { partId: part.id, note: "ring 0.913777 mm", reading: 0.913777, workOrderId: wo.id }, objects: ["FND-T-JOB"], at: "2026-07-01T09:00:00Z" },
+    { id: "DEC-T-HRS", type: "Decision", action: "update_work_order", params: { workOrderId: wo.id, patch: { hours: 4.125777 } }, objects: [wo.id], at: "2026-07-01T09:00:00Z" },
+    { id: "ISS-T-OK", type: "Issue", assetId: hlpb.id, title: "zz-open-issue seal weeping", state: "open", at: "2026-07-01T09:00:00Z" }
   ];
   for (const o of planted) sys.ont.upsert(o);
   sys.ont.link("PTW-T-JOB", "COVERS", hlpb.id);
   const sweep = async (v) => JSON.stringify(await Promise.all([...planted.map((o) => run("get", { id: o.id }, v)), run("neighbors", { id: part.id }, v), run("neighbors", { id: hlpb.id }, v), run("search", { q: "T-JOB" }, v), run("events", { scope: "HLP-B" }, v), ac.run({ asset: "HLP-B" }, v)]));
   const pcAll = await sweep(as(pc, true));
-  for (const x of ["555.111", "444.222", "333.444", "222.333", "9.75", "zz-permit-wait"]) assert.ok(!pcAll.includes(x), `${x} doesn't reach a process controller's assistant`);
-  assert.ok(pcAll.includes("PTW-T-JOB") && pcAll.includes("666.777"), "the open permit and verified knowledge still do");
+  for (const x of ["555.111", "444.222", "333.444", "222.333", "9.75", "zz-permit-wait", "111.999", "0.913777", "4.125777"]) assert.ok(!pcAll.includes(x), `${x} doesn't reach a process controller's assistant`);
+  assert.ok(pcAll.includes("PTW-T-JOB") && pcAll.includes("666.777") && pcAll.includes("zz-open-issue"), "the open permit, verified knowledge and an issue not from a job still do");
   const mwAll = await sweep(as(mw, true));
-  for (const x of ["555.111", "444.222", "333.444", "222.333", "9.75"]) assert.ok(mwAll.includes(x), `a millwright's assistant reads ${x}`);
+  for (const x of ["555.111", "444.222", "333.444", "222.333", "9.75", "111.999", "0.913777", "4.125777"]) assert.ok(mwAll.includes(x), `a millwright's assistant reads ${x}`);
   for (const o of planted) sys.ont.remove(o.id);
   sys.ont.remove("AF-T-RBAC"); sys.ont.remove("RDG-T-RBAC");
   const trade = await ac.run({ asset: "HLP-B" }, as(mw, true));

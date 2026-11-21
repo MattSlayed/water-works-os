@@ -38,19 +38,24 @@ const shut = (view) => { const v = viewers.get(view); return !!v?.outside && !v.
 const RECORD_ID = /^\s*(MSG|EXE|CHN)-/i;
 const stepUp = (viewer, asks) => { if (viewer?.outside?.stepUp && asks) throw Object.assign(new Error("insufficient_scope"), { scope: "wateros.read wateros.private" }); };
 // Past jobs, which an outside assistant whose role's work doesn't read them gets none of, by any tool (review 2026-11-21):
-// as-found records and deviations, a job's readings, and anything else made from a job that no engineer has verified (a
-// finding tagged on it, a note mined from its tech notes or Debrief, a proposal raised from it). Verified knowledge stays
-// shared: the engineer's verify is what makes a job's lesson plant knowledge (Phase E).
+// as-found records and deviations, and ANY object linked to a job that no engineer has verified, whatever its type (a
+// reading, a finding tagged on it, a note mined from its tech notes or Debrief, an issue raised on it, a proposal), so a
+// type added later is covered too (review rounds 1-5 found one type at a time). A work order and a permit are the jobs
+// themselves: they show plain fields instead (PLAIN). Verified knowledge stays shared: the engineer's verify is what makes
+// a job's lesson plant knowledge (Phase E).
 const fromJob = (o) => !!(o.workOrderId || o.executionId || o.debriefId || o.params?.workOrderId || o.params?.executionId);
-const pastJob = (o) => o.type === "AsFound" || o.type === "Deviation" || (o.type === "Reading" && fromJob(o))
-  || (["Finding", "KnowledgeNote"].includes(o.type) && !o.verified && (fromJob(o) || o.status === "candidate"))
-  || (o.type === "Proposal" && (o.action === "raise_deviation" || fromJob(o)));
+const pastJob = (o) => o.type === "AsFound" || o.type === "Deviation"
+  || (o.type !== "WorkOrder" && o.type !== "Permit" && !o.verified && (fromJob(o) || (o.type === "KnowledgeNote" && o.status === "candidate")))
+  || (o.type === "Proposal" && o.action === "raise_deviation");
 // a work order copies its job's results onto itself (failure code, root cause, tech notes, hours: odoo-sync): to a viewer
 // without job history it shows only these plain fields, so a field added later stays out by default (review round 3)
 const COMMON = ["id", "type", "kind", "assetId", "state", "cite", "label", "score", "rel", "dir"];
 // a permit stays visible (a process controller must know a pump is under permit) without the job's wait hours or notes
 const PLAIN = { WorkOrder: new Set([...COMMON, "title", "priority", "requested", "planned", "closed", "permitId", "source"]),
-  Permit: new Set([...COMMON, "zoneId", "workOrderId", "opened", "closed", "expires", "isolations"]) };
+  Permit: new Set([...COMMON, "zoneId", "workOrderId", "opened", "closed", "expires", "isolations"]),
+  // an audit record or a proposal carries its action's inputs (a reading, a note, hours): without them by default (round 5)
+  Decision: new Set([...COMMON, "action", "at", "actorKind", "objects", "reversed", "reversedBy"]),
+  Proposal: new Set([...COMMON, "action", "at", "actorKind", "objects"]) };
 const noJobs = (view) => { const v = viewers.get(view); return !!v?.outside && !JOB_HISTORY_ROLES.has(v.role); };
 const sees = (view, id) => { const o = typeof id === "string" && view.get(id); return !!o && !PRIVATE.has(o.type) && !(pastJob(o) && noJobs(view)) && (!READABLE.has(o.type) || !shut(view) && (Array.isArray(o.audience) || allAudiences(view))); };
 const kept = (view, items) => items.filter((i) => sees(view, i.id));
