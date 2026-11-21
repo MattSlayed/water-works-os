@@ -25,7 +25,7 @@ export const propsHtml = (ob) => kvHtml(ob, ["prov", "geom", "explode"]);
 
 // cut the raw text, then escape it, so an entity is never split; the ellipsis says it was cut
 export const clip = (s, n = 220) => (s.length > n ? `${s.slice(0, n)}…` : s);
-export const runCallsHtml = (r) => `<h2>Tool calls</h2><ol>${r.calls.map((c) => `<li><span class="mono">${esc(c.tool)}</span> <span class="meta">${esc(clip(JSON.stringify(c.args) ?? ""))}</span><br><span class="meta">→ ${esc(clip(JSON.stringify(c.result) ?? ""))}</span></li>`).join("")}</ol>
+export const runCallsHtml = (r) => `<h2>Tool calls</h2><ol class="calls">${r.calls.map((c) => `<li><span class="mono">${esc(c.tool)}</span> <span class="meta">${esc(clip(JSON.stringify(c.args) ?? ""))}</span><br><span class="meta">→ ${esc(clip(JSON.stringify(c.result) ?? ""))}</span></li>`).join("")}</ol>
   <h2>Constraint hits</h2>${(r.constraintHits || []).length ? `<ul>${r.constraintHits.map((h) => `<li>${esc(h)}</li>`).join("")}</ul>` : `<p class="meta">None.</p>`}
   ${r.refusals.length ? `<h2>Refused</h2><ul>${r.refusals.map((x) => `<li>${esc(x.action)}: ${esc(x.reason)}</li>`).join("")}</ul>` : ""}`;
 

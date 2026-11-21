@@ -731,3 +731,40 @@ test("U3: the context pack offers 'propose' only to who may; the MCP status is a
   const html = await (await fetch(base + "/")).text();
   assert.match(html, /<link rel="icon" href="data:,">/);
 });
+
+// ---------- fix wave 2, U4: phone width, 390px (D-1, D-3, D-6, D-7, D-8) ----------
+// a table outside a horizontal scroll box widens main#view at phone width; this counts those
+const bareTables = (html) => html.split("<table").length - html.split('<div class="tscroll"><table').length;
+
+test("U4: no table widens main#view at phone width: every table in the app sits in a horizontal scroll box", async () => {
+  const { adaptHtml } = await import("../web/adapt.js");
+  const html = adaptHtml("Process Watch", { settings: { backwashMinRisk: { default: 0.35, min: 0.35, max: 0.6, unit: "breakthrough risk", label: "L" } }, released: null, drafts: [], history: [], reasons: [],
+    perVersion: [{ releaseId: "AGR-process-watch-v1", version: 1, proposals: 4, approved: 3, edited: 0, rejected: 1, seeded: 4 }], handover: [], suggestion: null, mayPropose: false, mayRelease: false });
+  assert.match(html, /<table/);
+  assert.equal(bareTables(html), 0, "the adapt panel's per-version table");
+  assert.equal(bareTables("<section><table></table></section>"), 1, "the check sees a bare table");
+  for (const f of ["/app.js", "/adapt.js"]) assert.equal(bareTables(await (await fetch(base + f)).text()), 0, `${f}: Approvals, the Agent Hub, Recent runs and the rest`);
+  const css = await (await fetch(base + "/styles.css")).text();
+  assert.match(css, /\.tscroll \{[^}]*overflow-x: auto/);
+});
+
+test("U4: at phone width the 7-item menu and the section tabs wrap, so no item is off-screen; a picked pack file scrolls into view", async () => {
+  const css = await (await fetch(base + "/styles.css")).text();
+  const phone = css.slice(css.indexOf("@media (max-width: 720px) {\n  .shell"), css.indexOf("\n}", css.indexOf("@media (max-width: 720px) {\n  .shell")));
+  const rule = (sel) => (phone.match(new RegExp(`\n  ${sel.replace(".", "\.")} \{([^}]*)\}`)) || [])[1] || "";
+  for (const sel of [".rail", ".subnav"]) {
+    assert.match(rule(sel), /flex-wrap: wrap/, `${sel} wraps`);
+    assert.ok(!/overflow-x/.test(rule(sel)), `${sel} does not hide items behind a sideways scroll`);
+  }
+  const js = await (await fetch(base + "/app.js")).text();
+  assert.ok(js.includes('show(b.dataset.ctxfile); $("#ctxtext", host).parentElement.scrollIntoView({ block: "nearest" });'), "picking a file brings its text into view");
+});
+
+test("U4: a run's tool calls and an object page's nested properties wrap at phone width instead of widening main#view", async () => {
+  const { runCallsHtml } = await import("../web/render.js");
+  assert.match(runCallsHtml({ calls: [{ tool: "get", args: {}, result: {} }], refusals: [], constraintHits: [] }), /<ol class="calls">/);
+  const css = await (await fetch(base + "/styles.css")).text();
+  assert.match(css, /\.calls \{[^}]*overflow-wrap: anywhere/, "unspaced JSON breaks anywhere");
+  const at = css.indexOf("@media (max-width: 720px) {\n  .shell"), phone = css.slice(at, css.indexOf("\n}", at));
+  assert.match(phone, /\.kv dd \.kv \{ grid-template-columns: minmax\(0, 1fr\); \}/, "a nested list, in a list of objects too, stacks its keys over its values");
+});
