@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createSystem } from "../src/system.mjs";
 import { loadState } from "../src/state.mjs";
-import { servedPack, draftView, PACK_PATHS } from "../src/context-pack.mjs";
+import { servedPack, draftView, packPaths, packSources } from "../src/context-pack.mjs";
 
 const arg = (k) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : undefined; };
 const flag = (k) => process.argv.includes(k);
@@ -32,7 +32,9 @@ fs.mkdirSync(root, { recursive: true });
 const realRoot = fs.realpathSync(root);
 // The pack's folders, shallow first. None may be a link (a symlink or a junction) or resolve outside --out: nothing is
 // removed or written through one.
-const dirs = [...new Set(PACK_PATHS.flatMap((rel) => { const parts = rel.split("/").slice(0, -1); return parts.map((_, i) => parts.slice(0, i + 1).join("/")); }))].sort((a, b) => a.length - b.length);
+// the pack's own files: the static ones, the released agents' and any this pack holds (a draft may add one)
+const PATHS = [...new Set([...packPaths(packSources(sys.ont)), ...Object.keys(pk.files)])];
+const dirs = [...new Set(PATHS.flatMap((rel) => { const parts = rel.split("/").slice(0, -1); return parts.map((_, i) => parts.slice(0, i + 1).join("/")); }))].sort((a, b) => a.length - b.length);
 const checkFolders = () => { for (const d of dirs) {
   const full = inside(d);
   if (!fs.existsSync(full) && !fs.lstatSync(full, { throwIfNoEntry: false })) continue;
@@ -41,7 +43,7 @@ const checkFolders = () => { for (const d of dirs) {
 } };
 checkFolders();
 if (nonEmpty) {
-  for (const rel of PACK_PATHS) fs.rmSync(inside(rel), { force: true });
+  for (const rel of PATHS) fs.rmSync(inside(rel), { force: true });
   // then the pack's own folders, deepest first, once empty
   for (const d of [...dirs].reverse()) { const full = inside(d); if (fs.existsSync(full) && !fs.readdirSync(full).length) fs.rmdirSync(full); }
 }

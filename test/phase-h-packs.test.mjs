@@ -15,7 +15,7 @@ import { createKgTools } from "../src/kg/tools.mjs";
 import { createMemoryBackend } from "../src/kg/backend-memory.mjs";
 import { ACTIONS } from "../src/actions.mjs";
 import { HARD_CONSTRAINTS } from "../src/harness.mjs";
-import { buildPack, draftPack, PACK_PATHS, PERSONAS, packStatus, servedPack, contextResources, getContextTool, OPENING, TOOL_ROUTES, DRAFT_HEAD, draftHash, draftView, packControls } from "../src/context-pack.mjs";
+import { buildPack, draftPack, PACK_PATHS, packPaths, packSources, PERSONAS, packStatus, servedPack, contextResources, getContextTool, OPENING, TOOL_ROUTES, DRAFT_HEAD, draftHash, draftView, packControls } from "../src/context-pack.mjs";
 import { PACK_PERSONAS, packSummary, packGroups } from "../web/context-pack.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -30,7 +30,7 @@ const release = (s, packId, actor, hash = draftHash(s.ont, s.ont.get(packId))) =
 
 test("the pack is deterministic, complete and small", () => {
   const a = buildPack(sys.ont, manager), b = buildPack(sys.ont, manager);
-  assert.deepEqual(Object.keys(a), PACK_PATHS);
+  assert.deepEqual(Object.keys(a), packPaths(packSources(sys.ont)));
   assert.equal(JSON.stringify(a), JSON.stringify(b));
   for (const p of ["CLAUDE.md", "AGENTS.md", "GEMINI.md", "_config/zones-and-hazards.md", "_config/hard-constraints.md", "personas/safety/AGENT.md", "personas/artisan/CONTEXT.md", "stages/03-permit/CONTEXT.md", "skills/spares.md"]) assert.ok(a[p], p);
   assert.equal(PERSONAS.length, 5);
@@ -278,9 +278,9 @@ test("the Agents panel helpers: personas, summary and file groups", () => {
   assert.equal(packSummary({ version: 2, state: "released", behind: false }), "v2, released");
   assert.equal(packSummary({ version: 2, state: "released", behind: true }), "v2, released, behind the knowledge graph: propose a new version");
   const g = packGroups(buildPack(sys.ont, manager));
-  assert.deepEqual(g.map((x) => x.group), ["Layer 0", "_config", "personas/artisan", "personas/project-manager", "personas/quality", "personas/risk", "personas/safety", "skills", "stages"]);
+  assert.deepEqual(g.map((x) => x.group), ["Layer 0", "_config", "agents", "personas/artisan", "personas/project-manager", "personas/quality", "personas/risk", "personas/safety", "skills", "stages"]);
   assert.deepEqual(g[0].paths, ["AGENTS.md", "CLAUDE.md", "GEMINI.md"]);
-  assert.equal(g.flatMap((x) => x.paths).length, PACK_PATHS.length);
+  assert.equal(g.flatMap((x) => x.paths).length, packPaths(packSources(sys.ont)).length);
 });
 
 test("a persona narrows the files; a path picks one; unknown ones are refused", async () => {
@@ -342,4 +342,65 @@ test("the script: --draft writes the stored draft for a persona, every file head
 
 test("markdown is served as text/markdown", async () => {
   assert.match(fs.readFileSync(path.join(ROOT, "src", "server.mjs"), "utf8"), /"\.md": "text\/markdown; charset=utf-8"/);
+});
+
+// ---- Task 7: released agent skill text in the pack ----
+import { releasedFor, releaseHash } from "../src/agent-release.mjs";
+const v2 = (s, skill) => { const r = releasedFor(s.ont, "Process Watch"), p = { agent: "Process Watch", version: 2, skill, params: r.params };
+  s.ont.upsert({ id: "AGR-process-watch-v2", type: "AgentRelease", ...p, state: "released", basedOn: r.id, hash: releaseHash(p), minClearance: "engineer", releasedAt: "2026-11-21T00:00:00Z" });
+  s.ont.upsert({ id: r.id, type: "AgentRelease", state: "superseded" }); };
+
+test("the pack serves agents/process-watch.md with the released skill, listed in CLAUDE.md", () => {
+  const p = buildPack(sys.ont, manager), r = releasedFor(sys.ont, "Process Watch");
+  assert.ok(PACK_PATHS.every((x) => !x.startsWith("agents/")) && packPaths(packSources(sys.ont)).at(-1) === "agents/process-watch.md");
+  assert.equal(p["agents/process-watch.md"], `Process Watch, release v1 — Riverbend's own instructions for this agent.
+
+${r.skill}`);
+  assert.match(p["CLAUDE.md"], /- `agents\/process-watch\.md` \(Process Watch, release v1\)/);
+  assert.equal(p["AGENTS.md"], p["CLAUDE.md"]);
+  assert.ok(Buffer.byteLength(p["agents/process-watch.md"]) <= 4096);
+  assert.deepEqual(Object.keys(servedPack(sys.ont, manager, { persona: "safety" }).files).filter((x) => x.startsWith("agents/")), ["agents/process-watch.md"]);
+});
+
+test("releasing v2 marks the pack behind, and the new text is what is rendered", () => {
+  const s = createSystem({ seed: 7 });
+  assert.equal(packStatus(s.ont).behind, false);
+  v2(s, "# Process Watch\n\nv2 wording\n");
+  assert.equal(packStatus(s.ont).behind, true);
+  assert.match(buildPack(s.ont, manager)["agents/process-watch.md"], /^Process Watch, release v2 .*\n\n# Process Watch\n\nv2 wording/s);
+  assert.match(buildPack(s.ont, manager)["CLAUDE.md"], /\(Process Watch, release v2\)/);
+});
+
+test("the agent file is served over MCP resources and the export script, with the notice for an outside assistant", async () => {
+  const res = contextResources(sys.ont);
+  assert.ok(res.list(manager).some((x) => x.uri === "wateros://context/agents/process-watch.md" && x.name === "agents/process-watch.md"));
+  assert.match(res.read("wateros://context/agents/process-watch.md", manager).contents[0].text, /backwashMinRisk/);
+  assert.match((await getContextTool(sys.ont).run({ path: "agents/process-watch.md" }, manager)).files["agents/process-watch.md"], /^Process Watch, release v1/);
+  const { handleMcp, NOTICE } = await import("../src/mcp-server.mjs");
+  assert.ok(handleMcp && NOTICE, "the outside notice wraps every resource text in mcp-server.mjs, whatever its path");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "wwos-agents-"));
+  try {
+    const run = (...a) => promisify(execFile)(process.execPath, [path.join(ROOT, "scripts", "context-pack.mjs"), "--as", manager.id, "--out", dir, ...a], { cwd: ROOT });
+    await run();
+    assert.equal(fs.readFileSync(path.join(dir, "agents", "process-watch.md"), "utf8"), servedPack(sys.ont, manager).files["agents/process-watch.md"]);
+    fs.writeFileSync(path.join(dir, "agents", "process-watch.md"), "old");
+    await run("--force");
+    assert.match(fs.readFileSync(path.join(dir, "agents", "process-watch.md"), "utf8"), /^Process Watch, release v1/, "--force replaces the agent file");
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("deterministic: the same KG gives byte-identical agent files", () => {
+  const a = createSystem({ seed: 7 }), b = createSystem({ seed: 7 });
+  assert.equal(JSON.stringify(buildPack(a.ont, manager)), JSON.stringify(buildPack(b.ont, manager)));
+  assert.equal(buildPack(a.ont, manager)["agents/process-watch.md"], buildPack(b.ont, manager)["agents/process-watch.md"]);
+});
+
+test("an outside process_controller cannot get an AgentRelease over the KG tools, a millwright's assistant can", async () => {
+  const tools = createKgTools({ backend: createMemoryBackend(sys), ont: sys.ont, tel: sys.tel });
+  const get = tools.find((t) => t.name === "get");
+  const as = (p, clearance = p.clearance) => ({ id: p.id, kind: "person", role: p.role, clearance, outside: { clientId: "c", private: false } });
+  const pc = sys.ont.list("Person", (p) => p.role === "process_controller")[0], mw = sys.ont.list("Person", (p) => p.role === "millwright")[0];
+  const found = async (v) => { try { return (await get.run({ id: "AGR-process-watch-v1" }, v)).found === true; } catch { return false; } };
+  assert.equal(await found(as(pc, "engineer")), false, "AgentRelease is not in OPEN_TYPES");
+  assert.equal(await found(as(mw, "engineer")), true);
 });

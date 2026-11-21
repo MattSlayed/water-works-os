@@ -23,8 +23,8 @@ export function createSystem({ seed = 7, state = null } = {}) {
   seedKg(ont);
   const changes = trackChanges(ont);
   if (state) { overlay(ont, state.ont, changes); actionIds.reserve(state.ids.actions); channelIds.reserve(state.ids.channels); }
+  ensureReleases(ont, "2026-10-01T00:00:00Z"); // after the state overlay, so a resumed system has it too; before the pack, which holds the released skill text
   if (!ont.get("CTX-v1")) seedContextPack(ont); // tracked, so it is saved with the hash it was released with
-  ensureReleases(ont, "2026-10-01T00:00:00Z"); // after the state overlay, so a resumed system has it too
   const tel = createTelemetry({ ont, seed, start: "2026-10-01T00:00:00Z", startCursorMin: state?.cursor });
   const trackers = createTrackers({ ont, seed, start: "2026-10-01T00:00:00Z", minutes: 14 * 24 * 60 });
   const audit = createAudit(state?.audit);

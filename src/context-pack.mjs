@@ -11,6 +11,7 @@ import { CLEARANCES, rank } from "./ontology.mjs";
 import { HARD_CONSTRAINTS } from "./harness.mjs";
 import { ACTIONS, VERIFIERS } from "./actions.mjs";
 import { HAZARD_COMPETENCE, TRADE_FOR } from "./functions.mjs";
+import { releasedFor } from "./agent-release.mjs";
 
 export const OPENING = "A persona is a way of working, not a permission. What you can see is decided by the signed-in person.";
 export const PERSONAS = ["project-manager", "quality", "safety", "risk", "artisan"];
@@ -19,6 +20,8 @@ const CONFIG = ["zones-and-hazards", "clearance", "competence", "permits-and-iso
 const SKILLS = ["find-the-sop", "check-a-permit", "past-jobs", "spares"];
 export const PACK_PATHS = ["CLAUDE.md", "AGENTS.md", "GEMINI.md", ...CONFIG.map((c) => `_config/${c}.md`),
   ...PERSONAS.flatMap((p) => [`personas/${p}/AGENT.md`, `personas/${p}/CONTEXT.md`]), ...STAGES.map((s) => `stages/${s}/CONTEXT.md`), ...SKILLS.map((s) => `skills/${s}.md`)];
+// The static paths, then one agents/<slug>.md per released agent skill (slugs sorted): what a pack holds. An older stored snapshot has no agentSkills.
+export const packPaths = (src) => [...PACK_PATHS, ...(src.agentSkills ?? []).map((a) => `agents/${a.slug}.md`).sort()];
 // The reference viewer the released hash is taken for: every zone, no private record.
 export const REF_VIEWER = Object.freeze({ id: null, clearance: "manager" });
 export const URI = "wateros://context/";
@@ -102,6 +105,9 @@ const words = (s) => String(s).replace(/_/g, " ");
 // backticks or table pipes, capped, so a hostile name or title can't restructure a file an AI reads.
 // Control (Cc) and format (Cf: zero-width) characters count as breaks too; the cap counts code points, never splitting one.
 const clean = (v, max = 160) => { const t = [...String(v ?? "").replace(/[`|]/g, "").replace(/[\s\p{Cc}\p{Cf}]+/gu, " ").trim()]; return t.length > max ? `${t.slice(0, max - 1).join("")}\u2026` : t.join(""); };
+// A released skill is the one text kept as written (headings, lists): a person released it by hand against its hash. Only
+// control and zero-width characters go, tabs become spaces, and it is capped so the file stays small.
+const block = (v, max = 3500) => { const t = [...String(v ?? "").replace(/\r\n?/g, "\n").replace(/[\p{Cc}\p{Cf}]/gu, (c) => (c === "\n" ? c : c === "\t" ? " " : "")).trim()]; return `${t.length > max ? `${t.slice(0, max - 1).join("")}\u2026` : t.join("")}\n`; };
 const deepClean = (v) => (typeof v === "string" ? clean(v) : Array.isArray(v) ? v.map(deepClean) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, deepClean(x)])) : v);
 const sortBy = (k) => (a, b) => String(a[k]).localeCompare(String(b[k]));
 const who = (name) => {
@@ -121,6 +127,8 @@ export function packSources(ont) {
     requirements: v.list("Requirement", (r) => !r.projectId).map((r) => ({ id: r.id, framework: r.framework, criterion: r.criterion })).sort(sortBy("id")),
     frameworks: [...new Map(v.list("Requirement", (r) => r.projectId).map((r) => [`${r.framework}|${r.zoneId}`, { framework: r.framework, zoneId: r.zoneId ?? null }])).values()].sort((a, b) => `${a.framework}|${a.zoneId}`.localeCompare(`${b.framework}|${b.zoneId}`)),
     agents: v.list("AgentSpec", (s) => !s.builderId).map((s) => ({ id: s.id, name: s.name, purpose: s.purpose })).sort(sortBy("name")),
+    agentSkills: [...new Set(ont.list("AgentRelease").map((r) => r.agent))].map((a) => releasedFor(ont, a)).filter(Boolean)
+      .map((r) => ({ agent: r.agent, slug: r.agent.toLowerCase().replace(/\W+/g, "-"), version: r.version, skill: r.skill })).sort(sortBy("slug")),
     constraints: HARD_CONSTRAINTS.map((c) => ({ ...c })),
     verifiers: [...VERIFIERS],
     hazardCompetence: { ...HAZARD_COMPETENCE },
@@ -130,7 +138,8 @@ export function packSources(ont) {
 
 // The files for one viewer: sees(id) says whether the viewer's view holds a zone, procedure, requirement or agent.
 export function renderPack(raw, sees) {
-  const src = deepClean(raw), zones = src.zones.filter((z) => sees(z.id)), hazards = [...new Set(zones.map((z) => z.hazard))].filter((h) => h !== "none");
+  const src = deepClean({ ...raw, agentSkills: [] }), zones = src.zones.filter((z) => sees(z.id)), hazards = [...new Set(zones.map((z) => z.hazard))].filter((h) => h !== "none");
+  src.agentSkills = (raw.agentSkills ?? []).map((a) => ({ ...deepClean({ ...a, skill: "" }), skill: block(a.skill) }));
   const agents = new Map(src.agents.filter((a) => sees(a.id)).map((a) => [a.name, a]));
   const files = {};
   const layer0 = [
@@ -155,6 +164,7 @@ export function renderPack(raw, sees) {
     ...Object.entries(TOOL_ROUTES).map(([t, w]) => `- \`${t}\`: ${w}`), "",
     "## Personas",
     ...PERSONAS.map((p) => `- \`personas/${p}/\` (${PERSONA[p].title}): ${PERSONA[p].when}`), "",
+    ...(src.agentSkills?.length ? ["## Agents", ...src.agentSkills.map((a) => `- \`agents/${a.slug}.md\` (${a.agent}, release v${a.version}): Riverbend's own instructions for this agent`), ""] : []),
     "## Stages",
     STAGES.map((s) => `\`${s}\``).join(" > "), ""
   ].join("\n");
@@ -230,7 +240,10 @@ export function renderPack(raw, sees) {
     const procs = d.extra === "procedures" ? ["", "## Released procedures", ...src.procedures.filter((x) => sees(x.id)).map((x) => `- ${x.title}, v${x.version} (${x.id})`)] : [];
     files[`skills/${s}.md`] = [`# Skill: ${d.title}`, "", ...d.steps.map((x, i) => `${i + 1}. ${x}`), ...procs, ""].join("\n");
   }
-  return Object.fromEntries(PACK_PATHS.map((p) => [p, files[p]]));
+  for (const a of src.agentSkills ?? []) files[`agents/${a.slug}.md`] = `${a.agent}, release v${a.version} — Riverbend's own instructions for this agent.
+
+${a.skill}`;
+  return Object.fromEntries(packPaths(src).map((p) => [p, files[p]]));
 }
 
 const seer = (ont, viewer) => { const v = ont.view(viewer); return (id) => !!v.get(id); };
