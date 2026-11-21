@@ -137,7 +137,8 @@ test("C2 (G1): Permit Guard alerts once on a running job whose pack is incomplet
   s.runtime.run("Permit Guard", { actingUser: mgr, chain: false });
   const alerts = o.list("Alert", (a) => a.targetId === wo);
   assert.equal(alerts.length, 1);
-  assert.match(alerts[0].title, /^HLP-B WO-N-\d+: safety pack incomplete before step 1: 8 of 8 isolations not applied$/);
+  // Z07's PTW-PRJ-2 expired 2026-10-13: flagged, and no cover (fix wave 2, U0)
+  assert.match(alerts[0].title, /^HLP-B WO-N-\d+: safety pack incomplete before step 1: PTW-PRJ-2 expired 2026-10-13 and is still open: it covers no work on HLP-B until it is renewed or closed; 8 of 8 isolations not applied$/);
   const told = o.list("Notification", (n) => n.aboutId === wo);
   assert.equal(told.length, 1);
   assert.ok(told[0].to.every((id) => o.get(id).role === "shift_supervisor"));
@@ -151,7 +152,7 @@ test("C2 (G1): the Work Pack draft carries the safety pack as data and a Safety 
   const d = o.list("Draft", (x) => x.kind === "work-pack")[0];
   assert.equal(d.data.safetyPack.isolation.length, 8);
   assert.equal(d.data.safetyPack.workOrderId, d.aboutId);
-  assert.match(d.body, /\nSafety: 8 isolation points \(0 applied\); JSA: JSA template: Split-case pump HSC 350-500; gaps: only a zone or project permit is open here \(PTW-PRJ-2\)/);
+  assert.match(d.body, /\nSafety: 8 isolation points \(0 applied\); JSA: JSA template: Split-case pump HSC 350-500; gaps: PTW-PRJ-2 expired 2026-10-13 and is still open/); // fix wave 2, U0
 });
 
 // ---- C3 (G1): the safety card and the chip ----

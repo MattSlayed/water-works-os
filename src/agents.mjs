@@ -73,7 +73,7 @@ export function assetInsight(ctx, assetId, partId) {
   const history = ctx.list("WorkOrder", (w) => w.assetId === assetId).sort((a, b) => String(b.planned).localeCompare(String(a.planned))).slice(0, 5);
   const deviations = ctx.list("Deviation", (d) => d.assetId === assetId && d.state !== "withdrawn");
   // the asset's open permit as assetIsolation reads it (sorted; a clash is reported, never the first silently)
-  const iso = F.assetIsolation(ctx, assetId), isolated = iso.isolated, permit = iso.permit;
+  const iso = F.assetIsolation(ctx, assetId, ctx.now), isolated = iso.isolated, permit = iso.permit;
   // in words, for the Copilot and the asset page: applied but unverified waits for a second person (Phase G2 review)
   const isolation = isolated ? "applied and verified" : iso.clash ? `locked: ${iso.clash}` : permit &&!iso.missing.length && iso.unverified.length ? "applied, waiting for a second person's verification" : "not recorded";
   const zone = ctx.get(asset.zoneId);
@@ -101,7 +101,7 @@ export function assetContext(ont, viewer, assetId, { now = null, jobs: withJobs 
   const view = ont.view(viewer), asset = view.get(assetId);
   if (!asset || asset.type !== "Asset") return null;
   // sensors are the readings tool's: none are read here
-  const ins = assetInsight({ get: view.get, list: view.list, sensorsFor: () => [] }, asset.id);
+  const ins = assetInsight({ get: view.get, list: view.list, sensorsFor: () => [], now }, asset.id);
   const tagOf = (id) => (view.get(id) || {}).positionTag || id;
   const stock = (p) => {
     const s = p.stockItemId && view.get(p.stockItemId);
@@ -140,10 +140,12 @@ export function assetContext(ont, viewer, assetId, { now = null, jobs: withJobs 
       zone: zone ? { id: zone.id, name: zone.name } : null, hazard: ins.hazards,
       permit: permit ? { id: permit.id, kind: permit.kind || null, state: permit.state, isolations: (permit.isolations || []).map(isoOut) } : null,
       // every open zone-bound or project permit that covers the asset (fix wave 1, T3, C-4)
-      zonePermits: F.coveringPermits(view, asset).map(({ p, covers }) => ({ id: p.id, kind: p.kind || null, state: p.state, covers, projectId: p.projectId || null, zoneId: p.zoneId || null, opened: p.opened || null, expires: p.expires || null, isolations: (p.isolations || []).map(isoOut), cite: p.id })),
+      zonePermits: F.coveringPermits(view, asset, now).map(({ p, covers }) => ({ id: p.id, kind: p.kind || null, state: p.state, covers, projectId: p.projectId || null, zoneId: p.zoneId || null, opened: p.opened || null, expires: p.expires || null, isolations: (p.isolations || []).map(isoOut), cite: p.id })),
+      // open permits past their expiry, on the asset or covering it: flagged, never cover (fix wave 2, U0)
+      expiredPermits: now ? F.expiredPermits(view, asset, now).map(({ p, covers }) => ({ id: p.id, kind: p.kind || null, state: p.state, expired: true, covers, projectId: p.projectId || null, zoneId: p.zoneId || null, opened: p.opened || null, expires: p.expires, cite: p.id })) : [],
       isolated: ins.isolated,
       isolationPoints: view.list("IsolationPoint", (x) => x.assetId === asset.id).sort((a, b) => a.order - b.order).map((x) => ({ id: x.id, order: x.order, point: x.point, kind: x.kind })),
-      pack: safetyPack(view, asset, { workOrderId: open?.id ?? null, ...(now ? { today: String(now).slice(0, 10) } : {}) }) // Phase C ruling 1
+      pack: safetyPack(view, asset, { workOrderId: open?.id ?? null, ...(now ? { today: String(now).slice(0, 10), now } : {}) }) // Phase C ruling 1
     },
     // the make and model's OEM chapters, to read and cite (Phase C ruling 11)
     manual: view.list("Document", (d) => d.kind === "OEM" && !!asset.template && d.template === asset.template && (!d.assetId || d.assetId === asset.id)).sort((x, y) => String(x.title).localeCompare(String(y.title)))
@@ -312,7 +314,7 @@ const LOGIC = {
 
     const me = m.from;
     const ex = runningJobOf(ctx, me);
-    const permitOn = (assetId) => F.assetIsolation(ctx, assetId);
+    const permitOn = (assetId) => F.assetIsolation(ctx, assetId, ctx.now);
     const stepLine = (e) => {
       const pr = ctx.get(e.procedureId);
       const st = pr.steps.find((s) => s.step === e.steps.find((x) => x.state === "todo").step);
@@ -544,7 +546,7 @@ const LOGIC = {
     const fits = (o) => !!o && clearanceRank(ctx.levelOf(o.id)) <= clearanceRank(level);
     const at = { ...ctx, get: (id) => { const o = ctx.get(id); return fits(o) ? o : null; }, list: (type, pred) => ctx.list(type, pred).filter(fits) };
     const ins = assetInsight(at, asset.id);
-    const pack = safetyPack(at, asset, { workOrderId: wo.id, today: ctx.today }), applied = pack.isolation.filter((x) => x.applied).length;
+    const pack = safetyPack(at, asset, { workOrderId: wo.id, today: ctx.today, now: ctx.now }), applied = pack.isolation.filter((x) => x.applied).length;
     const faults = ins.manual && ins.manual.faultTree ? Object.entries(ins.manual.faultTree).map(([k, causes]) => `${k}: ${causes.join("; ")}`) : [];
     const body = [
       `Work order ${wo.id} for ${asset.name} (${asset.positionTag}, serial ${asset.serial}).`,
@@ -658,13 +660,20 @@ const LOGIC = {
       const hosts = ctx.list("Person", (p) => p.role === "shift_supervisor" || p.role === "safety_officer").map((p) => p.id);
       ctx.act("notify", { to: hosts, message: `Escort or remove ${pr.personId} from ${zone.name}.`, aboutId: pr.id });
     }
+    // an open permit past its expiry covers no work: flagged once, not again while its alert is active or acknowledged (fix wave 2, U0)
+    for (const pt of ctx.list("Permit", (p) => p.state === "open" && ctx.fn("permitExpired", p, ctx.now))) {
+      if (ctx.list("Alert", (a) => a.targetId === pt.id && ["active", "acknowledged"].includes(a.state)).length) continue;
+      const title = `${pt.id} expired ${pt.expires.slice(0, 10)} and is still open: it covers no work until it is renewed or closed`;
+      ctx.think(title);
+      ctx.act("raise_alert", { targetId: pt.id, title, severity: "high", evidence: [pt.id] });
+    }
     // a running job whose next step takes the isolation needs a complete safety pack (Phase C ruling 6); no person is named
     const sups = ctx.list("Person", (p) => p.role === "shift_supervisor").map((p) => p.id);
     for (const ex of ctx.list("Execution", (e) => e.state === "running")) {
       const wo = ctx.get(ex.workOrderId), asset = ctx.get(ex.assetId), pr = ctx.get(ex.procedureId);
       const todo = (ex.steps || []).find((s) => s.state === "todo"), st = todo && pr && pr.steps.find((s) => s.step === todo.step);
       if (!wo || !asset || ["closed", "cancelled"].includes(wo.state) || !st?.requires?.isolation) continue;
-      const pack = safetyPack(ctx, asset, { workOrderId: wo.id, today: ctx.today });
+      const pack = safetyPack(ctx, asset, { workOrderId: wo.id, today: ctx.today, now: ctx.now });
       if (!pack.gaps.length || ctx.list("Alert", (a) => a.targetId === wo.id && a.state === "active" && /safety pack/.test(a.title)).length) continue;
       const title = `${pack.tag} ${wo.id}: safety pack incomplete before step ${st.step}: ${pack.gaps.join("; ")}`;
       ctx.think(title);
@@ -704,21 +713,24 @@ const LOGIC = {
       const e = ctx.get(sc.executionId);
       if (!e) return ctx.think("The job is not visible.");
       const pr = ctx.get(e.procedureId), wo = ctx.get(e.workOrderId), who = ctx.get(e.personId), a = ctx.get(e.assetId);
-      const issues = ctx.list("Issue", (i) => i.workOrderId === e.workOrderId);
-      const notes = ctx.list("KnowledgeNote", (n) => n.executionId === e.id);
+      // levelled as Work Pack is, from only what that level reads, so the person who did the job opens it (fix wave 2, U0)
+      const level = [ctx.levelOf(e.workOrderId), ctx.levelOf(e.assetId)].filter(Boolean).reduce((x, c) => (clearanceRank(c) > clearanceRank(x) ? c : x), "technician");
+      const fits = (o) => !!o && clearanceRank(ctx.levelOf(o.id)) <= clearanceRank(level);
+      const issues = ctx.list("Issue", (i) => i.workOrderId === e.workOrderId).filter(fits);
+      const notes = ctx.list("KnowledgeNote", (n) => n.executionId === e.id).filter(fits), prf = fits(pr) ? pr : null;
       const total = e.steps.reduce((s, x) => s + (x.minutes || 0), 0);
       const body = [
         `Job card: ${wo ? `${wo.id} ${wo.title}` : e.workOrderId} on ${a ? a.positionTag : e.assetId}.`,
-        `Done by ${who ? who.name : e.personId} (${e.personId}) to ${pr.title} v${e.procedureVersion}, ${e.startedAt} to ${e.finishedAt || "open"}, ${total} min.`,
+        `Done by ${who ? who.name : e.personId} (${e.personId}) to ${prf ? prf.title : e.procedureId} v${e.procedureVersion}, ${e.startedAt} to ${e.finishedAt || "open"}, ${total} min.`,
         ...e.steps.map((s) => {
-          const st = pr.steps.find((x) => x.step === s.step) || {};
+          const st = (prf ? prf.steps : []).find((x) => x.step === s.step) || {};
           const r = st.requires && st.requires.reading;
-          return `Step ${s.step}. ${st.text}: ${s.state}${s.minutes != null ? `, ${s.minutes} min` : ""}${s.value != null && r ? `, ${r.measure} ${s.value} ${r.unit}${s.inBand === false ? " (out of band)" : ""}` : ""}`;
+          return `Step ${s.step}.${st.text ? ` ${st.text}:` : ""} ${s.state}${s.minutes != null ? `, ${s.minutes} min` : ""}${s.value != null && r ? `, ${r.measure} ${s.value} ${r.unit}${s.inBand === false ? " (out of band)" : ""}` : ""}`;
         }),
         ...(issues.length ? [`Issues: ${issues.map((i) => `${i.id} ${i.title} (${i.state})`).join("; ")}`] : []),
         ...(notes.length ? [`Field notes: ${notes.map((n) => `${n.id} ${n.text}`).join(" | ")}`] : [])
       ].join("\n");
-      const d = ctx.act("draft_document", { kind: "job-card", title: `Job card ${e.workOrderId}`, body, aboutId: e.workOrderId, assetId: e.assetId, audience: e.audience, data: { onBehalfOf: e.personId, executionId: e.id } });
+      const d = ctx.act("draft_document", { kind: "job-card", title: `Job card ${e.workOrderId}`, body, aboutId: e.workOrderId, assetId: e.assetId, minClearance: level, audience: e.audience, data: { onBehalfOf: e.personId, executionId: e.id } });
       if (d.status !== "done") return;
       const draftId = d.objects[0];
       const ch = ctx.list("Channel", (c) => c.personId === e.personId)[0];

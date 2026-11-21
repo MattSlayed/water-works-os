@@ -124,20 +124,27 @@ export function isolationOf(permit, points = []) {
 }
 // An asset's isolation, from its open permit. Two or more open permits are never read as the first one: nothing unlocks
 // and clash says why (G2 review round 2). src is the ontology or a view.
-export function assetIsolation(src, assetId) {
-  const open = src.list("Permit", (x) => x.assetId === assetId && x.state === "open").sort((a, b) => String(a.id).localeCompare(String(b.id)));
-  const iso = isolationOf(open[0], src.list("IsolationPoint", (x) => x.assetId === assetId));
+// A permit past its expiry covers nothing, though still open (fix wave 2, U0). No now given: expiry is not judged.
+export const permitExpired = (p, now) => !!now && !!p.expires && Date.parse(p.expires) < Date.parse(now);
+// now: the plant time; an open permit past its expiry is not the asset's permit but one of its expired (fix wave 2, U0)
+export function assetIsolation(src, assetId, now = null) {
+  const all = src.list("Permit", (x) => x.assetId === assetId && x.state === "open").sort((a, b) => String(a.id).localeCompare(String(b.id)));
+  const open = all.filter((p) => !permitExpired(p, now)), expired = all.filter((p) => permitExpired(p, now));
+  const iso = { ...isolationOf(open[0], src.list("IsolationPoint", (x) => x.assetId === assetId)), expired };
   if (open.length < 2) return { ...iso, clash: null };
   return { ...iso, isolated: false, clash: `${open.length} open permits on ${src.get(assetId)?.positionTag || assetId} (${open.map((p) => p.id).join(", ")}): close one` };
 }
 // The open permits with no asset that still cover an asset (fix wave 1, T3): a project's permit, zone-bound, on the asset
 // its project targets (covers "project"), or any such permit in the asset's zone (covers "zone"). assetIsolation keeps
 // reading the asset's own permit only, so step locks and write caps keep their meaning.
-export function coveringPermits(src, asset) {
+// now: the plant time; a permit past its expiry is never cover (fix wave 2, U0). expired: true lists those instead.
+export function coveringPermits(src, asset, now = null, { expired = false } = {}) {
   const targets = (pid) => [...(src.get(pid)?.assetIds || []), ...(src.links?.(pid, { rel: "TARGETS", dir: "out" }) || []).map((l) => l.to)];
-  return src.list("Permit", (p) => !p.assetId && p.state === "open").map((p) => ({ p, covers: p.projectId && targets(p.projectId).includes(asset.id) ? "project" : asset.zoneId && p.zoneId === asset.zoneId ? "zone" : null }))
+  return src.list("Permit", (p) => !p.assetId && p.state === "open" && permitExpired(p, now) === expired).map((p) => ({ p, covers: p.projectId && targets(p.projectId).includes(asset.id) ? "project" : asset.zoneId && p.zoneId === asset.zoneId ? "zone" : null }))
     .filter((x) => x.covers).sort((a, b) => String(a.p.id).localeCompare(String(b.p.id)));
 }
+// The open permits past expiry on an asset or covering it, as { p, covers: "asset" | "project" | "zone" }
+export const expiredPermits = (src, asset, now) => [...assetIsolation(src, asset.id, now).expired.map((p) => ({ p, covers: "asset" })), ...coveringPermits(src, asset, now, { expired: true })];
 
 // The hazard competence a zone asks of anyone working in it (level 1), as the Zone Guard checks presence.
 // shortcut: chemical (Z03, Z09) and electrical (Z10) are not gated: the seed holds no competence for them beyond the

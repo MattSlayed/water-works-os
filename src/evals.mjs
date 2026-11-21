@@ -111,7 +111,7 @@ export const EVALS = {
   "Permit Guard": [
     { name: "alerts on contractor in Z06", grader: "rule", check: (r, s) => s.ont.list("Alert", (a) => a.zoneId === "Z06").length === 1 },
     { name: "notifies supervisors", grader: "rule", check: (r, s) => plantNotes(s).length === 1 },
-    { name: "quiet when the contractor leaves", prep: (s) => { for (const p of s.ont.list("Presence", (x) => x.zoneId === "Z06")) s.ont.upsert({ id: p.id, type: "Presence", zoneId: "Z12" }); }, grader: "exact", value: (r, s) => plantAlerts(s).length, expect: 0 }
+    { name: "quiet when the contractor leaves", prep: (s) => { for (const p of s.ont.list("Presence", (x) => x.zoneId === "Z06")) s.ont.upsert({ id: p.id, type: "Presence", zoneId: "Z12" }); }, grader: "exact", value: (r, s) => plantAlerts(s).filter((a) => s.ont.get(a.targetId)?.type === "Presence").length, expect: 0 }, // an expired permit's own alert is not about anyone present (fix wave 2, U0)
   ],
   "Drop Pack": [
     { name: "calibration gap found", grader: "rule", check: (r, s) => drafts(s, "drop-pack")[0].data.items.find((i) => i.requirementId === "REQ-BD-CAL").status === "gap" },

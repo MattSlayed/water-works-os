@@ -41,7 +41,8 @@ export function createCopilot({ ont, tel, actions, runtime, llm = askClaude }) {
       list: (t, p) => v.list(t, p),
       sensorsFor: (id) => tel.sensorsFor(id).filter((s) => v.get(s.id)),
       latest: (id) => (v.get(id) ? tel.latest(id) : null),
-      history: (id, k) => (v.get(id) ? tel.history(id, k) : [])
+      history: (id, k) => (v.get(id) ? tel.history(id, k) : []),
+      now: tel.now() // a permit past its expiry is not the asset's permit (fix wave 2, U0)
     };
   };
   const agentActor = (user) => ({ kind: "agent", id: "Technician Copilot", clearance: user.clearance, onBehalfOf: user.id });

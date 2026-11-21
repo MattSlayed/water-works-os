@@ -539,7 +539,7 @@ export function generateWorks(seed = 7) {
   const partOf = (tag, name) => objects.find((o) => o.type === "Part" && o.id.startsWith(`PRT-${tag}-`) && o.name === name);
   const astOf = (tag) => assets.find((a) => a.positionTag === tag);
   const fitter = people.find((p) => p.role === "fitter");
-  const issue = (id, o) => { add({ id, type: "Issue", partId: null, workOrderId: null, projectId: null, procedureId: null, step: null, evidence: [], assigneeId: null, ...o }, "APP"); if (o.assetId) link(id, "ON", o.assetId); };
+  const issue = (id, o) => { add({ id, type: "Issue", partId: null, workOrderId: null, projectId: null, procedureId: null, step: null, evidence: [], assigneeId: null, ...o }, "APP"); if (o.assetId) link(id, "ON", o.assetId); if (o.projectId) link(id, "IN", o.projectId); }; // IN: as raise_issue links an issue to its project (fix wave 2, U0)
   issue("ISS-H01", { title: "Shaft sleeve scored, no spare sleeve in stores", state: "open", raisedBy: millwrights[2].id, assetId: astOf("HLP-C").id, partId: partOf("HLP-C", "Shaft sleeve").id, procedureId: "PRC-CENTRIFUGAL_PUMP-v3", step: 8, at: "2026-09-22T10:00:00Z" });
   issue("ISS-H02", { title: "SOP step 6 does not say to rig the lifting beam first", state: "triaged", raisedBy: millwrights[1].id, assetId: astOf("RWP-B").id, procedureId: "PRC-CENTRIFUGAL_PUMP-v3", step: 6, at: "2026-08-14T09:00:00Z" });
   issue("ISS-H03", { title: "Gearbox oil seal leaking on removal", state: "in_work", raisedBy: "PAR-002", assetId: cl4.id, projectId: "PRJ-CL4", assigneeId: "P-004", at: "2026-10-08T17:00:00Z" });

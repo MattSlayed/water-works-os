@@ -155,7 +155,7 @@ const tellReach = (ont, n, ctx) => {
 };
 // every point on the asset's isolation list, hidden or not, counts (Phase C ruling 5)
 // two open permits lock it (G2 review round 2)
-const isolatedPermit = (ont, assetId) => assetIsolation(ont, assetId);
+const isolatedPermit = (ont, assetId, now = null) => assetIsolation(ont, assetId, now);
 // The person holds the job's competence (Phase G2): schedule_work, start_execution and an abandon's undo, as the Scheduler
 // asks, plus the zone's hazard competence, and their own view holds the work order (G2 review round 2). The refusal names
 // the competence or the work order, never the person.
@@ -773,7 +773,8 @@ export const ACTIONS = {
   }, "supervisor"),
   raise_alert: def("act", "act", ["targetId", "title"], (ont, p, ctx) => {
     const t = ont.get(p.targetId);
-    const al = create(ont, { id: nextId("ALT"), type: "Alert", targetId: p.targetId, assetId: t && t.type === "Asset" ? t.id : t && t.assetId, zoneId: t && t.zoneId, title: p.title, severity: p.severity || "medium", evidence: p.evidence || [], score: p.score ?? null, state: "active", at: ctx.now() }, [["ON", p.targetId]]);
+    // levelled like its target: zone, level and audience (fix wave 2, U0)
+    const al = create(ont, { id: nextId("ALT"), type: "Alert", targetId: p.targetId, assetId: t && t.type === "Asset" ? t.id : t && t.assetId, zoneId: t && t.zoneId, minClearance: t?.minClearance ?? null, audience: t?.audience ?? null, title: p.title, severity: p.severity || "medium", evidence: p.evidence || [], score: p.score ?? null, state: "active", at: ctx.now() }, [["ON", p.targetId]]);
     return { objects: [al.id], revert: () => setProps(ont, al.id, { state: "withdrawn" }) };
   }),
   rank_alert: def("act", "act", ["alertId", "consequence"], (ont, p, ctx) => ({ objects: [p.alertId], revert: setProps(ont, p.alertId, { consequence: p.consequence, priority: p.priority || null, rankedAt: ctx.now() }) })),
@@ -783,7 +784,8 @@ export const ACTIONS = {
     // about a board: levelled like it, told only to people who may open it, and its decision keeps no message (ruling 8)
     if (board) for (const id of to) mayHear(ont, board, id);
     const n = create(ont, { id: nextId("NTF"), type: "Notification", audience: to.length ? to : null, minClearance: board ? board.minClearance : !to.length && ctx.actor.kind === "agent" ? ctx.actor.clearance : null, to, message: p.message, aboutId: p.aboutId || null, at: ctx.now() });
-    return { objects: [n.id], ...(board ? { minClearance: board.minClearance, params: { aboutId: p.aboutId } } : {}) };
+    // its decision repeats the message, so it is seen by the recipients and the actor (and approver) only (fix wave 2, U0)
+    return { objects: [n.id], ...(to.length ? { audience: [...new Set([...to, actorId(ctx)])] } : {}), ...(board ? { minClearance: board.minClearance, params: { aboutId: p.aboutId } } : {}) };
   }),
   record_reading: def("act", "act", ["targetId", "measure", "value"], (ont, p, ctx) => {
     const t = ont.get(p.targetId);
@@ -923,7 +925,7 @@ export const ACTIONS = {
     const next = ex.steps.find((s) => s.state === "todo");
     if (Number(p.step) !== next.step) throw new Error(`the next step is ${next.step}`);
     const spec = ont.get(ex.procedureId).steps.find((s) => s.step === next.step);
-    const lock = stepLock(spec, isolatedPermit(ont, ex.assetId));
+    const lock = stepLock(spec, isolatedPermit(ont, ex.assetId, ctx.now())); // an expired permit unlocks nothing (fix wave 2, U0)
     if (lock.locked) throw new Error(lock.reason);
     const need = readingNeed(ont, ex, spec);
     const value = p.value === undefined || p.value === null || p.value === "" ? null : Number(p.value);

@@ -108,7 +108,9 @@ export function projectIndicators(ont, tel, viewer, projectId) {
     id: projectId, title: project.title, at: now,
     header: {
       milestones: { ...st.milestones, overdue: st.overdue }, spendZar: spendAt(project, now), budgetZar: project.budgetZar,
-      lastReportAt, daysSinceReport: lastReportAt ? Math.floor((Date.parse(now) - Date.parse(lastReportAt)) / DAY) : null
+      lastReportAt, daysSinceReport: lastReportAt ? Math.floor((Date.parse(now) - Date.parse(lastReportAt)) / DAY) : null,
+      // the open issues the viewer sees, counted and cited (fix wave 2, U0, B-1)
+      openIssues: st.openIssues, openIssueIds: view.list("Issue", (i) => i.projectId === projectId && !["done", "dropped"].includes(i.state)).map((i) => i.id)
     },
     areas: {
       people: area(people, "Crew competence is current"), plant: area(plant, "Nothing alarming on the targeted plant"),

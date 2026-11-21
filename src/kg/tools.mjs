@@ -404,16 +404,18 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
     },
     {
       name: "events",
-      description: `Alerts, work orders and samples, optionally for one object or zone and a time window. kinds: ${EVENT_KINDS.join(", ")} (the default), ${ASKED_KINDS.join(", ")} (only when asked: the deviations raised on a part against its band, where your role reads past jobs), and ${RECORD_KINDS.join(" and ")}: the jobs (step records) and chat messages you are part of, people as role labels. A work order says who it is assigned to as assigneeRole, a role, where your role reads past jobs.`,
+      description: `Alerts, work orders and samples, optionally for one object, zone or project (its zones and assets) and a time window. kinds: ${EVENT_KINDS.join(", ")} (the default), ${ASKED_KINDS.join(", ")} (only when asked: the deviations raised on a part against its band, where your role reads past jobs), and ${RECORD_KINDS.join(" and ")}: the jobs (step records) and chat messages you are part of, people as role labels. A work order says who it is assigned to as assigneeRole, a role, where your role reads past jobs.`,
       inputSchema: schema({ scope: str, from: str, to: str, kinds: { type: "array", items: { enum: [...EVENT_KINDS, ...ASKED_KINDS, ...RECORD_KINDS] } } }),
       async run({ scope, from, to, kinds = EVENT_KINDS }, viewer) {
         stepUp(viewer, [].concat(kinds).some((k) => RECORD_KINDS.includes(k)));
         const view = viewFor(ont, viewer), sid = scope ? resolve(view, scope) : null, a = scope ? assetFor(view, scope) : null;
         if (scope && !sid) return { found: false, items: [] };
-        const ids = new Set([sid, a?.id, a?.positionId].filter(Boolean));
+        // a project's scope is its zones, its assets and what it takes out of service (fix wave 2, U0, B-1)
+        const prj = sid && view.get(sid)?.type === "Project" ? view.get(sid) : null;
+        const ids = new Set([sid, a?.id, a?.positionId, ...(prj ? [...(prj.zoneIds || []), ...(prj.assetIds || []), ...(prj.takesOutOfService || []).map((t) => t.id)] : [])].filter(Boolean));
         const when = (o) => o.at || o.takenAt || o.planned || o.closed || o.startedAt || null;
         const inTime = (o) => { const t = Date.parse(when(o)); return (!from || t >= Date.parse(from)) && (!to || t <= Date.parse(to)); };
-        const inScope = (o) => !sid || [o.zoneId, o.assetId, o.targetId, o.processUnitId, o.positionId].some((x) => ids.has(x)) || ids.has(view.zoneOf(o.id));
+        const inScope = (o) => !sid || [o.zoneId, o.assetId, o.targetId, o.processUnitId, o.positionId, o.projectId].some((x) => ids.has(x)) || ids.has(view.zoneOf(o.id));
         const items = kinds.filter((k) => EVENT_KINDS.includes(k) || ASKED_KINDS.includes(k) || RECORD_KINDS.includes(k)).flatMap((k) => view.list(k, (o) => inScope(o) && inTime(o)))
           .map((o) => (READABLE.has(o.type) ? { ...record(view, o), at: when(o) } : { ...strip(derived(view, o)), at: when(o), cite: o.id })).sort((a, b) => String(a.at).localeCompare(String(b.at)));
         return { items: kept(view, items) };
@@ -457,7 +459,7 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
     },
     {
       name: "project_status",
-      description: "A project's four dashboard areas (people, plant and process, procedures, compliance), each with a status, summary and cited checks, rated for the viewer at the plant clock. projectId is an id, tag or exact title; progress reports are under documents.",
+      description: "A project's four dashboard areas (people, plant and process, procedures, compliance), each with a status, summary and cited checks, rated for the viewer at the plant clock, and its open issues (header.openIssues, header.openIssueIds). projectId is an id, tag or exact title; progress reports are under documents.",
       inputSchema: schema({ projectId: str }, ["projectId"]),
       async run({ projectId }, viewer) {
         const view = viewFor(ont, viewer), t = String(projectId ?? "").trim().toLowerCase();
@@ -497,7 +499,7 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
     },
     {
       name: "asset_context",
-      description: "Everything about one asset for a maintenance job, at your level, in one call: specs (band, version, latest reading), parts with stock (onHand: physical count; reserved: held for a job; free: onHand less reserved), open issues, field notes and verified findings from it and its make-and-model sisters (each with sourceTag, verified, and its author's role as by), past jobs (asFound: as-found readings, and by: who did it, as a role) and deviations, the asset's own permit and every open zone or project permit that covers it (safety.zonePermits, covers: project or zone), isolation points and zone hazard, the open work order's brief, open work, the open proposals on the asset (what each asks for and approverRole), a filter's runHoursSinceBackwash and, with no specs, its sensors' alarm bands under specs, and the released procedure's steps (hazard, permit and isolation, expected minutes, each with its cite <procedureId>#<stepId> for read) with step medians, the safety pack (safety.pack: the isolation list and which points are applied, step hazards, JSA and PPE, lifting masses and beam SWL, MSDS, and its gaps, each document line cited by chunk id), and the OEM manual chapters to read and cite (manual). asset is an asset id, a position id or a tag such as HLP-B.",
+      description: "Everything about one asset for a maintenance job, at your level, in one call: specs (band, version, latest reading), parts with stock (onHand: physical count; reserved: held for a job; free: onHand less reserved), open issues, field notes and verified findings from it and its make-and-model sisters (each with sourceTag, verified, and its author's role as by), past jobs (asFound: as-found readings, and by: who did it, as a role) and deviations, the asset's own permit and every open zone or project permit that covers it (safety.zonePermits, covers: project or zone), any open permit past its expiry (safety.expiredPermits: it covers nothing), isolation points and zone hazard, the open work order's brief, open work, the open proposals on the asset (what each asks for and approverRole), a filter's runHoursSinceBackwash and, with no specs, its sensors' alarm bands under specs, and the released procedure's steps (hazard, permit and isolation, expected minutes, each with its cite <procedureId>#<stepId> for read) with step medians, the safety pack (safety.pack: the isolation list and which points are applied, step hazards, JSA and PPE, lifting masses and beam SWL, MSDS, and its gaps, each document line cited by chunk id), and the OEM manual chapters to read and cite (manual). asset is an asset id, a position id or a tag such as HLP-B.",
       inputSchema: schema({ asset: str }, ["asset"]),
       async run({ asset }, viewer) {
         const jobs = !viewer?.outside || JOB_HISTORY_ROLES.has(viewer.role);
