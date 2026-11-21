@@ -20,7 +20,7 @@ Watch each rapid gravity filter's turbidity and headloss for breakthrough risk.
 
 - Raise an alert when the risk reaches 0.35 and no alert is already active on that filter.
 - Propose a backwash when the risk reaches the released backwashMinRisk (0.35 in v1).
-- Never write to the control system: the backwash is a proposal for a person to approve.
+- Never write to the control system: the backwash is a proposal for the process controller to approve.
 `
 };
 
@@ -29,7 +29,9 @@ Watch each rapid gravity filter's turbidity and headloss for breakthrough risk.
 const BACKWASH_LINE = /^- (?:At Riverbend, )?[Pp]ropose a backwash.*$/m;
 export function skillFor(agent, base, params, said) {
   if (agent !== "Process Watch") return base;
-  const line = `- At Riverbend, propose a backwash only at breakthrough risk ${params.backwashMinRisk} or above; the alert still fires at 0.35.${said ? ` Operators said: ${said}.` : ""}`;
+  // the approving role is said once: an older text that never names it gets it on this line (fix wave 1, T5, B-9)
+  const approver = /process controller/.test(base.replace(BACKWASH_LINE, "")) ? "" : ", for the process controller to approve";
+  const line = `- At Riverbend, propose a backwash only at breakthrough risk ${params.backwashMinRisk} or above${approver}; the alert still fires at 0.35.${said ? ` Operators said: ${said}.` : ""}`;
   return BACKWASH_LINE.test(base) ? base.replace(BACKWASH_LINE, () => line) : `${base.trimEnd()}
 ${line}
 `;

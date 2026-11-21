@@ -33,7 +33,7 @@ test("the pack is deterministic, complete and small", () => {
   assert.deepEqual(Object.keys(a), packPaths(packSources(sys.ont)));
   assert.equal(JSON.stringify(a), JSON.stringify(b));
   for (const p of ["CLAUDE.md", "AGENTS.md", "GEMINI.md", "_config/zones-and-hazards.md", "_config/hard-constraints.md", "personas/safety/AGENT.md", "personas/artisan/CONTEXT.md", "stages/03-permit/CONTEXT.md", "skills/spares.md"]) assert.ok(a[p], p);
-  assert.equal(PERSONAS.length, 5);
+  assert.equal(PERSONAS.length, 6);
   assert.equal(a["AGENTS.md"], a["CLAUDE.md"]);
   assert.equal(a["GEMINI.md"], a["CLAUDE.md"]);
   for (const v of [manager, tech]) for (const [p, text] of Object.entries(buildPack(sys.ont, v))) {
@@ -278,7 +278,7 @@ test("the Agents panel helpers: personas, summary and file groups", () => {
   assert.equal(packSummary({ version: 2, state: "released", behind: false }), "v2, released");
   assert.equal(packSummary({ version: 2, state: "released", behind: true }), "v2, released, behind the knowledge graph: propose a new version");
   const g = packGroups(buildPack(sys.ont, manager));
-  assert.deepEqual(g.map((x) => x.group), ["Layer 0", "_config", "agents", "personas/artisan", "personas/project-manager", "personas/quality", "personas/risk", "personas/safety", "skills", "stages"]);
+  assert.deepEqual(g.map((x) => x.group), ["Layer 0", "_config", "agents", "personas/artisan", "personas/operations", "personas/project-manager", "personas/quality", "personas/risk", "personas/safety", "skills", "stages"]);
   assert.deepEqual(g[0].paths, ["AGENTS.md", "CLAUDE.md", "GEMINI.md"]);
   assert.equal(g.flatMap((x) => x.paths).length, packPaths(packSources(sys.ont)).length);
 });
@@ -353,7 +353,7 @@ const v2 = (s, skill) => { const r = releasedFor(s.ont, "Process Watch"), p = { 
 test("the pack serves agents/process-watch.md with the released skill, listed in CLAUDE.md", () => {
   const p = buildPack(sys.ont, manager), r = releasedFor(sys.ont, "Process Watch");
   assert.ok(PACK_PATHS.every((x) => !x.startsWith("agents/")) && packPaths(packSources(sys.ont)).at(-1) === "agents/process-watch.md");
-  assert.equal(p["agents/process-watch.md"], `Process Watch, release v1 — Riverbend's own instructions for this agent.
+  assert.equal(p["agents/process-watch.md"], `Process Watch, release v1 — Riverbend's own instructions for this agent. Cite as [pack:agents/process-watch.md].
 
 ${r.skill}`);
   assert.match(p["CLAUDE.md"], /- `agents\/process-watch\.md` \(Process Watch, release v1\)/);

@@ -1,5 +1,5 @@
 // The "Connect an assistant" panel's pure helpers (Phase H2), kept apart from app.js so node --test can load them.
-export const PACK_PERSONAS = ["project-manager", "quality", "safety", "risk", "artisan"];
+export const PACK_PERSONAS = ["project-manager", "quality", "safety", "risk", "artisan", "operations"];
 
 export const packSummary = (p) => `v${p.version}, ${p.state}${p.behind ? ", behind the knowledge graph: propose a new version" : ""}`;
 
