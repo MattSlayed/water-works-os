@@ -455,7 +455,9 @@ test("steward drafts 0.42 from the six holds and four fires", () => {
   assert.equal(s.proposal.action, "propose_agent_release");
   assert.equal(s.proposal.params.agent, "Process Watch");
   assert.deepEqual(s.proposal.params.params, { backwashMinRisk: 0.42 });
-  assert.equal(s.proposal.params.skill, "At Riverbend, propose a backwash only at breakthrough risk 0.42 or above; the alert still fires at 0.35. Operators said: filter was only just backwashed.");
+  assert.equal(s.proposal.params.skill, V1_SKILL["Process Watch"].replace(/^- Propose a backwash.*$/m, "- At Riverbend, propose a backwash only at breakthrough risk 0.42 or above; the alert still fires at 0.35. Operators said: filter was only just backwashed."));
+  assert.match(s.proposal.params.skill, /^# Process Watch/);
+  assert.match(s.proposal.params.skill, /Never write to the control system/);
   assert.match(s.proposal.params.reason, /0\.42/);
   assert.equal(s.evidence.length, 10);
   assert.ok(s.basis.split("\n").some((l) => /risk 0\.38 would hold at 0\.42/.test(l)));
@@ -549,4 +551,18 @@ test("the suggestion basis names roles and dates only", () => {
   assert.ok(s.basis.split("\n").length >= 6);
   for (const p of sys.ont.list("Person")) assert.ok(!s.basis.includes(p.id) && !s.basis.includes(p.name), `${p.id} ${p.name}`);
   assert.match(s.basis, /works_manager, \d{4}-\d{2}-\d{2}/);
+});
+
+test("a reason that names a person reaches neither the basis nor the skill text; a code with no text shows its label", () => {
+  const sys = createSystem({ seed: 7 });
+  const name = sys.ont.list("Person", (p) => p.role === "process_controller")[0].name;
+  fill(sys, HOLDS, FIRES, (i) => (i < 3 ? { code: "other", reason: `${name} says the filter was only just backwashed` } : { code: "not-needed-yet" }));
+  steward(sys);
+  const s = sugsOf(sys)[0], text = `${s.basis}\n${s.proposal.params.skill}`;
+  assert.ok(!text.includes(name) && text.includes("[withheld]"), text);
+  assert.ok(!text.includes("not-needed-yet") && s.basis.includes("not needed yet"), text);
+  const sys2 = createSystem({ seed: 7 });
+  fill(sys2, HOLDS, FIRES, () => ({ code: "sensor-wrong" }));
+  steward(sys2);
+  assert.match(sugsOf(sys2)[0].proposal.params.skill, /Operators said: sensor looks wrong\./);
 });

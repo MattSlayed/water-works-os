@@ -12,7 +12,8 @@ import { manifestFromSpec } from "./studio.mjs";
 import { signalsFor } from "./recommend.mjs";
 import { matchAssets, readValue, authorityOf, rank, decide } from "./specs.mjs";
 import { correctionsFor, jobBrief, readingNeed, pastJobs, specsWithLatest, notesReaching, noteScopeText, verifiedLive } from "./brief.mjs";
-import { paramOf, releasedFor, SETTINGS, casesFor, searchSettings } from "./agent-release.mjs";
+import { paramOf, releasedFor, SETTINGS, V1_SKILL, REASON_LABELS, casesFor, searchSettings } from "./agent-release.mjs";
+import { unnamer } from "./kg/tools.mjs";
 import { neededLevel, procedureLevel } from "./boards.mjs";
 import { rank as clearanceRank } from "./ontology.mjs";
 import { WORKS_MAILBOX, DOSE_SHEET } from "./connectors/engineering.mjs";
@@ -743,6 +744,8 @@ const LOGIC = {
   // engineer included: adapting agents is the role). It only suggests; a person's propose_agent_release is the decision.
   "Agent Steward"(ctx) {
     const norm = (t) => String(t || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    const un = unnamer(ctx); // operators' free text may name a person; evidence names roles only
+    const said = (c) => un(String(c.reason || REASON_LABELS[c.reasonCode] || c.reasonCode || "no reason given").trim());
     const holders = [...new Set(ctx.list("Competency", (c) => c.competency === "c-author" && c.validTo >= ctx.today).map((c) => c.personId))];
     const engineers = ctx.list("Person", (p) => p.role === "reliability_engineer").map((p) => p.id);
     for (const agent of Object.keys(SETTINGS)) {
@@ -762,9 +765,11 @@ const LOGIC = {
         }
         continue;
       }
-      const v = found.params.backwashMinRisk, said = String(top[0]?.reason || top[0]?.reasonCode || "no reason given").trim().replace(/[.!?\s]+$/, "");
-      const skill = `At Riverbend, propose a backwash only at breakthrough risk ${v} or above; the alert still fires at 0.35. Operators said: ${said}.`;
-      const basis = holds.map((c) => `${c.role || "operator"}, ${c.at.slice(0, 10)}, ${c.reason || c.reasonCode || "no reason given"}: risk ${c.snapshot.risk} would hold at ${v}`).join("\n");
+      const v = found.params.backwashMinRisk, topSaid = said(top.find((c) => c.reason) || top[0] || holds[0]).replace(/[.!?\s]+$/, "");
+      // the current skill keeps its heading and rules; only its "propose a backwash" line is replaced
+      const line = `- At Riverbend, propose a backwash only at breakthrough risk ${v} or above; the alert still fires at 0.35. Operators said: ${topSaid}.`, was = rel?.skill ?? V1_SKILL[agent];
+      const skill = /^- (?:At Riverbend, )?[Pp]ropose a backwash.*$/m.test(was) ? was.replace(/^- (?:At Riverbend, )?[Pp]ropose a backwash.*$/m, () => line) : `${was.trimEnd()}\n${line}\n`;
+      const basis = holds.map((c) => `${c.role || "operator"}, ${c.at.slice(0, 10)}, ${said(c)}: risk ${c.snapshot.risk} would hold at ${v}`).join("\n");
       const reason = `${holds.length} held proposals in 14 days; ${v} satisfies all ${found.total} past decisions.`;
       for (const personId of holders.filter((pid) => !ctx.list("Suggestion", (x) => x.signal === "agent-pattern" && x.key === key && x.personId === pid).length)) {
         ctx.act("record_suggestion", { personId, signal: "agent-pattern", key, title: `${agent}: operators keep holding its backwash proposals; review a change to ${v}`, evidence: all.map((c) => c.id), basis,
