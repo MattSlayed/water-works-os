@@ -307,6 +307,29 @@ on its own.** That rule is approved by the product owner, 2026-11-21, with the t
   - People are never scored or compared: patterns are about assets, steps and agents.
 - **Next slice:** cross-site patterns across the owner organisation's sites, once a second site exists.
 
+### 8b. Through MCP: patterns for the user's own assistant (approved by the product owner, 2026-11-21)
+Outside assistants already reach the KG through the role-gated MCP server (OAuth, persona binding, outside-viewer rules
+and R2). The floor story's objects reach them the same way, with four additions:
+- **Semantic search:** the existing `search` tool gains semantic recall (§4), so every connected assistant benefits with
+  no change on its side.
+- **A `patterns` tool:** `patterns({assetId?, family?, zoneId?, agent?, since?})` returns accepted patterns and
+  recurrence clusters, each cited:
+  - recurring faults on an asset family;
+  - recurring rejection reasons on an agent's proposals;
+  - recurring questions.
+  Patterns are about assets, steps and agents, never people.
+- **A `rollup` tool:** `rollup({level: "site"|"zone"|"asset", id})` returns the topics-only rollup at the caller's
+  clearance.
+- **A pack skill:** `skills/patterns.md` tells an assistant which tools answer pattern and "what keeps happening"
+  questions. It must cite every fact and never name or compare people, and it must say that "other people's habits" are
+  not available.
+- **Outside access (my call, following the R2 past-job ruling):**
+  - Patterns an engineer has accepted are shared like verified notes.
+  - Unreviewed dream proposals and clusters are visible only to outside roles in `JOB_HISTORY_ROLES`.
+  - A person's own habits are visible only to that person, through their own records, which the existing view rules
+    already give.
+- **Later, with the A2A work:** a `consult_specialist` tool that runs a specialist in preview for an outside assistant.
+
 ### 9. Live harness
 - **Track E, orchestration:** about 20 golden questions, scored on four things:
   - the right specialist;
