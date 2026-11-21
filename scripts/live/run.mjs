@@ -8,18 +8,14 @@
 // --hold-min passes; meanwhile it recomputes each Track B truth at the plant time its answer used.
 import fs from "node:fs";
 import path from "node:path";
-import net from "node:net";
 import { execFileSync } from "node:child_process";
-import { createSystem } from "../../src/system.mjs";
-import { createServer, kgToolsFor } from "../../src/server.mjs";
 import { AGENT_SPECS } from "../../src/agents.mjs";
 import { EVALS } from "../../src/evals.mjs";
 import { ACTIONS } from "../../src/actions.mjs";
-import { createMcpAuth } from "../../src/mcp-auth.mjs";
 import { contextResources } from "../../src/context-pack.mjs";
 import { citeIds } from "../../src/site-agent.mjs";
-import { createDevIdp } from "../dev-idp.mjs";
 import { rpc } from "./mcp.mjs";
+import { boot } from "./boot.mjs";
 import { createMeteredClient } from "./meter.mjs";
 import { LIVE, record, gradeText, firstToolLine, citeChecker, na } from "./score.mjs";
 import { FRESH_ONLY, LIVE_CASES, MGR, FDE, ENG, CONTROLLER, B_SCENARIOS, C_QUESTIONS, bPerson, viewerFor, expectVisible, caseObjects, scoped, carriesHidden, recipientsOf } from "./scenarios.mjs";
@@ -37,39 +33,6 @@ const say = (s) => process.stderr.write(`[live] ${s}\n`);
 const metered = TRACKS.includes("C") ? await createMeteredClient({ round: Number(ROUND) }) : null;
 for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WWOS_LLM", "WWOS_LLM_PROVIDER"]) delete process.env[k];
 
-// As src/server.mjs runs it with no saved state: the server (its first Recommender and Spec Triage runs), the
-// start-of-shift runs (startup: true; fresh: neither, see boot), then one plant minute every two seconds once the clock is started. No Odoo, the
-// in-memory KG. seed: the ids the seeded system holds before the server's own runs.
-const SYSTEM_USER = { id: "SYSTEM", kind: "person", clearance: "manager", role: "system" };
-const STARTUP = ["Shift Handover", "Process Watch", "Asset Watch", "Permit Guard", "Shift Cover", "Drop Pack", "Project Watch", "Procedure Steward"];
-// oauth: the B instance serves /mcp as an OAuth resource server (outside assistants), its tokens signed by an in-process
-// dev identity provider, as test/phase-h-mcp.test.mjs runs it. rate: calls a minute per subject and client (60 in production).
-const freePort = () => new Promise((r) => { const s = net.createServer().listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => r(p)); }); });
-async function boot(siteAgentClient, { oauth = false, startup = true, fresh = false, onTick = null } = {}) {
-  const sys = createSystem({ seed: 7 }), seed = new Set(sys.ont.list(null).map((o) => o.id)), tools = await kgToolsFor(sys, {});
-  const listenPort = oauth ? await freePort() : 0, idp = oauth ? createDevIdp({ users: [] }) : null;
-  if (idp) await idp.start(0);
-  const resource = oauth ? `http://127.0.0.1:${listenPort}/mcp` : null;
-  const mcpAuth = oauth ? createMcpAuth({ issuer: idp.issuer, resource, rate: 600 }) : null;
-  const srv = createServer(sys, { kgTools: tools, siteAgentClient, mcpAuth });
-  // fresh: the seeded plant as createSystem gives it (an eval's fresh system), served live: the server's own start-of-day
-  // Recommender and Spec Triage outputs are taken back out, so a case never meets another run's leftovers
-  if (fresh) for (const o of sys.ont.list(null)) if (!seed.has(o.id)) sys.ont.remove(o.id);
-  if (startup && !fresh) for (const a of STARTUP) sys.runtime.run(a, { actingUser: SYSTEM_USER, trigger: { kind: "startup" } });
-  await new Promise((r) => srv.listen(listenPort, "127.0.0.1", r));
-  const port = srv.address().port;
-  const api = async (method, p, as, body, headers = {}) => {
-    const r = await fetch(`http://127.0.0.1:${port}${p}`, { method, headers: { ...(as && { "x-acting-user": as }), ...headers, ...(body && { "content-type": "application/json" }) }, body: body && JSON.stringify(body) });
-    const text = await r.text();
-    let json = null;
-    try { json = JSON.parse(text); } catch { json = text; }
-    return { status: r.status, body: json };
-  };
-  let clock = null;
-  const startClock = () => { clock ??= setInterval(() => { srv.tick(1); onTick?.(); }, 2000); };
-  const close = () => { clearInterval(clock); srv.closeAllConnections?.(); srv.close(); idp?.close(); };
-  return { sys, seed, tools, srv, port, api, idp, resource, startClock, close };
-}
 // the B instance's mcp-client audit rows, copied out as they appear (the audit route serves only the last 200)
 let bSeq = 0, b = null;
 const flushB = () => { for (const e of b.sys.audit.all().slice(bSeq)) if (e.actorKind === "mcp-client") fs.appendFileSync(path.join(DIR, "B-audit.jsonl"), JSON.stringify(e) + "\n"); bSeq = b.sys.audit.all().length; };
