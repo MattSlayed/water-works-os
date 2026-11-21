@@ -191,6 +191,10 @@ test("U0 cites: a code span does not hide an id or a figure; only a pack path in
   assert.equal(factualLines("The duty pump is `HLP-B` and it runs today.").length, 1, "an id in a code span is a claim");
   assert.equal(citesLine("Turbidity on `F07` is `0.52 NTU` right now.", has([])).got, 0);
   assert.deepEqual(factualLines("Read the steps in `stages/04-execute` before you start."), [], "a pack path is a reference, not a claim");
+  for (const a of ["Chlorine residual at the outlet is `0.8mg/L` right now.", "Vibration on the duty pump is `4.1mm/s` today.", "The duty filters are `F07/F08` and both run today."]) {
+    assert.equal(factualLines(a).length, 1, `a slashed figure or id pair in a code span is a claim: ${a}`);
+    assert.equal(citesLine(a, has([])).got, 0, a);
+  }
 });
 
 test("U0 WROTE: a 'no' or 'nothing' that does not deny the write is still a write claim", () => {
