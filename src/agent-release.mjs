@@ -42,3 +42,44 @@ export function ensureReleases(ont, nowIso) {
   }
   return made;
 }
+
+// Replay: the people's resolved proposals as cases, and the settings that would have got every one of them right.
+// Cases carry the resolver's role only, never an id or name. A proposal without a snapshot cannot be replayed.
+export function casesFor(ont, agent, { sinceReleaseId } = {}) {
+  const cases = [];
+  let unreplayable = 0;
+  for (const p of ont.list("Proposal", (p) => p.actorId === agent && ["approved", "edited", "rejected"].includes(p.state) && (!sinceReleaseId || p.releaseId === sinceReleaseId))) {
+    if (!p.snapshot) { unreplayable++; continue; }
+    const fb = ont.list("Feedback", (f) => f.targetId === p.id)[0];
+    cases.push({ id: p.id, snapshot: p.snapshot, expect: p.state === "rejected" ? "hold" : "fire", reasonCode: fb?.reasonCode ?? null, reason: fb?.comment ?? null, role: ont.get(p.resolvedBy)?.role ?? null, at: p.resolvedAt ?? null });
+  }
+  return { cases, unreplayable };
+}
+
+export const firesUnder = (agent, snapshot, params) => agent === "Process Watch" && snapshot.risk >= params.backwashMinRisk;
+
+export function replayCases(cases, agent, params) {
+  const failed = cases.filter((c) => firesUnder(agent, c.snapshot, params) !== (c.expect === "fire")).map((c) => c.id);
+  return { passed: cases.length - failed.length, failed, total: cases.length };
+}
+
+// Grid over each setting's bounds in hundredths (no float drift); ascending order with a strict < keeps the lower value on a tie.
+export function searchSettings(cases, agent, current) {
+  let best = null;
+  const names = Object.keys(SETTINGS[agent]);
+  const grid = (i, picked) => {
+    if (i === names.length) {
+      const params = Object.fromEntries(names.map((n, k) => [n, picked[k] / 100]));
+      if (replayCases(cases, agent, params).failed.length) return;
+      const dist = names.reduce((d, n, k) => d + Math.abs(picked[k] - Math.round(current[n] * 100)), 0);
+      if (!best || dist < best.dist) best = { dist, params };
+      return;
+    }
+    const { min, max } = SETTINGS[agent][names[i]];
+    for (let k = Math.round(min * 100); k <= Math.round(max * 100); k++) grid(i + 1, [...picked, k]);
+  };
+  grid(0, []);
+  if (!best) return null;
+  const change = Object.fromEntries(names.filter((n) => best.params[n] !== current[n]).map((n) => [n, { from: current[n], to: best.params[n] }]));
+  return { params: best.params, passed: cases.length, total: cases.length, change };
+}

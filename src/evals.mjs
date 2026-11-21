@@ -3,6 +3,7 @@
 // shortcut: no LLM-as-judge grader yet; add one in src/llm.mjs when agent outputs become free text from a model.
 
 import { parseMessage } from "./parse.mjs";
+import { casesFor } from "./agent-release.mjs";
 
 const mgr = { id: "P-001", clearance: "manager" };
 // An inbound message as the channel stub would store it, for Chat Intake cases.
@@ -182,6 +183,7 @@ export async function runEvals(factory, name, learnedFrom = null) {
     }
     cases.push({ name: c.name, grader: c.grader, pass, ...(error ? { error } : {}) });
   }
-  const learned = learnedFrom ? learnedFrom.list("LearnedEval", (e) => e.agent === name).length : 0;
+  const { cases: replayable, unreplayable } = learnedFrom ? casesFor(learnedFrom, name) : { cases: [], unreplayable: 0 };
+  const learned = { total: replayable.length + unreplayable, replayable: replayable.length };
   return { agent: name, passed: cases.filter((c) => c.pass).length, total: cases.length, cases, learned };
 }

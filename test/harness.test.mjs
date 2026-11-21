@@ -282,7 +282,7 @@ test("overrides are learnt: a rejection with a reason becomes an eval case", asy
   const learned = s.ont.list("LearnedEval");
   assert.equal(learned.length, 1);
   assert.deepEqual([learned[0].agent, learned[0].expect, learned[0].reason], ["Process Watch", "not request_setpoint_change", "artisan on leave"]);
-  assert.equal((await runEvals(() => createSystem(), "Process Watch", s.ont)).learned, 1);
+  assert.deepEqual((await runEvals(() => createSystem(), "Process Watch", s.ont)).learned, { total: 1, replayable: 1 });
 });
 
 test("relative revert: reversing an agent's change keeps a person's later edit of the same field", () => {
