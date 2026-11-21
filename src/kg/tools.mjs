@@ -26,7 +26,7 @@ export const PRIVATE = new Set([...PEOPLE, "Notification", "Migration", "McpBind
 // A chat, message or job with no audience array fails closed: it reads as audience [], a manager with an id only
 // (review 2, M-c). The viewer comes from the view, registered by viewFor; any other view counts as no manager.
 const viewers = new WeakMap();
-const viewFor = (ont, viewer) => { const v = ont.view(viewer); viewers.set(v, viewer); return v; };
+export const viewFor = (ont, viewer) => { const v = ont.view(viewer); viewers.set(v, viewer); return v; };
 const allAudiences = (view) => { const v = viewers.get(view); return v?.id != null && rank(v.clearance) >= rank("manager"); };
 // An outside assistant (a token-authenticated MCP client, Phase H1) reads chats and jobs only when its client's policy and
 // its token's scope both allow them (viewer.outside.private, set by the server)
@@ -239,7 +239,12 @@ function summary(pts, alarmHi) {
   };
 }
 
-export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process.env }) {
+// a semantic hit below this similarity is not recall but noise
+// shortcut: one floor for both embedders (hashEmbed's word overlap, EmbeddingGemma's cosine); tune on the real model's scores
+const SEMANTIC_MIN = 0.3;
+
+// index: the semantic index (src/kg/index.mjs); null keeps search lexical
+export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process.env, index = null }) {
   const renamed = new Map((crosswalk.renames || []).filter(([, n]) => n));
   const oldOf = new Map((crosswalk.assets || []).map((a) => [a.canonical, a.old]));
   // a released revision keeps the older revisions' plant objects with the same tags; a tag names the current one
@@ -333,14 +338,25 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
   const tools = [
     {
       name: "search",
-      description: "Find plant objects. q is split into words (common words such as the, of, and are dropped; a word over four letters loses a trailing s, es, ed or ing, so 'chemicals' finds Chemical), each matched case-blind as a substring of an object's id, tag, name, title, KKS, serial, type (for example Chemical, Permit, Project) or kind, or a document passage's text. Objects holding every word are returned; only when none does, objects holding any word, most words first. types keeps only those object types; an empty q with types lists every object of those types you may see. limit defaults to 20 (max 100); more: true means there were more hits than limit, so raise limit or narrow q before treating the list as complete. Returns {items: [{id, type, label, score, cite}], more?}; score is 1 for an exact id or tag, 0.5 when every word hits, less for fewer words.",
-      inputSchema: schema({ q: str, types: { type: "array", items: str }, limit: { type: "integer", minimum: 1, maximum: 100 } }),
-      async run({ q, types, limit = 20 }, viewer) {
+      description: "Find plant objects. q is split into words (common words such as the, of, and are dropped; a word over four letters loses a trailing s, es, ed or ing, so 'chemicals' finds Chemical), each matched case-blind as a substring of an object's id, tag, name, title, KKS, serial, type (for example Chemical, Permit, Project) or kind, or a document passage's text. Objects holding every word are returned; only when none does, objects holding any word, most words first. types keeps only those object types; an empty q with types lists every object of those types you may see. Semantic recall (semantic, default true) also returns knowledge notes, document passages, findings, rollups and documents close in meaning to q though they share few of its words, scored by their similarity to q (0 to 1), among only what you may see; semantic: false keeps word matching alone. limit defaults to 20 (max 100); more: true means there were more hits than limit, so raise limit or narrow q before treating the list as complete. Returns {items: [{id, type, label, score, cite}], more?}; score is 1 for an exact id or tag, 0.5 when every word hits, less for fewer words, or a semantic hit's similarity when higher.",
+      inputSchema: schema({ q: str, types: { type: "array", items: str }, limit: { type: "integer", minimum: 1, maximum: 100 }, semantic: { type: "boolean" } }),
+      async run({ q, types, limit = 20, semantic = true }, viewer) {
         stepUp(viewer, RECORD_ID.test(String(q ?? "")) || [].concat(types ?? []).some((t) => READABLE.has(t)));
         // shortcut: over-fetches 10x and then prunes, so a viewer behind many hidden hits can get fewer than limit; page if that bites
         const hits = await backend.search(q, types, limit * 10);
         // the backend ranks every zone with partial hits included; every-word or any-word is decided here, in the viewer's view
-        const seen = kept(viewFor(ont, viewer), hits), full = seen.filter((h) => h.score >= 0.5), shown = full.length ? full : seen;
+        const view = viewFor(ont, viewer), seen = kept(view, hits), full = seen.filter((h) => h.score >= 0.5), lexical = full.length ? full : seen;
+        // semantic recall scores only what this viewer sees, of the types asked for: filtered first, ranked and counted after.
+        // An embedder that is down leaves the lexical answer (floor story Review Focus 5)
+        const want = [].concat(types ?? []), mine = { get: (id) => (sees(view, id) && (!want.length || want.includes(view.get(id).type)) ? view.get(id) : null) };
+        const near = index && semantic !== false && String(q ?? "").trim() ? await index.query(mine, q, limit).catch(() => []) : [];
+        const merged = new Map(lexical.map((h) => [h.id, h]));
+        for (const n of near) {
+          const h = merged.get(n.id), o = view.get(n.id);
+          if (n.score >= SEMANTIC_MIN && !(h?.score >= n.score)) merged.set(n.id, { ...(h || { id: n.id, type: o.type, label: labelOf(o) }), score: n.score });
+        }
+        // stable: the lexical hits keep the backend's order among themselves
+        const shown = [...merged.values()].sort((a, b) => b.score - a.score);
         return { items: shown.slice(0, limit).map((h) => ({ ...h, cite: h.id })), ...(shown.length > limit ? { more: true } : {}) };
       }
     },

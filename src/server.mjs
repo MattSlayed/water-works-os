@@ -125,7 +125,7 @@ export async function kgToolsFor(sys, env = process.env, { fallback = true, writ
       console.error(`KG backend ${mode} unavailable, using memory: ${why}`);
     }
   }
-  const tools = createKgTools({ backend: backend ?? createMemoryBackend(sys), ont: sys.ont, tel: sys.tel, crosswalk, env });
+  const tools = createKgTools({ backend: backend ?? createMemoryBackend(sys), ont: sys.ont, tel: sys.tel, crosswalk, env, index: sys.index });
   tools.sync = sync; // the graph view reports whether Atlas is in step
   return tools;
 }
@@ -174,7 +174,7 @@ export async function odooFor(sys, env = process.env, { log: log0 = console.log,
 // every mode (local, IAP, OAuth and the carve-out), with its get_context tool beside the KG tools on /mcp.
 // mcpResource: the outside /mcp URL (WWOS_MCP_RESOURCE) when another service verifies its tokens (the main service behind
 // IAP, with the carve-out outside it): the Agents panel then offers binding. With mcpAuth it is that resource.
-export function createServer(sys, { kgTools = createKgTools({ backend: createMemoryBackend(sys), ont: sys.ont, tel: sys.tel, crosswalk: loadCrosswalk() }), iap, now = Date.now, siteAgentClient = null, mcpAuth = null, mcpOnly = false, mcpResources = contextResources(sys.ont), mcpResource = null, media = sys.media || createMediaStore() } = {}) {
+export function createServer(sys, { kgTools = createKgTools({ backend: createMemoryBackend(sys), ont: sys.ont, tel: sys.tel, crosswalk: loadCrosswalk(), index: sys.index }), iap, now = Date.now, siteAgentClient = null, mcpAuth = null, mcpOnly = false, mcpResources = contextResources(sys.ont), mcpResource = null, media = sys.media || createMediaStore() } = {}) {
   const { ont, tel, actions, runtime, copilot, audit, channels } = sys;
   const mcpTools = [...kgTools, getContextTool(ont)];
   // The panel's "Outside assistants": whether MCP sign-in is set up, my own active binding (ids and dates only: the

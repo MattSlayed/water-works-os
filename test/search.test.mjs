@@ -85,6 +85,8 @@ test("the search description says what search does", () => {
   assert.match(d.description, /kind/);
   assert.match(d.description, /empty q/i);
   assert.match(d.description, /more/);
+  assert.match(d.description, /semantic/i);
+  assert.equal(d.inputSchema.properties.semantic.type, "boolean");
   assert.ok(!d.inputSchema.required.includes("q"), "q is optional: types alone lists a type");
 });
 
