@@ -537,7 +537,7 @@ const views = {
     const enc = encodeURIComponent;
     const contact = d.structures.find((s) => s.kind === "contact_tank") || d.structures[d.structures.length - 1];
     const chips = ["chlorine", contact && `upstream of ${contact.tag}`, "neighbours of SITE-RB", "turbidity", "people on HLP-B", "people on site"].filter(Boolean);
-    view.innerHTML = `<div class="row"><div><h2>the works as drawn · plant model rev ${esc(d.model.rev)} · released ${time(d.model.release && d.model.release.at)} by ${esc(d.model.release && d.model.release.by)}</h2><h1>Plant</h1></div>
+    view.innerHTML = `<div class="row"><div><h2>the works as drawn · plant model rev ${esc(d.model.rev)} · released ${time(d.model.release && d.model.release.at)}${d.model.release?.byRole ? ` by the ${esc(d.model.release.byRole)}` : ""}</h2><h1>Plant</h1></div>
         <div class="btns"><span class="btns ptabs" role="tablist" aria-label="Plant view"><button class="btn" role="tab" data-ptab="3d" aria-controls="p3d">3D</button><button class="btn" role="tab" data-ptab="graph" aria-controls="pgraph">Graph</button></span><a class="btn" href="#/plantmodels">Revisions and review</a><a class="btn" href="#/board/new">New board</a><a class="btn" href="#/map">Site map</a></div></div>
       <div class="plantwrap"><section class="panel bloom" id="pgraph" role="tabpanel" aria-label="Plant knowledge graph">
           <form id="bq" class="bloombar"><label for="bqi">Query the graph</label><input id="bqi" maxlength="200" autocomplete="off" placeholder="chlorine · upstream of 16UGH01 · neighbours of SITE-RB"><button class="btn primary">Run</button><button type="button" class="btn" id="breset">Reset</button></form>
@@ -1155,7 +1155,7 @@ const views = {
     }));
     const card = (r) => {
       const s = r.spec, sh = r.shadow, c = r.promotion.criteria;
-      const who = s.approver && s.approver.clearanceOf ? "anyone with the action's clearance" : `${esc(s.approver)}${s.backup ? `, or ${esc(s.backup)} after ${esc(s.escalateAfterMin)} min` : ""}`;
+      const who = s.approver && s.approver.clearanceOf ? "the role each action is for, else anyone with its clearance" : `${esc(s.approver)}${s.backup ? `, or ${esc(s.backup)} after ${esc(s.escalateAfterMin)} min` : ""}`;
       return `<div class="row">${pill(s.mode, s.mode === "bounded" ? "running" : "watch")} ${pill(s.state)}<span class="meta">owner ${esc(s.owner)} · v${esc(s.version)}</span></div>
         <ul class="list">${r.sentences.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>
         <p class="meta">Approver: ${who}. If nobody answers: ${esc(s.onTimeout)}, never applied.</p>
@@ -1241,10 +1241,10 @@ const views = {
         <pre>${esc(JSON.stringify(p.params, null, 2))}</pre>${p.evidence?.length ? `<p class="meta">Evidence: ${p.evidence.map((e) => esc(typeof e === "string" ? e : JSON.stringify(e))).join(" · ")}</p>` : ""}
         ${p.card ? `<dl class="kv"><dt>Expected effect</dt><dd>${esc(p.card.expectedEffect)}</dd><dt>Evidence age</dt><dd>${p.card.evidence.map((e) => `${esc(e.id)} ${e.ageMin == null ? "" : `(${esc(e.ageMin)} min old)`}`).join(" · ") || "none cited"}</dd>
           <dt>Constraints checked</dt><dd>${esc(p.card.constraintsChecked.join(", "))}</dd><dt>Alternatives</dt><dd>${p.card.alternatives.length ? esc(p.card.alternatives.map((x) => (typeof x === "string" ? x : JSON.stringify(x))).join("; ")) : "none given"}</dd>
-          <dt>Approver</dt><dd>${p.approver && p.approver.clearanceOf ? "anyone with the action's clearance" : esc(p.approver)}${p.escalateAt ? ` · ${esc(p.backup)} may answer from ${time(p.escalateAt)}` : ""}${p.timedOut ? " · timed out, held" : ""}</dd></dl>` : ""}
-        <label class="field">Reason (needed to edit or reject)<textarea rows="2" data-reason="${esc(p.id)}"></textarea></label>${chipsHtml(p)}
+          <dt>Approver</dt><dd>${esc(p.approverRole)}${p.escalateAt ? ` · ${esc(p.backup)} may answer from ${time(p.escalateAt)}` : ""}${p.timedOut ? " · timed out, held" : ""}</dd></dl>` : ""}
+        ${p.canResolve ? `<label class="field">Reason (needed to edit or reject)<textarea rows="2" data-reason="${esc(p.id)}"></textarea></label>${chipsHtml(p)}
         <label class="field">Edited parameters (JSON, for Edit and approve)<textarea rows="2" data-params="${esc(p.id)}">${esc(JSON.stringify(p.params))}</textarea></label>
-        <div class="btns"><button class="btn decide" data-verdict="approve" data-id="${esc(p.id)}">Approve</button><button class="btn decide" data-verdict="edit" data-id="${esc(p.id)}">Edit and approve</button><button class="btn decide" data-verdict="reject" data-id="${esc(p.id)}">Reject</button></div></section>`).join("") || `<p class="empty">Nothing is waiting for you.</p>`}
+        <div class="btns"><button class="btn decide" data-verdict="approve" data-id="${esc(p.id)}">Approve</button><button class="btn decide" data-verdict="edit" data-id="${esc(p.id)}">Edit and approve</button><button class="btn decide" data-verdict="reject" data-id="${esc(p.id)}">Reject</button></div>` : `<p class="meta">Answered by: ${esc(p.approverRole)}. You cannot answer this one.</p>`}</section>`).join("") || `<p class="empty">Nothing is waiting for you.</p>`}
       <section class="panel"><h2>Resolved</h2><table><thead><tr><th>Proposal</th><th>Action</th><th>By agent</th><th>State</th><th>Resolved by</th></tr></thead><tbody>${done.map((p) => `<tr><td>${link(p.id)}</td><td>${esc(p.action)}</td><td>${esc(p.actorId)}</td><td>${pill(p.state)}</td><td>${esc(p.resolvedBy)}</td></tr>`).join("")}</tbody></table></section>`;
     view.querySelectorAll("[data-spec]").forEach((b) => b.addEventListener("click", async () => {
       const id = b.dataset.id, p = specP.find((x) => x.id === id), d = specData[p.params.assetId], verdict = b.dataset.spec;
@@ -1337,7 +1337,7 @@ const views = {
       <div class="grid">${boards.length ? `<section class="panel" aria-label="Boards about this"><h2>Boards about this</h2><ul class="list bpanel-boards">${boards.map((x) => `<li><a href="#/board/${encodeURIComponent(x.id)}">${esc(x.title)}</a> ${pill(x.minClearance, "noted")}${x.status === "archived" ? ` ${pill("archived", "dropped")}` : ""}</li>`).join("")}</ul></section>` : ""}${wb ? `<section class="panel" aria-label="Brief"><h2>Brief before you start</h2>${briefHtml(wb.full)}</section>` : ""}<section class="panel"><h2>Links · ${o.links.length}</h2><ul class="list">${o.links.map((l) => `<li>${l.dir === "out" ? "→" : "←"} <span class="mono">${esc(l.rel)}</span> ${l.other ? link(l.other.id, `${l.other.type} ${l.other.name}`) : ""}</li>`).join("") || `<li class="empty">None visible.</li>`}</ul></section>
       ${o.sensors.length ? `<section class="panel"><h2>Live values</h2><ul class="list">${o.sensors.map((s) => `<li class="row"><span>${esc(s.name)}</span><span class="val" style="color:${isAlarm(s) ? "var(--red)" : "inherit"}">${num(s.value)} ${esc(s.unit)}</span></li>`).join("")}</ul></section>` : ""}
       ${o.runs.length ? `<section class="panel"><h2>Agents that read this</h2><ul class="list">${o.runs.map((r) => `<li><a href="#/run/${r.id}">${esc(r.agent)}</a> <span class="meta">${time(r.plantTime)}</span></li>`).join("")}</ul></section>` : ""}
-      ${o.related.decisions.length ? `<section class="panel"><h2>Decisions</h2><ul class="list">${o.related.decisions.map((d) => `<li class="row"><span>${esc(d.action)} by ${esc(d.actorId)}${d.approvedBy ? ` · approved by ${esc(d.approvedBy)}` : ""}</span>${d.reversed ? pill("reversed", "rejected") : d.reversible ? `<button class="btn" data-reverse="${esc(d.id)}">Reverse</button>` : ""}</li>`).join("")}</ul></section>` : ""}
+      ${o.related.decisions.length ? `<section class="panel"><h2>Decisions</h2><ul class="list">${o.related.decisions.map((d) => `<li class="row"><span>${esc(d.action)} by ${esc(d.actorId)}${d.approvedBy ? ` · approved by ${esc(d.approvedBy)}` : ""}</span>${d.reversed ? pill("reversed", "rejected") : d.canReverse ? `<button class="btn" data-reverse="${esc(d.id)}">Reverse</button>` : ""}</li>`).join("")}</ul></section>` : ""}
       </div></div>`;
     view.querySelectorAll("[data-reverse]").forEach((b) => b.addEventListener("click", async () => { try { const r = await api(`/api/decisions/${encodeURIComponent(b.dataset.reverse)}/reverse`, { method: "POST" }); toast(r.kept && r.kept.length ? `Reversed; kept later changes to ${r.kept.join(", ")}.` : "Reversed."); views.object(id); } catch (e) { toast(e.message); } }));
   },
@@ -1785,7 +1785,7 @@ async function loadMe() {
   chip.textContent = c.llm ? "Claude on" : "deterministic agents";
   chip.classList.toggle("on", c.llm);
   state.llm = !!c.llm;
-  $("#prop-count").textContent = c.proposals.length || "";
+  $("#prop-count").textContent = c.proposals.filter((p) => p.canResolve).length || ""; // only what this person can answer
   bell();
 }
 // ---- the bell (Phase D ruling 5): my notifications newer than its last opening, per person; no menu item ----
@@ -1858,7 +1858,7 @@ function connect() {
       if (live.includes(name) && !typing) views[name](arg ? decodeURIComponent(arg) : undefined);
       if (name === "plant" && state.plant) views.refreshPlant().catch(() => {});
       if (name === "region" && state.region) views.refreshRegion().catch(() => {});
-      try { const c = await api("/api/proposals?state=open"); $("#prop-count").textContent = c.length || ""; } catch {}
+      try { const c = await api("/api/proposals?state=open"); $("#prop-count").textContent = c.filter((p) => p.canResolve).length || ""; } catch {}
     }, 1500);
   };
 }

@@ -10,7 +10,7 @@ const triage = (s) => s.runtime.run("Spec Triage", { actingUser: SM, chain: fals
 const brief = (s, wo = "WO-26044") => jobBrief(s.ont.view(P032), wo, { now: s.tel.now() });
 const EIGHT = [
   "WO-26044 DP-2 losing prime intermittently. Before you start:",
-  "Target: delivery at 60% stroke 114–126 L/h (owner spec rev B, confirmed by Precious Sithole). A newer value, 135 L/h, waits for the site manager.",
+  "Target: delivery at 60% stroke 114–126 L/h (owner spec rev B, confirmed by the works manager). A newer value, 135 L/h, waits for the site manager.",
   "Same model: check delivery by draw-down, never from the DM 400 table (40 Hz drives).",
   "Synthetic Contractor sheets give mL/min: ×0.06 for L/h.",
   // Phase B ruling 6: DP-1's finding is not DP-2's last job, so it is not attached to it (DP-1's note is a sourced watch-out now)
@@ -27,7 +27,7 @@ test("J30: the DP-2 brief before confirmation is exactly the spec's eight lines"
 });
 
 test("without a pending change the target line has no waiting clause", () => {
-  assert.equal(brief(createSystem()).lines[1], "Target: delivery at 60% stroke 114–126 L/h (owner spec rev B, confirmed by Precious Sithole).");
+  assert.equal(brief(createSystem()).lines[1], "Target: delivery at 60% stroke 114–126 L/h (owner spec rev B, confirmed by the works manager).");
 });
 
 test("the brief records the spec versions and corrections it showed", () => {
@@ -57,7 +57,7 @@ test("after a confirmation the full brief lists what changed since the last job"
   s.actions.resolve(p.id, { verdict: "approve", by: SM });
   const b = brief(s);
   assert.ok(b.full.changed.some((x) => x.refs.includes("SPC-DP-2-delivery") && /v3/.test(x.text)));
-  assert.match(b.lines[1], /^Target: delivery at 60% stroke 128\.25–141\.75 L\/h \(Coag dosing after the storm, confirmed by Precious Sithole\)/);
+  assert.match(b.lines[1], /^Target: delivery at 60% stroke 128\.25–141\.75 L\/h \(Coag dosing after the storm, confirmed by the works manager\)/);
 });
 
 test("an asset with nothing to say gives an empty brief", () => {
@@ -142,6 +142,6 @@ test("B2: the Brief tab counts the readings of a job the technician cannot see a
 
 test("Phase B review: the Target line keeps a measure's acronym (DE bore diameter), lowering only a capitalised word", () => {
   const s = createSystem();
-  assert.equal(brief(s, "WO-26043").lines.find((l) => l.startsWith("Target:")), "Target: DE bore diameter 110–110.035 mm (SOP revision C, confirmed by Precious Sithole).");
+  assert.equal(brief(s, "WO-26043").lines.find((l) => l.startsWith("Target:")), "Target: DE bore diameter 110–110.035 mm (SOP revision C, confirmed by the works manager).");
   assert.match(brief(s).lines[1], /^Target: delivery at 60% stroke/); // "Delivery …" still reads lower case mid-sentence
 });

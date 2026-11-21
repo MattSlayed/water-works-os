@@ -37,7 +37,7 @@ export function specFor(ont, name) {
 const words = (action) => action.replace(/_/g, " ");
 const whoAnswers = (spec, action, ont) => {
   const a = spec.approver || {};
-  if (a.clearanceOf) return `any ${(ACTIONS[action] || {}).minClearance || "technician"} or above`;
+  if (a.clearanceOf) return APPROVER_ROLES[action] ? `a ${APPROVER_ROLES[action]}, a shift supervisor or the works manager` : `any ${(ACTIONS[action] || {}).minClearance || "technician"} or above`;
   const p = ont.get(a.id || a);
   return p ? `${p.name} (${p.id})` : String(a.id || a);
 };
@@ -210,6 +210,9 @@ const EFFECTS = {
 export const expectedEffect = (action) => EFFECTS[action] || `Applies ${words(action)} with the parameters shown.`;
 // the role that approves a proposal of these actions when it names no approver: the one its effect is for (fix wave 1, T3)
 export const APPROVER_ROLES = { request_setpoint_change: "process controller", propose_dose_change: "process controller" };
+// who answers for the process controller (fix wave 2, U1): a process controller, the shift supervisor who leads the
+// controllers on shift (a registered class 5 controller) or the works manager; clearance alone (an accounts clerk) never
+export const answersFor = (role, personRole) => personRole === role || (role === "process controller" && ["shift supervisor", "works manager"].includes(personRole));
 
 export function approvalTerms(spec, nowIso) {
   const s = spec || {}, win = s.escalateAfterMin || null;

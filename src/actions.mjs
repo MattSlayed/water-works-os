@@ -3,11 +3,11 @@
 import { rank, PEOPLE } from "./ontology.mjs";
 import { currentProcedure, procedureFor, stepLock, isolationOf, bandCheck, partNamesIn, stepRequires, staleAfter, reviewEvent, isStale, stepNamed, verifiedIso, assetIsolation, pointIso, qualifies, grantable } from "./functions.mjs";
 import { packageHash, currentPlantModel, writePlant } from "./plant.mjs";
-import { specFor, specId, promotionGap, MODES, checkWrite, approvalTerms, expectedEffect, shadowId } from "./harness.mjs";
+import { specFor, specId, promotionGap, MODES, checkWrite, approvalTerms, expectedEffect, shadowId, APPROVER_ROLES, answersFor } from "./harness.mjs";
 import { REASON_CODES, SETTINGS, V1_SKILL, releaseHash, releasedFor, casesFor, replayCases, skillFor } from "./agent-release.mjs";
 import { unnamer } from "./kg/tools.mjs";
 import { digestDoc } from "./digest.mjs";
-import { jobBrief, readingNeed, pastJobs, noteScopeText } from "./brief.mjs";
+import { jobBrief, readingNeed, pastJobs, noteScopeText, roleOf } from "./brief.mjs";
 import { validateStatement, replay } from "./studio.mjs";
 import { TEMPLATES } from "./templates.mjs";
 import { applyOp, prefill, neededLevel, procedureLevel, refIds, aboutIds } from "./boards.mjs";
@@ -1457,6 +1457,18 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
     }
   }
 
+  // Who may answer a proposal at all, whatever the verdict; the UI asks the same (fix wave 2, U1). null: they may.
+  function whyNotResolve(p, by) {
+    if (!by || by.kind !== "person") return "only a person resolves a proposal";
+    if (rank(by.clearance) < rank(ACTIONS[p.action].minClearance)) return "insufficient clearance";
+    // a named approver answers; the backup only once the escalation time has passed (agents design §4.5)
+    const backupNow = p.backup && by.id === p.backup && p.escalateAt && Date.parse(now()) >= Date.parse(p.escalateAt);
+    if (typeof p.approver === "string") return by.id !== p.approver && !backupNow ? `waiting for ${p.approver}${p.backup ? ` (${p.backup} may answer from ${p.escalateAt})` : ""}` : null;
+    // else the role the action is for, by the person's record, not by clearance alone
+    const role = APPROVER_ROLES[p.action];
+    return role && !answersFor(role, roleOf(ont, by.id)) ? `a ${role} approves ${p.action}` : null;
+  }
+
   function resolve(proposalId, { verdict, params, reason, reasonCode, by }) {
     const p = ont.get(proposalId);
     if (!p || p.type !== "Proposal") return refuse("resolve", by, "proposal not found");
@@ -1465,10 +1477,8 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
     if (!["approve", "edit", "reject"].includes(verdict)) return refuse("resolve", by, "verdict must be approve, edit or reject");
     if (verdict !== "approve" && !reason) return refuse("resolve", by, "a reason is required to edit or reject");
     if (reasonCode != null && !REASON_CODES.includes(reasonCode)) return refuse("resolve", by, `reasonCode must be one of ${REASON_CODES.join(", ")}`);
-    if (rank(by.clearance) < rank(ACTIONS[p.action].minClearance)) return refuse("resolve", by, "insufficient clearance");
-    // a named approver answers; the backup only once the escalation time has passed (agents design §4.5)
-    const backupNow = p.backup && by.id === p.backup && p.escalateAt && Date.parse(now()) >= Date.parse(p.escalateAt);
-    if (typeof p.approver === "string" && by.id !== p.approver && !backupNow) return refuse("resolve", by, `waiting for ${p.approver}${p.backup ? ` (${p.backup} may answer from ${p.escalateAt})` : ""}`);
+    const no = whyNotResolve(p, by);
+    if (no) return refuse("resolve", by, no);
     const fb = (v) => {
       const f = ont.upsert({ id: nextId("FBK"), type: "Feedback", targetId: proposalId, runId: p.runId, verdict: v, comment: reason || null, reasonCode: reasonCode || null, authorId: by.id, at: now() });
       ont.link(f.id, "ON", proposalId);
@@ -1496,15 +1506,20 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
     return res;
   }
 
+  // Who may reverse a decision; the object page asks the same before it offers Reverse (fix wave 2, U1). null: they may.
+  function whyNotReverse(d, by) {
+    if (!d || d.type !== "Decision") return "decision not found";
+    if (d.reversed) return "already reversed";
+    if (!by || by.kind !== "person" || !ont.view(by).get(d.id)) return "decision not found";
+    if (rank(by.clearance) < rank(ACTIONS[d.action].minClearance)) return `reversing ${d.action} needs ${ACTIONS[d.action].minClearance} clearance`;
+    if ((d.onBehalfOf || d.actorId) !== by.id && rank(by.clearance) < rank("supervisor")) return "only the person who did it or a supervisor reverses it";
+    return reverts.has(d.id) ? null : "not reversible";
+  }
+
   function reverse(decisionId, by) {
-    const d = ont.get(decisionId);
-    if (!d || d.type !== "Decision") return refuse("reverse", by, "decision not found");
-    if (d.reversed) return refuse("reverse", by, "already reversed");
-    if (!by || by.kind !== "person" || !ont.view(by).get(decisionId)) return refuse("reverse", by, "decision not found");
-    if (rank(by.clearance) < rank(ACTIONS[d.action].minClearance)) return refuse("reverse", by, `reversing ${d.action} needs ${ACTIONS[d.action].minClearance} clearance`);
-    if ((d.onBehalfOf || d.actorId) !== by.id && rank(by.clearance) < rank("supervisor")) return refuse("reverse", by, "only the person who did it or a supervisor reverses it");
+    const no = whyNotReverse(ont.get(decisionId), by);
+    if (no) return refuse("reverse", by, no);
     const f = reverts.get(decisionId);
-    if (!f) return refuse("reverse", by, "not reversible");
     let kept = [];
     try { kept = (f(by) || {}).kept || []; } catch (e) { return refuse("reverse", by, e.message); }
     reverts.delete(decisionId);
@@ -1514,7 +1529,8 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
   }
 
   return {
-    invoke, resolve, reverse,
+    invoke, resolve, reverse, whyNotResolve,
+    canResolve: (p, by) => !whyNotResolve(p, by), canReverse: (d, by) => !whyNotReverse(d, by),
     // A system of record whose word is final (Odoo's Done, Phase G1b) runs the action's own handler as itself: no proposal,
     // decided and audited under its name, and not reversible. In-process only: no route reaches it.
     asSystem: (action, params, id) => {

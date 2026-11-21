@@ -64,10 +64,11 @@ export function answerEvidence(ont, tel, viewer, citations = []) {
   });
 }
 
-// Every answer goes back into the KG, linked to what it cites. It stores a clearance, never the asker or the question
-// (a question can name a person): ont.view then hides it from anyone below. Records with an audience (an Issue, a Draft)
-// are hidden from peers below manager, so an answer that may quote one (any Claude answer, which reads through the
-// asker's tools, or one citing such a record) is kept at manager or above.
+// Every answer goes back into the KG, linked to what it cites. It never stores the question (a question can name a
+// person). It is kept at the asker's own level, never above what they could see, so they can open it again (fix wave 2,
+// U1). An answer that may quote a private record (any Claude answer, which reads through the asker's tools, or one citing
+// a record with an audience or one the asker sees only by an assignment grant) is, below manager, for the asker and the
+// people in every audience it read: their id goes in its audience, so a peer at the same level does not read it.
 // The audience a stored Claude output keeps: everyone in every audience of the records it read or cites (a chat, a
 // job, an Issue, an earlier answer), so no one outside any of them reads it, nor a nobody (board) reader; [] leaves a
 // manager with an id only; null when it read nothing private (G1a review, C1 and C2)
@@ -78,8 +79,10 @@ export const audienceOf = (ont, ids) => {
 };
 export function writeAnswer(ont, viewer, { answer, citations, model, audience = null }, at) {
   const ids = [...new Set(citations.map((c) => String(c.id).split(/[@#]/)[0]))].filter((id) => ont.get(id));
-  const quotesPrivate = !!model || ids.some((id) => ont.get(id).audience);
-  const minClearance = quotesPrivate && rank(viewer.clearance) < rank("manager") ? "manager" : viewer.clearance;
+  const byRight = ont.view(viewer, { grants: false });
+  const quotesPrivate = !!model || ids.some((id) => ont.get(id).audience || !byRight.get(id));
+  const minClearance = viewer.clearance;
+  if (quotesPrivate && rank(viewer.clearance) < rank("manager")) audience = [...new Set([...(audience || []), viewer.id])];
   // the next number after the highest kept: a removed newest answer's number is used again (an older removed one's never)
   const n = Math.max(0, ...ont.list("Answer").map((x) => Number(x.id.slice(4)) || 0)) + 1;
   const a = ont.upsert({ id: `ANS-${n}`, type: "Answer", at, minClearance, by: "Site Agent", model, answer, citations, audience }); // null too: a stored answer always says it was checked (review 2, M-d)

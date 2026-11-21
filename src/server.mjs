@@ -6,10 +6,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createSystem } from "./system.mjs";
 import { loadState, saveState } from "./state.mjs";
-import { dropPackEvidence } from "./agents.mjs";
+import { dropPackEvidence, approverRole } from "./agents.mjs";
 import { SETTINGS, adaptFor } from "./agent-release.mjs";
 import { catalogueAllows } from "./actions.mjs";
-import { jobBrief, correctionsFor, specsWithLatest, pastJobs, noteScopeText } from "./brief.mjs";
+import { jobBrief, correctionsFor, specsWithLatest, pastJobs, noteScopeText, roleOf } from "./brief.mjs";
 import { WORKS_MAILBOX } from "./connectors/engineering.mjs";
 import { runEvals } from "./evals.mjs";
 import { rank, CLEARANCES } from "./ontology.mjs";
@@ -265,7 +265,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       clock: tel.now(), llm: llmEnabled(), muster: muster.on,
       train,
       alerts: view.list("Alert", (a) => a.state === "active").sort((a, b) => (b.score || 0) - (a.score || 0)),
-      proposals: view.list("Proposal", (p) => p.state === "open"),
+      proposals: view.list("Proposal", (p) => p.state === "open").map(mayResolve(v)),
       runs: runtime.runs().filter((r) => view.get(r.id)).slice(-15).reverse().map((r) => ({ id: r.id, agent: r.agent, status: r.status, plantTime: r.plantTime, outputs: r.outputs.length, refusals: r.refusals.length, reasoning: r.reasoning.slice(0, 2) })),
       people,
       chemicals: view.list("Chemical"),
@@ -373,7 +373,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       const a = ont.list("Asset", (x) => x.positionId === p.positionId)[0];
       return { ...p, ...(a && view.get(a.id) ? { assetId: a.id, state: a.state, assetClass: a.assetClass, alerts: view.list("Alert", (al) => al.assetId === a.id && al.state === "active").length } : {}) };
     });
-    return { model: { id: m.id, rev: m.rev, status: m.status, release: m.release, georef: m.georef, disclosure: disclosureFor(m.rev) }, structures: of("Structure"), machines, lines, valves: of("Valve"),
+    return { model: { id: m.id, rev: m.rev, status: m.status, release: m.release && { ...m.release, byRole: roleOf(ont, m.release.by) }, georef: m.georef, disclosure: disclosureFor(m.rev) }, structures: of("Structure"), machines, lines, valves: of("Valve"),
       samplePoints: of("SamplePoint").map((sp) => { const s = sp.sensorId && view.get(sp.sensorId); return { ...sp, reading: s ? latest(s) : null }; }), bounds: siteBounds() };
   }
   // One revision with its cells, less the cells of items in (or drawn through, or attached to) a hidden zone.
@@ -396,18 +396,20 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
 
   // A PlantModel's cells describe every zone; the generic routes give its summary only (cells come from /api/plant/models/:id, pruned).
   const shown = (o) => (o && o.type === "PlantModel" ? modelSummary(o) : o);
+  // an open proposal says whether this viewer may answer it and, as a role, who approves it (fix wave 2, U1)
+  const mayResolve = (v) => (p) => ({ ...p, canResolve: p.state === "open" && actions.canResolve(p, v), approverRole: approverRole(ont, p) });
   function objectPayload(v, id) {
     const view = ont.view(v);
     const o = shown(view.get(id));
     if (!o) throw new HttpError(404, "not found");
     const links = view.links(id).map((l) => ({ rel: l.rel, dir: l.from === id ? "out" : "in", props: l.props || null, other: brief(view.get(l.from === id ? l.to : l.from)) }));
     const sensors = tel.sensorsFor(id).filter((s) => view.get(s.id)).map(latest);
-    const runs = runtime.runs().filter((r) => r.read.includes(id)).slice(-10).map((r) => ({ id: r.id, agent: r.agent, plantTime: r.plantTime }));
+    const runs = runtime.runs().filter((r) => r.read.includes(id) && view.get(r.id)).slice(-10).map((r) => ({ id: r.id, agent: r.agent, plantTime: r.plantTime }));
     const related = {
       alerts: view.list("Alert", (a) => a.assetId === id || a.targetId === id),
       workOrders: view.list("WorkOrder", (w) => w.assetId === id),
       findings: view.list("Finding", (f) => f.state !== "withdrawn" && (f.assetId === id || f.partId === id)),
-      decisions: view.list("Decision", (d) => d.assetId === id || (d.objects || []).includes(id))
+      decisions: view.list("Decision", (d) => d.assetId === id || (d.objects || []).includes(id)).map((d) => ({ ...d, canReverse: actions.canReverse(d, v) }))
     };
     return { object: o, links, sensors, runs, related };
   }
@@ -798,13 +800,13 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     }],
     ["GET", /^\/api\/runs$/, (v) => { const view = ont.view(v); return runtime.runs().filter((r) => view.get(r.id)).slice(-100).reverse(); }],
     ["GET", /^\/api\/runs\/([^/]+)$/, (v, m) => { const id = decodeURIComponent(m[1]); if (!ont.view(v).get(id) || !runtime.getRun(id)) throw new HttpError(404, "not found"); return runtime.getRun(id); }],
-    ["GET", /^\/api\/proposals$/, (v, m, url) => ont.view(v).list("Proposal", (p) => !url.searchParams.get("state") || p.state === url.searchParams.get("state"))],
+    ["GET", /^\/api\/proposals$/, (v, m, url) => ont.view(v).list("Proposal", (p) => !url.searchParams.get("state") || p.state === url.searchParams.get("state")).map(mayResolve(v))],
     ["POST", /^\/api\/proposals\/([^/]+)\/resolve$/, async (v, m, url, req) => {
       const id = decodeURIComponent(m[1]);
       if (!ont.view(v).get(id)) throw new HttpError(404, "not found");
       const b = await body(req);
       const r = actions.resolve(id, { verdict: b.verdict, params: b.params, reason: b.reason, reasonCode: b.reasonCode, by: v });
-      if (r.status === "refused") throw new HttpError(/already/.test(r.reason) ? 409 : 400, r.reason);
+      if (r.status === "refused") throw new HttpError(/already/.test(r.reason) ? 409 : actions.whyNotResolve(ont.get(id), v) ? 403 : 400, r.reason);
       if (r.status === "done") runtime.debriefClosed(r.decision.objects, v); // an approved close too (Phase E ruling 8)
       return r;
     }],

@@ -169,9 +169,9 @@ describe("G1a review", () => {
     const r2 = await ask(who(ont, "P-001"), [["get", { id: "MSG-H11" }], ["events", { kinds: ["Message"] }]], "Two chats.");
     assert.deepEqual(ont.get(r2.answerId).audience, []);
     await gone(run, r2.answerId, [who(ont, "P-028"), { id: null, clearance: "manager" }]);
-    // an answer that read nothing private is stored as before
+    // a Claude answer that read nothing private is the asker's (and a manager's), at the asker's level (fix wave 2, U1)
     const r3 = await ask(who(ont, "P-028"), [["get", { id: "HLP-B" }]], `HLP-B [${hlpb}].`);
-    assert.equal(ont.get(r3.answerId).audience ?? null, null);
+    assert.deepEqual([ont.get(r3.answerId).audience, ont.get(r3.answerId).minClearance], [["P-028"], "technician"]);
   });
 
   test("C2: an older stored answer citing a chat or job gives a board reader no text", async () => {
@@ -257,7 +257,7 @@ describe("G1a review 2", () => {
     const tools = createKgTools({ backend: createMemoryBackend(sys), ont, tel: sys.tel, crosswalk: {} });
     const client = { beta: { messages: { create: async () => ({ stop_reason: "end_turn", content: [{ type: "text", text: "Nothing private." }] }) } } };
     const r = await createSiteAgent({ ont, tel: sys.tel, tools, client }).ask({ question: "hi", viewer: { id: "P-028", clearance: "technician" } });
-    assert.ok("audience" in ont.get(r.answerId) && ont.get(r.answerId).audience === null);
+    assert.deepEqual(ont.get(r.answerId).audience, ["P-028"]); // a Claude answer is the asker's below manager (fix wave 2, U1)
     ont.upsert({ id: "ANS-R2-OLD", type: "Answer", at: "2026-10-14T06:00:00Z", minClearance: "technician", by: "Site Agent", model: "m", answer: "the housing is warm", citations: [] });
     assert.ok(!JSON.stringify(await run("get", { id: "ANS-R2-OLD" }, { id: null, clearance: "manager" })).includes("housing is warm"));
     assert.equal((await run("get", { id: "ANS-R2-OLD" }, { id: "P-028", clearance: "technician" })).item.answer, "the housing is warm");

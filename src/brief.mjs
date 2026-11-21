@@ -42,7 +42,7 @@ const item = (text, refs) => ({ text, refs: refs.filter(Boolean) });
 // the viewer cannot see the job. lines is the chat version (at most 8 lines); full holds every section with its refs.
 // Source text never enters it: only titles, dates and names. jobs are the asset's pastJobs summaries; a caller holding the
 // whole ontology passes pastJobs(ont, view, assetId), so a job the view cannot see as an Execution still counts its readings.
-// names: false leaves the confirmer's name out, for asset_context, which goes to the agents (review 1, M2).
+// names: false leaves out who confirmed (as a role since fix wave 2, U1), for asset_context, which goes to the agents (review 1, M2).
 // readings: false when the reader's role doesn't get past jobs (an outside assistant, product owner 2026-11-21): the last
 // job is still named, its readings left unsaid rather than told as "no readings" (live re-check R-B1)
 export function jobBrief(view, workOrderId, { execution = null, now = null, jobs = null, names = true, readings = true } = {}) {
@@ -50,7 +50,6 @@ export function jobBrief(view, workOrderId, { execution = null, now = null, jobs
   if (!wo || wo.type !== "WorkOrder") return null;
   const asset = view.get(wo.assetId);
   if (!asset) return null;
-  const nameOf = (id) => (view.get(id) || {}).name || id;
 
   // the steps this job does: its execution's, else those of the procedure that fits the work order (fix wave 1, T4)
   const fits = procedureFor(view.list("Procedure"), wo, asset.template), doing = (execution || fits)?.steps.map((s) => s.step);
@@ -64,7 +63,8 @@ export function jobBrief(view, workOrderId, { execution = null, now = null, jobs
     // during a job, the band it is held to (design §6: a change confirmed mid-job does not move the job)
     const pin = execution && (execution.specPins || []).find((x) => x.specId === sp.id);
     if (pin && pin.version !== sp.version) { target.push(item(`Target: ${lowerFirst(sp.measure)} ${pin.lo}–${pin.hi} ${sp.unit} (this job is held to v${pin.version}; v${sp.version} was confirmed after it started).`, [sp.id])); continue; }
-    let text = `Target: ${lowerFirst(sp.measure)} ${sp.lo}–${sp.hi} ${sp.unit} (${src.title || "no source"}, confirmed${names ? ` by ${nameOf(sp.confirmedBy)}` : ""}).`;
+    const by = names && roleOf(view, sp.confirmedBy); // the confirmer's role, never their name (fix wave 2, U1)
+    let text = `Target: ${lowerFirst(sp.measure)} ${sp.lo}–${sp.hi} ${sp.unit} (${src.title || "no source"}, confirmed${by ? ` by the ${by}` : ""}).`;
     if (sp.condition) text += ` Until ${sp.condition}.`;
     if (p) text += ` A newer value, ${p.params.target ?? `${p.params.lo}–${p.params.hi}`} ${sp.unit}, waits for the site manager.`;
     target.push(item(text, [sp.id, p && p.id]));

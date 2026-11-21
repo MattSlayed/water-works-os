@@ -190,7 +190,6 @@ const projectAnswer = (ctx, projects) => {
 // Spec Triage's sources, one line each: the works mailbox, the Engineering folders, the dose sheet and the works chat.
 function specSourceLines(ctx, people) {
   const out = [];
-  const nameOf = (id) => (people.find((p) => p.id === id) || {}).name || id;
   for (const m of ctx.connector("m365.mail").list(WORKS_MAILBOX)) {
     const from = m.from.emailAddress.address, author = people.find((p) => `${p.name.toLowerCase().split(/\s+/).join(".")}@riverbend.example` === from.toLowerCase());
     String((m.body || {}).content || "").split(/\n/).forEach((line, lineNo) => out.push({ line, source: { kind: "m365.mail", id: m.id, lineNo, at: m.receivedDateTime, authorId: author ? author.id : null, title: m.subject, from } }));
@@ -205,7 +204,7 @@ function specSourceLines(ctx, people) {
   const head = rows[0] || [], col = head.findIndex((h) => /delivery/i.test(h)), when = head.findIndex((h) => /updated/i.test(h));
   if (col >= 0) rows.slice(1).forEach((row, i) => out.push({ line: row[0], cell: row[col], unit: (head[col].match(/\b(L\/h|mL\/min)\b/) || [])[1] || null,
     source: { kind: "google.sheets", id: `${DOSE_SHEET}#${i + 2}`, at: row[when] || null, authorId: null, title: `${DOSE_SHEET.split("!")[0]}, row ${row[0]}` } }));
-  for (const m of ctx.list("Message", (x) => x.direction === "in" && x.text)) out.push({ line: m.text, source: { kind: "chat", id: m.id, at: m.at, authorId: m.from, title: `chat from ${nameOf(m.from)}`, from: m.from } });
+  for (const m of ctx.list("Message", (x) => x.direction === "in" && x.text)) out.push({ line: m.text, source: { kind: "chat", id: m.id, at: m.at, authorId: m.from, title: `chat from the ${roleOf(ctx, m.from) || "works chat"}`, from: m.from } }); // a role, never a name (fix wave 2, U1)
   return out;
 }
 
@@ -721,7 +720,7 @@ const LOGIC = {
       const total = e.steps.reduce((s, x) => s + (x.minutes || 0), 0);
       const body = [
         `Job card: ${wo ? `${wo.id} ${wo.title}` : e.workOrderId} on ${a ? a.positionTag : e.assetId}.`,
-        `Done by ${who ? who.name : e.personId} (${e.personId}) to ${prf ? prf.title : e.procedureId} v${e.procedureVersion}, ${e.startedAt} to ${e.finishedAt || "open"}, ${total} min.`,
+        `Done by the ${(who && roleOf(ctx, who.id)) || "person"} (${e.personId}) to ${prf ? prf.title : e.procedureId} v${e.procedureVersion}, ${e.startedAt} to ${e.finishedAt || "open"}, ${total} min.`,
         ...e.steps.map((s) => {
           const st = (prf ? prf.steps : []).find((x) => x.step === s.step) || {};
           const r = st.requires && st.requires.reading;

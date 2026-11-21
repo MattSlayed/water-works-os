@@ -70,9 +70,9 @@ test("running an agent returns its run; unknown agent is 404", async () => {
 test("resolving a proposal twice gives 409 on the second", async () => {
   const p = sys.ont.list("Proposal", (x) => x.state === "open")[0];
   assert.ok(p, "chain left an open proposal");
-  const a = await call(`/api/proposals/${p.id}/resolve`, { method: "POST", as: "P-004", body: { verdict: "approve", reason: "ok" } });
+  const a = await call(`/api/proposals/${p.id}/resolve`, { method: "POST", as: "P-008", body: { verdict: "approve", reason: "ok" } }); // the shift supervisor answers a dose change (fix wave 2, U1)
   assert.equal(a.status, 200);
-  const b = await call(`/api/proposals/${p.id}/resolve`, { method: "POST", as: "P-004", body: { verdict: "approve" } });
+  const b = await call(`/api/proposals/${p.id}/resolve`, { method: "POST", as: "P-008", body: { verdict: "approve" } });
   assert.equal(b.status, 409);
 });
 
