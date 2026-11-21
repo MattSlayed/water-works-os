@@ -1030,6 +1030,8 @@ export function createRuntime({ ont, tel, actions, audit, connectors = null, sta
     if (String(opts0.actingUser.id).startsWith("BOARD:") && !opts0.preview) throw new Error("a board principal runs agents in preview only");
     // a studio agent runs as the person who built it, whoever starts it: it can never do more than its builder (agents design §6)
     const hs = specFor(ont, name), builder = hs && hs.builderId && ont.get(hs.builderId);
+    // the builder swap would widen a board's clearance to the builder's (floor story §2: a board never widens)
+    if (builder && String(opts0.actingUser.id).startsWith("BOARD:")) throw new Error("a board principal cannot run a studio agent");
     const opts = builder ? { ...opts0, actingUser: { id: builder.id, kind: "person", clearance: builder.clearance, role: builder.role } } : opts0;
     // the run names its release next to its spec's version, so a v2 run reads as v2 (fix wave 1, T4)
     const rel = releasedFor(ont, name), id = `RUN-${String(++n).padStart(5, "0")}`, r = {

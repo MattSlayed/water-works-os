@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createSystem } from "../src/system.mjs";
 import { AGENT_SPECS } from "../src/agents.mjs";
-import { specId } from "../src/harness.mjs";
+import { specId, specFor, demoteIfNeeded } from "../src/harness.mjs";
 import { boardPrincipal } from "../src/board-agent.mjs";
 
 const person = (s, id) => { const p = s.ont.get(id); return { id: p.id, kind: "person", clearance: p.clearance, role: p.role }; };
@@ -82,4 +82,30 @@ test("capability cards", () => {
     assert.ok(Array.isArray(s.scopeKeys) && s.scopeKeys.length, `${s.name} scopeKeys`);
     assert.ok(typeof s.whenToUse === "string" && s.whenToUse.trim(), `${s.name} whenToUse`);
   }
+});
+
+test("a preview below propose autonomy still writes nothing (fix round 1)", () => {
+  const sys = createSystem();
+  sys.runtime.setAutonomy("Root Cause", "draft_document", "draft"); // draft_document needs draft: a real run would apply
+  const before = sys.ont.list("Draft").length;
+  const r = sys.runtime.run("Root Cause", { actingUser: person(sys, "P-028"), scope: { targetId: hlpBOf(sys).id }, chain: false, preview: true });
+  assert.equal(sys.ont.list("Draft").length, before);
+  assert.ok(r.outputs.length && r.outputs.every((o) => o.status === "would"), JSON.stringify(r.outputs));
+  assert.equal(r.outputs[0].wouldBe.level, "draft");
+});
+
+test("preview runs never count toward the harness windows (fix round 1)", () => {
+  const sys = createSystem();
+  setMode(sys, "Root Cause", "bounded");
+  for (let i = 0; i < 20; i++) sys.ont.upsert({ id: `RUN-P${i}`, type: "AgentRun", agent: "Root Cause", preview: true, refusals: [{ reason: "evidence stale: SEN-x 90 min" }] });
+  const r = sys.runtime.run("Root Cause", { actingUser: person(sys, "P-001"), scope: { targetId: hlpBOf(sys).id }, chain: false });
+  assert.equal(r.status, "completed", r.error);
+  assert.equal(demoteIfNeeded(sys.ont, specFor(sys.ont, "Root Cause"), r), null);
+  assert.equal(specFor(sys.ont, "Root Cause").mode, "bounded");
+});
+
+test("a board principal cannot run a studio agent, so the builder's clearance never widens it (fix round 1)", () => {
+  const sys = createSystem();
+  sys.ont.upsert({ id: specId("Root Cause"), type: "AgentSpec", builderId: "P-001" });
+  assert.throws(() => sys.runtime.run("Root Cause", { actingUser: boardPrincipal({ id: "B1", minClearance: "technician" }), scope: { targetId: hlpBOf(sys).id }, chain: false, preview: true }), /board principal cannot run a studio agent/);
 });

@@ -701,7 +701,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     ["GET", /^\/api\/agents$/, () => runtime.specs().map((s) => {
       const props = ont.list("Proposal", (p) => p.actorId === s.name && !p.seeded); // seeded history is evidence, not a track record
       const decided = props.filter((p) => p.state !== "open");
-      return { ...s, adjustable: Object.hasOwn(SETTINGS, s.name), runs: runtime.runs().filter((r) => r.agent === s.name).length, proposals: props.length, acceptance: decided.length ? Math.round((decided.filter((p) => p.state === "approved").length / decided.length) * 100) : null };
+      return { ...s, adjustable: Object.hasOwn(SETTINGS, s.name), runs: runtime.runs().filter((r) => r.agent === s.name && !r.preview).length, proposals: props.length, acceptance: decided.length ? Math.round((decided.filter((p) => p.state === "approved").length / decided.length) * 100) : null };
     })],
     // what the floor is telling an agent's adapters: engineer and above, roles only (adaptive fleet)
     ["GET", /^\/api\/agents\/([^/]+)\/adapt$/, (v, m) => {

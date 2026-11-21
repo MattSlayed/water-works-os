@@ -1441,7 +1441,9 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
       if (chk.level && lv(eff) > lv(chk.level)) eff = chk.level;
       if (cat && lv(eff) > lv(cat.maxLevel)) eff = cat.maxLevel;
       const stamp = { constraintsChecked: chk.checked, evidenceAges: chk.ages };
-      if (preview && lv(eff) >= lv("propose")) {
+      if (preview) {
+        // a preview returns here whatever the level, so a draft- or notify-level action never falls through to apply
+        if (lv(eff) < Math.min(lv(a.needs), lv("propose"))) return no(`autonomy ${eff} is below what ${action} needs`);
         // a preview lists its caps with its hits: the run shows which constraints shaped the would-be (the run counts no breach)
         log({ actor: actor.id, actorKind: actor.kind, action, outcome: "previewed", ref: runId || null, ...(hits.length || chk.caps.length ? { constraints: [...hits, ...chk.caps] } : {}) });
         return { status: "would", wouldBe: { params, level: lv(eff) >= lv(a.needs) ? eff : "propose", caps: chk.caps }, hits: [...hits, ...chk.caps] };

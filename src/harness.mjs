@@ -116,7 +116,7 @@ export function shadowRecord(ont, agent) {
 // young agent is not demoted for one stale reading or one rejection.
 export const MODES = ["shadow", "assisted", "bounded"];
 const WINDOW = 20;
-const staleRuns = (ont, name) => ont.list("AgentRun", (r) => r.agent === name).slice(-WINDOW).filter((r) => (r.refusals || []).some((x) => /^evidence stale/.test(x.reason))).length;
+const staleRuns = (ont, name) => ont.list("AgentRun", (r) => r.agent === name && !r.preview).slice(-WINDOW).filter((r) => (r.refusals || []).some((x) => /^evidence stale/.test(x.reason))).length;
 
 // The first promotion criterion the agent's shadow record misses, or null.
 export function promotionGap(ont, spec) {
