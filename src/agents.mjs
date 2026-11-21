@@ -108,7 +108,7 @@ export function assetContext(ont, viewer, assetId, { now = null, jobs: withJobs 
   const { permit, zone } = ins;
   return {
     asset: { id: asset.id, tag: asset.positionTag, name: asset.name, template: asset.template || null, make: asset.make || null, model: asset.model || null, positionId: asset.positionId || null, zoneId: asset.zoneId || null, state: asset.state || null, criticality: asset.criticality || null },
-    specs: specsWithLatest(view, asset.id).map((x) => ({ id: x.id, partName: x.partName, step: x.step, measure: x.measure, unit: x.unit, lo: x.lo, hi: x.hi, target: x.target, condition: x.condition, version: x.version, state: x.state, latest: x.latest })),
+    specs: specsWithLatest(view, asset.id, { jobs: withJobs }).map((x) => ({ id: x.id, partName: x.partName, step: x.step, measure: x.measure, unit: x.unit, lo: x.lo, hi: x.hi, target: x.target, condition: x.condition, version: x.version, state: x.state, latest: x.latest })),
     parts: view.list("Part", (p) => p.assetId === asset.id).map((p) => ({ id: p.id, name: p.name, erpNo: p.erpNo || null, band: p.band || null, stock: stock(p) })),
     openIssues: view.list("Issue", (i) => i.assetId === asset.id && !["done", "dropped"].includes(i.state)).map((i) => ({ id: i.id, title: i.title, state: i.state, at: i.at })),
     // the author is a person: the agents get the role as a label, never a name or id (Phase E ruling 6)

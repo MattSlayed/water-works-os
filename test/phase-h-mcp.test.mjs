@@ -577,6 +577,14 @@ test("outside asset_context: past jobs only for roles whose work needs them; ins
   for (const id of ["AF-T-RBAC", "RDG-T-RBAC", "64.7", "ring worn"]) assert.ok(!(await leaks(as(pc, true))).includes(id), `${id} doesn't reach a process controller's assistant`);
   assert.ok((await leaks(as(mw, true))).includes("AF-T-RBAC") && (await leaks(as(mw, true))).includes("RDG-T-RBAC"), "a millwright's assistant reads them");
   assert.ok((await leaks(as(pc, false))).includes("AF-T-RBAC"), "inside WaterOS unchanged");
+  // nor a spec's latest reading when that reading is a job's (review round 2, 2026-11-21)
+  const spec = sys.ont.list("Spec", (x) => x.assetId === hlpb.id)[0];
+  sys.ont.upsert({ id: "RDG-T-SPEC", type: "Reading", targetId: hlpb.id, assetId: hlpb.id, measure: spec.measure, value: 987.654, unit: spec.unit, workOrderId: wo.id, executionId: "EXE-T-RBAC", at: "2099-01-01T00:00:00Z", source: "field" });
+  const latestOf = async (v) => (await ac.run({ asset: "HLP-B" }, v)).specs.find((x) => x.id === spec.id).latest;
+  assert.notEqual((await latestOf(as(pc, true)))?.value, 987.654, "a process controller's assistant doesn't get the job's reading as the latest");
+  assert.equal((await latestOf(as(mw, true)))?.value, 987.654, "a millwright's assistant does");
+  assert.equal((await latestOf(as(pc, false)))?.value, 987.654, "inside WaterOS unchanged");
+  sys.ont.remove("RDG-T-SPEC");
   sys.ont.remove("AF-T-RBAC"); sys.ont.remove("RDG-T-RBAC");
   const trade = await ac.run({ asset: "HLP-B" }, as(mw, true));
   assert.ok(trade.asFound.length > 0 && trade.procedure.medians.length > 0, "a millwright's assistant gets them");
