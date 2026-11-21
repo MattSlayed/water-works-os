@@ -427,3 +427,126 @@ test("a new execution's audience leaves out the NOVATEK FDE but keeps the plant'
   assert.ok(ex.audience.includes("P-002") && ex.audience.includes("P-003") && ex.audience.includes("P-028"), ex.audience.join());
   assert.ok(!ex.audience.includes(FDE));
 });
+
+// ---- Task 5: Agent Steward ----
+const SYSU = { kind: "person", id: "SYSTEM", clearance: "manager", role: "system" };
+const steward = (sys) => sys.runtime.run("Agent Steward", { actingUser: SYSU, chain: false });
+const sugsOf = (sys) => sys.ont.list("Suggestion", (s) => s.signal === "agent-pattern");
+const daysAgo = (sys, d) => new Date(Date.parse(sys.tel.now()) - d * 86400000).toISOString();
+// a resolved backwash proposal under v1 with the person's feedback
+function resolved(sys, i, risk, expect, { code = null, reason = null, ago = 2 } = {}) {
+  const id = `PRP-S${i}`;
+  sys.ont.upsert({ id, type: "Proposal", action: "request_setpoint_change", actorId: "Process Watch", actorKind: "agent", state: expect === "hold" ? "rejected" : "approved", releaseId: "AGR-process-watch-v1",
+    resolvedBy: "P-001", resolvedAt: daysAgo(sys, ago), snapshot: { filter: "F1", risk, hoursToLimit: 5 } });
+  if (code || reason) sys.ont.upsert({ id: `FBK-S${i}`, type: "Feedback", targetId: id, verdict: "reject", reasonCode: code, comment: reason });
+  return id;
+}
+const fill = (sys, holds, fires, opt = () => ({})) => { holds.forEach((r, i) => resolved(sys, i, r, "hold", opt(i))); fires.forEach((r, i) => resolved(sys, 20 + i, r, "fire")); };
+
+test("steward drafts 0.42 from the six holds and four fires", () => {
+  const sys = createSystem({ seed: 7 });
+  fill(sys, HOLDS, FIRES, () => ({ code: "not-needed-yet", reason: "filter was only just backwashed" }));
+  steward(sys);
+  const sugs = sugsOf(sys);
+  assert.deepEqual(sugs.map((s) => s.personId).sort(), ["P-002", "P-003", FDE], "every current c-author holder, the FDE included");
+  const s = sugs[0];
+  assert.equal(s.key, "Process Watch|AGR-process-watch-v1");
+  assert.equal(s.state, "open");
+  assert.equal(s.proposal.action, "propose_agent_release");
+  assert.equal(s.proposal.params.agent, "Process Watch");
+  assert.deepEqual(s.proposal.params.params, { backwashMinRisk: 0.42 });
+  assert.equal(s.proposal.params.skill, "At Riverbend, propose a backwash only at breakthrough risk 0.42 or above; the alert still fires at 0.35. Operators said: filter was only just backwashed.");
+  assert.match(s.proposal.params.reason, /0\.42/);
+  assert.equal(s.evidence.length, 10);
+  assert.ok(s.basis.split("\n").some((l) => /risk 0\.38 would hold at 0\.42/.test(l)));
+  // the person's own propose is the decision: the suggestion's proposal goes through propose_agent_release
+  const r = act(sys, FDE, "propose_agent_release", s.proposal.params);
+  assert.equal(r.status, "done", JSON.stringify(r));
+});
+
+test("below threshold it drafts nothing", () => {
+  const sys = createSystem({ seed: 7 });
+  fill(sys, [0.36, 0.37, 0.38, 0.40], FIRES, (i) => ({ code: i < 2 ? "not-needed-yet" : "sensor-wrong" })); // 4 holds, 2 + 2
+  const n = sys.ont.list("Notification").length;
+  steward(sys);
+  assert.equal(sugsOf(sys).length, 0);
+  assert.equal(sys.ont.list("Notification").length, n);
+});
+
+test("holds older than 14 plant days do not count", () => {
+  const sys = createSystem({ seed: 7 });
+  HOLDS.forEach((r, i) => resolved(sys, i, r, "hold", { code: "other", ago: 15 + i }));
+  steward(sys);
+  assert.equal(sugsOf(sys).length, 0);
+});
+
+test("it groups free-text reasons when no code", () => {
+  const sys = createSystem({ seed: 7 });
+  fill(sys, [0.36, 0.37, 0.38], [0.5], (i) => ({ reason: ["Just backwashed.", "just backwashed", " Just  backwashed! "][i] }));
+  steward(sys);
+  const sugs = sugsOf(sys);
+  assert.equal(sugs.length, 3);
+  assert.match(sugs[0].proposal.params.skill, /Operators said: Just backwashed\./);
+  assert.deepEqual(sugs[0].proposal.params.params, { backwashMinRisk: 0.39 });
+});
+
+test("when nothing passes it notifies the reliability engineers instead", () => {
+  const sys = createSystem({ seed: 7 });
+  fill(sys, HOLDS, [...FIRES, 0.36], () => ({ code: "other" })); // a fire among the holds: no setting satisfies everyone
+  steward(sys);
+  assert.equal(sugsOf(sys).length, 0);
+  const ns = sys.ont.list("Notification", (n) => /needs a person: a skill or connector change, not a setting/.test(n.message));
+  assert.equal(ns.length, 1);
+  assert.ok([].concat(ns[0].to).includes("P-002"));
+  steward(sys);
+  assert.equal(sys.ont.list("Notification", (n) => /needs a person/.test(n.message)).length, 1, "once a week");
+});
+
+test("a pattern whose best setting is today's setting proposes nothing", () => {
+  const sys = createSystem({ seed: 7 });
+  fill(sys, [0.30, 0.30, 0.30, 0.30, 0.30], [0.5], () => ({ code: "other" })); // holds below the 0.35 floor are already held
+  steward(sys);
+  assert.equal(sugsOf(sys).length, 0);
+  assert.equal(sys.ont.list("Notification", (n) => /needs a person/.test(n.message)).length, 0);
+});
+
+test("only one open suggestion per agent and release", () => {
+  const sys = createSystem({ seed: 7 });
+  fill(sys, HOLDS, FIRES, () => ({ code: "other" }));
+  steward(sys);
+  steward(sys);
+  assert.equal(sugsOf(sys).length, 3);
+  assert.equal(new Set(sugsOf(sys).map((s) => s.personId)).size, 3);
+});
+
+test("it cannot create AgentRelease or LearnedEval", () => {
+  const sys = createSystem({ seed: 7 });
+  fill(sys, HOLDS, FIRES, () => ({ code: "other" }));
+  const releases = sys.ont.list("AgentRelease").length, learned = sys.ont.list("LearnedEval").length;
+  const run = steward(sys);
+  assert.deepEqual([...new Set(run.calls.filter((c) => !c.tool.startsWith("fn:")).map((c) => c.tool))], ["record_suggestion"]);
+  assert.equal(sys.ont.list("AgentRelease").length, releases);
+  assert.equal(sys.ont.list("LearnedEval").length, learned);
+  const ag = { kind: "agent", id: "Agent Steward", clearance: "manager", onBehalfOf: "SYSTEM" };
+  assert.equal(sys.actions.invoke({ action: "propose_agent_release", params: { agent: "Process Watch", params: { backwashMinRisk: 0.42 }, reason: "x" }, actor: ag }).status, "refused");
+});
+
+test("record_suggestion from Agent Steward needs a current c-author holder and signal agent-pattern", () => {
+  const sys = createSystem({ seed: 7 });
+  const ag = { kind: "agent", id: "Agent Steward", clearance: "manager", onBehalfOf: "SYSTEM" };
+  const sug = (personId, signal = "agent-pattern") => sys.actions.invoke({ action: "record_suggestion", params: { personId, signal, key: "k", title: "t" }, actor: ag });
+  assert.equal(sug(TECH).status, "refused");
+  assert.equal(sug(ENG, "other").status, "refused");
+  assert.equal(sug(ENG).status, "done");
+  assert.equal(sug(ENG).status, "refused", "duplicate per key and person");
+});
+
+test("the suggestion basis names roles and dates only", () => {
+  const sys = createSystem({ seed: 7 });
+  fill(sys, HOLDS, FIRES, () => ({ code: "other", reason: "sensor reading high" }));
+  steward(sys);
+  const s = sugsOf(sys)[0];
+  assert.ok(s.basis.split("\n").length >= 6);
+  for (const p of sys.ont.list("Person")) assert.ok(!s.basis.includes(p.id) && !s.basis.includes(p.name), `${p.id} ${p.name}`);
+  assert.match(s.basis, /works_manager, \d{4}-\d{2}-\d{2}/);
+});

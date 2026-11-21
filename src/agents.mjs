@@ -12,7 +12,7 @@ import { manifestFromSpec } from "./studio.mjs";
 import { signalsFor } from "./recommend.mjs";
 import { matchAssets, readValue, authorityOf, rank, decide } from "./specs.mjs";
 import { correctionsFor, jobBrief, readingNeed, pastJobs, specsWithLatest, notesReaching, noteScopeText, verifiedLive } from "./brief.mjs";
-import { paramOf, releasedFor } from "./agent-release.mjs";
+import { paramOf, releasedFor, SETTINGS, casesFor, searchSettings } from "./agent-release.mjs";
 import { neededLevel, procedureLevel } from "./boards.mjs";
 import { rank as clearanceRank } from "./ontology.mjs";
 import { WORKS_MAILBOX, DOSE_SHEET } from "./connectors/engineering.mjs";
@@ -43,7 +43,8 @@ export const AGENT_SPECS = [
   v({ name: "Recommender", purpose: "Suggest agents from how each person works, shown only to that person, with the evidence", trigger: { kind: "schedule", every: "each plant day" }, tools: ["record_suggestion"], autonomy: { record_suggestion: "act" } }),
   v({ name: "Spec Triage", purpose: "Read mail, files, sheets, drawings and chat for asset specs; propose one answer for the site manager to confirm", trigger: { kind: "schedule", every: "each plant day" },
     tools: ["record_spec_candidates", "update_spec", "withdraw_spec_change"], autonomy: { record_spec_candidates: "act", update_spec: "propose", withdraw_spec_change: "act" }, approver: "P-001",
-    reads: [{ source: "connector:m365.mail" }, { source: "connector:m365.files" }, { source: "connector:google.sheets" }] })
+    reads: [{ source: "connector:m365.mail" }, { source: "connector:m365.files" }, { source: "connector:google.sheets" }] }),
+  v({ name: "Agent Steward", purpose: "Find repeated overrides and draft a reviewed change to the agent's settings or skill text", trigger: { kind: "schedule", every: "day" }, tools: ["record_suggestion", "notify"], autonomy: { record_suggestion: "act", notify: "act" } }),
 ];
 
 const { HAZARD_COMPETENCE } = F; // shared with the competence gate on assignment and start (G2 review round 2)
@@ -735,6 +736,39 @@ const LOGIC = {
           ctx.act("record_suggestion", { personId, signal: "verified-note", key: n.id, title: `Verified note ${n.id} changes step ${n.step} of ${pr.title}: review it and propose v${next}`, evidence: [n.id, pr.id], basis: n.text,
             proposal: { procedureId: pr.id, steps, reason: `Verified field note ${n.id}: ${n.text}` } });
         }
+      }
+    }
+  },
+  // Repeated overrides of an agent's proposals become one reviewed change for each c-author holder (the NOVATEK forward-deployed
+  // engineer included: adapting agents is the role). It only suggests; a person's propose_agent_release is the decision.
+  "Agent Steward"(ctx) {
+    const norm = (t) => String(t || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    const holders = [...new Set(ctx.list("Competency", (c) => c.competency === "c-author" && c.validTo >= ctx.today).map((c) => c.personId))];
+    const engineers = ctx.list("Person", (p) => p.role === "reliability_engineer").map((p) => p.id);
+    for (const agent of Object.keys(SETTINGS)) {
+      const rel = releasedFor(ctx, agent), key = `${agent}|${rel?.id ?? "default"}`;
+      const all = casesFor(ctx, agent, { sinceReleaseId: rel?.id }).cases;
+      const holds = all.filter((c) => c.expect === "hold" && c.at && Date.parse(ctx.now) - Date.parse(c.at) <= 14 * 86400000);
+      const groups = new Map();
+      for (const c of holds) { const g = c.reasonCode || norm(c.reason); if (g) groups.set(g, [...(groups.get(g) || []), c]); }
+      const top = [...groups.values()].sort((a, b) => b.length - a.length)[0] || [];
+      if (top.length < 3 && holds.length < 5) continue;
+      const current = Object.fromEntries(Object.keys(SETTINGS[agent]).map((n) => [n, paramOf(ctx, agent, n)]));
+      const found = searchSettings(all, agent, current);
+      if (found && !Object.keys(found.change).length) continue; // today's setting already gets every case right
+      if (!found) {
+        if (!ctx.list("Notification", (n) => n.aboutId === (rel?.id ?? agent) && /needs a person/.test(n.message) && weekOf(n.at) === weekOf(ctx.now)).length) {
+          ctx.act("notify", { to: engineers, message: `${agent}: ${holds.length} proposals were held in the last 14 days and no setting satisfies every past decision. The pattern needs a person: a skill or connector change, not a setting.`, aboutId: rel?.id ?? agent });
+        }
+        continue;
+      }
+      const v = found.params.backwashMinRisk, said = String(top[0]?.reason || top[0]?.reasonCode || "no reason given").trim().replace(/[.!?\s]+$/, "");
+      const skill = `At Riverbend, propose a backwash only at breakthrough risk ${v} or above; the alert still fires at 0.35. Operators said: ${said}.`;
+      const basis = holds.map((c) => `${c.role || "operator"}, ${c.at.slice(0, 10)}, ${c.reason || c.reasonCode || "no reason given"}: risk ${c.snapshot.risk} would hold at ${v}`).join("\n");
+      const reason = `${holds.length} held proposals in 14 days; ${v} satisfies all ${found.total} past decisions.`;
+      for (const personId of holders.filter((pid) => !ctx.list("Suggestion", (x) => x.signal === "agent-pattern" && x.key === key && x.personId === pid).length)) {
+        ctx.act("record_suggestion", { personId, signal: "agent-pattern", key, title: `${agent}: operators keep holding its backwash proposals; review a change to ${v}`, evidence: all.map((c) => c.id), basis,
+          proposal: { action: "propose_agent_release", params: { agent, params: found.params, skill, reason } } });
       }
     }
   },

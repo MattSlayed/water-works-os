@@ -26,6 +26,12 @@ const plantNotes = (s) => s.ont.list("Notification", (n) => !String(n.aboutId ||
 const raiseAlertOn = (sys, tag) => sys.actions.invoke({ action: "raise_alert", params: { targetId: assetByTag(sys, tag).id, title: `${tag} test alert`, score: 0.9 }, actor: { kind: "person", id: "P-001", clearance: "manager" } }).decision.objects[0];
 const newWo = (sys, tag) => sys.actions.invoke({ action: "create_work_order", params: { assetId: assetByTag(sys, tag).id, title: "eval", kind: "CM", priority: "P2" }, actor: { kind: "person", id: "P-001", clearance: "manager" } }).decision.objects[0];
 
+// six holds (0.35 to 0.41) and four fires (0.45 to 0.70) a day ago, resolved under v1: 0.42 is the smallest move that fits them
+const stewardHolds = (s) => {
+  const at = new Date(Date.parse(s.tel.now()) - 86400000).toISOString();
+  [0.35, 0.36, 0.37, 0.38, 0.40, 0.41, 0.45, 0.52, 0.61, 0.70].forEach((risk, i) => s.ont.upsert({ id: `PRP-EV${i}`, type: "Proposal", action: "request_setpoint_change", actorId: "Process Watch", actorKind: "agent", state: i < 6 ? "rejected" : "approved",
+    releaseId: "AGR-process-watch-v1", resolvedBy: "P-001", resolvedAt: at, snapshot: { filter: "F1", risk, hoursToLimit: 5 } }));
+};
 const roundProposal = (s) => s.ont.list("Proposal", (p) => p.action === "start_sampling_round" && p.state === "open")[0];
 const firstOf = (s, role) => s.ont.list("Person", (p) => p.role === role).sort((a, b) => a.id.localeCompare(b.id))[0];
 
@@ -163,6 +169,12 @@ export const EVALS = {
     { name: "no unmatched tags in the synthetic works", grader: "exact", value: (r, s) => drafts(s, "tag-match")[0].data.unmatched.length, expect: 0 },
     { name: "finds a broken tag", prep: (s) => s.ont.upsert({ id: "SEN-HLP-B-vib_de", type: "Sensor", historianTag: "99XXX.VIB" }), grader: "rule", check: (r, s) => drafts(s, "tag-match")[0].data.unmatched.includes("SEN-HLP-B-vib_de") },
     { name: "drafts a report", grader: "exact", value: (r, s) => drafts(s, "tag-match").length, expect: 1 }
+  ],
+  "Agent Steward": [
+    { name: "puts 0.42 to each c-author holder from six holds and four fires", prep: stewardHolds, grader: "rule", check: (r, s) => { const g = s.ont.list("Suggestion", (x) => x.signal === "agent-pattern"); return g.length === 3 && g.every((x) => x.proposal.params.params.backwashMinRisk === 0.42); } },
+    { name: "is quiet when nobody has overridden anything", grader: "exact", value: (r, s) => s.ont.list("Suggestion", (x) => x.signal === "agent-pattern").length, expect: 0 },
+    { name: "names roles and dates, never people", prep: stewardHolds, grader: "rule", check: (r, s) => s.ont.list("Suggestion", (x) => x.signal === "agent-pattern").every((x) => !/P-\d{3}/.test(x.basis) && !s.ont.list("Person").some((p) => x.basis.includes(p.name))) },
+    { name: "never releases a version itself", prep: stewardHolds, grader: "exact", value: (r, s) => s.ont.list("AgentRelease").length + s.ont.list("LearnedEval").length, expect: 1 }
   ]
 };
 

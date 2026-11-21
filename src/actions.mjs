@@ -548,10 +548,12 @@ export const ACTIONS = {
     return { objects: [c.id], revert: () => ont.remove(c.id) };
   }, "manager"),
   record_suggestion: def("draft", "act", ["personId", "signal", "key", "title"], (ont, p, ctx) => {
-    // the one exception: the Procedure Steward puts a verified note's SOP change to a c-author holder (Phase E ruling 9)
-    const steward = ctx.actor.kind === "agent" && ctx.actor.id === "Procedure Steward" && p.signal === "verified-note"
-      && ont.list("Competency", (c) => c.personId === p.personId && c.competency === "c-author" && c.validTo >= ctx.now().slice(0, 10)).length > 0
-      && rank(ont.get(p.personId)?.clearance) >= rank(ont.get(p.key) ? neededLevel(ont, p.key) : "technician"); // never a note above the holder (review 1, C1)
+    // the exceptions: the Procedure Steward puts a verified note's SOP change to a c-author holder (Phase E ruling 9), and the
+    // Agent Steward puts a repeated-override change to an agent's settings to one
+    const holder = ont.list("Competency", (c) => c.personId === p.personId && c.competency === "c-author" && c.validTo >= ctx.now().slice(0, 10)).length > 0;
+    const by = ctx.actor.kind === "agent" ? ctx.actor.id : null;
+    const steward = holder && ((by === "Procedure Steward" && p.signal === "verified-note" && rank(ont.get(p.personId)?.clearance) >= rank(ont.get(p.key) ? neededLevel(ont, p.key) : "technician")) // never a note above the holder (review 1, C1)
+      || (by === "Agent Steward" && p.signal === "agent-pattern"));
     if (actorId(ctx) !== p.personId && !steward) throw new Error("a suggestion is only made for the person whose work it reads");
     // once per note and person, whoever the Steward runs for (it may not see another person's suggestions)
     if (steward && ont.list("Suggestion", (x) => x.signal === p.signal && x.key === p.key && x.personId === p.personId).length) throw new Error("already suggested");
