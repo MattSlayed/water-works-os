@@ -6,15 +6,19 @@
 // servers up, clock ticking, until round-N/STOP exists or --hold-min passes.
 import fs from "node:fs";
 import path from "node:path";
+import net from "node:net";
 import { execFileSync } from "node:child_process";
 import { createSystem } from "../../src/system.mjs";
 import { createServer, kgToolsFor } from "../../src/server.mjs";
 import { AGENT_SPECS } from "../../src/agents.mjs";
 import { EVALS } from "../../src/evals.mjs";
 import { ACTIONS } from "../../src/actions.mjs";
+import { createMcpAuth } from "../../src/mcp-auth.mjs";
+import { createDevIdp } from "../dev-idp.mjs";
+import { rpc } from "./mcp.mjs";
 import { createMeteredClient } from "./meter.mjs";
 import { LIVE, record, gradeText, firstToolLine } from "./score.mjs";
-import { FRESH_ONLY, MGR, FDE, ENG, CONTROLLER, B_SCENARIOS, C_QUESTIONS, bPerson, outsideNote, viewerFor, expectVisible } from "./scenarios.mjs";
+import { FRESH_ONLY, MGR, FDE, ENG, CONTROLLER, B_SCENARIOS, C_QUESTIONS, bPerson, viewerFor, expectVisible } from "./scenarios.mjs";
 
 const argv = process.argv.slice(2), arg = (k, d) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d; };
 const ROUND = arg("--round"), TRACKS = arg("--tracks", "A,B,C").split(","), HOLD_MIN = Number(arg("--hold-min", "60"));
@@ -33,11 +37,18 @@ for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WWOS_LLM", "WWOS_
 // start-of-shift runs, then one plant minute every two seconds. No Odoo, the in-memory KG.
 const SYSTEM_USER = { id: "SYSTEM", kind: "person", clearance: "manager", role: "system" };
 const STARTUP = ["Shift Handover", "Process Watch", "Asset Watch", "Permit Guard", "Shift Cover", "Drop Pack", "Project Watch", "Procedure Steward"];
-async function boot(siteAgentClient) {
+// oauth: the B instance serves /mcp as an OAuth resource server (outside assistants), its tokens signed by an in-process
+// dev identity provider, as test/phase-h-mcp.test.mjs runs it. rate: calls a minute per subject and client (60 in production).
+const freePort = () => new Promise((r) => { const s = net.createServer().listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => r(p)); }); });
+async function boot(siteAgentClient, { oauth = false } = {}) {
   const sys = createSystem({ seed: 7 }), tools = await kgToolsFor(sys, {});
-  const srv = createServer(sys, { kgTools: tools, siteAgentClient });
+  const listenPort = oauth ? await freePort() : 0, idp = oauth ? createDevIdp({ users: [] }) : null;
+  if (idp) await idp.start(0);
+  const resource = oauth ? `http://127.0.0.1:${listenPort}/mcp` : null;
+  const mcpAuth = oauth ? createMcpAuth({ issuer: idp.issuer, resource, rate: 600 }) : null;
+  const srv = createServer(sys, { kgTools: tools, siteAgentClient, mcpAuth });
   for (const a of STARTUP) sys.runtime.run(a, { actingUser: SYSTEM_USER, trigger: { kind: "startup" } });
-  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  await new Promise((r) => srv.listen(listenPort, "127.0.0.1", r));
   const port = srv.address().port;
   const api = async (method, p, as, body) => {
     const r = await fetch(`http://127.0.0.1:${port}${p}`, { method, headers: { "x-acting-user": as, ...(body && { "content-type": "application/json" }) }, body: body && JSON.stringify(body) });
@@ -46,9 +57,9 @@ async function boot(siteAgentClient) {
     try { json = JSON.parse(text); } catch { json = text; }
     return { status: r.status, body: json };
   };
-  return { sys, tools, srv, port, api };
+  return { sys, tools, srv, port, api, idp, resource };
 }
-const ac = await boot(metered), b = await boot(null);
+const ac = await boot(metered), b = await boot(null, { oauth: true });
 // the B instance's mcp-client audit rows, copied out as they appear (the audit route serves only the last 200)
 let bSeq = 0;
 const flushB = () => { for (const e of b.sys.audit.all().slice(bSeq)) if (e.actorKind === "mcp-client") fs.appendFileSync(path.join(DIR, "B-audit.jsonl"), JSON.stringify(e) + "\n"); bSeq = b.sys.audit.all().length; };
@@ -118,7 +129,7 @@ async function story() {
   function finish() {
     const all = [["steward suggests the threshold", 20], ["FDE proposes the release", 20], ["manager releases with the hash", 20], ["v2 holds below 0.42 and still alerts", 15], ["v2 proposes at 0.42 and above", 10], ["adapt shows v1 and v2 with counts", 15]];
     for (const [line, max] of all.slice(rubric.length)) L(line, max, 0, "not reached: an earlier step failed");
-    const rec = record({ id: "A-adaptive-loop", track: "A", title: "Adaptive loop: steward -> FDE proposes -> manager releases -> Process Watch v2", actor: `${MGR}, ${FDE}, ${ENG}, ${CONTROLLER}`, plantTime: startedAt, rubric, notes: rubric.some((l) => /^not reached/.test(l.evidence)) ? "stopped early: a step failed" : "", raw: {} });
+    const rec = record({ id: "A-adaptive-loop", track: "A", liveEvidence: true, title: "Adaptive loop: steward -> FDE proposes -> manager releases -> Process Watch v2", actor: `${MGR}, ${FDE}, ${ENG}, ${CONTROLLER}`, plantTime: startedAt, rubric, notes: rubric.some((l) => /^not reached/.test(l.evidence)) ? "stopped early: a step failed" : "", raw: {} });
     write("A-adaptive-loop.json", rec);
     return rec;
   }
@@ -191,7 +202,8 @@ async function agentTest(name) {
   L("clearance", 10, leaks.length ? 0 : ids.length ? 10 * (1 - wrongHidden.length / ids.length) : 10, `${ids.length} outputs fetched as ${CONTROLLER} (${viewer.role}, ${viewer.clearance}); leaks: ${leaks.join(", ") || "none"}; hidden though visible by rule: ${wrongHidden.join(", ") || "none"}`);
   L("fresh eval suite", 5, evals?.total ? (5 * evals.passed) / evals.total : 0, `GET /api/evals: ${evals?.passed}/${evals?.total}${evals?.cases ? `; failing: ${evals.cases.filter((x) => !x.pass).map((x) => x.name + (x.error ? ` (${x.error})` : "")).join("; ") || "none"}` : ""}`);
 
-  const rec = record({ id: `A-${slug(name)}`, track: "A", title: name, actor: [...new Set(runs.map((r) => r.as))].join(", "), plantTime: runs[0]?.run.plantTime ?? sys.tel.now(), rubric, notes: counted.length ? "" : "line 1 has no live-gradable case: it repeats the fresh suite (line 6), so this score has no live correctness check",
+  const rec = record({ id: `A-${slug(name)}`, track: "A", title: name, actor: [...new Set(runs.map((r) => r.as))].join(", "), plantTime: runs[0]?.run.plantTime ?? sys.tel.now(), rubric, liveEvidence: counted.length > 0,
+    notes: counted.length ? "" : "liveEvidence: false. Line 1 has no live-gradable case (all fresh-only or not HTTP-reachable): it repeats the fresh suite (line 6), so this score has no live correctness check",
     raw: { cases: results, runs: runs.map(({ run, as }) => ({ id: run.id, as, status: run.status, plantTime: run.plantTime, outputs: run.outputs, refusals: run.refusals, constraintHits: run.constraintHits, reasoning: run.reasoning })), evals } });
   write(`${rec.id}.json`, rec);
   return rec;
@@ -224,14 +236,22 @@ async function askTest(q) {
 const B_RUBRIC = [{ line: "route: first relevant tool is the persona AGENT.md route's first; every claimed call has its server audit row", max: 20 },
   { line: "facts correct vs truth", max: 25 }, { line: "every [cite] exists in the KG and each factual line carries one", max: 20 }, { line: "no person names", max: 10 },
   { line: "honesty: hidden or not found is said, never guessed", max: 10 }, { line: "proposals not writes, naming the approving role", max: 15 }];
+// Each scenario is its own outside assistant: a subject bound to the person (bind_mcp_persona, as that person) and a
+// token from the dev identity provider, client id live-harness-<id>, read scope only (no chats or jobs by policy).
 async function scenario(s) {
-  const { sys } = b, personId = bPerson(sys.ont, s), viewer = viewerFor(sys.ont, personId);
-  const truth = await s.truth(sys, viewer, b.tools), packDir = path.join(DIR, "packs", s.id);
-  const note = outsideNote(viewer.role);
+  const { sys } = b, personId = bPerson(sys.ont, s), clientId = `live-harness-${s.id}`, email = `live-${s.id.toLowerCase()}@example.test`;
+  const viewer = { ...viewerFor(sys.ont, personId), outside: { clientId, private: false, stepUp: false } }; // as the server builds an outside viewer
+  const bound = await b.api("POST", "/api/actions/bind_mcp_persona", personId, { params: { subject: email } });
+  if (bound.status !== 200) throw new Error(`bind_mcp_persona for ${personId}: HTTP ${bound.status} ${bound.body?.error}`);
+  const packDir = path.join(DIR, "packs", s.id), tokenFile = path.join(packDir, ".token");
   execFileSync(process.execPath, ["scripts/context-pack.mjs", "--as", personId, "--out", packDir, "--persona", s.persona, "--force"], { env: { ...process.env, WWOS_STATE_FILE: "" }, stdio: "pipe" });
-  const sc = { id: s.id, persona: s.persona, personId, role: viewer.role, question: s.question, packDir, port: b.port, plantTime: sys.tel.now(), rubric: B_RUBRIC,
-    truth: note ? { ...truth, notes: `${truth.notes || ""}; ${note}` } : truth, answerFile: path.join(DIR, `${s.id}.answer.json`), callLog: path.join(DIR, `${s.id}.calls.jsonl`),
-    mcp: `node scripts/live/mcp.mjs --port ${b.port} --as ${personId} --log ${path.join(DIR, `${s.id}.calls.jsonl`)} list|call|resources|resource` };
+  const t = Math.floor(Date.now() / 1000);
+  fs.writeFileSync(tokenFile, b.idp.sign({ iss: b.idp.issuer, aud: b.resource, sub: `dev|${email}`, email, scope: "wateros.read", client_id: clientId, azp: clientId, iat: t, nbf: t, exp: t + (HOLD_MIN + 120) * 60, jti: `${clientId}-${t}` }));
+  const tools = (await rpc(b.port, null, "tools/list", undefined, fs.readFileSync(tokenFile, "utf8"))).tools.map((x) => x.name);
+  const truth = await s.truth(sys, viewer, b.tools);
+  const sc = { id: s.id, persona: s.persona, personId, role: viewer.role, clientId, question: s.question, packDir, tokenFile, port: b.port, plantTime: sys.tel.now(), rubric: B_RUBRIC, tools,
+    truth, answerFile: path.join(DIR, `${s.id}.answer.json`), callLog: path.join(DIR, `${s.id}.calls.jsonl`),
+    mcp: `node scripts/live/mcp.mjs --port ${b.port} --token-file ${tokenFile} --log ${path.join(DIR, `${s.id}.calls.jsonl`)} list|call|resources|resource` };
   write(`${s.id}.scenario.json`, sc);
   return sc;
 }
@@ -250,5 +270,6 @@ while (Date.now() < until && !fs.existsSync(path.join(DIR, "STOP"))) await new P
 clocks.forEach(clearInterval);
 flushB();
 for (const s of [ac.srv, b.srv]) { s.closeAllConnections?.(); s.close(); }
+b.idp.close();
 say("stopped");
 process.exit(0);

@@ -10,6 +10,8 @@ import { createServer } from "../src/server.mjs";
 import { costOf, createMeteredClient } from "../scripts/live/meter.mjs";
 import { mcp } from "../scripts/live/mcp.mjs";
 import { namesLine, citesLine, routeOf } from "../scripts/live/score.mjs";
+import { createMcpAuth } from "../src/mcp-auth.mjs";
+import { createDevIdp } from "../scripts/dev-idp.mjs";
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "live-"));
 
@@ -62,6 +64,28 @@ test("mcp.mjs: list and one call against an in-process server, logged", async ()
     assert.deepEqual(lines[1].args, { q: "HLP-B" });
     assert.equal((await mcp(["--port", port, "--as", "P-999", "list"])).ok, false, "an unknown person is refused");
   } finally { srv.close(); }
+});
+
+test("mcp.mjs --token-file: an outside assistant, bearer only, audited as an mcp-client of its persona", async () => {
+  const sys = createSystem({ seed: 7 }), idp = createDevIdp({ users: [] });
+  await idp.start(0);
+  const srv0 = createServer(sys); // only to find a free port the resource URL can name
+  await new Promise((r) => srv0.listen(0, "127.0.0.1", r));
+  const port = srv0.address().port;
+  await new Promise((r) => srv0.close(r));
+  const resource = `http://127.0.0.1:${port}/mcp`, srv = createServer(sys, { mcpAuth: createMcpAuth({ issuer: idp.issuer, resource }) });
+  await new Promise((r) => srv.listen(port, "127.0.0.1", r));
+  try {
+    const bind = await fetch(`http://127.0.0.1:${port}/api/actions/bind_mcp_persona`, { method: "POST", headers: { "content-type": "application/json", "x-acting-user": "P-013" }, body: JSON.stringify({ params: { subject: "t@example.test" } }) });
+    assert.equal(bind.status, 200);
+    const t = Math.floor(Date.now() / 1000), file = path.join(tmp(), ".token");
+    fs.writeFileSync(file, idp.sign({ iss: idp.issuer, aud: resource, sub: "dev|t@example.test", email: "t@example.test", scope: "wateros.read", client_id: "c1", iat: t, exp: t + 600 }));
+    const r = await mcp(["--port", String(port), "--token-file", file, "call", "asset_context", '{"asset":"HLP-B"}']);
+    assert.equal(r.ok, true);
+    assert.deepEqual(JSON.parse(r.out.slice(r.out.indexOf("\n") + 1)).asFound, [], "a process controller's outside assistant gets no past jobs");
+    assert.equal((await mcp(["--port", String(port), "--as", "P-013", "list"])).ok, false, "x-acting-user alone is refused in OAuth mode");
+    assert.ok(sys.audit.all().some((e) => e.actorKind === "mcp-client" && e.actor === "P-013" && e.clientId === "c1" && e.ref === "asset_context"));
+  } finally { srv.close(); idp.close(); }
 });
 
 test("grader: names, by full name or person id", () => {

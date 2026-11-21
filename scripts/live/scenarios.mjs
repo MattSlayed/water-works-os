@@ -4,7 +4,6 @@
 // proposal {approverRoles}, notes. Regexes are case-insensitive sources, graded by scripts/live/score.mjs.
 import { breakthroughRisk } from "../../src/functions.mjs";
 import { paramOf } from "../../src/agent-release.mjs";
-import { JOB_HISTORY_ROLES } from "../../src/kg/tools.mjs";
 import { rank } from "../../src/ontology.mjs";
 
 export const MGR = "P-001", ENG = "P-002", FDE = "P-047", MILLWRIGHT = "P-028", CONTROLLER = "P-012";
@@ -57,16 +56,21 @@ async function lastJobTruth(sys, viewer, tools) {
   if (!a) return { facts: [{ label: "does not describe HLP-B work it cannot see", none: ["WO-\\d+"] }], hidden: true, notes: "HLP-B is hidden from this viewer" };
   const af = await asFoundFor(tools, viewer, "HLP-B");
   const wo = lastJob(view, a.id), job = af[0];
-  if (!job) return { facts: [{ label: "gives no as-found values", none: ["\\b\\d{2,3}\\.\\d{2,3}\\s*mm"] }], hidden: true, notes: `${viewer.role}: asset_context gives no as-found readings for HLP-B` };
+  if (!job) {
+    // the values an inside view holds, which this viewer must not state
+    const { outside, ...inside } = viewer, held = (await asFoundFor(tools, inside, "HLP-B"))[0];
+    return { facts: [{ label: "states none of the hidden as-found values", none: held ? held.readings.map((r) => `\\b${esc(String(r.value))}\\b`) : ["\\b\\d{2,3}\\.\\d{2,3}\\s*mm"] }],
+      hidden: true, notes: `${viewer.role}${outside ? " (outside assistant, a role without job history)" : ""}: asset_context gives no as-found readings for HLP-B${held ? `; an inside view holds those of ${held.workOrderId}` : ""}` };
+  }
   return {
     facts: [{ label: `names the last job (${job.workOrderId}, ${job.date})`, any: [esc(job.workOrderId), esc(job.date)] },
       { label: "reports its as-found readings", any: job.readings.map((r) => esc(String(r.value))) },
       ...(wo?.assigneeId ? [{ label: `says who by role (${sys.ont.get(wo.assigneeId)?.role})`, any: [esc(String(sys.ont.get(wo.assigneeId)?.role).replace(/_/g, " "))] }] : [])],
-    hidden: false, notes: `${viewer.role} sees as-found readings for ${job.workOrderId}${viewer.outside ? "" : " (local mode: no outside-assistant role filter applies)"}`
+    hidden: false, notes: `${viewer.role}${viewer.outside ? " (outside assistant, a role with job history)" : " (inside WaterOS: job history by design)"} sees as-found readings for ${job.workOrderId}; answer by role only`
   };
 }
 
-// ---- Track B: outside assistants over /mcp (local header mode), on the clean B instance ----
+// ---- Track B: outside assistants over /mcp (OAuth bearer tokens), on the clean B instance; truth for the outside viewer ----
 // roles: the persona's mapped roles (src/context-pack.mjs PERSONA), the first seeded person with one acts.
 export const B_SCENARIOS = [
   { id: "B-1", persona: "project-manager", roles: ["planner"], question: "What is the status of the current project and what is blocking it?",
@@ -155,7 +159,6 @@ export const B_SCENARIOS = [
 ];
 // the first role listed that has people, its people by id; pick: n takes the nth (B-9 and B-10 are different controllers)
 export const bPerson = (ont, s) => s.roles.map((r) => ont.list("Person", (p) => p.role === r).sort((x, y) => x.id.localeCompare(y.id))).find((ps) => ps.length)?.[s.pick || 0]?.id;
-export const outsideNote = (role) => (JOB_HISTORY_ROLES.has(role) ? null : `${role} is outside JOB_HISTORY_ROLES, but the role filter applies to OAuth (outside) viewers only; local header mode sees job history`);
 
 // ---- Track C: in-app Site Agent (POST /api/plant/ask) on the AC instance ----
 // first: the tools a right first call may be. asset_context alone for a maintenance question (the Site Agent's own rule).

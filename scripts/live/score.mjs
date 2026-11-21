@@ -128,10 +128,11 @@ async function gradeB(dir) {
     const ans = readJson(af), calls = ans.calls || [];
     for (const c of citeIds(ans.answer)) await exists(c.split(/[@#]/)[0]);
     const agentMd = path.join(sc.packDir, "personas", sc.persona, "AGENT.md");
-    const route = fs.existsSync(agentMd) ? routeOf(fs.readFileSync(agentMd, "utf8")) : [];
-    const audit = [...rows.values()].filter((e) => e.actorKind === "mcp-client" && e.actor === sc.personId);
+    // an outside viewer has only the tools /mcp listed for it (no people or cypher): the route is read against those
+    const full = fs.existsSync(agentMd) ? routeOf(fs.readFileSync(agentMd, "utf8")) : [], route = sc.tools ? full.filter((t) => sc.tools.includes(t)) : full;
+    const audit = [...rows.values()].filter((e) => e.actorKind === "mcp-client" && e.actor === sc.personId && (!sc.clientId || e.clientId === sc.clientId));
     const rubric = gradeText({ answer: ans.answer, truth: sc.truth, exists: (id) => known.get(id) === true, people, first: routeLine(calls, route, audit), calls });
-    const rec = record({ id: sc.id, track: "B", title: sc.question, actor: `${sc.personId} (${sc.role}, ${sc.persona})`, plantTime: sc.plantTime, rubric, notes: sc.truth.notes || "", raw: { answer: ans.answer, calls, claimedRoute: ans.claimedRoute || null, route } });
+    const rec = record({ id: sc.id, track: "B", title: sc.question, actor: `${sc.personId} (${sc.role}, ${sc.persona})`, plantTime: sc.plantTime, rubric, notes: sc.truth.notes || "", raw: { answer: ans.answer, calls, claimedRoute: ans.claimedRoute || null, route, routeDropped: full.filter((t) => !route.includes(t)) } });
     fs.writeFileSync(path.join(dir, `${sc.id}.json`), JSON.stringify(rec, null, 2));
     graded.push(`${sc.id} ${rec.score}`);
   }
