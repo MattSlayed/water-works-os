@@ -1090,11 +1090,11 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
         return;
       }
       // a raw recording or photo: only its contributor, or an engineer or above who can see the note it belongs to (the
-      // verifier); everyone else, and an archived or missing one, gets the same 404 (floor story design, my calls)
+      // verifier) and is cleared for the Media record itself; everyone else, and an archived or missing one, gets the same 404
       const raw = req.method === "GET" && url.pathname.match(/^\/api\/media\/([^/]+)\/raw$/);
       if (raw) {
         const v = capLevel(await viewerOf(req, url), url), md = ont.get(decodeURIComponent(raw[1]));
-        const may = md?.type === "Media" && md.state === "live" && (md.contributorId === v.id || (rank(v.clearance) >= rank("engineer") && !!md.noteId && !!ont.view(v).get(md.noteId)));
+        const may = md?.type === "Media" && md.state === "live" && (md.contributorId === v.id || (rank(v.clearance) >= rank("engineer") && rank(v.clearance) >= rank(md.minClearance) && !!md.noteId && !!ont.view(v).get(md.noteId)));
         const bytes = may && media.read(md.sha);
         if (!bytes) throw new HttpError(404, "not found");
         res.writeHead(200, { "content-type": md.contentType, "content-length": bytes.length, "cache-control": "private, no-store", "x-content-type-options": "nosniff", "content-security-policy": "sandbox" });

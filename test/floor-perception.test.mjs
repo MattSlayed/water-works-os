@@ -172,6 +172,23 @@ test("the raw route serves the contributor and a verifying engineer, and 404s an
   } finally { srv.close(); }
 });
 
+test("the raw route never serves a verifier below the Media record's own clearance", async () => {
+  const dir = tmp(), sys = createSystem({ seed: 7 });
+  const { srv, call } = await serve(sys, { media: createMediaStore({ dir }) });
+  try {
+    const m = await (await call("/api/media", { as: "P-001", method: "POST", body: { contentType: "audio/wav", contentBase64: WAV, name: "mgr.wav" } })).json();
+    assert.equal(sys.ont.get(m.id).minClearance, "manager");
+    const hlpB = sys.ont.list("Asset", (a) => a.positionTag === "HLP-B")[0];
+    const r = sys.actions.invoke({ action: "add_knowledge_note", params: { text: "Soft foot again on HLP-B", assetId: hlpB.id }, actor: { kind: "person", id: "P-028", clearance: "technician" } });
+    sys.ont.upsert({ id: m.id, type: "Media", noteId: r.decision.objects[0] });
+    const raw = (as) => call(`/api/media/${m.id}/raw`, { as });
+    assert.equal((await raw("P-001")).status, 200, "the manager who made it");
+    assert.equal((await raw("P-002")).status, 404, "an engineer who sees the note still cannot get manager-cleared bytes");
+    sys.ont.upsert({ id: m.id, type: "Media", minClearance: "engineer" });
+    assert.equal((await raw("P-002")).status, 200, "once the record's clearance is aligned with the note, the engineer verifies it");
+  } finally { srv.close(); }
+});
+
 test("the Gemini meter refuses at the cap before calling fetch", async () => {
   const spendFile = path.join(tmp(), "spend.json");
   fs.writeFileSync(spendFile, JSON.stringify({ total: 0, rounds: { 4: 1 }, calls: [] }));
