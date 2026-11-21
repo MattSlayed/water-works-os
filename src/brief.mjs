@@ -142,28 +142,32 @@ export function specsWithLatest(view, assetId, { jobs = true } = {}) {
   return view.list("Spec", (x) => x.assetId === assetId).map((sp) => ({ ...sp, latest: latestOf(sp.measure) }));
 }
 
-// Past jobs on an asset as person-free summaries, newest first: { date, workOrderId, from, readings: [{ step, measure,
+// Past jobs on an asset as person-free summaries, newest first: { date, workOrderId, from, by (a role), readings: [{ step, measure,
 // value, unit, inBand }] }, from "Execution" (as-left readings) or "AsFound" (as-found readings, synced). A done Execution is people data (src/ontology.mjs PEOPLE), so it never leaves as itself: it is read
 // from the whole ontology and summarised like a synced AsFound, with no person, execution id or free text (plan Phase B,
 // ruling 3). Only for an asset and work orders the view sees; one summary per work order, its newest Execution's (review 6).
+// A person as a label: their role, never a name or id (Phase E ruling 6); null for anything else
+export const roleOf = (ont, id) => { const p = id && ont.get(id); return ["Person", "Participant"].includes(p?.type) ? String(p.role || p.label || p.type).replace(/_/g, " ") : null; };
+// by: who did the job, as their role (fix wave 1, T3): the Execution's person, else the work order's assignee
 export function pastJobs(ont, view, assetId) {
   if (!view.get(assetId)) return [];
+  const doer = (woId, personId) => roleOf(ont, personId) || roleOf(ont, view.get(woId)?.assigneeId);
   const band = (v, lo, hi) => (lo == null || hi == null ? null : v >= lo && v <= hi);
   const runs = ont.list("Execution", (e) => e.assetId === assetId && e.state === "done" && view.get(e.workOrderId)).map((e) => {
     const proc = view.get(e.procedureId);
-    return { at: e.finishedAt, workOrderId: e.workOrderId, from: "Execution", readings: e.steps.filter((s) => s.value != null).map((s) => {
+    return { at: e.finishedAt, workOrderId: e.workOrderId, from: "Execution", by: doer(e.workOrderId, e.personId), readings: e.steps.filter((s) => s.value != null).map((s) => {
       const st = proc && (proc.steps || []).find((x) => x.step === s.step), need = st && readingNeed(view, e, st);
       return { step: s.step, measure: need ? need.measure : null, value: s.value, unit: need ? need.unit : null, inBand: s.inBand ?? (need ? band(s.value, need.lo, need.hi) : null) };
     }) };
   });
-  const found = view.list("AsFound", (a) => a.assetId === assetId && view.get(a.workOrderId)).map((a) => ({ at: a.at, workOrderId: a.workOrderId, from: "AsFound", readings: (a.readings || []).map((r) => {
+  const found = view.list("AsFound", (a) => a.assetId === assetId && view.get(a.workOrderId)).map((a) => ({ at: a.at, workOrderId: a.workOrderId, from: "AsFound", by: doer(a.workOrderId, a.personId), readings: (a.readings || []).map((r) => {
     const sp = r.specId && view.get(r.specId);
     return { step: sp ? sp.step : null, measure: sp ? sp.measure : r.key, value: r.value, unit: sp ? sp.unit : null, inBand: sp ? band(r.value, sp.lo, sp.hi) : null };
   }) }));
   const seen = new Set();
   return [...runs.reverse().sort(newestFirst("at")), ...found].filter( // the last to finish, the last made on a tie (review 7)
    (j) => !seen.has(j.workOrderId) && seen.add(j.workOrderId))
-    .sort(newestFirst("at")).map(({ at, workOrderId, from, readings }) => ({ date: String(at).slice(0, 10), workOrderId, from, readings }));
+    .sort(newestFirst("at")).map(({ at, workOrderId, from, by, readings }) => ({ date: String(at).slice(0, 10), workOrderId, from, by, readings, cite: workOrderId }));
 }
 
 // What a step asks the person to measure, and the band it is held to: the spec pinned when the job started, else the

@@ -121,6 +121,14 @@ export function assetIsolation(src, assetId) {
   if (open.length < 2) return { ...iso, clash: null };
   return { ...iso, isolated: false, clash: `${open.length} open permits on ${src.get(assetId)?.positionTag || assetId} (${open.map((p) => p.id).join(", ")}): close one` };
 }
+// The open permits with no asset that still cover an asset (fix wave 1, T3): a project's permit, zone-bound, on the asset
+// its project targets (covers "project"), or any such permit in the asset's zone (covers "zone"). assetIsolation keeps
+// reading the asset's own permit only, so step locks and write caps keep their meaning.
+export function coveringPermits(src, asset) {
+  const targets = (pid) => [...(src.get(pid)?.assetIds || []), ...(src.links?.(pid, { rel: "TARGETS", dir: "out" }) || []).map((l) => l.to)];
+  return src.list("Permit", (p) => !p.assetId && p.state === "open").map((p) => ({ p, covers: p.projectId && targets(p.projectId).includes(asset.id) ? "project" : asset.zoneId && p.zoneId === asset.zoneId ? "zone" : null }))
+    .filter((x) => x.covers).sort((a, b) => String(a.p.id).localeCompare(String(b.p.id)));
+}
 
 // The hazard competence a zone asks of anyone working in it (level 1), as the Zone Guard checks presence.
 // shortcut: chemical (Z03, Z09) and electrical (Z10) are not gated: the seed holds no competence for them beyond the

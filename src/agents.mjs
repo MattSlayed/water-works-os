@@ -2,16 +2,16 @@
 // only use the context tools: reads through the acting user's view, function tools, and typed actions under the dial.
 // shortcut: agent logic is deterministic code over the ontology; with ANTHROPIC_API_KEY the Copilot and Ask answers use
 // Claude (src/llm.mjs). Upgrade path: run each spec through the Claude Agent SDK with the same tool wrapper.
-import { LEVELS, catalogueAllows, runningJobOf } from "./actions.mjs";
+import { LEVELS, ACTIONS, catalogueAllows, runningJobOf } from "./actions.mjs";
 import * as F from "./functions.mjs";
 import { baseline } from "./scenes.mjs";
-import { specFor, demoteIfNeeded, objectTime } from "./harness.mjs";
+import { specFor, demoteIfNeeded, objectTime, APPROVER_ROLES } from "./harness.mjs";
 import { rootCause, rcaSummary } from "./rca.mjs";
 import { TEMPLATES } from "./templates.mjs";
 import { manifestFromSpec } from "./studio.mjs";
 import { signalsFor } from "./recommend.mjs";
 import { matchAssets, readValue, authorityOf, rank, decide } from "./specs.mjs";
-import { correctionsFor, jobBrief, readingNeed, pastJobs, specsWithLatest, notesReaching, noteScopeText, verifiedLive } from "./brief.mjs";
+import { correctionsFor, jobBrief, readingNeed, pastJobs, specsWithLatest, notesReaching, noteScopeText, verifiedLive, roleOf } from "./brief.mjs";
 import { paramOf, releasedFor, SETTINGS, V1_SKILL, REASON_LABELS, casesFor, searchSettings, skillFor } from "./agent-release.mjs";
 import { unnamer } from "./kg/tools.mjs";
 import { neededLevel, procedureLevel } from "./boards.mjs";
@@ -85,6 +85,12 @@ export function assetInsight(ctx, assetId, partId) {
   return { asset, part, sensors, alerts, findings, notes, history, deviations, permit, isolated, isolation, hazards: zone ? zone.hazard : null, zone, procedure, allSteps: steps, manual };
 }
 
+// Who approves a proposal, as a role (fix wave 1, T3): its named approver's, else the role its action is for, else the
+// clearance its action needs. And what a process proposal asks for: its target and setpoint or dose, never a job's inputs.
+export const approverRole = (ont, p) => (typeof p.approver === "string" && roleOf(ont, p.approver)) || APPROVER_ROLES[p.action] || `${ACTIONS[p.action]?.minClearance || "technician"} clearance or above`;
+const ASKS = { request_setpoint_change: ["targetId", "setpoint", "value", "unit"], propose_dose_change: ["chemicalId", "change"] };
+export const proposalAsks = (p) => (ASKS[p.action] ? Object.fromEntries(ASKS[p.action].filter((k) => p.params?.[k] != null).map((k) => [k, p.params[k]])) : null);
+
 // One asset's whole job at a viewer's view (plan Phase B, rulings 1-3), for the asset_context tool and the Copilot's
 // Claude context: specs, stock, issues, sourced notes and findings, past as-found readings, safety, the open job's brief
 // and the procedure. Fields are picked, never spread, so no person id rides along, and the brief is built without the
@@ -99,7 +105,9 @@ export function assetContext(ont, viewer, assetId, { now = null, jobs: withJobs 
   const tagOf = (id) => (view.get(id) || {}).positionTag || id;
   const stock = (p) => {
     const s = p.stockItemId && view.get(p.stockItemId);
-    return s ? { source: "StockItem", stockItemId: s.id, onHand: s.onHand, reserved: s.reserved, bin: s.bin, leadDays: s.leadDays } : { source: "Part", onHand: p.stock ?? 0, reserved: p.reserved ?? 0 };
+    // onHand is physical stock, reserved held for a job, free the rest; a Part's stock is already net of its reservations (fix wave 1, T3, B-7)
+    return s ? { source: "StockItem", stockItemId: s.id, onHand: s.onHand, reserved: s.reserved, free: Math.max(0, (s.onHand ?? 0) - (s.reserved ?? 0)), bin: s.bin, leadDays: s.leadDays }
+      : { source: "Part", onHand: (p.stock ?? 0) + (p.reserved ?? 0), reserved: p.reserved ?? 0, free: p.stock ?? 0 };
   };
   // the job to brief (review 1, I1): the one under way, then scheduled or open, then requested; the earlier planned breaks a tie
   const rank = (w) => ({ in_progress: 0, scheduled: 1, open: 1, requested: 2 })[w.state] ?? 3;
@@ -109,18 +117,30 @@ export function assetContext(ont, viewer, assetId, { now = null, jobs: withJobs 
   // medians over the done runs on assets and work orders the viewer sees (as pastJobs); performanceFor names no person for a procedure scope
   const perf = proc && withJobs && F.performanceFor({ procedureId: proc.id }, ont.list("Execution", (e) => !!view.get(e.assetId) && !!view.get(e.workOrderId)), [proc], [], []);
   const { permit, zone } = ins;
+  const isoOut = (i) => ({ isoId: i.isoId ?? null, point: i.point, kind: i.kind || null, state: i.state, verified: F.verifiedIso(i) });
+  // an asset with no Spec (a filter) gets its sensors' alarm bands as its bands (fix wave 1, T3, B-3); values are the readings tool's
+  const specs = specsWithLatest(view, asset.id, { jobs: withJobs });
+  const bands = specs.length ? [] : view.list("Sensor", (x) => x.assetId === asset.id && (x.alarmLo != null || x.alarmHi != null))
+    .map((x) => ({ id: x.id, source: "sensor alarm", sensorTag: x.tag || null, measure: x.name, unit: x.unit || null, lo: x.alarmLo ?? null, hi: x.alarmHi ?? null, cite: x.id }));
   return {
-    asset: { id: asset.id, tag: asset.positionTag, name: asset.name, template: asset.template || null, make: asset.make || null, model: asset.model || null, positionId: asset.positionId || null, zoneId: asset.zoneId || null, state: asset.state || null, criticality: asset.criticality || null },
-    specs: specsWithLatest(view, asset.id, { jobs: withJobs }).map((x) => ({ id: x.id, partName: x.partName, step: x.step, measure: x.measure, unit: x.unit, lo: x.lo, hi: x.hi, target: x.target, condition: x.condition, version: x.version, state: x.state, latest: x.latest })),
+    asset: { id: asset.id, tag: asset.positionTag, name: asset.name, template: asset.template || null, make: asset.make || null, model: asset.model || null, positionId: asset.positionId || null, zoneId: asset.zoneId || null, state: asset.state || null, criticality: asset.criticality || null,
+      ...(asset.runHoursSinceBackwash != null && { runHoursSinceBackwash: asset.runHoursSinceBackwash }) },
+    specs: [...specs.map((x) => ({ id: x.id, partName: x.partName, step: x.step, measure: x.measure, unit: x.unit, lo: x.lo, hi: x.hi, target: x.target, condition: x.condition, version: x.version, state: x.state, latest: x.latest, cite: x.id })), ...bands],
     parts: view.list("Part", (p) => p.assetId === asset.id).map((p) => ({ id: p.id, name: p.name, erpNo: p.erpNo || null, band: p.band || null, stock: stock(p) })),
     openIssues: view.list("Issue", (i) => i.assetId === asset.id && !["done", "dropped"].includes(i.state)).map((i) => ({ id: i.id, title: i.title, state: i.state, at: i.at })),
     // the author is a person: the agents get the role as a label, never a name or id (Phase E ruling 6)
     notes: ins.notes.map((n) => ({ id: n.id, sourceTag: tagOf(n.assetId), step: n.step ?? null, text: n.text, at: n.at, verified: !!n.verified, scope: n.scope || null, by: ont.get(n.authorId)?.role?.replace(/_/g, " ") || n.authorLabel || null })),
-    findings: ins.findings.map((f) => ({ id: f.id, sourceTag: tagOf(f.assetId), partName: f.partName, text: f.text, at: f.at, workOrderId: f.workOrderId || null })),
+    // verified, and who verified and wrote it, as roles (fix wave 1, T3, B-8): verifiedBy is a person id or a role word
+    findings: ins.findings.map((f) => ({ id: f.id, sourceTag: tagOf(f.assetId), partName: f.partName, text: f.text, at: f.at, workOrderId: f.workOrderId || null, verified: !!f.verified,
+      verifiedBy: roleOf(ont, f.verifiedBy) || (f.verifiedBy && !ont.get(f.verifiedBy) ? String(f.verifiedBy).replace(/_/g, " ") : null), by: roleOf(ont, f.authorId) || f.authorRole?.replace(/_/g, " ") || null, cite: f.id })),
     asFound: jobs,
+    // deviations are past jobs' (R2): only with jobs (fix wave 1, T3, B-4)
+    ...(withJobs && { deviations: ins.deviations.map((d) => ({ id: d.id, targetId: d.targetId || null, finding: d.finding || null, disposition: d.disposition || null, state: d.state, at: d.at || null, cite: d.id })) }),
     safety: {
       zone: zone ? { id: zone.id, name: zone.name } : null, hazard: ins.hazards,
-      permit: permit ? { id: permit.id, kind: permit.kind || null, state: permit.state, isolations: (permit.isolations || []).map((i) => ({ isoId: i.isoId ?? null, point: i.point, kind: i.kind || null, state: i.state, verified: F.verifiedIso(i) })) } : null,
+      permit: permit ? { id: permit.id, kind: permit.kind || null, state: permit.state, isolations: (permit.isolations || []).map(isoOut) } : null,
+      // every open zone-bound or project permit that covers the asset (fix wave 1, T3, C-4)
+      zonePermits: F.coveringPermits(view, asset).map(({ p, covers }) => ({ id: p.id, kind: p.kind || null, state: p.state, covers, projectId: p.projectId || null, zoneId: p.zoneId || null, opened: p.opened || null, expires: p.expires || null, isolations: (p.isolations || []).map(isoOut), cite: p.id })),
       isolated: ins.isolated,
       isolationPoints: view.list("IsolationPoint", (x) => x.assetId === asset.id).sort((a, b) => a.order - b.order).map((x) => ({ id: x.id, order: x.order, point: x.point, kind: x.kind })),
       pack: safetyPack(view, asset, { workOrderId: open?.id ?? null, ...(now ? { today: String(now).slice(0, 10) } : {}) }) // Phase C ruling 1
@@ -129,13 +149,15 @@ export function assetContext(ont, viewer, assetId, { now = null, jobs: withJobs 
     manual: view.list("Document", (d) => d.kind === "OEM" && !!asset.template && d.template === asset.template && (!d.assetId || d.assetId === asset.id)).sort((x, y) => String(x.title).localeCompare(String(y.title)))
       .flatMap((d) => view.list("Chunk", (c) => c.documentId === d.id).sort((x, y) => x.order - y.order).map((c) => ({ heading: c.heading, cite: c.id }))),
     brief: open ? { workOrderId: open.id, lines: brief ? brief.lines : [] } : null,
-    openWork: openWork.map((w) => ({ id: w.id, title: w.title || null, state: w.state, planned: w.planned || null })),
+    openWork: openWork.map((w) => ({ id: w.id, title: w.title || null, state: w.state, planned: w.planned || null, cite: w.id })),
+    // what waits on a person for this asset: what each asks for and who approves it (fix wave 1, T3, B-9)
+    openProposals: view.list("Proposal", (p) => p.assetId === asset.id && p.state === "open").map((p) => ({ id: p.id, action: p.action, state: p.state, created: p.created || null, asks: proposalAsks(p), approverRole: approverRole(ont, p), cite: p.id })),
     // the work order a job is under way on, whoever runs it, so the card offers no Start (review 2, M-2); no person, no Execution
     underWay: (() => { const ex = ont.list("Execution", (e) => e.assetId === asset.id && e.state === "running" && !["closed", "cancelled"].includes(ont.get(e.workOrderId)?.state))[0];
       return ex ? (view.get(ex.workOrderId) ? ex.workOrderId : "another work order") : null; })(),
     procedure: proc ? {
       id: proc.id, title: proc.title, version: proc.version, documentId: proc.documentId || null,
-      steps: proc.steps.map((st) => ({ id: st.id, step: st.step, text: st.text, hazard: st.hazard || null, intrusive: !!st.intrusive, requires: st.requires || null, expectedMinutes: st.expectedMinutes ?? null, partNames: st.partNames || [] })),
+      steps: proc.steps.map((st) => ({ id: st.id, step: st.step, text: st.text, hazard: st.hazard || null, intrusive: !!st.intrusive, requires: st.requires || null, expectedMinutes: st.expectedMinutes ?? null, partNames: st.partNames || [], cite: `${proc.id}#${st.id}` })),
       medians: !perf ? [] : perf.steps.map((x) => ({ step: x.step, expectedMinutes: x.expected, medianMinutes: x.median }))
     } : null
   };

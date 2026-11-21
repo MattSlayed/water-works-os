@@ -34,9 +34,11 @@ const readBody = (req) => new Promise((resolve, reject) => {
   req.on("error", reject);
 });
 
+// plantTime(): the plant clock, stamped on every tool result as plantTime, so an assistant judges due dates by plant time,
+// never its own date (fix wave 1, T3, B-2).
 // onUse(kind, ref): called before each tools/call and resources/read (the caller audits). stepUp(res, scope): answers a
 // tool that needs a scope the token lacks (an Error with .scope), as the resource server's 403 insufficient_scope.
-export async function handleMcp(req, res, { tools, viewer, resources = NO_RESOURCES, onUse = null, stepUp = null }) {
+export async function handleMcp(req, res, { tools, viewer, resources = NO_RESOURCES, onUse = null, stepUp = null, plantTime = null }) {
   if (req.method !== "POST") return reply(res, 405, { error: "POST only" }, { allow: "POST" });
   let msg;
   try { msg = JSON.parse(await readBody(req)); } catch (e) {
@@ -78,7 +80,8 @@ export async function handleMcp(req, res, { tools, viewer, resources = NO_RESOUR
     if (!tool) return fail(res, 200, id, -32602, `Unknown tool: ${String(params?.name).slice(0, 80)}`);
     onUse?.("tools/call", tool.name);
     try {
-      const text = JSON.stringify(await tool.run(params.arguments ?? {}, viewer));
+      const out = await tool.run(params.arguments ?? {}, viewer);
+      const text = JSON.stringify(plantTime && out && typeof out === "object" && !Array.isArray(out) ? { plantTime: plantTime(), ...out } : out);
       return ok({ content: [{ type: "text", text: viewer?.outside ? `${NOTICE}\n${text}` : text }] });
     } catch (e) {
       if (e?.scope && stepUp) return stepUp(res, e.scope);

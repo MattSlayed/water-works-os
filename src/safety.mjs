@@ -2,7 +2,7 @@
 // G2), step hazards, JSA and PPE, the lifting plan with the register's gear and certificates, and the MSDS, with what keeps
 // it from being complete. src is a view or an agent's context (anything with get and
 // list), so the pack holds only what its reader sees. Fields are picked, never spread: no person and no Execution.
-import { currentProcedure, assetIsolation, pointIso } from "./functions.mjs";
+import { currentProcedure, assetIsolation, pointIso, coveringPermits } from "./functions.mjs";
 
 const LIFT = /\blift/i;
 // the current documents of the asset's make and model of these kinds, held on no other asset, and their chunks
@@ -16,6 +16,8 @@ export function safetyPack(src, asset, { workOrderId = null, today = new Date().
   const tag = asset.positionTag || asset.id;
   // two open permits are a gap of their own, never read as the first (G2 review round 2)
   const iso = assetIsolation(src, asset.id), permit = iso.permit;
+  // a zone-bound or project permit is never reported as no permit (fix wave 1, T3, C-4)
+  const zonePermits = coveringPermits(src, asset).map(({ p, covers }) => ({ id: p.id, kind: p.kind || null, covers, projectId: p.projectId || null, zoneId: p.zoneId || null, expires: p.expires || null, cite: p.id }));
   const points = src.list("IsolationPoint", (x) => x.assetId === asset.id).sort((a, b) => a.order - b.order);
   const missing = new Set(iso.missing), unverified = new Set(iso.unverified);
   // a valve's P&ID: the other valves on its filter in the same plant model
@@ -36,7 +38,7 @@ export function safetyPack(src, asset, { workOrderId = null, today = new Date().
     ...(iso.clash ? [iso.clash] : []),
     ...(points.length ? [] : [`no isolation list for ${tag}`]),
     ...(jsaDoc ? [] : [`no JSA for ${asset.template ? asset.template.replace(/_/g, " ") : tag}`]),
-    ...(permit ? [] : ["no open permit"]),
+    ...(permit ? [] : zonePermits.length ? [`only a zone or project permit is open here (${zonePermits.map((p) => p.id).join(", ")}): a job on ${tag} needs its own`] : ["no open permit"]),
     ...(permit && points.length && missing.size ? [`${missing.size} of ${points.length} isolations not applied`] : []),
     ...(permit && points.length && unverified.size ? [`${unverified.size} of ${points.length} isolations not verified`] : []),
     ...(permit && !points.length && !iso.isolated ? [iso.unverified.length ? "the isolation is not verified by a second person" : "no isolation applied on the permit"] : []),
@@ -45,11 +47,11 @@ export function safetyPack(src, asset, { workOrderId = null, today = new Date().
   ];
   return {
     assetId: asset.id, tag, workOrderId,
-    permit: permit ? { id: permit.id, kind: permit.kind || null, state: permit.state } : null,
+    permit: permit ? { id: permit.id, kind: permit.kind || null, state: permit.state } : null, zonePermits,
     isolation: points.map((x) => ({ id: x.id, order: x.order, point: x.point, kind: x.kind || null, applied: !!permit && !missing.has(x.id), verified: !!permit && !missing.has(x.id) && !unverified.has(x.id),
       verifiedIn: !!permit && pointIso(permit, x)?.verifiedBy === "ODOO" ? "Odoo" : null })), // no person: only where it was verified
     pid,
-    hazards: steps.filter((st) => st.hazard).map((st) => ({ step: st.step, hazard: st.hazard, permit: !!st.requires?.permit, isolation: !!st.requires?.isolation })),
+    hazards: steps.filter((st) => st.hazard).map((st) => ({ step: st.step, hazard: st.hazard, permit: !!st.requires?.permit, isolation: !!st.requires?.isolation, cite: `${proc.id}#${st.id}` })),
     zoneHazard: src.get(asset.zoneId)?.hazard || null,
     jsa: jsaDoc ? { id: jsaDoc.id, title: jsaDoc.title, hazards: jsaLines.filter((x) => /^Hazard \d+:/.test(x)), cite: jsaChunk?.id || jsaDoc.id } : null,
     ppe: ppe ? { text: ppe.replace(/^PPE:\s*/, ""), cite: jsaChunk.id } : null,

@@ -1029,7 +1029,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
         // each call and read is audited as the persona; the carve-out keeps no state, so it logs the row too (Cloud Logging)
         const onUse = (kind, ref) => { const row = audit.append({ actor: v.id, actorKind: "mcp-client", signedIn: v.signedIn ?? null, clientId: v.outside?.clientId ?? null, action: `mcp.${kind}`, ref }); if (mcpOnly) console.log(JSON.stringify({ mcpAudit: row })); };
         const stepUp = (r, scope) => { const e = mcpAuth.stepUp(scope); r.writeHead(e.status, { "content-type": "application/json", ...e.headers }); r.end(JSON.stringify({ error: e.message })); };
-        return await handleMcp(req, res, { tools: mcpTools, viewer: v, resources: mcpResources, onUse, stepUp });
+        return await handleMcp(req, res, { tools: mcpTools, viewer: v, resources: mcpResources, onUse, stepUp, plantTime: () => tel.now() });
       }
       // The chat stub's webhook: the sender is the channel member, not a console user.
       // shortcut: header-trusted sender, like x-acting-user; a real WhatsApp webhook verifies Meta's signature.

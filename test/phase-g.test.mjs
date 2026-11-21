@@ -99,12 +99,13 @@ describe("G1a", () => {
   });
 
   describe("over MCP", () => {
+    const unstamp = (d) => { if (!d || typeof d !== "object" || Array.isArray(d)) return d; const { plantTime, ...rest } = d; assert.equal(typeof plantTime, "string", "every MCP result says the plant time (fix wave 1, T3)"); return rest; };
     let srv, base;
     before(async () => { srv = createServer(sys); await new Promise((r) => srv.listen(0, "127.0.0.1", r)); base = `http://127.0.0.1:${srv.address().port}`; });
     after(() => srv.close());
     const call = async (as, name, args) => {
       const res = await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json", "x-acting-user": as }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) });
-      return JSON.parse((await res.json()).result.content[0].text);
+      return unstamp(JSON.parse((await res.json()).result.content[0].text));
     };
     test("the same rule", async () => {
       assert.equal((await call("P-028", "get", { id: "EXE-H01" })).item.by, "millwright");

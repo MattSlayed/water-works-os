@@ -57,7 +57,7 @@ test("no or unknown viewer is 401", async () => {
 });
 
 test("clearance holds over MCP", async () => {
-  assert.deepEqual((await call("get", { id: CLB })).data, { found: false });
+  assert.deepEqual((await call("get", { id: CLB })).data, { plantTime: sys.tel.now(), found: false }); // every MCP result says the plant time (fix wave 1, T3)
   assert.equal((await call("get", { id: CLB }, { as: personWith("supervisor") })).data.found, true);
 });
 

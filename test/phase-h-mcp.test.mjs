@@ -54,8 +54,9 @@ const mcp = async (method, params = {}, { bearer = token(), at = base, headers =
 const call = async (name, args, opts) => {
   const r = await mcp("tools/call", { name, arguments: args }, opts);
   const text = r.json?.result?.content?.[0]?.text;
-  return { ...r, text, data: text && JSON.parse(text.slice(text.indexOf("\n") + 1)) };
+  return { ...r, text, data: text && unstamp(JSON.parse(text.slice(text.indexOf("\n") + 1))) };
 };
+const unstamp = (d) => { if (!d || typeof d !== "object" || Array.isArray(d)) return d; const { plantTime, ...rest } = d; assert.equal(typeof plantTime, "string", "every MCP result says the plant time (fix wave 1, T3)"); return rest; };
 const act = async (as, action, params, at = base) => {
   const res = await fetch(`${at}/api/actions/${action}`, { method: "POST", headers: { "content-type": "application/json", "x-acting-user": as }, body: JSON.stringify({ params }) });
   return { status: res.status, json: await res.json() };

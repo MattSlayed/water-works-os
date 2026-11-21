@@ -8,10 +8,12 @@ import { lintCypher } from "./cypher-lint.mjs";
 import { labelOf, sameRel } from "./backend-memory.mjs";
 import { projectIndicators } from "../project-indicators.mjs";
 import { aboutIds } from "../boards.mjs";
-import { assetContext } from "../agents.mjs";
+import { assetContext, approverRole, proposalAsks } from "../agents.mjs";
 import { readingNeed } from "../brief.mjs";
 
 const EVENT_KINDS = ["Alert", "WorkOrder", "Sample"], RECORD_KINDS = ["Execution", "Message"];
+// asked for by name only, never by default: a deviation is a past job's (R2), so sees() drops it for a role without job history (fix wave 1, T3, B-4)
+const ASKED_KINDS = ["Deviation"];
 // G1a (product owner, 2026-11-20): a chat, its messages and a job are KG records for a viewer whose own view holds them
 // (their audience, as the UI reads them; a manager with an id holds all, the board agent none), shaped by record() below
 const READABLE = new Set(["Channel", "Message", "Execution"]);
@@ -59,11 +61,12 @@ const pastJob = (o, view) => o.type === "AsFound" || o.type === "Deviation" || p
 const COMMON = ["id", "type", "kind", "assetId", "state", "cite", "label", "score", "rel", "dir"];
 // a permit stays visible (a process controller must know a pump is under permit) without the job's wait hours or notes
 const PLAIN = { WorkOrder: new Set([...COMMON, "title", "priority", "requested", "planned", "closed", "permitId", "source"]),
-  Permit: new Set([...COMMON, "zoneId", "workOrderId", "projectId", "opened", "closed", "expires", "isolations"]),
+  Permit: new Set([...COMMON, "zoneId", "workOrderId", "projectId", "opened", "closed", "expires", "isolations", "covers"]),
   PermitRequest: new Set([...COMMON, "zoneId", "workOrderId", "permitId", "at", "issuedAt"]),
   // an audit record or a proposal carries its action's inputs (a reading, a note, hours): without them by default (round 5)
   Decision: new Set([...COMMON, "action", "at", "actorKind", "objects", "reversed", "reversedBy"]),
-  Proposal: new Set([...COMMON, "action", "actorKind", "created", "resolvedAt"]) };
+  // what a setpoint or dose proposal asks for and who approves it are not a job's inputs (fix wave 1, T3, B-9)
+  Proposal: new Set([...COMMON, "action", "actorKind", "created", "resolvedAt", "asks", "approverRole"]) };
 // Deny by default (review round 6: six rounds each found job data copied onto one more type): a role without job history
 // reads only these plant, operations, safety, compliance and finance types, with the job-linked and unverified ones still
 // out; WaterOS's own workflow records (learned cases, shadow actions, drafts...; decisions and proposals since round 10 with PLAIN fields) and any type added
@@ -251,6 +254,10 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
   // a phone number in chat text or a step note (+27 60 000 1031, 060 000 1031) goes; readings and dates have no leading 0 or + (review M1)
   // shortcut: SA-shaped numbers only (a leading + or 0, 9 to 13 digits); widen if foreign numbers show up in chats
   const unphone = (s) => String(s).replace(/(?<![\p{L}\p{N}])(?:\+\d{1,3}|0)[\s-]?\(?\d{2,3}\)?(?:[\s-]?\d){6,8}(?!\p{N})/gu, "[withheld]");
+  // fields derived for the tools (fix wave 1, T3): a work order's assignee as a role, only to a viewer allowed past jobs (R2),
+  // since scrub drops the person id; a proposal's ask and its approver's role
+  const derived = (view, o) => o.type === "WorkOrder" && o.assigneeId && !noJobs(view) ? { ...o, assigneeRole: who(o.assigneeId) }
+    : o.type === "Proposal" ? { ...o, asks: proposalAsks(o), approverRole: approverRole(ont, o) } : o;
   const inBand = (v, n) => (v == null || n?.lo == null || n?.hi == null ? null : v >= n.lo && v <= n.hi);
   // a job as its step records, a message as its text, a chat as its kind and members' roles: never an address, a person id
   // or the audience (G1a); scrub still runs over all of it
@@ -337,7 +344,7 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
     },
     {
       name: "get",
-      description: "One object by id, tag, KKS or canonical name. Retired ids say so, with the crosswalk entry.",
+      description: "One object by id, tag, KKS or canonical name. Retired ids say so, with the crosswalk entry. A work order names who it is assigned to as assigneeRole (a role, where your role reads past jobs); a proposal says what it asks for (asks) and the role that approves it (approverRole).",
       inputSchema: schema({ id: str }, ["id"]),
       async run({ id }, viewer) {
         stepUp(viewer, RECORD_ID.test(String(id ?? "")));
@@ -345,7 +352,7 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
         // a private record is WaterOS-only (never sent to Atlas): read through the view whichever backend answers
         if (mine && READABLE.has(mine.type)) return { found: true, item: record(view, mine) };
         const o = await backend.get(rid || id);
-        if (o && sees(view, o.id)) return { found: true, item: o.type === "Board" ? scrub(view, boardHead(o)) : quotesBoard(ont, viewer, o) ? (({ brief, answer, ...s }) => ({ ...s, cite: o.id, text: QUOTES_BOARD }))(strip(o)) : { ...strip(o), cite: o.id } };
+        if (o && sees(view, o.id)) return { found: true, item: o.type === "Board" ? scrub(view, boardHead(o)) : quotesBoard(ont, viewer, o) ? (({ brief, answer, ...s }) => ({ ...s, cite: o.id, text: QUOTES_BOARD }))(strip(o)) : { ...strip(derived(view, o)), cite: o.id } };
         const ids = (crosswalk.retired || []).filter((r) => r === id || r === `POS-${id}`);
         if (!ids.length) return { found: false };
         const canonical = (crosswalk.assets || []).find((a) => a.canonical === id || a.old === id);
@@ -397,8 +404,8 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
     },
     {
       name: "events",
-      description: `Alerts, work orders and samples, optionally for one object or zone and a time window. kinds: ${EVENT_KINDS.join(", ")} (the default), and ${RECORD_KINDS.join(" and ")}: the jobs (step records) and chat messages you are part of, people as role labels.`,
-      inputSchema: schema({ scope: str, from: str, to: str, kinds: { type: "array", items: { enum: [...EVENT_KINDS, ...RECORD_KINDS] } } }),
+      description: `Alerts, work orders and samples, optionally for one object or zone and a time window. kinds: ${EVENT_KINDS.join(", ")} (the default), ${ASKED_KINDS.join(", ")} (only when asked: the deviations raised on a part against its band, where your role reads past jobs), and ${RECORD_KINDS.join(" and ")}: the jobs (step records) and chat messages you are part of, people as role labels. A work order says who it is assigned to as assigneeRole, a role, where your role reads past jobs.`,
+      inputSchema: schema({ scope: str, from: str, to: str, kinds: { type: "array", items: { enum: [...EVENT_KINDS, ...ASKED_KINDS, ...RECORD_KINDS] } } }),
       async run({ scope, from, to, kinds = EVENT_KINDS }, viewer) {
         stepUp(viewer, [].concat(kinds).some((k) => RECORD_KINDS.includes(k)));
         const view = viewFor(ont, viewer), sid = scope ? resolve(view, scope) : null, a = scope ? assetFor(view, scope) : null;
@@ -407,8 +414,8 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
         const when = (o) => o.at || o.takenAt || o.planned || o.closed || o.startedAt || null;
         const inTime = (o) => { const t = Date.parse(when(o)); return (!from || t >= Date.parse(from)) && (!to || t <= Date.parse(to)); };
         const inScope = (o) => !sid || [o.zoneId, o.assetId, o.targetId, o.processUnitId, o.positionId].some((x) => ids.has(x)) || ids.has(view.zoneOf(o.id));
-        const items = kinds.filter((k) => EVENT_KINDS.includes(k) || RECORD_KINDS.includes(k)).flatMap((k) => view.list(k, (o) => inScope(o) && inTime(o)))
-          .map((o) => (READABLE.has(o.type) ? { ...record(view, o), at: when(o) } : { ...strip(o), at: when(o), cite: o.id })).sort((a, b) => String(a.at).localeCompare(String(b.at)));
+        const items = kinds.filter((k) => EVENT_KINDS.includes(k) || ASKED_KINDS.includes(k) || RECORD_KINDS.includes(k)).flatMap((k) => view.list(k, (o) => inScope(o) && inTime(o)))
+          .map((o) => (READABLE.has(o.type) ? { ...record(view, o), at: when(o) } : { ...strip(derived(view, o)), at: when(o), cite: o.id })).sort((a, b) => String(a.at).localeCompare(String(b.at)));
         return { items: kept(view, items) };
       }
     },
@@ -490,12 +497,12 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
     },
     {
       name: "asset_context",
-      description: "Everything about one asset for a maintenance job, at your level, in one call: specs (band, version, latest reading), parts with stock (stores on hand, bin, lead time and reservations, or the part's own count), open issues, field notes and verified findings from it and its make-and-model sisters (each with sourceTag), past as-found readings, permit, isolation points and zone hazard, the open work order's brief, and the released procedure's steps (hazard, permit and isolation, expected minutes) with step medians, the safety pack (safety.pack: the isolation list and which points are applied, step hazards, JSA and PPE, lifting masses and beam SWL, MSDS, and its gaps, each document line cited by chunk id), and the OEM manual chapters to read and cite (manual). asset is an asset id, a position id or a tag such as HLP-B.",
+      description: "Everything about one asset for a maintenance job, at your level, in one call: specs (band, version, latest reading), parts with stock (onHand: physical count; reserved: held for a job; free: onHand less reserved), open issues, field notes and verified findings from it and its make-and-model sisters (each with sourceTag, verified, and its author's role as by), past jobs (asFound: as-found readings, and by: who did it, as a role) and deviations, the asset's own permit and every open zone or project permit that covers it (safety.zonePermits, covers: project or zone), isolation points and zone hazard, the open work order's brief, open work, the open proposals on the asset (what each asks for and approverRole), a filter's runHoursSinceBackwash and, with no specs, its sensors' alarm bands under specs, and the released procedure's steps (hazard, permit and isolation, expected minutes, each with its cite <procedureId>#<stepId> for read) with step medians, the safety pack (safety.pack: the isolation list and which points are applied, step hazards, JSA and PPE, lifting masses and beam SWL, MSDS, and its gaps, each document line cited by chunk id), and the OEM manual chapters to read and cite (manual). asset is an asset id, a position id or a tag such as HLP-B.",
       inputSchema: schema({ asset: str }, ["asset"]),
       async run({ asset }, viewer) {
         const jobs = !viewer?.outside || JOB_HISTORY_ROLES.has(viewer.role);
         const a = assetFor(viewFor(ont, viewer), asset), c = a && assetContext(ont, viewer, a.id, { now: tel.now(), jobs });
-        return c ? { found: true, ...c, ...(!jobs && { withheld: `past jobs (as-found readings, step medians): not part of a ${String(viewer.role).replace(/_/g, " ")}'s work` }), cite: a.id } : { found: false };
+        return c ? { found: true, ...c, ...(!jobs && { withheld: `past jobs (as-found readings, who did them, step medians, deviations): not part of a ${String(viewer.role).replace(/_/g, " ")}'s work` }), cite: a.id } : { found: false };
       }
     },
     {

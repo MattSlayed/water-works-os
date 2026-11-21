@@ -80,7 +80,8 @@ export function createCopilot({ ont, tel, actions, runtime, llm = askClaude }) {
     if (whole.length) return whole;
     return parts.filter((p) => { const last = plain(p.name).split(/\s+/).pop(); return last.length >= 4 && word(last).test(text); });
   }
-  const partLine = (p) => `${p.name}: ${p.erpNo}, ${p.stock ?? 0} in stores${p.reserved ? `, ${p.reserved} reserved` : ""}`;
+  // a part's stock is already net of its reservations: say free and reserved, never "0 in stores, 1 reserved" (fix wave 1, T3, B-7)
+  const partLine = (p) => `${p.name}: ${p.erpNo}, ${p.stock ?? 0} free in stores${p.reserved ? `, ${p.reserved} more reserved for a job` : ""}`;
 
   // A number is a likely reading only near its part's band: "Is 4.5 the alarm limit?" is no 110 mm bore.
   const likelyReading = (q, band) => (q.match(/\d+\.\d+/g) || []).map(Number).find((v) => v >= band.lo / 2 && v <= band.hi * 2);

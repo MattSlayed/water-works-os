@@ -51,12 +51,12 @@ test("asset_context on the seed: specs, parts held on the part, sourced notes an
   const sleeve = r.specs.find((s) => s.measure === "Sleeve OD");
   assert.deepEqual([sleeve.lo, sleeve.hi, sleeve.unit, sleeve.version, sleeve.step], [64.97, 65, "mm", 1, 8]);
   assert.ok("latest" in sleeve);
-  assert.deepEqual(r.parts.find((p) => p.name === "Wear ring").stock, { source: "Part", onHand: 2, reserved: 0 });
+  assert.deepEqual(r.parts.find((p) => p.name === "Wear ring").stock, { source: "Part", onHand: 2, reserved: 0, free: 2 });
   assert.equal(r.notes.find((n) => n.id === "KN-H03").sourceTag, "HLP-C");
   assert.equal(r.findings.find((f) => f.id === "FND-002").sourceTag, "HLP-B");
   assert.equal(r.findings.find((f) => f.id === "FND-001").sourceTag, "HLP-A");
   // the job Nomsa's view cannot see as an Execution still reaches her as a person-free summary
-  assert.deepEqual(r.asFound.find((j) => j.workOrderId === "WO-26005"), { date: "2026-07-18", workOrderId: "WO-26005", from: "Execution", readings: [
+  assert.deepEqual(r.asFound.find((j) => j.workOrderId === "WO-26005"), { date: "2026-07-18", workOrderId: "WO-26005", from: "Execution", by: "fitter", cite: "WO-26005", readings: [
     { step: 7, measure: "DE bore diameter", value: 110.018, unit: "mm", inBand: true },
     { step: 8, measure: "Sleeve OD", value: 64.979, unit: "mm", inBand: true },
     { step: 10, measure: "Diametral clearance", value: 0.484, unit: "mm", inBand: true }] });
@@ -93,7 +93,7 @@ test("asset_context reads at the caller's level: an engineer-only note on HLP-B 
 
 test("asset_context after the Odoo sync: stock from the stock item, isolation points and synced as-found", async () => {
   const { run: r } = await sync(), c = await r("asset_context", { asset: "HLP-B" }, NOMSA);
-  assert.deepEqual(c.parts.find((p) => p.name === "Wear ring").stock, { source: "StockItem", stockItemId: "STK-4112", onHand: 6, reserved: 0, bin: "WH/Stores/A-03-1", leadDays: 35 });
+  assert.deepEqual(c.parts.find((p) => p.name === "Wear ring").stock, { source: "StockItem", stockItemId: "STK-4112", onHand: 6, reserved: 0, free: 6, bin: "WH/Stores/A-03-1", leadDays: 35 });
   assert.equal(c.parts.find((p) => p.name === "Baseplate").stock.source, "Part", "a part with no stock item keeps its own count");
   assert.equal(c.safety.isolationPoints.length, 8);
   assert.match(c.safety.isolationPoints[0].point, /MCC-2 feeder 27/);
@@ -134,7 +134,7 @@ test("the Copilot's Claude context carries the procedure steps, the specs and th
   assert.equal(c.procedure.steps[0].hazard, "LOTO");
   assert.equal(c.procedure.steps[0].expectedMinutes, 10);
   assert.ok(c.specs.some((s) => s.measure === "Diametral clearance"));
-  assert.deepEqual(c.parts.find((p) => p.name === "Wear ring").stock, { source: "Part", onHand: 2, reserved: 0 });
+  assert.deepEqual(c.parts.find((p) => p.name === "Wear ring").stock, { source: "Part", onHand: 2, reserved: 0, free: 2 });
 });
 
 // ---- Phase B review round 1 ----

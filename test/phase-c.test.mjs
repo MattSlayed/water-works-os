@@ -95,7 +95,8 @@ test("C2 (G1): HLP-B's pack holds the list, step hazards, JSA and PPE, lifting a
   assert.equal(pack.msds.length, 4);
   assert.ok(pack.msds.every((m) => o.get(m.cite)?.type === "Chunk"));
   assert.deepEqual(pack.pid, []);
-  assert.deepEqual(pack.gaps, ["no open permit"]);
+  // Z07 holds the reservoir project's zone-bound permit: reported, never "no open permit" (fix wave 1, T3, C-4)
+  assert.deepEqual(pack.gaps, ["only a zone or project permit is open here (PTW-PRJ-2): a job on HLP-B needs its own"]);
   assert.equal(pack.complete, false);
   noPerson(s, pack);
   // asset_context carries it, for both agents
@@ -122,7 +123,7 @@ test("C2 (G1): a valve's pack has its filter's valves from the P&ID, its JSA and
   assert.match(pack.jsa.title, /Butterfly valve/);
   assert.ok(pack.lifting.masses.some((m) => /28 kg/.test(m.text)));
   const seed = createSystem({ seed: 7 }), sp = safetyPack(seed.ont.view({ id: "P-028", clearance: "technician" }), seed.ont.get(HLPB));
-  assert.deepEqual(sp.gaps, ["no isolation list for HLP-B", "no JSA for centrifugal pump", "no open permit", "no lifting register"]);
+  assert.deepEqual(sp.gaps, ["no isolation list for HLP-B", "no JSA for centrifugal pump", "only a zone or project permit is open here (PTW-PRJ-2): a job on HLP-B needs its own", "no lifting register"]);
   assert.ok(sp.hazards.length > 0);
 });
 
@@ -150,7 +151,7 @@ test("C2 (G1): the Work Pack draft carries the safety pack as data and a Safety 
   const d = o.list("Draft", (x) => x.kind === "work-pack")[0];
   assert.equal(d.data.safetyPack.isolation.length, 8);
   assert.equal(d.data.safetyPack.workOrderId, d.aboutId);
-  assert.match(d.body, /\nSafety: 8 isolation points \(0 applied\); JSA: JSA template: Split-case pump HSC 350-500; gaps: no open permit/);
+  assert.match(d.body, /\nSafety: 8 isolation points \(0 applied\); JSA: JSA template: Split-case pump HSC 350-500; gaps: only a zone or project permit is open here \(PTW-PRJ-2\)/);
 });
 
 // ---- C3 (G1): the safety card and the chip ----
@@ -183,7 +184,7 @@ test("C3 (G1): the Safety pack chip is enabled; on a board it adds the safety ca
   assert.deepEqual(chipCard("safety", ctx), { kind: "safety", ref: { ids: [HLPB] } });
   assert.equal(chipSubject({ origin: null, cards: [{ kind: "safety", ref: { ids: [HLPB] } }] }), HLPB);
   const html = safetyHtml(ctx.safety.pack, esc);
-  assert.match(html, /Not complete: no open permit/);
+  assert.match(html, /Not complete: only a zone or project permit is open here \(PTW-PRJ-2\)/);
   assert.match(html, /MCC-2 feeder 27/);
   assert.match(html, /JSA template: Split-case pump HSC 350-500/);
   assert.match(html, /upper casing 410 kg/);

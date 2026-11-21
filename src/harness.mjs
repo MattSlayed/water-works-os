@@ -207,6 +207,8 @@ const EFFECTS = {
   post_invoice_match: "Posts the invoice against the PO shown in the ERP, which queues it for payment."
 };
 export const expectedEffect = (action) => EFFECTS[action] || `Applies ${words(action)} with the parameters shown.`;
+// the role that approves a proposal of these actions when it names no approver: the one its effect is for (fix wave 1, T3)
+export const APPROVER_ROLES = { request_setpoint_change: "process controller", propose_dose_change: "process controller" };
 
 export function approvalTerms(spec, nowIso) {
   const s = spec || {}, win = s.escalateAfterMin || null;
