@@ -20,18 +20,19 @@ import { WORKS_MAILBOX, DOSE_SHEET } from "./connectors/engineering.mjs";
 import { safetyPack } from "./safety.mjs";
 
 const v = (s) => ({ version: "1.0.0", owner: "P-002", ...s }); // P-002, a reliability engineer, owns the default agents (agents design §4.1)
+// a capability card (floor story design §2): delegable specs name the scope keys they take and, in one sentence, when to use them
 export const AGENT_SPECS = [
   v({ name: "Shift Handover", purpose: "Draft the shift handover: process, alerts, filters, assets out of service, permits, chemicals, incoming crew", trigger: { kind: "schedule", every: "30 min before shift" }, tools: ["draft_document"], autonomy: { draft_document: "act" } }),
-  v({ name: "Process Watch", purpose: "Watch filters, dosing and disinfection; alert on breakthrough risk and dose loss; propose backwash", trigger: { kind: "schedule", every: "5 min" }, tools: ["raise_alert", "request_setpoint_change"], autonomy: { raise_alert: "act", request_setpoint_change: "propose" } }),
-  v({ name: "Asset Watch", purpose: "Run failure-risk models on rotating assets and raise alerts", trigger: { kind: "schedule", every: "15 min" }, tools: ["raise_alert"], autonomy: { raise_alert: "act" } }),
+  v({ name: "Process Watch", scopeKeys: [], whenToUse: "Use it to check the filters, dosing and disinfection across the plant right now.", purpose: "Watch filters, dosing and disinfection; alert on breakthrough risk and dose loss; propose backwash", trigger: { kind: "schedule", every: "5 min" }, tools: ["raise_alert", "request_setpoint_change"], autonomy: { raise_alert: "act", request_setpoint_change: "propose" } }),
+  v({ name: "Asset Watch", delegable: true, scopeKeys: ["assetId"], whenToUse: "Use it to ask how likely a rotating asset is to fail and why.", purpose: "Run failure-risk models on rotating assets and raise alerts", trigger: { kind: "schedule", every: "15 min" }, tools: ["raise_alert"], autonomy: { raise_alert: "act" } }),
   v({ name: "Maintenance Triage", purpose: "Price the consequence of an alert (supply, storage, compliance) and rank it", trigger: { kind: "event", on: "Alert raised" }, tools: ["rank_alert"], autonomy: { rank_alert: "act" } }),
   v({ name: "Work Pack", purpose: "Request a corrective work order and draft its work pack from the SOP, history and findings", trigger: { kind: "event", on: "Alert ranked" }, tools: ["create_work_order", "draft_document"], autonomy: { create_work_order: "act", draft_document: "act" } }),
-  v({ name: "Parts Readiness", purpose: "Reserve likely parts for a work order; requisition what is out of stock; watch chemical reorder points", trigger: { kind: "event", on: "Work order requested" }, tools: ["reserve_parts", "raise_purchase_requisition"], autonomy: { reserve_parts: "act", raise_purchase_requisition: "propose" } }),
-  v({ name: "Scheduler", purpose: "Propose the best competent, available technician and a window", trigger: { kind: "event", on: "Work order requested" }, tools: ["schedule_work"], autonomy: { schedule_work: "propose" } }),
-  v({ name: "Technician Copilot", purpose: "On-scene situational insight and guided troubleshooting at an asset or part", trigger: { kind: "event", on: "Part tagged or selected" }, tools: ["record_reading", "tag_part", "raise_deviation", "reserve_parts"], autonomy: { record_reading: "act", tag_part: "act", raise_deviation: "propose", reserve_parts: "propose" } }),
+  v({ name: "Parts Readiness", delegable: true, scopeKeys: ["workOrderId"], whenToUse: "Use it to ask which parts a work order needs and whether they are in stock.", purpose: "Reserve likely parts for a work order; requisition what is out of stock; watch chemical reorder points", trigger: { kind: "event", on: "Work order requested" }, tools: ["reserve_parts", "raise_purchase_requisition"], autonomy: { reserve_parts: "act", raise_purchase_requisition: "propose" } }),
+  v({ name: "Scheduler", delegable: true, scopeKeys: ["workOrderId"], whenToUse: "Use it to ask who is competent and free to do a work order, and when.", purpose: "Propose the best competent, available technician and a window", trigger: { kind: "event", on: "Work order requested" }, tools: ["schedule_work"], autonomy: { schedule_work: "propose" } }),
+  v({ name: "Technician Copilot", delegable: true, scopeKeys: ["assetId"], whenToUse: "Use it for on-scene insight and troubleshooting steps at one asset.", purpose: "On-scene situational insight and guided troubleshooting at an asset or part", trigger: { kind: "event", on: "Part tagged or selected" }, tools: ["record_reading", "tag_part", "raise_deviation", "reserve_parts"], autonomy: { record_reading: "act", tag_part: "act", raise_deviation: "propose", reserve_parts: "propose" } }),
   v({ name: "Debrief", purpose: "Ask targeted close-out questions and capture findings", trigger: { kind: "event", on: "Work order closing" }, tools: ["draft_document"], autonomy: { draft_document: "act" } }),
   v({ name: "Shift Cover", purpose: "Check Reg. 3630 process-controller class and lapsing competence for the next shift", trigger: { kind: "schedule", every: "daily and on roster change" }, tools: ["draft_document", "notify", "raise_alert"], autonomy: { draft_document: "act", notify: "act", raise_alert: "act" } }),
-  v({ name: "Permit Guard", purpose: "Check people in hazardous zones against competence and permits", trigger: { kind: "event", on: "Presence or permit change" }, tools: ["raise_alert", "notify"], autonomy: { raise_alert: "act", notify: "act" } }),
+  v({ name: "Permit Guard", scopeKeys: [], whenToUse: "Use it to check who is in a hazardous zone without the competence or permit for it.", purpose: "Check people in hazardous zones against competence and permits", trigger: { kind: "event", on: "Presence or permit change" }, tools: ["raise_alert", "notify"], autonomy: { raise_alert: "act", notify: "act" } }),
   v({ name: "Drop Pack", purpose: "Keep the Blue Drop evidence pack current and list gaps", trigger: { kind: "schedule", every: "daily" }, tools: ["draft_document"], autonomy: { draft_document: "act" } }),
   v({ name: "Ask", purpose: "Answer questions about the works from the ontology", trigger: { kind: "manual" }, tools: [], autonomy: {} }),
   v({ name: "Chat Intake", purpose: "Turn a message on the works number into job steps, readings, issues, field notes and progress claims, and reply once", trigger: { kind: "event", on: "Inbound message" }, tools: ["start_execution", "complete_step", "raise_issue", "add_knowledge_note", "record_progress_claim", "send_message", "raise_deviation"], autonomy: { start_execution: "act", complete_step: "act", raise_issue: "act", add_knowledge_note: "act", record_progress_claim: "act", send_message: "act", raise_deviation: "propose" } }),
@@ -39,8 +40,8 @@ export const AGENT_SPECS = [
   v({ name: "Project Watch", purpose: "Keep projects and contracts visible: flag quiet ones daily and post a weekly status to the project group", trigger: { kind: "schedule", every: "daily; Fridays from 15:00 for the weekly status" }, tools: ["send_message", "notify"], autonomy: { send_message: "act", notify: "act" } }),
   v({ name: "Procedure Steward", purpose: "Point engineers at procedure steps that run long or collect notes and issues, and put each verified note's step change to the SOP authors", trigger: { kind: "schedule", every: "weekly" }, tools: ["notify", "record_suggestion"], autonomy: { notify: "act", record_suggestion: "act" } }),
   v({ name: "Geo Watch", purpose: "Watch the dam and catchment in each new scene; raise and triage index anomalies and extent changes; ask for a raw-water sample", trigger: { kind: "event", on: "Scene ingested" }, tools: ["record_detection", "raise_alert", "propose_dose_change", "start_sampling_round", "notify"], autonomy: { record_detection: "act", raise_alert: "act", propose_dose_change: "propose", start_sampling_round: "propose", notify: "act" } }),
-  v({ name: "Root Cause", purpose: "Explain an alert: rank the local and upstream causes from the process graph, the region and history, with their evidence and the hypotheses rejected", trigger: { kind: "event", on: "Alert ranked high" }, tools: ["draft_document"], autonomy: { draft_document: "act" } }),
-  v({ name: "Tag Matcher", purpose: "Match historian tags to positions and report unmatched keys", trigger: { kind: "event", on: "Connector import" }, tools: ["draft_document"], autonomy: { draft_document: "act" } }),
+  v({ name: "Root Cause", delegable: true, scopeKeys: ["targetId", "alertId"], whenToUse: "Use it to explain why an alert fired or an asset misbehaves, with ranked causes and their evidence.", purpose: "Explain an alert: rank the local and upstream causes from the process graph, the region and history, with their evidence and the hypotheses rejected", trigger: { kind: "event", on: "Alert ranked high" }, tools: ["draft_document"], autonomy: { draft_document: "act" } }),
+  v({ name: "Tag Matcher", delegable: true, scopeKeys: ["targetId"], whenToUse: "Use it to find historian tags that do not match their plant positions.", purpose: "Match historian tags to positions and report unmatched keys", trigger: { kind: "event", on: "Connector import" }, tools: ["draft_document"], autonomy: { draft_document: "act" } }),
   v({ name: "Recommender", purpose: "Suggest agents from how each person works, shown only to that person, with the evidence", trigger: { kind: "schedule", every: "each plant day" }, tools: ["record_suggestion"], autonomy: { record_suggestion: "act" } }),
   v({ name: "Spec Triage", purpose: "Read mail, files, sheets, drawings and chat for asset specs; propose one answer for the site manager to confirm", trigger: { kind: "schedule", every: "each plant day" },
     tools: ["record_spec_candidates", "update_spec", "withdraw_spec_change"], autonomy: { record_spec_candidates: "act", update_spec: "propose", withdraw_spec_change: "act" }, approver: "P-001",
@@ -933,6 +934,12 @@ export function dropPackEvidence(ctx) {
 const READS = { "m365.mail": ["list"], "m365.files": ["list", "moves"], "m365.teams": ["messages"], "google.mail": ["list"], "google.drive": ["list"], "google.sheets": ["values"],
   erp: ["suppliers", "purchaseOrders", "goodsReceipts", "invoices", "stockItems"], cmms: ["workHistory", "asFound", "documents"] };
 
+// The run as an A2A task (floor story design §7): its state from its status, and its outputs as artifacts.
+const runState = (r) => r.status === "failed" ? "FAILED" : r.status === "skipped" || (r.refusals.length && !r.outputs.length) ? "REJECTED" : r.status === "completed" ? "COMPLETED" : "WORKING";
+// shortcut: an output without its own cites cites the run's first 20 sources; widen when a reader needs the full trace (it is on the run)
+const artifactsOf = (r) => r.outputs.map((o) => ({ data: { action: o.action ?? o.kind ?? null, status: o.status ?? null, ref: o.ref ?? null }, text: o.text ?? (o.action ? `${o.action.replace(/_/g, " ")}: ${o.status}` : null),
+  metadata: { cites: o.cites ?? [...new Set(r.sources.map((s) => s.id))].slice(0, 20) } }));
+
 // state: what state() returned before a restart (src/state.mjs); the runs themselves come back from the ontology.
 export function createRuntime({ ont, tel, actions, audit, connectors = null, state = null }) {
   const specs = new Map(AGENT_SPECS.map((s) => [s.name, structuredClone(s)]));
@@ -977,9 +984,10 @@ export function createRuntime({ ont, tel, actions, audit, connectors = null, sta
         if (!spec.tools.includes(action)) return no(`${action} not in manifest`);
         // the action service applies the decision statement's mode and switches (agents design §4.2, §4.6)
         const autonomy = spec.autonomy[action] || "propose";
-        const r = actions.invoke({ action, params, actor: { kind: "agent", id: spec.name, clearance: opts.actingUser.clearance, onBehalfOf: opts.actingUser.id }, autonomy, runId: run.id, releaseId: run.releaseId, ...meta }); // the AgentRun is saved only after the run ends, so its release rides along
+        const r = actions.invoke({ action, params, actor: { kind: "agent", id: spec.name, clearance: opts.actingUser.clearance, onBehalfOf: opts.actingUser.id }, autonomy, runId: run.id, releaseId: run.releaseId, ...meta, preview: !!opts.preview }); // the AgentRun is saved only after the run ends, so its release rides along
         if (r.hits) run.constraintHits.push(...r.hits);
         if (r.status === "refused") run.refusals.push({ action, reason: r.reason });
+        else if (r.status === "would") run.outputs.push({ action, status: "would", wouldBe: r.wouldBe, ref: null });
         else run.outputs.push({ action, status: r.status, ref: (r.decision || r.proposal || r.shadow).id });
         return call(action, params, { status: r.status, ref: (r.decision || r.proposal || r.shadow || {}).id || null, objects: r.decision ? r.decision.objects : [], reason: r.reason });
       },
@@ -1019,12 +1027,13 @@ export function createRuntime({ ont, tel, actions, audit, connectors = null, sta
     const spec = specs.get(name);
     if (!spec) throw new Error(`unknown agent ${name}`);
     if (!opts0.actingUser) throw new Error("actingUser required");
+    if (String(opts0.actingUser.id).startsWith("BOARD:") && !opts0.preview) throw new Error("a board principal runs agents in preview only");
     // a studio agent runs as the person who built it, whoever starts it: it can never do more than its builder (agents design §6)
     const hs = specFor(ont, name), builder = hs && hs.builderId && ont.get(hs.builderId);
     const opts = builder ? { ...opts0, actingUser: { id: builder.id, kind: "person", clearance: builder.clearance, role: builder.role } } : opts0;
     // the run names its release next to its spec's version, so a v2 run reads as v2 (fix wave 1, T4)
-    const rel = releasedFor(ont, name), r = {
-      id: `RUN-${String(++n).padStart(5, "0")}`, type: "AgentRun", agent: name, version: spec.version, releaseId: rel?.id ?? null, releaseVersion: rel?.version ?? null, trigger: opts.trigger || { kind: "manual" },
+    const rel = releasedFor(ont, name), id = `RUN-${String(++n).padStart(5, "0")}`, r = {
+      id, contextId: opts.contextId || id, ...(opts.preview ? { preview: true } : {}), type: "AgentRun", agent: name, version: spec.version, releaseId: rel?.id ?? null, releaseVersion: rel?.version ?? null, trigger: opts.trigger || { kind: "manual" },
       mission: opts.mission || null, scope: opts.scope || {}, actingUserId: opts.actingUser.id, triggeredBy: opts0.actingUser.id, startedAt: new Date().toISOString(), plantTime: tel.now(),
       read: [], sources: [], calls: [], reasoning: [], outputs: [], refusals: [], constraintHits: [], status: "running"
     };
@@ -1039,10 +1048,13 @@ export function createRuntime({ ont, tel, actions, audit, connectors = null, sta
       r.error = e.message;
     }
     r.endedAt = new Date().toISOString();
+    r.state = runState(r);
+    r.artifacts = artifactsOf(r);
     let audience = opts.audience || (builder ? [builder.id, hs.approver].filter((x) => typeof x === "string") : null);
     for (const o of r.read.map((id) => ont.get(id)).filter((x) => x && x.audience)) audience = audience ? audience.filter((x) => o.audience.includes(x)) : [...o.audience];
     ont.upsert({ ...r, minClearance: opts.actingUser.clearance, audience });
     runs.push(r);
+    if (opts.preview) return r; // a preview writes nothing but its AgentRun: no breach count, no demotion, no chain
     // the harness: a breach is counted, and a bounded agent that misbehaves drops to assisted (agents design §4.2)
     if (hs && r.constraintHits.length) ont.upsert({ id: hs.id, type: "AgentSpec", breaches: (hs.breaches || 0) + 1 });
     const why = demoteIfNeeded(ont, hs, r);

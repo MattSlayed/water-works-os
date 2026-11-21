@@ -143,7 +143,9 @@ export function createOntology({ objects = [], links = [] } = {}) {
   };
   // A viewer sees an object unless it sits in a zone above the viewer's clearance, or names an audience the viewer is not in.
   // { grants: false }: what the viewer sees by right alone, for the gate that decides whether a grant is needed
-  const view = (viewer, { grants = true } = {}) => {
+  const view = (viewer0, { grants = true } = {}) => {
+    // a board principal (BOARD:<id>) is nobody for audiences and grants, whatever its clearance (floor story design §2)
+    const viewer = viewer0 && String(viewer0.id ?? "").startsWith("BOARD:") ? { ...viewer0, id: null } : viewer0;
     const r = rank(viewer && viewer.clearance);
     const visible = (o) => {
       if (o.minClearance && rank(o.minClearance) > r) return false;

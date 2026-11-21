@@ -18,6 +18,8 @@ const CHANGED = "the board changed while I was answering; ask again";
 const NOTHING = "Nothing on this board to conclude from yet: add notes or ask the agent, then draft again.";
 
 const atLevel = (board) => ({ id: null, clearance: board.minClearance });
+// who a delegated run acts as on a board: the board at its level, never the person who asked (design §2); ont.view reads BOARD: ids as nobody
+export const boardPrincipal = (board) => ({ id: `BOARD:${board.id}`, kind: "board", clearance: board.minClearance, role: "board" });
 const num = (id) => Number(String(id).replace(/\D/g, "")); // c7 → 7, BCM-00012 → 12
 const newestChat = (board) => board.cards.filter((c) => c.kind === "chat").sort((a, b) => num(b.id) - num(a.id))[0] ?? null;
 const isArrow = (a) => a.item.from !== undefined;

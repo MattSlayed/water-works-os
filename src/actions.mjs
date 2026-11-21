@@ -1395,7 +1395,8 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
   }
 
   // serverMade: set only by the server's own assess route, never from a request; it reaches a person's act alone
-  function invoke({ action, params = {}, actor, autonomy, runId, evidence, risk, alternatives, snapshot, releaseId, serverMade = false }) {
+  // preview: an agent run's would-be write, graded like a real one but never applied, proposed or shadowed (floor story §2)
+  function invoke({ action, params = {}, actor, autonomy, runId, evidence, risk, alternatives, snapshot, releaseId, serverMade = false, preview = false }) {
     const a = ACTIONS[action], no = (reason) => refuse(action, actor, reason, params);
     if (!a) return no(`unknown action ${action}`);
     if (!actor || !actor.id) return no("no actor");
@@ -1422,7 +1423,7 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
       const line = spec && spec.builderId ? catalogueLine(ont, action) : null;
       const cat = line && catalogueAllows(ont, { kind: line.kind, op: line.op, role: (ont.get(spec.builderId) || {}).role });
       if (cat && !cat.ok) return no(cat.reason);
-      if (spec && spec.mode === "shadow") {
+      if (spec && spec.mode === "shadow" && !preview) {
         // a studio agent's shadow actions are its builder's and approver's to see, like its documents
         const shAud = spec.builderId ? [spec.builderId, spec.approver].filter((x) => typeof x === "string") : audienceFor(params);
         const sha = ont.upsert({ id: shadowId(), type: "ShadowAction", agent: actor.id, specVersion: spec.version, runId: runId || null, action, params, at: now(), status: "pending", minClearance: actor.clearance, audience: shAud });
@@ -1440,6 +1441,11 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
       if (chk.level && lv(eff) > lv(chk.level)) eff = chk.level;
       if (cat && lv(eff) > lv(cat.maxLevel)) eff = cat.maxLevel;
       const stamp = { constraintsChecked: chk.checked, evidenceAges: chk.ages };
+      if (preview && lv(eff) >= lv("propose")) {
+        // a preview lists its caps with its hits: the run shows which constraints shaped the would-be (the run counts no breach)
+        log({ actor: actor.id, actorKind: actor.kind, action, outcome: "previewed", ref: runId || null, ...(hits.length || chk.caps.length ? { constraints: [...hits, ...chk.caps] } : {}) });
+        return { status: "would", wouldBe: { params, level: lv(eff) >= lv(a.needs) ? eff : "propose", caps: chk.caps }, hits: [...hits, ...chk.caps] };
+      }
       if (lv(eff) >= lv(a.needs)) return { ...apply(action, params, actor, { autonomy: eff, runId, ...stamp }), hits };
       if (lv(eff) >= lv("propose")) {
         const prp = ont.upsert({
