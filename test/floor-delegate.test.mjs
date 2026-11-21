@@ -8,6 +8,7 @@ import { createSiteAgent, MAX_DELEGATIONS, routeByIds } from "../src/site-agent.
 import { createKgTools } from "../src/kg/tools.mjs";
 import { createMemoryBackend } from "../src/kg/backend-memory.mjs";
 import { audienceOf } from "../src/answer-evidence.mjs";
+import { specId } from "../src/harness.mjs";
 
 for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WWOS_LLM", "WWOS_LLM_PROVIDER"]) delete process.env[k];
 
@@ -79,6 +80,24 @@ test("a non-delegable or studio agent is refused", async () => {
   const a = createSiteAgent({ ont: s.ont, tel: s.tel, tools, runtime: s.runtime, client: scripted([del({ agent: "Shift Handover", scope: {}, why: "handover" }), said("No.")], calls) });
   const v = person(s, "P-001"), parent = parentRun(s, v), before = s.runtime.runs().length;
   await a.ask({ question: "draft the handover", viewer: v, runId: parent.id });
+  const out = JSON.parse(lastResults(calls)[0].content);
+  assert.ok(out.refused, JSON.stringify(out));
+  assert.equal(out.runId, undefined);
+  assert.equal(s.runtime.runs().length, before, "no run");
+});
+
+test("a studio agent is never offered and is refused: it would run as its builder (fix round 1)", async () => {
+  const calls = [];
+  const s = createSystem({ seed: 7 });
+  // a studio spec over a delegable card: runtime.run would act as P-043, past the asker's clearance
+  s.ont.upsert({ id: specId("Root Cause"), type: "AgentSpec", name: "Root Cause", builderId: "P-043" });
+  const tools = createKgTools({ backend: createMemoryBackend(s), ont: s.ont, tel: s.tel, crosswalk });
+  const a = createSiteAgent({ ont: s.ont, tel: s.tel, tools, runtime: s.runtime, client: scripted([del({ agent: "Root Cause", scope: { targetId: hlpB(s) }, why: "why" }), said("No.")], calls) });
+  const v = person(s, "P-001"), parent = parentRun(s, v), before = s.runtime.runs().length;
+  await a.ask({ question: "why is the pump vibrating?", viewer: v, runId: parent.id });
+  const tool = calls[0].tools.find((t) => t.name === "delegate");
+  assert.ok(tool, "other specialists are still offered");
+  assert.ok(!tool.input_schema.properties.agent.enum.includes("Root Cause"), tool.input_schema.properties.agent.enum.join());
   const out = JSON.parse(lastResults(calls)[0].content);
   assert.ok(out.refused, JSON.stringify(out));
   assert.equal(out.runId, undefined);
