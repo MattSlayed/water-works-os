@@ -595,6 +595,27 @@ test("outside asset_context: past jobs only for roles whose work needs them; ins
   assert.ok((await woSeen(as(mw, true))).includes("ZZTEST") && (await woSeen(as(pc, false))).includes("zz-root"), "a millwright's assistant and WaterOS itself still see them");
   sys.ont.upsert(before);
   for (const k of ["failureCode", "rootCause", "notes", "downtimeH", "partsWaitH"]) if (!(k in before)) delete sys.ont.get(wo.id)[k];
+  // anything made from a job and not verified by an engineer is past-job data too (review round 4): an unverified finding
+  // tagged on a job, a candidate note mined from tech notes, a deviation and the proposal that raises it; a permit keeps
+  // only plain fields (a process controller must still know a pump is under permit). Verified knowledge stays shared.
+  const part = sys.ont.list("Part", (p) => p.assetId === hlpb.id)[0];
+  const planted = [
+    { id: "FND-T-JOB", type: "Finding", partId: part.id, assetId: hlpb.id, workOrderId: wo.id, text: "sleeve 555.111 oval", reading: 555.111, verified: false, at: "2026-07-01T09:00:00Z" },
+    { id: "KN-T-JOB", type: "KnowledgeNote", partId: part.id, assetId: hlpb.id, workOrderId: wo.id, status: "candidate", text: "read 444.222, 3 hours lost", at: "2026-07-01T09:00:00Z" },
+    { id: "DEV-T-JOB", type: "Deviation", targetId: part.id, assetId: hlpb.id, finding: "bore 333.444 mm over band", state: "raised", at: "2026-07-01T09:00:00Z" },
+    { id: "PRP-T-JOB", type: "Proposal", action: "raise_deviation", params: { targetId: part.id, finding: "bore 222.333 mm over band" }, state: "pending", assetId: hlpb.id, at: "2026-07-01T09:00:00Z" },
+    { id: "PTW-T-JOB", type: "Permit", kind: "mechanical", state: "open", assetId: hlpb.id, zoneId: hlpb.zoneId, workOrderId: wo.id, waitH: 9.75, note: "zz-permit-wait", opened: "2026-07-01T07:00:00Z", isolations: [] },
+    { id: "FND-T-OK", type: "Finding", partId: part.id, assetId: hlpb.id, text: "verified 666.777 lesson", verified: true, at: "2026-07-01T09:00:00Z" }
+  ];
+  for (const o of planted) sys.ont.upsert(o);
+  sys.ont.link("PTW-T-JOB", "COVERS", hlpb.id);
+  const sweep = async (v) => JSON.stringify(await Promise.all([...planted.map((o) => run("get", { id: o.id }, v)), run("neighbors", { id: part.id }, v), run("neighbors", { id: hlpb.id }, v), run("search", { q: "T-JOB" }, v), run("events", { scope: "HLP-B" }, v), ac.run({ asset: "HLP-B" }, v)]));
+  const pcAll = await sweep(as(pc, true));
+  for (const x of ["555.111", "444.222", "333.444", "222.333", "9.75", "zz-permit-wait"]) assert.ok(!pcAll.includes(x), `${x} doesn't reach a process controller's assistant`);
+  assert.ok(pcAll.includes("PTW-T-JOB") && pcAll.includes("666.777"), "the open permit and verified knowledge still do");
+  const mwAll = await sweep(as(mw, true));
+  for (const x of ["555.111", "444.222", "333.444", "222.333", "9.75"]) assert.ok(mwAll.includes(x), `a millwright's assistant reads ${x}`);
+  for (const o of planted) sys.ont.remove(o.id);
   sys.ont.remove("AF-T-RBAC"); sys.ont.remove("RDG-T-RBAC");
   const trade = await ac.run({ asset: "HLP-B" }, as(mw, true));
   assert.ok(trade.asFound.length > 0 && trade.procedure.medians.length > 0, "a millwright's assistant gets them");

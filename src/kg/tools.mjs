@@ -37,12 +37,20 @@ const shut = (view) => { const v = viewers.get(view); return !!v?.outside && !v.
 // what was asked (an id's prefix, a kind), never by whether such a record exists or is visible (live run 2026-11-21 D3)
 const RECORD_ID = /^\s*(MSG|EXE|CHN)-/i;
 const stepUp = (viewer, asks) => { if (viewer?.outside?.stepUp && asks) throw Object.assign(new Error("insufficient_scope"), { scope: "wateros.read wateros.private" }); };
-// as-found records and a job's readings are past jobs: an outside assistant whose role's work doesn't read them gets none,
-// by any tool (review 2026-11-21: only asset_context held the rule)
-const pastJob = (o) => o.type === "AsFound" || (o.type === "Reading" && !!(o.executionId || o.workOrderId));
+// Past jobs, which an outside assistant whose role's work doesn't read them gets none of, by any tool (review 2026-11-21):
+// as-found records and deviations, a job's readings, and anything else made from a job that no engineer has verified (a
+// finding tagged on it, a note mined from its tech notes or Debrief, a proposal raised from it). Verified knowledge stays
+// shared: the engineer's verify is what makes a job's lesson plant knowledge (Phase E).
+const fromJob = (o) => !!(o.workOrderId || o.executionId || o.debriefId || o.params?.workOrderId || o.params?.executionId);
+const pastJob = (o) => o.type === "AsFound" || o.type === "Deviation" || (o.type === "Reading" && fromJob(o))
+  || (["Finding", "KnowledgeNote"].includes(o.type) && !o.verified && (fromJob(o) || o.status === "candidate"))
+  || (o.type === "Proposal" && (o.action === "raise_deviation" || fromJob(o)));
 // a work order copies its job's results onto itself (failure code, root cause, tech notes, hours: odoo-sync): to a viewer
 // without job history it shows only these plain fields, so a field added later stays out by default (review round 3)
-const WO_PLAIN = new Set(["id", "type", "kind", "assetId", "title", "state", "priority", "requested", "planned", "closed", "permitId", "source", "cite", "label", "score", "rel", "dir"]);
+const COMMON = ["id", "type", "kind", "assetId", "state", "cite", "label", "score", "rel", "dir"];
+// a permit stays visible (a process controller must know a pump is under permit) without the job's wait hours or notes
+const PLAIN = { WorkOrder: new Set([...COMMON, "title", "priority", "requested", "planned", "closed", "permitId", "source"]),
+  Permit: new Set([...COMMON, "zoneId", "workOrderId", "opened", "closed", "expires", "isolations"]) };
 const noJobs = (view) => { const v = viewers.get(view); return !!v?.outside && !JOB_HISTORY_ROLES.has(v.role); };
 const sees = (view, id) => { const o = typeof id === "string" && view.get(id); return !!o && !PRIVATE.has(o.type) && !(pastJob(o) && noJobs(view)) && (!READABLE.has(o.type) || !shut(view) && (Array.isArray(o.audience) || allAudiences(view))); };
 const kept = (view, items) => items.filter((i) => sees(view, i.id));
@@ -235,8 +243,9 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
   const hidden = (view, v) => typeof v === "string" && !!ont.get(v) && !sees(view, v);
   // and inside free text (an alert title naming a person, say), each such id or name is withheld, not the whole string
   // dropped, and so is a person's bare first name or surname: every tool result reaches Claude (Phase E review 2, K1)
-  const plainWo = (view, v) => noJobs(view) && typeof v.id === "string" && ont.get(v.id)?.type === "WorkOrder" ? Object.fromEntries(Object.entries(v).filter(([k]) => WO_PLAIN.has(k))) : v;
-  const scrub = (view, v, w = claudeText(ont, view)) => Array.isArray(v) ? v.filter((x) => !hidden(view, x)).map((x) => scrub(view, x, w))
+  const plainWo = (view, v) => { const keep = noJobs(view) && typeof v.id === "string" && PLAIN[ont.get(v.id)?.type]; return keep ? Object.fromEntries(Object.entries(v).filter(([k]) => keep.has(k))) : v; };
+  // an object in a list whose own id the viewer can't see goes whole, not just its id (review round 4: its text stayed)
+  const scrub = (view, v, w = claudeText(ont, view)) => Array.isArray(v) ? v.filter((x) => !hidden(view, x) && !(x && typeof x === "object" && hidden(view, x.id))).map((x) => scrub(view, x, w))
     // keys too: a plant model's bindings are keyed by tag (Phase E review 8, C1)
     : v && typeof v === "object" ? Object.fromEntries(Object.entries(plainWo(view, v)).filter(([k, x]) => !hidden(view, x) && !hidden(view, k)).map(([k, x]) => [w(k), scrub(view, x, w)]))
     : typeof v === "string" ? w(v) : v;
