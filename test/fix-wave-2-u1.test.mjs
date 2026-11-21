@@ -7,6 +7,9 @@ import { createSystem } from "../src/system.mjs";
 import { createServer } from "../src/server.mjs";
 import { writeAnswer, audienceOf } from "../src/answer-evidence.mjs";
 import { jobBrief } from "../src/brief.mjs";
+import { createKgTools } from "../src/kg/tools.mjs";
+import { createMemoryBackend } from "../src/kg/backend-memory.mjs";
+import { createSiteAgent } from "../src/site-agent.mjs";
 
 for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WWOS_LLM", "WWOS_LLM_PROVIDER"]) delete process.env[k];
 const as = (s, id) => { const p = s.ont.get(id); return { id, kind: "person", clearance: p.clearance }; }; // no role: resolve looks it up
@@ -144,10 +147,26 @@ test("U1 fix round 1: an answer resting on a record the asker sees only by a gra
   s.ont.upsert({ id: "GRT-U1F", type: "Grant", kind: "job", to: "P-028", objects: [asset], audience: ["P-028"], minClearance: null });
   assert.ok(viewOf(s, "P-028").get(asset) && !viewOf(s, "P-029").get(asset));
   const msg = s.ont.upsert({ id: "MSG-U1F", type: "Message", text: "t", audience: ["P-028", "P-029"] });
-  // read and cited, then read only: site-agent passes the shared chat's audience either way
-  for (const [read, citations] of [[[msg.id, asset], [{ id: asset }]], [[msg.id, asset], []]]) {
-    const a = writeAnswer(s.ont, tech, { answer: "x", citations, model: "m", audience: audienceOf(s.ont, [...read, ...citations.map((c) => c.id)]), read }, "t");
-    assert.ok(viewOf(s, "P-028").get(a.id), "the asker reads it");
-    assert.equal(viewOf(s, "P-029").get(a.id), null, "a peer in the chat who cannot see the granted asset does not");
-  }
+  // read and cited: site-agent passes the shared chat's audience
+  const read = [msg.id, asset];
+  const a = writeAnswer(s.ont, tech, { answer: "x", citations: [{ id: asset }], model: "m", audience: audienceOf(s.ont, [...read, asset]), read }, "t");
+  assert.ok(viewOf(s, "P-028").get(a.id), "the asker reads it");
+  assert.equal(viewOf(s, "P-029").get(a.id), null, "a peer in the chat who cannot see the granted asset does not");
+});
+
+test("U1 fix round 2: the Site Agent reads a shared chat and a granted asset, cites neither; a peer still does not read the answer", async () => {
+  const s = createSystem({ seed: 7 });
+  const tech = as(s, "P-028"), asset = "AST-50676";
+  s.ont.upsert({ id: "GRT-U1F", type: "Grant", kind: "job", to: "P-028", objects: [asset], audience: ["P-028"], minClearance: null });
+  s.ont.upsert({ id: "MSG-U1F", type: "Message", text: "t", audience: ["P-028", "P-029"] });
+  const tools = createKgTools({ backend: createMemoryBackend(s), ont: s.ont, tel: s.tel, crosswalk: {} });
+  const calls = [["get", { id: "MSG-U1F" }], ["get", { id: asset }]], got = [];
+  let n = 0;
+  const client = { beta: { messages: { create: async () => { const c = calls[n++]; return c ? { stop_reason: "tool_use", content: [{ type: "tool_use", id: `t${n}`, name: c[0], input: c[1] }] } : { stop_reason: "end_turn", content: [{ type: "text", text: "It looks fine." }] }; } } } };
+  const run = tools.find((t) => t.name === "get").run;
+  tools.find((t) => t.name === "get").run = async (...x) => { const out = await run(...x); got.push(out.found); return out; };
+  const r = await createSiteAgent({ ont: s.ont, tel: s.tel, tools, client }).ask({ question: "anything on the chat?", viewer: tech });
+  assert.deepEqual(got, [true, true], "both tool calls returned the record");
+  assert.ok(viewOf(s, "P-028").get(r.answerId), "the asker reads it");
+  assert.equal(viewOf(s, "P-029").get(r.answerId), null, "a peer in the chat who cannot see the granted asset does not");
 });

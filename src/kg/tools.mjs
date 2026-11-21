@@ -524,11 +524,12 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
   // every tool but people (the one door to people data) is scrubbed; cypher drops whole rows instead, below.
   // `read` (a Set, optional) collects each record with an audience the result handed over (a chat, a job, an Issue, a
   // stored answer), by the ids in the result before the scrub, whether or not Claude cites it: what the caller stores
-  // from this turn keeps their audience (G1a review, C1 and C2)
-  const audienced = (view, v, into) => { if (typeof v === "string") { const id = v.split(/[@#]/)[0], o = view.get(id); if (o?.audience || READABLE.has(o?.type)) into.add(id); } else if (v && typeof v === "object") for (const x of Object.values(v)) audienced(view, x, into); };
+  // from this turn keeps their audience (G1a review, C1 and C2). It also collects each record the viewer sees only by a
+  // grant, audience or not, so a stored answer resting on one stays the asker's (U1 fix round 2)
+  const audienced = (view, right, v, into) => { if (typeof v === "string") { const id = v.split(/[@#]/)[0], o = view.get(id); if (o?.audience || READABLE.has(o?.type) || (o && !right.get(id))) into.add(id); } else if (v && typeof v === "object") for (const x of Object.values(v)) audienced(view, right, x, into); };
   for (const t of tools) if (t.name !== "people") {
     const run = t.run;
-    t.run = async (input = {}, viewer, read) => { const view = viewFor(ont, viewer), out = await run(input, viewer); if (read) audienced(view, out, read); return scrub(view, out); };
+    t.run = async (input = {}, viewer, read) => { const view = viewFor(ont, viewer), out = await run(input, viewer); if (read) audienced(view, ont.view(viewer, { grants: false }), out, read); return scrub(view, out); };
   }
 
   if (env.WWOS_KG_CYPHER === "1") tools.push({
