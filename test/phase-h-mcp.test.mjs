@@ -670,7 +670,20 @@ test("outside asset_context: past jobs only for roles whose work needs them; ins
     const g = await run("get", { id: dose.id }, as(pc, true));
     assert.equal(g.found, true, "a pending dose-change proposal is readable");
     assert.equal(g.item.params, undefined, "without its inputs");
+    assert.ok(g.item.created, "with when it was raised");
   }
+  // round 11: finance reads its invoice intakes; a project board (a safety review) is readable, an asset or job board isn't
+  const fin = sys.ont.list("Person", (p) => p.role === "finance_officer")[0];
+  sys.ont.upsert({ id: "DIN-T-1", type: "DocumentIntake", supplier: "Acme", invoiceNo: "INV-1", amount: 1200, verdict: "matched", audience: [fin.id], at: "2026-07-05T09:00:00Z" });
+  assert.equal((await run("get", { id: "DIN-T-1" }, as(fin, true))).found, true, "the finance officer's assistant reads an invoice intake");
+  assert.equal((await run("get", { id: "DIN-T-1" }, as(pc, true))).found, false, "a process controller's doesn't");
+  sys.ont.remove("DIN-T-1");
+  const prj = sys.ont.list("Project")[0];
+  sys.ont.upsert({ id: "BRD-T-PRJ", type: "Board", title: "entry review", status: "archived", minClearance: "technician", origin: { type: "Project", id: prj.id }, conclusion: { text: "zz-prj gas monitor and standby", at: "2026-07-05T09:00:00Z" }, cards: [], archived: [] });
+  sys.ont.upsert({ id: "BRD-T-AST", type: "Board", title: "pump board", status: "archived", minClearance: "technician", origin: { type: "Asset", id: hlpb.id }, conclusion: { text: "zz-ast as found 0.777 mm", at: "2026-07-05T09:00:00Z" }, cards: [], archived: [] });
+  assert.match(JSON.stringify(await run("read", { chunkId: "BRD-T-PRJ#conclusion" }, as(pc, true))), /zz-prj/, "a project board is readable");
+  assert.doesNotMatch(JSON.stringify(await run("read", { chunkId: "BRD-T-AST#conclusion" }, as(pc, true))), /zz-ast/, "an asset board stays out");
+  sys.ont.remove("BRD-T-PRJ"); sys.ont.remove("BRD-T-AST");
   sys.ont.remove("AF-T-RBAC"); sys.ont.remove("RDG-T-RBAC");
   const trade = await ac.run({ asset: "HLP-B" }, as(mw, true));
   assert.ok(trade.asFound.length > 0 && trade.procedure.medians.length > 0, "a millwright's assistant gets them");

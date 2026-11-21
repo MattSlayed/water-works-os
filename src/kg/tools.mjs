@@ -63,7 +63,7 @@ const PLAIN = { WorkOrder: new Set([...COMMON, "title", "priority", "requested",
   PermitRequest: new Set([...COMMON, "zoneId", "workOrderId", "permitId", "at", "issuedAt"]),
   // an audit record or a proposal carries its action's inputs (a reading, a note, hours): without them by default (round 5)
   Decision: new Set([...COMMON, "action", "at", "actorKind", "objects", "reversed", "reversedBy"]),
-  Proposal: new Set([...COMMON, "action", "at", "actorKind", "objects"]) };
+  Proposal: new Set([...COMMON, "action", "actorKind", "created", "resolvedAt"]) };
 // Deny by default (review round 6: six rounds each found job data copied onto one more type): a role without job history
 // reads only these plant, operations, safety, compliance and finance types, with the job-linked and unverified ones still
 // out; WaterOS's own workflow records (learned cases, shadow actions, drafts...; decisions and proposals since round 10 with PLAIN fields) and any type added
@@ -75,10 +75,15 @@ const OPEN_TYPES = new Set(["Site", "Zone", "Region", "RemoteSite", "ProcessUnit
   // round 9: the records those roles work with (a controller's setpoint requests, permit requests, requisitions, compliance packs, fleet geofences)
   "SetpointRequest", "PermitRequest", "PurchaseRequisition", "Submission", "GeofenceEvent",
   // round 10: proposals and decisions with their plain fields (PLAIN, no inputs); job-linked ones stay out through pastJob
-  "Proposal", "Decision"]);
+  "Proposal", "Decision",
+  // round 11: boards, but only a project's (a safety or engineering review); an asset's or a job's is where a job is talked through
+  "Board", "BoardComment"]);
 // what a role's own work adds (product owner: by role and the information the work needs): the IT admin's connectors (round 8)
-const ROLE_TYPES = { it_admin: new Set(["Connector"]) };
-const openToAll = (o, role, view) => (OPEN_TYPES.has(o.type) || !!ROLE_TYPES[role]?.has(o.type)) && !pastJob(o, view) && !(["KnowledgeNote", "Finding"].includes(o.type) && !verifiedNow(o));
+const ROLE_TYPES = { it_admin: new Set(["Connector"]),
+  // round 11: invoice matching is the clerk's and the finance officer's own work (the intake's audience still limits it)
+  accounts_clerk: new Set(["DocumentIntake"]), finance_officer: new Set(["DocumentIntake"]) };
+const projectBoard = (o, view) => { const b = o.type === "BoardComment" ? view.get(o.boardId) : o; return b?.origin?.type === "Project"; };
+const openToAll = (o, role, view) => (OPEN_TYPES.has(o.type) || !!ROLE_TYPES[role]?.has(o.type)) && !pastJob(o, view) && (!["Board", "BoardComment"].includes(o.type) || projectBoard(o, view)) && !(["KnowledgeNote", "Finding"].includes(o.type) && !verifiedNow(o));
 const noJobs = (view) => { const v = viewers.get(view); return !!v?.outside && !JOB_HISTORY_ROLES.has(v.role); };
 const sees = (view, id) => { const o = typeof id === "string" && view.get(id); return !!o && !PRIVATE.has(o.type) && !(noJobs(view) && !openToAll(o, viewers.get(view)?.role, view)) && (!READABLE.has(o.type) || !shut(view) && (Array.isArray(o.audience) || allAudiences(view))); };
 const kept = (view, items) => items.filter((i) => sees(view, i.id));
