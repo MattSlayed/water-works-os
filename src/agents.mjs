@@ -462,12 +462,15 @@ const LOGIC = {
       const severity = r.score > 0.6 ? "high" : "medium";
       // the newest unresolved alert covers this episode, unless the risk has risen to high since or (once acknowledged) fell below the alert line
       const cur = ctx.list("Alert", (a) => a.assetId === f.id && ["active", "acknowledged"].includes(a.state)).sort((a, b) => String(a.at).localeCompare(String(b.at))).at(-1);
-      if (!cur || (severity === "high" && cur.severity !== "high") || (cur.state === "acknowledged" && fellBelow(ctx, tag, cur.at))) {
-        ctx.act("raise_alert", { targetId: f.id, title: `${tag} filter breakthrough risk`, severity, score: r.score, evidence: [`SEN-${tag}-turb`, `SEN-${tag}-headloss`] });
-      } else ctx.think(`${tag}: alert ${cur.id} (${cur.state}) covers this episode, not re-raised.`);
-      const open = ctx.list("Proposal", (p) => p.action === "request_setpoint_change" && p.assetId === f.id && p.state === "open")[0];
+      const raise = !cur || (severity === "high" && cur.severity !== "high") || (cur.state === "acknowledged" && fellBelow(ctx, tag, cur.at));
+      if (raise) ctx.act("raise_alert", { targetId: f.id, title: `${tag} filter breakthrough risk`, severity, score: r.score, evidence: [`SEN-${tag}-turb`, `SEN-${tag}-headloss`] });
+      else ctx.think(`${tag}: alert ${cur.id} (${cur.state}) covers this episode, not re-raised.`);
+      // an open backwash, or one rejected since this episode's alert, covers the backwash (fix wave 1, T4 fix round 1)
+      const since = raise ? ctx.now : cur.at, bws = ctx.list("Proposal", (p) => p.action === "request_setpoint_change" && p.assetId === f.id);
+      const open = bws.find((p) => p.state === "open"), rejected = bws.find((p) => p.state === "rejected" && p.resolvedAt && Date.parse(p.resolvedAt) >= Date.parse(since));
       if (r.score < minRisk) ctx.think(`${tag} backwash held: risk ${r.score} below the released backwashMinRisk ${minRisk}.`);
       else if (open) ctx.think(`${tag} backwash already proposed in ${open.id}, not proposed again.`);
+      else if (rejected) ctx.think(`${tag} backwash rejected in ${rejected.id} this episode, not proposed again.`);
       else ctx.act("request_setpoint_change", { targetId: f.positionId, setpoint: "initiate backwash", value: "now", assetId: f.id }, { evidence: [`SEN-${tag}-turb`], risk: r, snapshot: { filter: tag, risk: r.score, hoursToLimit: r.hoursToLimit } });
     }
     for (const p of ctx.list("Asset", (a) => a.template === "dosing_pump" && a.state === "running")) {
@@ -627,7 +630,7 @@ const LOGIC = {
     for (const c of comps.filter((c) => crew.some((p) => p.id === c.personId)).sort((a, b) => a.validTo.localeCompare(b.validTo))) {
       const renewed = comps.some((x) => x.personId === c.personId && x.validTo >= ctx.today && (x.regClass || 0) >= (c.regClass || 0));
       if (c.validTo < ctx.today && !renewed) lines.push(`${c.competency} class ${c.regClass || 0} for ${c.personId} lapsed on ${c.validTo}.`);
-      else if (c.validTo <= addDays(ctx.today, 30)) lines.push(`${c.competency} class ${c.regClass || 0} for ${c.personId} lapses on ${c.validTo}.`);
+      else if (c.validTo >= ctx.today && c.validTo <= addDays(ctx.today, 30)) lines.push(`${c.competency} class ${c.regClass || 0} for ${c.personId} lapses on ${c.validTo}.`);
     }
     const gap = best < next.minClass;
     if (gap) {

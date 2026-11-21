@@ -154,3 +154,27 @@ test("Process Watch: a dose-flow alert already active is a skip with a reason, n
   const r = pw(s);
   assert.ok(r.reasoning.some((t) => /^DP-2: alert ALT-\d+ already active, not re-raised\.$/.test(t)), r.reasoning.join(" | "));
 });
+
+test("Process Watch: a backwash rejected in this episode is not proposed again on the next run", () => {
+  const s = createSystem({ seed: 7 });
+  pw(s);
+  const [p] = backwashes(s), approver = typeof p.approver === "string" ? p.approver : "P-001";
+  assert.equal(s.actions.resolve(p.id, { verdict: "reject", reason: "not now", by: { kind: "person", id: approver, clearance: s.ont.get(approver).clearance } }).status, "rejected");
+  s.tel.tick(5);
+  const r = pw(s);
+  assert.equal(backwashes(s).length, 1, "the rejection holds for the episode");
+  assert.ok(r.reasoning.some((t) => t === `F07 backwash rejected in ${p.id} this episode, not proposed again.`), r.reasoning.join(" | "));
+});
+
+test("Shift Cover leaves out a lapsed competence that has since been renewed", () => {
+  const s = createSystem({ seed: 7 }), today = s.tel.now().slice(0, 10);
+  s.runtime.run("Shift Cover", { actingUser: mgr, chain: false });
+  const d0 = s.ont.list("Draft", (x) => x.kind === "cover")[0], crew = s.ont.get(d0.data.shiftId).crew;
+  const c = s.ont.list("Competency", (x) => x.competency === "reg3630:process-controller" && x.validTo < today && s.ont.get(x.personId).shift === crew)[0];
+  assert.ok(c, "the seed has a lapsed crew competence");
+  const s2 = createSystem({ seed: 7 });
+  s2.ont.upsert({ id: "CMP-T4-RENEW", type: "Competency", personId: c.personId, competency: c.competency, regClass: c.regClass, validTo: "2028-12-31" });
+  s2.runtime.run("Shift Cover", { actingUser: mgr, chain: false });
+  const d = s2.ont.list("Draft", (x) => x.kind === "cover")[0];
+  assert.ok(!d.body.includes(`for ${c.personId} lapse`), d.body);
+});
