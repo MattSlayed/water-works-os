@@ -1016,8 +1016,9 @@ export const ACTIONS = {
     const proc = p.procedureId ? ont.get(p.procedureId) : asset?.template ? currentProcedure(ont.list("Procedure"), asset.template) : null;
     const named = !p.procedureId && proc ? stepNamed(proc, ont.list("Part", (x) => x.assetId === asset.id), `${text}\n${transcript || ""}`) : { partId: null, step: null };
     const step = p.procedureId ? p.step ?? null : named.step, who = ont.get(by);
+    // the note and its Chunk keep the contributor's level, as the Media does: a capture never widens it (the asset's zone can only narrow)
     const kn = create(ont, { id: nextId("KN"), type: "KnowledgeNote", text: text || transcript || `Needs a transcript (${media[0].contentType})`, authorId: by, partId: p.partId || named.partId, assetId: asset?.id ?? null,
-      procedureId: step != null ? proc?.id ?? null : null, step, executionId: null, messageId: p.messageId || null, status: "candidate", source: "capture", mediaIds: media.map((m) => m.id), transcript, needsTranscript: !transcript,
+      procedureId: step != null ? proc?.id ?? null : null, step, executionId: null, messageId: p.messageId || null, status: "candidate", source: "capture", minClearance: who?.clearance ?? ctx.actor.clearance, mediaIds: media.map((m) => m.id), transcript, needsTranscript: !transcript,
       perception: seen ? { model: seen.model ?? null, language: seen.language ?? null, uncertain: Array.isArray(seen.uncertain) ? seen.uncertain.map(String) : [] } : null,
       contributorId: by, contributorRole: who?.role ?? null, capturedAt: ctx.now(), stale_after: staleAfter(ctx.now()), sources: [{ id: "capture", resource: media[0].id, title: "Field capture" }], at: ctx.now() },
     [["ABOUT", asset?.id], ...media.map((m) => ["FROM", m.id])]);

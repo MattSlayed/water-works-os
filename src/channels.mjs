@@ -3,6 +3,7 @@
 // shortcut: a stub transport (POST /api/channels/:id/inbound); a WhatsApp Business adapter calls inbound() the same way.
 import { parseMessage } from "./parse.mjs";
 import { runningJobOf } from "./actions.mjs";
+import { specFor } from "./harness.mjs";
 import { captureFrom, CAPTURE_NOTICE } from "./capture.mjs";
 
 let seq = 0;
@@ -74,7 +75,9 @@ export function createChannels({ ont, tel, actions, runtime, copilot, audit, sen
     // A skipped (paused, retired) or failed run captures nothing and pays for no perception. In a group the sender is told
     // in their own chat, with the note ids to withdraw; with no own chat to tell them in, nothing is captured.
     const caught = [], own = ch.groupName ? ont.get(`CHN-${senderId}`) : ch;
-    const live = !["skipped", "failed"].includes(run.status) && own?.type === "Channel";
+    // Chat Intake's add_knowledge_note switch governs its captures too, checked before the paid perception call
+    const noting = !!specFor(ont, "Chat Intake")?.tools.find((t) => t.action === "add_knowledge_note")?.enabled;
+    const live = noting && !["skipped", "failed"].includes(run.status) && own?.type === "Channel";
     for (const md of live ? ont.get(id).media.map((x) => ont.get(x)).filter((x) => x?.type === "Media" && x.contributorId === senderId && x.state === "live" && !x.noteId) : []) {
       const perception = sense ? await sense(md) : null;
       try { caught.push(captureFrom({ actions }, { media: md, perception, contributor: user, actor: { kind: "agent", id: "Chat Intake", clearance: user.clearance, onBehalfOf: user.id }, text: String(text ?? "").trim() || null, messageId: id, runId: run.id })); }

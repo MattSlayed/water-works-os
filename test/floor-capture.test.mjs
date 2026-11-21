@@ -80,7 +80,8 @@ test("a voice note and a photo become candidate notes on HLP-B", async () => {
       assert.equal(ch.type, "Chunk");
       assert.equal(ch.text, SAID);
       assert.equal(ch.assetId, HLPB);
-      assert.equal(ch.minClearance, n.minClearance);
+      assert.equal(n.minClearance, "technician", "the note keeps the contributor's level, as the Media does");
+      assert.equal(ch.minClearance, "technician");
     }
     // the decision keeps which media and note, never the words
     const dec = sys.ont.list("Decision", (d) => d.action === "capture_knowledge");
@@ -294,4 +295,31 @@ test("a media message in a group is captured and the sender is told one-to-one",
   assert.ok(told[0].text.includes(NOTICE));
   assert.ok(told[0].text.includes(n.id), "with the note id to withdraw it");
   assert.equal(act(sys, "withdraw_capture", { noteId: n.id }, "P-004").status, "done", "and can withdraw it");
+});
+
+// Fix round 2: Chat Intake's add_knowledge_note switch governs its captures, before the paid perception call
+test("Chat Intake with add_knowledge_note turned off captures nothing and perceives nothing", async () => {
+  const calls = [], sys = system({ perceive: fakePerceive(calls) });
+  assert.equal(act(sys, "set_tool_enabled", { agent: "Chat Intake", action: "add_knowledge_note", enabled: false }, "P-003").status, "done");
+  const m = mediaOf(sys, "P-028", "audio/ogg", "tool off voice");
+  const out = await sys.channels.inbound("CHN-P-028", "P-028", { text: "", media: [m] });
+  assert.notEqual(out.outcome, "dropped");
+  assert.equal(sys.ont.list("KnowledgeNote", (x) => x.mediaIds?.includes(m)).length, 0, "no note");
+  assert.equal(calls.length, 0, "no perception call");
+  assert.equal(sys.ont.get(m).noteId, undefined);
+});
+
+// Fix round 2: a capture never widens the Media's level; with no asset to zone it, a manager's capture stays at manager
+test("a manager's capture with no asset tag is not in a technician's view, nor is its Chunk", () => {
+  const sys = system();
+  const m = mediaOf(sys, "P-001", "audio/ogg", "a manager voice note");
+  const r = act(sys, "capture_knowledge", { mediaIds: [m], contributorId: "P-001", perception: { ...SEEN, assetTags: [] } }, "P-001");
+  assert.equal(r.status, "done");
+  const n = sys.ont.get(r.decision.objects[0]), ch = sys.ont.get(transcriptChunk(n).id);
+  assert.equal(n.assetId, null);
+  assert.ok(ch, "a transcript Chunk");
+  const tech = sys.ont.view(as(sys, "P-028"));
+  assert.equal(tech.get(n.id), null, "the note is above a technician");
+  assert.equal(tech.get(ch.id), null, "and so is its Chunk");
+  assert.ok(sys.ont.view(as(sys, "P-001")).get(n.id), "the manager still sees it");
 });
