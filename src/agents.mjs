@@ -1041,6 +1041,9 @@ export function createRuntime({ ont, tel, actions, audit, connectors = null, sta
     if (!spec) throw new Error(`unknown agent ${name}`);
     if (!opts.actingUser) throw new Error("actingUser required");
     const r = { ...fresh(name, spec, opts, opts.actingUser.id), state: "WORKING", artifacts: [], minClearance: opts.actingUser.clearance, audience: opts.audience || null };
+    // a paused or retired agent does no work, as in run(): the caller sees "skipped" and must not go on
+    const hs = specFor(ont, name);
+    if (hs && ["paused", "retired"].includes(hs.state)) { r.status = "skipped"; r.reasoning.push(`${name} is ${hs.state}.`); }
     runs.push(r);
     return r;
   }

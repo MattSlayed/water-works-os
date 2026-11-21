@@ -833,8 +833,9 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       const q = (await body(req)).question;
       if (typeof q !== "string" || !q.trim() || q.length > 500) throw new HttpError(400, "question must be 1-500 characters");
       countAsk(v);
-      // each ask is a Site Agent run; the question is the asker's, so the run is theirs to read (managers see every audience)
-      const run = runtime.open("Site Agent", { actingUser: v, trigger: { kind: "ask" }, mission: q.trim(), audience: [v.id] });
+      // each ask is a Site Agent run, read by the asker (managers see every audience); like an Answer it never keeps the question
+      const run = runtime.open("Site Agent", { actingUser: v, trigger: { kind: "ask" }, audience: [v.id] });
+      if (run.status === "skipped") { runtime.close(run, { status: "skipped" }); throw new HttpError(503, `${run.reasoning[0]} A manager can turn it back on.`); }
       let r;
       try { r = await siteAgent.ask({ question: q.trim(), viewer: v, runId: run.id }); }
       catch (e) { runtime.close(run, { status: "failed" }); throw e; }

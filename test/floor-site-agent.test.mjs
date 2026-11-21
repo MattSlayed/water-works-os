@@ -93,3 +93,31 @@ test("the 31st ask in a plant day is refused with 429", async () => {
   assert.match(no.json.error, /30 times today/);
   assert.equal((await call("/api/plant/ask", { method: "POST", as: "P-028", body: { question: "F07" } })).status, 200, "the cap is per person");
 });
+
+// Fix round 1: an Answer never stores the question (answer-evidence.mjs), so neither does the ask's run
+test("the ask's run does not keep the question", async () => {
+  const q = "Is Thabo on HLP-B today?";
+  const res = await call("/api/plant/ask", { method: "POST", as: "P-028", body: { question: q } });
+  assert.equal(res.status, 200, JSON.stringify(res.json));
+  assert.equal(sys.ont.get(res.json.runId).mission, null);
+  assert.ok(!JSON.stringify(snapshotOf(sys)).includes(q), "the question is in the state file");
+});
+
+// Fix round 1: a paused Site Agent is the kill switch for its paid calls, as run() and actions.mjs honour it
+test("a paused Site Agent makes no Claude call and records a skipped run", async () => {
+  let calls = 0;
+  const counting = { beta: { messages: { create: async (...a) => { calls++; return fakeClaude.beta.messages.create(...a); } } } };
+  const s = createSystem({ seed: 7 });
+  const sv = createServer(s, { siteAgentClient: counting });
+  await new Promise((r) => sv.listen(0, r));
+  try {
+    const p3 = s.ont.get("P-003");
+    assert.equal(s.actions.invoke({ action: "set_agent_state", params: { agent: "Site Agent", state: "paused" }, actor: { id: p3.id, kind: "person", clearance: p3.clearance, role: p3.role } }).status, "done");
+    const res = await fetch(`http://127.0.0.1:${sv.address().port}/api/plant/ask`, { method: "POST", headers: { "content-type": "application/json", "x-acting-user": "P-028" }, body: JSON.stringify({ question: "How is HLP-B doing?" }) });
+    assert.equal(res.status, 503);
+    assert.match((await res.json()).error, /Site Agent is paused/);
+    assert.equal(calls, 0);
+    const r = s.runtime.runs().filter((x) => x.agent === "Site Agent").pop();
+    assert.deepEqual([r.status, r.state, s.ont.get(r.id).state], ["skipped", "REJECTED", "REJECTED"]);
+  } finally { sv.close(); }
+});
