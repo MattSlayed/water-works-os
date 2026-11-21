@@ -46,7 +46,7 @@ const stepUp = (viewer, asks) => { if (viewer?.outside?.stepUp && asks) throw Ob
 const fromJob = (o) => !!(o.workOrderId || o.executionId || o.debriefId || o.params?.workOrderId || o.params?.executionId);
 // a sample (water quality, a sampling round's included) and an HSE event are plant and safety records, not a job's results
 // (review round 7: process controllers and the safety officer lost them)
-const NOT_JOB = new Set(["WorkOrder", "Permit", "Sample", "HseEvent"]);
+const NOT_JOB = new Set(["WorkOrder", "Permit", "PermitRequest", "Sample", "HseEvent"]);
 // verified and still standing: a withdrawn note keeps its verified record, but it is no longer plant knowledge (round 8)
 const verifiedNow = (o) => !!o.verified && o.state !== "withdrawn" && o.status !== "deprecated";
 const pastJob = (o) => o.type === "AsFound" || o.type === "Deviation"
@@ -58,6 +58,7 @@ const COMMON = ["id", "type", "kind", "assetId", "state", "cite", "label", "scor
 // a permit stays visible (a process controller must know a pump is under permit) without the job's wait hours or notes
 const PLAIN = { WorkOrder: new Set([...COMMON, "title", "priority", "requested", "planned", "closed", "permitId", "source"]),
   Permit: new Set([...COMMON, "zoneId", "workOrderId", "projectId", "opened", "closed", "expires", "isolations"]),
+  PermitRequest: new Set([...COMMON, "zoneId", "workOrderId", "permitId", "at", "issuedAt"]),
   // an audit record or a proposal carries its action's inputs (a reading, a note, hours): without them by default (round 5)
   Decision: new Set([...COMMON, "action", "at", "actorKind", "objects", "reversed", "reversedBy"]),
   Proposal: new Set([...COMMON, "action", "at", "actorKind", "objects"]) };
@@ -68,7 +69,9 @@ const PLAIN = { WorkOrder: new Set([...COMMON, "title", "priority", "requested",
 const OPEN_TYPES = new Set(["Site", "Zone", "Region", "RemoteSite", "ProcessUnit", "Structure", "Position", "Asset", "Part", "Line", "Valve",
   "Sensor", "SamplePoint", "Sample", "Chemical", "DoseChange", "Spec", "Document", "Chunk", "Drawing", "Procedure", "ProcedureStep", "PlantModel",
   "MachinePlacement", "GeometryRef", "Scene", "Feature", "Alert", "IsolationPoint", "LiftingEquipment", "Permit", "WorkOrder", "Requirement",
-  "StockItem", "Project", "ProgressClaim", "Organisation", "Tracker", "HseEvent", "GeoDetection", "Correction", "KnowledgeNote", "Finding", "Issue", "Reading", "Shift", "AgentSpec"]);
+  "StockItem", "Project", "ProgressClaim", "Organisation", "Tracker", "HseEvent", "GeoDetection", "Correction", "KnowledgeNote", "Finding", "Issue", "Reading", "Shift", "AgentSpec",
+  // round 9: the records those roles work with (a controller's setpoint requests, permit requests, requisitions, compliance packs, fleet geofences)
+  "SetpointRequest", "PermitRequest", "PurchaseRequisition", "Submission", "GeofenceEvent"]);
 // what a role's own work adds (product owner: by role and the information the work needs): the IT admin's connectors (round 8)
 const ROLE_TYPES = { it_admin: new Set(["Connector"]) };
 const openToAll = (o, role) => (OPEN_TYPES.has(o.type) || !!ROLE_TYPES[role]?.has(o.type)) && !pastJob(o) && !(["KnowledgeNote", "Finding"].includes(o.type) && !verifiedNow(o));

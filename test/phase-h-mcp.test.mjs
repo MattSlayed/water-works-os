@@ -645,6 +645,19 @@ test("outside asset_context: past jobs only for roles whose work needs them; ins
   assert.equal((await run("get", { id: con.id }, as(it, true))).found, true, "the IT admin's assistant reads a connector");
   assert.equal((await run("get", { id: con.id }, as(pc, true))).found, false, "a process controller's doesn't");
   assert.equal((await run("get", { id: ags.id }, as(pc, true))).found, true, "agent specs are readable, so their names aren't withheld as words");
+  // round 9: operations, safety and finance records those roles work with are readable; a permit request on a job shows
+  // plain fields (its free-text note stays out)
+  const ops = [
+    { id: "SPR-T-1", type: "SetpointRequest", targetId: hlpb.id, setpoint: "flow", value: 410, unit: "L/s", state: "requested", at: "2026-07-04T09:00:00Z" },
+    { id: "PR-T-1", type: "PurchaseRequisition", itemId: part.id, qty: 2, reason: null, state: "raised", at: "2026-07-04T09:00:00Z" },
+    { id: "PRQ-T-1", type: "PermitRequest", assetId: hlpb.id, zoneId: hlpb.zoneId, workOrderId: wo.id, kind: "mechanical", note: "zz-prq-note 3.3333 h", state: "requested", at: "2026-07-04T09:00:00Z" },
+    { id: "SUB-T-1", type: "Submission", framework: "Blue Drop", state: "submitted", at: "2026-07-04T09:00:00Z" },
+    { id: "GFE-T-1", type: "GeofenceEvent", trackerId: "TRK-BAK1", regionId: "PRJ-RWM", kind: "left", at: "2026-07-04T09:00:00Z" }
+  ];
+  for (const o of ops) sys.ont.upsert(o);
+  for (const o of ops) assert.equal((await run("get", { id: o.id }, as(pc, true))).found, true, `${o.type} is readable`);
+  assert.ok(!JSON.stringify(await run("get", { id: "PRQ-T-1" }, as(pc, true))).includes("zz-prq-note"), "a permit request's note stays out");
+  for (const o of ops) sys.ont.remove(o.id);
   sys.ont.remove("AF-T-RBAC"); sys.ont.remove("RDG-T-RBAC");
   const trade = await ac.run({ asset: "HLP-B" }, as(mw, true));
   assert.ok(trade.asFound.length > 0 && trade.procedure.medians.length > 0, "a millwright's assistant gets them");
