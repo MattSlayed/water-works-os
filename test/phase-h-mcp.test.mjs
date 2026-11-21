@@ -585,6 +585,16 @@ test("outside asset_context: past jobs only for roles whose work needs them; ins
   assert.equal((await latestOf(as(mw, true)))?.value, 987.654, "a millwright's assistant does");
   assert.equal((await latestOf(as(pc, false)))?.value, 987.654, "inside WaterOS unchanged");
   sys.ont.remove("RDG-T-SPEC");
+  // nor a work order's own copy of the job's results (review round 3): failure code, root cause, tech notes, hours
+  const before = sys.ont.get(wo.id);
+  sys.ont.upsert({ id: wo.id, type: "WorkOrder", failureCode: "ZZTEST", rootCause: "zz-root", notes: "zz-technotes 321.987", hours: 7.25, downtimeH: 3.5, partsWaitH: 1.5 });
+  const woSeen = async (v) => JSON.stringify([await run("get", { id: wo.id }, v), await run("events", { scope: "HLP-B", kinds: ["WorkOrder"] }, v), await run("events", { kinds: ["WorkOrder"] }, v)]);
+  const pcSaw = await woSeen(as(pc, true));
+  assert.ok(pcSaw.includes(wo.id), "the work order itself still shows");
+  for (const x of ["ZZTEST", "zz-root", "321.987", "7.25", "downtimeH", "partsWaitH"]) assert.ok(!pcSaw.includes(x), `${x} doesn't reach a process controller's assistant`);
+  assert.ok((await woSeen(as(mw, true))).includes("ZZTEST") && (await woSeen(as(pc, false))).includes("zz-root"), "a millwright's assistant and WaterOS itself still see them");
+  sys.ont.upsert(before);
+  for (const k of ["failureCode", "rootCause", "notes", "downtimeH", "partsWaitH"]) if (!(k in before)) delete sys.ont.get(wo.id)[k];
   sys.ont.remove("AF-T-RBAC"); sys.ont.remove("RDG-T-RBAC");
   const trade = await ac.run({ asset: "HLP-B" }, as(mw, true));
   assert.ok(trade.asFound.length > 0 && trade.procedure.medians.length > 0, "a millwright's assistant gets them");

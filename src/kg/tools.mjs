@@ -40,6 +40,9 @@ const stepUp = (viewer, asks) => { if (viewer?.outside?.stepUp && asks) throw Ob
 // as-found records and a job's readings are past jobs: an outside assistant whose role's work doesn't read them gets none,
 // by any tool (review 2026-11-21: only asset_context held the rule)
 const pastJob = (o) => o.type === "AsFound" || (o.type === "Reading" && !!(o.executionId || o.workOrderId));
+// a work order copies its job's results onto itself (failure code, root cause, tech notes, hours: odoo-sync): to a viewer
+// without job history it shows only these plain fields, so a field added later stays out by default (review round 3)
+const WO_PLAIN = new Set(["id", "type", "kind", "assetId", "title", "state", "priority", "requested", "planned", "closed", "permitId", "source", "cite", "label", "score", "rel", "dir"]);
 const noJobs = (view) => { const v = viewers.get(view); return !!v?.outside && !JOB_HISTORY_ROLES.has(v.role); };
 const sees = (view, id) => { const o = typeof id === "string" && view.get(id); return !!o && !PRIVATE.has(o.type) && !(pastJob(o) && noJobs(view)) && (!READABLE.has(o.type) || !shut(view) && (Array.isArray(o.audience) || allAudiences(view))); };
 const kept = (view, items) => items.filter((i) => sees(view, i.id));
@@ -232,9 +235,10 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
   const hidden = (view, v) => typeof v === "string" && !!ont.get(v) && !sees(view, v);
   // and inside free text (an alert title naming a person, say), each such id or name is withheld, not the whole string
   // dropped, and so is a person's bare first name or surname: every tool result reaches Claude (Phase E review 2, K1)
+  const plainWo = (view, v) => noJobs(view) && typeof v.id === "string" && ont.get(v.id)?.type === "WorkOrder" ? Object.fromEntries(Object.entries(v).filter(([k]) => WO_PLAIN.has(k))) : v;
   const scrub = (view, v, w = claudeText(ont, view)) => Array.isArray(v) ? v.filter((x) => !hidden(view, x)).map((x) => scrub(view, x, w))
     // keys too: a plant model's bindings are keyed by tag (Phase E review 8, C1)
-    : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).filter(([k, x]) => !hidden(view, x) && !hidden(view, k)).map(([k, x]) => [w(k), scrub(view, x, w)]))
+    : v && typeof v === "object" ? Object.fromEntries(Object.entries(plainWo(view, v)).filter(([k, x]) => !hidden(view, x) && !hidden(view, k)).map(([k, x]) => [w(k), scrub(view, x, w)]))
     : typeof v === "string" ? w(v) : v;
 
   // nodes, aliases and machine-in-structure edges from the viewer's released model, process edges from the backend:
