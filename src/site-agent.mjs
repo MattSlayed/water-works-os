@@ -191,7 +191,7 @@ Boards are where people worked a problem together: documents also finds a board'
     if (!record) return r;
     const audience = audienceOf(ont, [...read, ...r.citations.map((c) => c.id)]);
     if (r.project) r.changed = writeSnapshot(ont, viewer, r.project, { brief: r.answer, citations: r.citations, model: r.model ? llmModel() : null, at: tel.now(), audience }).changed;
-    r.answerId = writeAnswer(ont, viewer, { answer: r.answer, citations: r.citations, model: r.model ? llmModel() : null, audience }, tel.now()).id;
+    r.answerId = writeAnswer(ont, viewer, { answer: r.answer, citations: r.citations, model: r.model ? llmModel() : null, audience, read }, tel.now()).id;
     r.sources = answerEvidence(ont, tel, viewer, r.citations);
     return r;
   }

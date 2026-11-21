@@ -67,8 +67,8 @@ export function answerEvidence(ont, tel, viewer, citations = []) {
 // Every answer goes back into the KG, linked to what it cites. It never stores the question (a question can name a
 // person). It is kept at the asker's own level, never above what they could see, so they can open it again (fix wave 2,
 // U1). An answer that may quote a private record (any Claude answer, which reads through the asker's tools, or one citing
-// a record with an audience or one the asker sees only by an assignment grant) is, below manager, for the asker and the
-// people in every audience it read: their id goes in its audience, so a peer at the same level does not read it.
+// a record with an audience) is, below manager, for the asker and the people in every audience it read: their id goes in
+// its audience, so a peer at the same level does not read it. One resting on a record seen only by grant is the asker's.
 // The audience a stored Claude output keeps: everyone in every audience of the records it read or cites (a chat, a
 // job, an Issue, an earlier answer), so no one outside any of them reads it, nor a nobody (board) reader; [] leaves a
 // manager with an id only; null when it read nothing private (G1a review, C1 and C2)
@@ -77,12 +77,16 @@ export const audienceOf = (ont, ids) => {
     .map((id) => { const o = ont.get(id); return o?.audience ?? (["Channel", "Message", "Execution"].includes(o?.type) ? [] : undefined); }).filter(Array.isArray);
   return all.length ? all.reduce((a, b) => a.filter((x) => b.includes(x))) : null;
 };
-export function writeAnswer(ont, viewer, { answer, citations, model, audience = null }, at) {
+export function writeAnswer(ont, viewer, { answer, citations, model, audience = null, read = [] }, at) {
   const ids = [...new Set(citations.map((c) => String(c.id).split(/[@#]/)[0]))].filter((id) => ont.get(id));
   const byRight = ont.view(viewer, { grants: false });
-  const quotesPrivate = !!model || ids.some((id) => ont.get(id).audience || !byRight.get(id));
+  // a grant lifts a zone for the asker alone, so an answer resting on a record read or cited only by grant is the
+  // asker's alone: a peer in a shared audience may not see that zone (U1 fix round 1)
+  const byGrant = [...read.map((id) => String(id).split(/[@#]/)[0]), ...ids].some((id) => ont.get(id) && !byRight.get(id));
+  const quotesPrivate = !!model || ids.some((id) => ont.get(id).audience);
   const minClearance = viewer.clearance;
-  if (quotesPrivate && rank(viewer.clearance) < rank("manager")) audience = [...new Set([...(audience || []), viewer.id])];
+  if (byGrant) audience = [viewer.id];
+  else if (quotesPrivate && rank(viewer.clearance) < rank("manager")) audience = [...new Set([...(audience || []), viewer.id])];
   // the next number after the highest kept: a removed newest answer's number is used again (an older removed one's never)
   const n = Math.max(0, ...ont.list("Answer").map((x) => Number(x.id.slice(4)) || 0)) + 1;
   const a = ont.upsert({ id: `ANS-${n}`, type: "Answer", at, minClearance, by: "Site Agent", model, answer, citations, audience }); // null too: a stored answer always says it was checked (review 2, M-d)

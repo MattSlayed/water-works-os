@@ -5,7 +5,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createSystem } from "../src/system.mjs";
 import { createServer } from "../src/server.mjs";
-import { writeAnswer } from "../src/answer-evidence.mjs";
+import { writeAnswer, audienceOf } from "../src/answer-evidence.mjs";
 import { jobBrief } from "../src/brief.mjs";
 
 for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WWOS_LLM", "WWOS_LLM_PROVIDER"]) delete process.env[k];
@@ -136,4 +136,18 @@ test("U1: the Site Agent's saved answer opens for the technician who asked", asy
   const r = await call("/api/plant/ask", "P-028", { method: "POST", body: { question: "What alerts are active on HLP-B?" } });
   assert.equal(r.status, 200);
   assert.equal((await call(`/api/objects/${r.json.answerId}`, "P-028")).status, 200);
+});
+
+test("U1 fix round 1: an answer resting on a record the asker sees only by a grant is for the asker alone", () => {
+  const s = createSystem({ seed: 7 });
+  const tech = as(s, "P-028"), asset = "AST-50676"; // in zone Z06, above both millwrights
+  s.ont.upsert({ id: "GRT-U1F", type: "Grant", kind: "job", to: "P-028", objects: [asset], audience: ["P-028"], minClearance: null });
+  assert.ok(viewOf(s, "P-028").get(asset) && !viewOf(s, "P-029").get(asset));
+  const msg = s.ont.upsert({ id: "MSG-U1F", type: "Message", text: "t", audience: ["P-028", "P-029"] });
+  // read and cited, then read only: site-agent passes the shared chat's audience either way
+  for (const [read, citations] of [[[msg.id, asset], [{ id: asset }]], [[msg.id, asset], []]]) {
+    const a = writeAnswer(s.ont, tech, { answer: "x", citations, model: "m", audience: audienceOf(s.ont, [...read, ...citations.map((c) => c.id)]), read }, "t");
+    assert.ok(viewOf(s, "P-028").get(a.id), "the asker reads it");
+    assert.equal(viewOf(s, "P-029").get(a.id), null, "a peer in the chat who cannot see the granted asset does not");
+  }
 });
