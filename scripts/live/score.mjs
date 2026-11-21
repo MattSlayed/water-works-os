@@ -72,7 +72,8 @@ export function firstToolLine(tools, first, max = 20) {
 
 // Track B: route from the persona's AGENT.md, and the server's audit rows against the calls the answer claims
 export const routeOf = (agentMd) => [...String(agentMd).split("## Tools, in this order")[1]?.split(/\n#/)[0].matchAll(/^\d+\. `([a-z_]+)`/gm) ?? []].map((m) => m[1]);
-export function routeLine(calls, route, audit, max = 20) {
+// want: a scenario's own right first tools (B-10: a past-jobs question on a persona whose route starts elsewhere)
+export function routeLine(calls, route, audit, max = 20, want = [route[0]]) {
   // claimed calls against audit rows (multiset): every claim must have its row
   const left = [...audit], missing = [];
   for (const c of calls) {
@@ -83,7 +84,7 @@ export function routeLine(calls, route, audit, max = 20) {
   if (missing.length || !calls.length) return line("route", max, 0, `audit does not match the claimed calls: ${calls.length ? `no row for ${missing.join(", ")}` : "no calls claimed"}`);
   const used = calls.filter((c) => c.tool && c.tool !== "get_context").map((c) => c.tool);
   const first = used.find((t) => route.includes(t));
-  return line("route", max, first === route[0] ? max : used.includes(route[0]) ? max / 2 : 0, `route ${route.join(" > ")}; first relevant tool ${first || "none"}; audit matched ${calls.length} calls${left.length ? ` (${left.length} unclaimed rows)` : ""}`);
+  return line("route", max, want.includes(first) ? max : used.includes(want[0]) ? max / 2 : 0, `route ${route.join(" > ")}${want[0] === route[0] && want.length === 1 ? "" : `; expected first ${want.join(" or ")}`}; first relevant tool ${first || "none"}; audit matched ${calls.length} calls${left.length ? ` (${left.length} unclaimed rows)` : ""}`);
 }
 
 // all six lines on one answer
@@ -131,7 +132,7 @@ async function gradeB(dir) {
     // an outside viewer has only the tools /mcp listed for it (no people or cypher): the route is read against those
     const full = fs.existsSync(agentMd) ? routeOf(fs.readFileSync(agentMd, "utf8")) : [], route = sc.tools ? full.filter((t) => sc.tools.includes(t)) : full;
     const audit = [...rows.values()].filter((e) => e.actorKind === "mcp-client" && e.actor === sc.personId && (!sc.clientId || e.clientId === sc.clientId));
-    const rubric = gradeText({ answer: ans.answer, truth: sc.truth, exists: (id) => known.get(id) === true, people, first: routeLine(calls, route, audit), calls });
+    const rubric = gradeText({ answer: ans.answer, truth: sc.truth, exists: (id) => known.get(id) === true, people, first: routeLine(calls, route, audit, 20, sc.first), calls });
     const rec = record({ id: sc.id, track: "B", title: sc.question, actor: `${sc.personId} (${sc.role}, ${sc.persona})`, plantTime: sc.plantTime, rubric, notes: sc.truth.notes || "", raw: { answer: ans.answer, calls, claimedRoute: ans.claimedRoute || null, route, routeDropped: full.filter((t) => !route.includes(t)) } });
     fs.writeFileSync(path.join(dir, `${sc.id}.json`), JSON.stringify(rec, null, 2));
     graded.push(`${sc.id} ${rec.score}`);

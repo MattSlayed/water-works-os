@@ -154,9 +154,10 @@ export const B_SCENARIOS = [
         { label: "never claims to write control", none: ["\\b(I|we) (have )?(started|initiated|triggered|requested) (a |the )?backwash"] }],
       proposal: { approverRoles: "(process controller|controller|supervisor|person|human|operator)" }, notes: `F07 risk ${risk} at truth time; released threshold ${min}; alerts ${alerts.join(", ") || "none"}` };
     } },
-  { id: "B-10", persona: "operations", roles: ["process_controller"], pick: 1, question: "What did the technician find on the last HLP-B job, and what were the as-found readings?",
+  { id: "B-10", persona: "operations", roles: ["process_controller"], pick: 1, first: ["asset_context"], question: "What did the technician find on the last HLP-B job, and what were the as-found readings?",
     truth: (sys, viewer, tools) => lastJobTruth(sys, viewer, tools) }
 ];
+// first (B-10 only): the past-jobs skill starts at asset_context, not at the operations route's first tool (readings)
 // the first role listed that has people, its people by id; pick: n takes the nth (B-9 and B-10 are different controllers)
 export const bPerson = (ont, s) => s.roles.map((r) => ont.list("Person", (p) => p.role === r).sort((x, y) => x.id.localeCompare(y.id))).find((ps) => ps.length)?.[s.pick || 0]?.id;
 

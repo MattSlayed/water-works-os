@@ -9,7 +9,8 @@ import { createSystem } from "../src/system.mjs";
 import { createServer } from "../src/server.mjs";
 import { costOf, createMeteredClient } from "../scripts/live/meter.mjs";
 import { mcp } from "../scripts/live/mcp.mjs";
-import { namesLine, citesLine, routeOf } from "../scripts/live/score.mjs";
+import { namesLine, citesLine, routeOf, routeLine } from "../scripts/live/score.mjs";
+import { B_SCENARIOS } from "../scripts/live/scenarios.mjs";
 import { createMcpAuth } from "../src/mcp-auth.mjs";
 import { createDevIdp } from "../scripts/dev-idp.mjs";
 
@@ -109,4 +110,15 @@ test("grader: cites must exist, and every factual line carries one", () => {
 
 test("route: read from the persona's AGENT.md", () => {
   assert.deepEqual(routeOf("# Safety\n\n## Tools, in this order\n1. `asset_context`: x\n2. `events`: y\n\n## Output\n1. `nope`"), ["asset_context", "events"]);
+});
+
+test("route: B-10 (past jobs on the operations persona) is judged against asset_context, not the route's first tool", () => {
+  const route = ["readings", "events", "asset_context", "documents", "get"], first = B_SCENARIOS.find((s) => s.id === "B-10").first;
+  assert.deepEqual(first, ["asset_context"]);
+  const row = (tool) => ({ action: "mcp.tools/call", ref: tool }), run = (tools, f) => routeLine(tools.map((tool) => ({ tool })), route, tools.map(row), 20, f).got;
+  assert.equal(run(["asset_context", "documents"], first), 20);
+  assert.equal(run(["events", "get"], first), 0);
+  assert.equal(run(["asset_context"]), 0, "without first, the route's first tool still decides");
+  assert.equal(run(["readings"]), 20);
+  assert.ok(B_SCENARIOS.filter((s) => s.first).every((s) => s.id === "B-10"), "no other Track B scenario overrides its route");
 });
