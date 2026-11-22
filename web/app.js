@@ -1355,11 +1355,12 @@ const views = {
     const ex = !ch.groupName && member ? exs.find((e) => e.state === "running") : null;
     let job = "";
     if (ex) {
-      const pr = (await api(`/api/procedures/${encodeURIComponent(ex.procedureId)}`)).procedure;
+      const pr = (await api(`/api/procedures/${encodeURIComponent(ex.procedureId)}?assetId=${encodeURIComponent(ex.assetId)}`)).procedure;
       const st = pr.steps.find((s) => s.step === ex.steps.find((x) => x.state === "todo").step);
       const r = st.requires.reading;
       job = `<section class="panel" aria-label="Running job"><div class="row"><h2>Job · ${esc(ex.workOrderId)} · ${esc(pr.title)} v${esc(ex.procedureVersion)}</h2>${pill(`${ex.steps.filter((s) => s.state === "done").length}/${ex.steps.length} done`, "running")}</div>
         <p><b>Step ${esc(st.step)}.</b> ${esc(st.text)}${st.requires.permit ? ` ${pill("permit and isolation", "medium")}` : ""}</p>
+        ${(st.lessons || []).map((l) => `<p class="meta">Lesson for this step: ${esc(l.text)} · shared by ${esc(l.credit)} ${link(l.id)}</p>`).join("")}
         <form id="step" class="btns" data-step="${esc(st.step)}">${r ? `<label class="field" style="margin:0">${esc(r.measure)} (${esc(r.unit)})<input id="stepval" inputmode="decimal" required></label>` : ""}<button class="btn primary">Done</button></form>
         <ol class="steps">${ex.steps.map((s) => `<li class="${esc(s.state)}">${esc((pr.steps.find((x) => x.step === s.step) || {}).text)}${s.minutes != null ? ` <span class="meta">${esc(s.minutes)} min${s.value != null ? ` · ${esc(s.value)}` : ""}</span>` : ""}</li>`).join("")}</ol></section>`;
     }

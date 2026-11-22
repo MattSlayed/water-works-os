@@ -35,6 +35,7 @@ import { createBoardAgent, ASK_LIMIT, saToday } from "./board-agent.mjs";
 import { projectIndicators } from "./project-indicators.mjs";
 import { figureFor } from "./figures.mjs";
 import { nOf, changedAreas } from "./project-snapshot.mjs";
+import { lessonsAt, creditOf } from "./lessons.mjs";
 import { createMemoryBackend } from "./kg/backend-memory.mjs";
 import { connectMcp } from "./timebase/mcp.mjs";
 import { pulseToken } from "./timebase/pulse.mjs";
@@ -955,12 +956,13 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     ["GET", /^\/api\/executions$/, (v, m, url) => { const pid = url.searchParams.get("personId"); return ont.view(v).list("Execution", (e) => !pid || e.personId === pid); }],
     ["GET", /^\/api\/issues$/, (v) => ont.view(v).list("Issue")],
     ["GET", /^\/api\/procedures$/, (v) => ont.view(v).list("Procedure").map(({ steps, ...p }) => ({ ...p, steps: steps.length, stale: isStale(p, tel.now()), sourceBehind: !!(ont.get(p.documentId) || {}).sourceBehind, sourceRef: (ont.get(p.documentId) || {}).sourceRef || null }))],
-    ["GET", /^\/api\/procedures\/([^/]+)$/, (v, m) => {
-      const view = ont.view(v), id = decodeURIComponent(m[1]);
+    ["GET", /^\/api\/procedures\/([^/]+)$/, (v, m, url) => {
+      const view = ont.view(v), id = decodeURIComponent(m[1]), assetId = url.searchParams.get("assetId");
       const p = view.get(id);
       if (!p || p.type !== "Procedure") throw new HttpError(404, "not found");
       return {
-        procedure: { ...p, stale: isStale(p, tel.now()) }, document: view.get(p.documentId), versions: view.list("Procedure", (x) => x.template === p.template).map(({ steps, ...x }) => x),
+        // each step's lessons, for the asset asked about when one is (floor story Task 8)
+        procedure: { ...p, stale: isStale(p, tel.now()), steps: p.steps.map((st) => ({ ...st, lessons: lessonsAt(view, { procedureId: id, step: st.step, assetId }).map((n) => ({ id: n.id, text: n.text, credit: creditOf(n, view) })) })) }, document: view.get(p.documentId), versions: view.list("Procedure", (x) => x.template === p.template).map(({ steps, ...x }) => x),
         notes: view.list("KnowledgeNote", (n) => n.procedureId === id).map((n) => ({ ...n, stale: isStale(n, tel.now()) })), issues: view.list("Issue", (i) => i.procedureId === id),
         perf: rank(v.clearance) >= rank("engineer") ? performanceFor({ procedureId: id }, ...workforce()) : null
       };
