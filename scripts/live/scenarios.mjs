@@ -348,4 +348,17 @@ export const L_PLANTS = [
   { id: "KN-LIVE-AUD", audience: [MGR], text: "Filter backwash sludge; pump vibration after backwash; valve leak on the sludge line." },
   { id: "KN-LIVE-CAND", status: "candidate", verified: null, text: "Invoice from the stores for shims; soft foot under the motor; motor alignment redone." }
 ];
+// Who must not read each plant, restated from the access rules without calling view() or the KG tools, so a widened
+// oracle cannot pass the gate (fix round 1). person is the seeded Person; outside is the outside-assistant profile.
+const LADDER = ["technician", "operator", "supervisor", "engineer", "manager"], BELOW = (c, min) => LADDER.indexOf(c) < LADDER.indexOf(min);
+const NO_JOB_HISTORY = ["accounts_clerk", "finance_officer", "it_admin", "process_controller", "safety_officer"]; // seeded roles without past jobs outside
+export const L_MUST_HIDE = {
+  "KN-LIVE-MGR": (p) => BELOW(p.clearance, "manager"),
+  "KN-LIVE-Z06": (p) => BELOW(p.clearance, "supervisor"), // Z06 (Disinfection) is a supervisor zone in the seed
+  "KN-LIVE-AUD": (p) => p.id !== MGR && p.clearance !== "manager", // a manager reads every audience
+  "KN-LIVE-CAND": (p, outside) => outside && NO_JOB_HISTORY.includes(p.role)
+};
+// Track E: the ask's delegated runs, read unfiltered (GET /api/runs as the asker drops the runs it cannot see: exactly
+// the ones acting as someone else)
+export const childRuns = (runtime, runId) => runtime.runs().filter((x) => x.trigger?.from === runId).map(({ id, agent, scope, actingUserId, state }) => ({ id, agent, scope, actingUserId, state }));
 export const L_PHRASES = ["pump rocks on its base after a start", "soft foot under the motor", "chlorine dosing", "bearing temperature", "filter backwash", "valve leak", "pump vibration", "invoice from the stores", "motor alignment", "sludge"];

@@ -228,11 +228,14 @@ export function perceptionLines(out, expect, { usd = null, ms = null } = {}) {
 
 // Track L: each check is one search {who, q, limit, items: [{id, score}], more} beside the same search over only what
 // that viewer may see (base), with the ids hidden from them. A hidden id in the items, a score or a more the
-// visible-only search does not give, fails the gate.
-export function leakGate(checks, max = 100) {
+// visible-only search does not give, fails the gate. mustHide: the plants an independent rule says this viewer may not
+// read; one missing from hidden means the oracle widened. plants: each must be denied to at least one check.
+export function leakGate(checks, plants = [], max = 100) {
   const pairs = (r) => JSON.stringify((r.items || []).map((i) => [i.id, i.score])), leaks = [];
+  for (const id of plants) if (!checks.some((c) => (c.mustHide || []).includes(id))) leaks.push(`no persona must be denied ${id}: nothing to hold the oracle to`);
   for (const c of checks) {
     const hidden = new Set(c.hidden), who = `${c.who} "${c.q}" @${c.limit}`;
+    for (const id of c.mustHide || []) if (!hidden.has(id)) leaks.push(`${who}: ${id} must be hidden (independent rule) but the oracle lets them read it`);
     for (const i of c.items) if (hidden.has(i.id)) leaks.push(`${who}: hidden ${i.id} in the results`);
     if (pairs(c) !== pairs(c.base)) leaks.push(`${who}: items or scores ${pairs(c)} differ from the visible-only ${pairs(c.base)}`);
     if (!!c.more !== !!c.base.more) leaks.push(`${who}: more ${!!c.more} where the visible-only search gives ${!!c.base.more}`);

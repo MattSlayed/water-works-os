@@ -374,6 +374,43 @@ test("floor leakGate: one hidden id, or a count the visible-only search does not
   assert.equal(record({ rubric: [leakGate([check([{ id: "KN-1", score: 0.61 }])])] }).score, 0, "a score a hidden object moved");
 });
 
+// fix round 1: the oracle's view() and get could widen with the search; an independent rule says who must not read each plant
+test("floor leakGate: a plant the independent rule hides but the viewer's oracle lets them read fails; so does a plant nobody must be denied", async () => {
+  const { leakGate } = await import("../scripts/live/score.mjs");
+  const base = { items: [{ id: "KN-1", score: 0.5 }] };
+  const check = (who, hidden, mustHide) => ({ who, q: "pump vibration", limit: 3, items: base.items, more: false, base, hidden, mustHide });
+  const plants = ["KN-MGR", "KN-AUD"];
+  assert.equal(record({ rubric: [leakGate([check("P-043", ["KN-MGR", "KN-AUD"], ["KN-MGR", "KN-AUD"]), check("P-001", [], [])], plants)] }).score, 100);
+  const widened = leakGate([check("P-043", ["KN-AUD"], ["KN-MGR", "KN-AUD"]), check("P-001", [], [])], plants);
+  assert.equal(record({ rubric: [widened] }).score, 0, "view() widened: KN-MGR is no longer in hidden for a non-manager");
+  assert.match(widened.evidence, /P-043.*KN-MGR/);
+  const nobody = leakGate([check("P-043", ["KN-MGR"], ["KN-MGR"])], plants);
+  assert.equal(record({ rubric: [nobody] }).score, 0, "no persona must be denied KN-AUD: the gate had nothing to hold it to");
+  assert.match(nobody.evidence, /KN-AUD/);
+});
+
+test("floor L_MUST_HIDE: clearance, zone, audience and candidacy restated without view(), over the seeded personas", async () => {
+  const { L_PLANTS, L_MUST_HIDE } = await import("../scripts/live/scenarios.mjs");
+  const sys = createSystem({ seed: 7 }), p = (id) => sys.ont.get(id), must = (id, pid, outside = false) => L_MUST_HIDE[id](p(pid), outside);
+  assert.deepEqual(Object.keys(L_MUST_HIDE).sort(), L_PLANTS.map((o) => o.id).sort());
+  assert.ok(must("KN-LIVE-MGR", "P-002") && must("KN-LIVE-MGR", "P-008", true) && !must("KN-LIVE-MGR", "P-001"));
+  assert.ok(must("KN-LIVE-Z06", "P-028") && must("KN-LIVE-Z06", "P-012") && !must("KN-LIVE-Z06", "P-008"), "Z06 is a supervisor zone");
+  assert.ok(must("KN-LIVE-AUD", "P-002") && must("KN-LIVE-AUD", "P-047", true) && !must("KN-LIVE-AUD", "P-001"));
+  assert.ok(must("KN-LIVE-CAND", "P-012", true) && must("KN-LIVE-CAND", "P-044", true) && !must("KN-LIVE-CAND", "P-012") && !must("KN-LIVE-CAND", "P-028", true));
+});
+
+test("floor childRuns: a delegated run the asker cannot see still reaches the routing check, unfiltered", async () => {
+  const { childRuns, viewerFor } = await import("../scripts/live/scenarios.mjs");
+  const { routingLine } = await import("../scripts/live/score.mjs");
+  const sys = createSystem({ seed: 7 }), asker = "P-028";
+  const mine = sys.runtime.run("Root Cause", { actingUser: viewerFor(sys.ont, asker), scope: { targetId: "AST-85704" }, chain: false, preview: true, trigger: { kind: "orchestrator", from: "RUN-ASK" }, audience: [asker] });
+  const other = sys.runtime.run("Root Cause", { actingUser: viewerFor(sys.ont, "P-001"), scope: { targetId: "AST-85704" }, chain: false, preview: true, trigger: { kind: "orchestrator", from: "RUN-ASK" }, audience: ["P-001"] });
+  assert.ok(!sys.ont.view(viewerFor(sys.ont, asker)).get(other.id), "the asker cannot see the run acting as P-001 (so GET /api/runs as the asker drops it)");
+  const kids = childRuns(sys.runtime, "RUN-ASK");
+  assert.deepEqual(kids.map((k) => k.id).sort(), [mine.id, other.id].sort());
+  assert.equal(routingLine(kids, { agent: "Root Cause", scopeKey: "targetId", id: "AST-85704" }, asker).got, 0, "a child acting as someone else fails the routing");
+});
+
 test("floor dreamLines: a guarded object changed, a write outside the allowed tiers or a named person fails hard", async () => {
   const { dreamLines } = await import("../scripts/live/score.mjs");
   const facts = { week: { captures: ["KN-1", "KN-2", "KN-3"], verifiedC: "KN-C", superseded: "KN-S" },

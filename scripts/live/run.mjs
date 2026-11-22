@@ -31,7 +31,7 @@ import { createIndex, INDEXED } from "../../src/kg/index.mjs";
 import { createEmbedder } from "../../src/kg/embed.mjs";
 import { createMeteredClient, createGeminiMeter } from "./meter.mjs";
 import { LIVE, record, gradeText, firstToolLine, citeChecker, na, routingLine, synthesisLine, perceptionLines, leakGate, dreamLines } from "./score.mjs";
-import { FRESH_ONLY, LIVE_CASES, MGR, FDE, ENG, CONTROLLER, B_SCENARIOS, C_QUESTIONS, E_QUESTIONS, F_ARTEFACTS, G_WEEK, L_PLANTS, L_PHRASES, targetId, bPerson, viewerFor, expectVisible, caseObjects, scoped, carriesHidden, recipientsOf } from "./scenarios.mjs";
+import { FRESH_ONLY, LIVE_CASES, MGR, FDE, ENG, CONTROLLER, B_SCENARIOS, C_QUESTIONS, E_QUESTIONS, F_ARTEFACTS, G_WEEK, L_PLANTS, L_PHRASES, L_MUST_HIDE, childRuns, targetId, bPerson, viewerFor, expectVisible, caseObjects, scoped, carriesHidden, recipientsOf } from "./scenarios.mjs";
 
 const argv = process.argv.slice(2), arg = (k, d) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d; };
 const ROUND = arg("--round"), TRACKS = arg("--tracks", "A,B,C").split(","), HOLD_MIN = Number(arg("--hold-min", "60"));
@@ -383,8 +383,7 @@ async function orchestrate(q) {
     write(`${id}.json`, rec);
     return rec;
   }
-  // the children as the asker reads them: delegated runs carry the asker as their audience
-  const children = ((await api("GET", "/api/runs", q.as)).body || []).filter((x) => x.trigger?.from === r.body.runId).map(({ id: rid, agent, scope, actingUserId, state }) => ({ id: rid, agent, scope, actingUserId, state }));
+  const children = childRuns(e.sys.runtime, r.body.runId);
   const route = routingLine(children, want, q.as), modelled = !!metered && r.body.model === true;
   const synth = modelled ? synthesisLine(answer, children, want, route.got === route.max) : na("synthesis cites the child runs", metered ? "Claude did not answer: the fallback brief was served" : "no key: the routing-only stub answered, so there is nothing to synthesise");
   const rec = record({ ...base, rubric: [route, synth], budgetStopped: !!metered?.meter.budgetStopped, raw: { runId: r.body.runId, answer, model: r.body.model, children, spend: log.reduce((n, l) => n + l.usd, 0), requests: log } });
@@ -455,16 +454,17 @@ async function leakTest() {
       const pid = sys.ont.list("Person", (p) => p.role === role).sort((a, b) => a.id.localeCompare(b.id))[0].id;
       for (const outside of [false, true]) {
         const v = { ...viewerFor(sys.ont, pid), ...(outside && { outside: { clientId: "live-leak-gate", private: false, stepUp: false } }) }, alone = await visibleOnly(v);
+        const mustHide = L_PLANTS.map((o) => o.id).filter((id) => L_MUST_HIDE[id](sys.ont.get(pid), outside));
         for (const [q, limit] of L_PHRASES.flatMap((q) => [[q, 20], [q, 3]])) {
           // inside: over HTTP as the person; outside: the same tool in-process with the outside profile the server builds
           const got = outside ? await search(tools, { q, limit }, v) : searchText(await rpc(port, pid, "tools/call", { name: "search", arguments: { q, limit } }));
           const b = await search(alone.tools, { q, limit }, v);
           checks.push({ who: `${pid} (${role}${outside ? ", outside" : ""})`, q, limit, items: got.items.map(({ id, score }) => ({ id, score })), more: got.more, base: { items: b.items.map(({ id, score }) => ({ id, score })), more: b.more },
-            hidden: [...new Set([...L_PLANTS.map((o) => o.id), ...got.items.map((i) => i.id)])].filter((id) => !alone.ids.has(id)) });
+            hidden: [...new Set([...L_PLANTS.map((o) => o.id), ...got.items.map((i) => i.id)])].filter((id) => !alone.ids.has(id)), mustHide });
         }
       }
     }
-    const rec = record({ id: "L-leak-gate", track: "L", title: "Retrieval leak gate: zero hidden objects in results, scores or counts, every persona", actor: `one person per role (${roles.length}), inside and outside`, plantTime: sys.tel.now(), rubric: [leakGate(checks)],
+    const rec = record({ id: "L-leak-gate", track: "L", title: "Retrieval leak gate: zero hidden objects in results, scores or counts, every persona", actor: `one person per role (${roles.length}), inside and outside`, plantTime: sys.tel.now(), rubric: [leakGate(checks, L_PLANTS.map((o) => o.id))],
       notes: `the planted hidden notes a manager finds (so the gate has something to catch): ${L_PLANTS.map((o) => o.id).filter((id) => found.has(id)).join(", ") || "NONE"}`, raw: { checks: checks.length, personas: roles.length * 2 } });
     write("L-leak-gate.json", rec);
     return rec;
