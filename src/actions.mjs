@@ -94,11 +94,12 @@ const boardQuotes = (ont, hit) => {
 // too, since its id would be left above the board (review round 4), and so does an origin naming one, or a person's data,
 // set before such origins were refused (review round 5). Each touched board takes a new version.
 const unquote = (ont, at, hit, { keep = null, commentId = null } = {}) => {
-  const quotes = (x) => (commentId != null && x.commentId === commentId) || cites(x, hit);
+  // a brainstorm turn quotes the boards its "already tried" list names; an idea card quotes its own cites (floor story Task 9)
+  const quotes = (x) => (commentId != null && x.commentId === commentId) || cites(x, hit) || (x.tried || []).some((t) => hit(t.boardId)) || (x.cites || []).some((c) => hit(String(c?.id)));
   for (const b of ont.list("Board", (o) => o.status !== "deleted" && (keep == null || rank(o.minClearance) < rank(keep)))) {
     const made = new Set([...b.cards, ...b.archived.map((a) => a.item)].flatMap((k) => (k.kind === "chat" ? k.opts.turns.filter(quotes).flatMap((t) => t.made || []) : [])));
     const fix = (k) => {
-      if ((k.kind === "answer" && (made.has(k.id) || quotes(k.opts))) || refIds(k).some(hit)) return null;
+      if ((k.kind === "answer" && (made.has(k.id) || quotes(k.opts))) || (k.kind === "idea" && quotes(k.opts)) || refIds(k).some(hit)) return null;
       const n = k.kind === "chat" && k.opts.turns.some(quotes) ? { ...k, opts: { turns: k.opts.turns.filter((t) => !quotes(t)) } } : k, from = n.opts?.agent?.from;
       return from?.some(hit) ? { ...n, opts: { ...n.opts, agent: { ...n.opts.agent, from: from.filter((id) => !hit(id)) } } } : n;
     };

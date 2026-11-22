@@ -6,8 +6,8 @@ import { sheetOf } from "./drawings/make.mjs";
 import { WINDOWS } from "./history.mjs";
 import { figureFor } from "./figures.mjs";
 
-export const KINDS = ["sheet", "model3d", "trend", "record", "note", "spec", "cad", "assessment", "figure", "answer", "chat", "procedure", "safety"];
-export const SIZE = { sheet: [660, 440], model3d: [660, 440], trend: [340, 200], record: [340, 220], note: [260, 180], spec: [340, 320], cad: [660, 440], assessment: [340, 260], figure: [480, 380], answer: [380, 300], chat: [380, 420], procedure: [440, 480], safety: [440, 480] };
+export const KINDS = ["sheet", "model3d", "trend", "record", "note", "spec", "cad", "assessment", "figure", "answer", "chat", "procedure", "safety", "idea"];
+export const SIZE = { sheet: [660, 440], model3d: [660, 440], trend: [340, 200], record: [340, 220], note: [260, 180], spec: [340, 320], cad: [660, 440], assessment: [340, 260], figure: [480, 380], answer: [380, 300], chat: [380, 420], procedure: [440, 480], safety: [440, 480], idea: [340, 260] };
 // what an agent turn may put on a board (plan phase 4, ruling 24)
 export const ARTIFACT_KINDS = KINDS.filter((k) => k !== "note" && k !== "chat");
 // their level can rise after they land on a lower board, which would leave their id behind
@@ -74,6 +74,7 @@ const optsFor = (kind, o) => kind === "note" ? { text: noteText(o?.text ?? "") }
   : kind === "figure" && Array.isArray(o?.parts) ? { parts: o.parts.filter((x) => typeof x === "string").slice(0, 20).map((x) => x.slice(0, 80)) }
   : kind === "assessment" && o?.result ? { result: o.result }
   : kind === "answer" ? answerOpts(o)
+  : kind === "idea" ? ideaOpts(o)
   : kind === "chat" ? { turns: [] } : {}; // a chat's turns are written only by agent_turn
 const str = (v, n) => (typeof v === "string" ? v.slice(0, n) : null);
 // every cite a raise or delete follows (a board, comment, snapshot or answer), bounded by the text's length; others
@@ -85,6 +86,9 @@ const answerOpts = (o) => ({ question: str(o?.question, 500), text: str(o?.text,
   citations: Array.isArray(o?.citations) ? capCites(o.citations.filter((c) => typeof c?.id === "string")).map((c) => ({ id: c.id.slice(0, 80), label: str(c.label, 120) })) : [],
   model: str(o?.model, 80), level: CLEARANCES.includes(o?.level) ? o.level : null, by: str(o?.by, 80), at: str(o?.at, 40),
   commentId: typeof o?.commentId === "string" && /^BCM-\d+$/.test(o.commentId) ? o.commentId : null });
+// a brainstorm's idea (floor story Task 9): its own fields, each bounded; what it would take and who would approve it, by role
+const ideaOpts = (o) => ({ title: str(o?.title, 120), text: str(o?.text, 1000), cites: answerOpts({ citations: o?.cites }).citations.slice(0, 12),
+  takes: str(o?.takes, 300), approverRole: str(o?.approverRole, 80) });
 const clamp = (n) => Math.min(2400, Math.max(120, n)), pos = (n) => Math.min(1e6, Math.max(-1e6, n));
 // The first spot at or right of the wanted one that overlaps no card. Mirrors freeSpot in web/board.js (src/ isn't served).
 export function freeSpot(cards, { x, y, w, h }) {
@@ -97,6 +101,8 @@ const reasonText = (r) => { if (r == null) return null; const s = String(r); if 
 const noteText = (t) => { if (typeof t !== "string" || t.length > 4000) throw new Error("a note is text of at most 4000 characters"); return t; };
 
 export const REFUSED = { parts: "a 3D view shows plant items, and these parts have no figure", level: "not on record at this board's level", full: "the board is full", cant: "it can't sit on this board", there: "it is already on the board", none: "no card was proposed" };
+// a brainstorm's "already tried" list (floor story Task 9): ideas from closed boards, each its text and its board
+const tried = (xs) => xs.filter((x) => typeof x?.text === "string" && typeof x.boardId === "string").slice(0, 8).map((x) => ({ text: x.text.slice(0, 300), boardId: x.boardId.slice(0, 40) }));
 // a reply that says it put something on the board (live run 2026-11-21 D1): with nothing made or refused, the turn says so
 const CLAIMS_CARD = /\b(put|placed|added|pinned|dropped)\b[^.]*\b(on|onto|to) (the|this|your) board\b/i;
 // a card from an earlier turn mentioned in passing ("the trend I added to the board earlier") is not a claim about this one
@@ -139,6 +145,7 @@ export function applyOp(ont, board, op, { actor, at, version, serverMade = false
       // a client can't forge a result; restore still brings an archived one back
       if (card.kind === "assessment" && !serverMade) throw new Error("an assessment card is made by running an assessment");
       if (card.kind === "answer" && !serverMade) throw new Error("an answer card is made by asking the agent");
+      if (card.kind === "idea" && !serverMade) throw new Error("an idea card is made by asking the agent to brainstorm");
       fits(card);
       b.cards.push(card);
       b.cardSeq = (b.cardSeq || 0) + 1;
@@ -269,7 +276,7 @@ export function applyOp(ont, board, op, { actor, at, version, serverMade = false
         const live = [...b.cards, ...fresh];
         // the same card twice in this turn is dropped; one already on the board before it is said, so no reply claims it new
         const twin = (x) => x.kind === card.kind && JSON.stringify(x.ref) === JSON.stringify(card.ref);
-        if (!["answer", "assessment"].includes(card.kind) && live.some(twin)) { if (b.cards.some(twin)) no(REFUSED.there); continue; }
+        if (!["answer", "assessment", "idea"].includes(card.kind) && live.some(twin)) { if (b.cards.some(twin)) no(REFUSED.there); continue; }
         seq++;
         fresh.push({ ...card, ...freeSpot(live, { x: chat.x + chat.w + 40, y: chat.y, w: card.w, h: card.h }),
           opts: { ...card.opts, agent: { model: a.model, from: a.citations.slice(0, 8).map((x) => x.id), chatId: chat.id, by: actor.id, at } } });
@@ -278,7 +285,7 @@ export function applyOp(ont, board, op, { actor, at, version, serverMade = false
       b.cards.push(...fresh);
       b.cardSeq = seq;
       chat.opts = { turns: [...chat.opts.turns, { question: a.question, text: str(t.text, 4000), citations: a.citations, model: a.model, level: b.minClearance,
-        by: actor.id, at, commentId: a.commentId, made: fresh.filter((x) => x !== chat).map((x) => x.id), ...(refused.length ? { refused } : {}) }] };
+        by: actor.id, at, commentId: a.commentId, made: fresh.filter((x) => x !== chat).map((x) => x.id), ...(refused.length ? { refused } : {}), ...(Array.isArray(t.tried) ? { tried: tried(t.tried) } : {}) }] };
       break;
     }
     default:

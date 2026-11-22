@@ -196,7 +196,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     asks.set(k, n + 1);
   };
   // an assessment artifact reads the board's own trend source, as the assess route does
-  const boardAgent = createBoardAgent({ ont, tel, actions, siteAgent, read: (id, w) => readHistory({ tel, ont, historian: sys.historian }, id, w) });
+  const boardAgent = createBoardAgent({ ont, tel, actions, siteAgent, runtime, tools: kgTools, read: (id, w) => readHistory({ tel, ont, historian: sys.historian }, id, w) });
   const workforce = () => [ont.list("Execution"), ont.list("Procedure"), ont.list("Issue"), ont.list("KnowledgeNote")];
   const clients = new Map(); // response -> viewer
   const muster = { on: false, since: null, checkins: new Set() };
@@ -518,7 +518,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       // @agent (ruling 6): the comment stands; then one turn in the board's newest chat, and a refusal only says why
       try {
         const r = await boardAgent.ask(v, boardId, c.text.replace(AT_AGENT_ALL, "$1").trim(), { commentId: c.id });
-        return { ...c, answer: { chatId: r.chatId, made: r.made } };
+        return { ...c, answer: { chatId: r.chatId, made: r.made, tried: r.tried } };
       } catch (e) { return { ...c, askError: e.message }; }
     }],
     // the agent on a board (plan phase 4, rulings 5-8, 21, 30): src/board-agent.mjs does every check, the cap and the write
@@ -530,7 +530,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     ["POST", /^\/api\/boards\/([^/]+)\/ask$/, async (v, m, url, req) => {
       const b = await body(req), chatId = typeof b.chatId === "string" && /^c\d{1,6}$/.test(b.chatId) ? b.chatId : null;
       const r = await boardAgent.ask(v, decodeURIComponent(m[1]), b.question, { chatId });
-      return { ...r.board, chatId: r.chatId, made: r.made, asksLeft: boardAgent.left(v) };
+      return { ...r.board, chatId: r.chatId, made: r.made, tried: r.tried, asksLeft: boardAgent.left(v) };
     }],
     ["POST", /^\/api\/boards\/([^/]+)\/conclusion-draft$/, async (v, m) => ({ ...(await boardAgent.draftConclusion(v, decodeURIComponent(m[1]))), asksLeft: boardAgent.left(v) })],
     ["POST", /^\/api\/boards\/([^/]+)\/comments\/([^/]+)\/(archive|delete)$/, (v, m) => {

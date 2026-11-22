@@ -23,12 +23,12 @@ export const MAX_DELEGATIONS = 4;
 const SEVERITY = { high: 3, medium: 2, low: 1 };
 const ITEM_TYPES = new Set(["Structure", "MachinePlacement", "Valve"]);
 // On a board (plan phase 4, ruling 32): the model proposes cards; the board agent checks and places them.
-const PUT_ON_BOARD = { name: "put_on_board", description: "Put cards on this board with your reply: a document (doc), a trend of 1 to 4 sensors, a spec or figure of one asset, a 3D view of plant items, a record, a P&ID sheet or CAD drawing, or one assessment.",
+const PUT_ON_BOARD = { name: "put_on_board", description: "Put cards on this board with your reply: a document (doc), a trend of 1 to 4 sensors, a spec or figure of one asset, a 3D view of plant items, a record, a P&ID sheet or CAD drawing, or one assessment; when asked to brainstorm, ideas (idea: title, text citing its evidence, takes, approverRole).",
   input_schema: { type: "object", required: ["cards"], additionalProperties: false, properties: { cards: { type: "array", items: { type: "object", required: ["kind"], additionalProperties: false, properties: {
     kind: { enum: ["doc", ...ARTIFACT_KINDS.filter((k) => k !== "answer")] }, ids: { type: "array", items: { type: "string" } }, window: { enum: ["4h", "24h", "7d"] },
-    sheet: { type: "string" }, text: { type: "string" }, assess: { enum: ASSESS_KINDS.filter((k) => k !== "rca") } } } } } } };
-// a proposal keeps only its six keys, each a string (ids a list of at most 20 strings)
-const proposal = (c) => Object.fromEntries(["kind", "ids", "window", "sheet", "text", "assess"].flatMap((k) =>
+    sheet: { type: "string" }, text: { type: "string" }, title: { type: "string" }, takes: { type: "string" }, approverRole: { type: "string" }, assess: { enum: ASSESS_KINDS.filter((k) => k !== "rca") } } } } } } };
+// a proposal keeps only its own keys, each a string (ids a list of at most 20 strings)
+const proposal = (c) => Object.fromEntries(["kind", "ids", "window", "sheet", "text", "assess", "title", "takes", "approverRole"].flatMap((k) =>
   k === "ids" ? (Array.isArray(c[k]) && c[k].every((x) => typeof x === "string") ? [[k, c[k].slice(0, 20)]] : []) : typeof c[k] === "string" ? [[k, c[k]]] : []));
 
 // Plant-model item ids (what the 3D view frames) for any mix of item, asset, position, sensor, geometry or zone ids and

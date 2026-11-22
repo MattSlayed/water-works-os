@@ -3,8 +3,8 @@
 import { DELETE_ASK, mountComments } from "./board-comments.js";
 import { createUndo, inverseOp, redoOf } from "./undo.js";
 import { withQueued } from "./offline.js";
-import { madeText, mountAsk, chipSubject, chipCard, procedureRows, procedureHtml, lastClosed, jobChoice, safetyHtml } from "./board-agent.js";
-export const BADGE = { sheet: "sheet", model3d: "3D", trend: "trend", record: "record", note: "note", spec: "spec", cad: "CAD", assessment: "assessment", figure: "figure", answer: "answer", chat: "chat", procedure: "procedure", safety: "safety" };
+import { madeText, ideaHtml, triedHtml, mountAsk, chipSubject, chipCard, procedureRows, procedureHtml, lastClosed, jobChoice, safetyHtml } from "./board-agent.js";
+export const BADGE = { sheet: "sheet", model3d: "3D", trend: "trend", record: "record", note: "note", spec: "spec", cad: "CAD", assessment: "assessment", figure: "figure", answer: "answer", chat: "chat", procedure: "procedure", safety: "safety", idea: "idea" };
 const LEVELS = ["technician", "operator", "supervisor", "engineer", "manager"]; // CLEARANCES in src/ontology.mjs
 // The levels a board may be raised to: above its own, up to the viewer's (the server refuses anything else too).
 export const raiseLevels = (board, mine) => LEVELS.slice(LEVELS.indexOf(board) + 1, LEVELS.indexOf(mine) + 1);
@@ -142,7 +142,7 @@ export function chatHtml(card, { esc, nameOf, cards, archived }) {
       : `<li>${esc(id)} (${archived.includes(id) ? "archived" : "removed"})</li>`;
   };
   return `<div class="bchat" role="log" aria-label="Agent chat">${turns.map((t) => `<div class="bturn"><p class="bq"><b>${esc(nameOf(t.by))} asked:</b> ${esc(t.question)}</p>${replyHtml(t, { esc, cards })}
-    <p class="bprov">${esc(String(t.at).slice(11, 16))} · ${esc(cardSource("answer", t))}</p>${t.made?.length ? `<p class="bh">Put on the board:</p><ul class="bli bmade">${t.made.map(made).join("")}</ul>` : ""}${(t.refused || []).map((r) => `<p class="bprov brefused">Not put on the board: ${esc(BADGE[r.kind] || r.kind)} (${esc(r.why)})</p>`).join("")}</div>`).join("")
+    <p class="bprov">${esc(String(t.at).slice(11, 16))} · ${esc(cardSource("answer", t))}</p>${t.made?.length ? `<p class="bh">Put on the board:</p><ul class="bli bmade">${t.made.map(made).join("")}</ul>` : ""}${(t.refused || []).map((r) => `<p class="bprov brefused">Not put on the board: ${esc(BADGE[r.kind] || r.kind)} (${esc(r.why)})</p>`).join("")}${triedHtml(t.tried, esc)}</div>`).join("")
     || `<p class="meta">Ask the Site Agent about this board below.</p>`}</div>`;
 }
 // A record card's body: one record in full, or several as a list (a History or Spares card); one not visible says so.
@@ -210,7 +210,7 @@ export function bandState(s, value) {
   const by = Math.round(Math.abs(v - (v > s.hi ? s.hi : s.lo)) * 1000) / 1000;
   return { state: "out", text: `outside band: ${by} ${s.unit} ${v > s.hi ? "over" : "under"}` };
 }
-const labelOf = (c) => (c.kind === "note" ? "Note" : c.kind === "answer" ? "Answer" : c.kind === "chat" ? "Agent chat" : c.kind === "sheet" || c.kind === "cad" ? c.ref.sheet
+const labelOf = (c) => (c.kind === "note" ? "Note" : c.kind === "answer" ? "Answer" : c.kind === "idea" ? c.opts?.title || "Idea" : c.kind === "chat" ? "Agent chat" : c.kind === "sheet" || c.kind === "cad" ? c.ref.sheet
   : c.kind === "assessment" ? `${KIND_LABEL[c.opts?.result?.kind] || "Assessment"} · ${c.ref.ids.join(", ")}` : c.ref.ids.join(", "));
 // The first spot at or right of the wanted one that overlaps no card: a new card never hides another. Mirrored by freeSpot in src/boards.mjs.
 export function freeSpot(cards, { x, y, w, h }) {
@@ -802,6 +802,10 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone, offl
     x.redraw = () => { if (redrawn(x, answerHtml(x.card, { esc, nameOf: who, cards: b.cards }))) x.body.innerHTML = x.html; addable(x); };
     x.redraw();
   }
+  function renderIdea(x) {
+    x.redraw = () => { if (redrawn(x, ideaHtml(x.card, esc))) x.body.innerHTML = x.html; };
+    x.redraw();
+  }
   function renderChat(x) {
     x.body.classList.add("bchatb");
     const foot = document.createElement("div");
@@ -830,7 +834,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone, offl
     if (disposed) return;
     const x = cards.get(r.chatId), log = x?.body.querySelector(".bchat");
     if (log) log.scrollTop = log.scrollHeight;
-    x?.ask.said(madeText(r.made, b.cards, BADGE));
+    x?.ask.said(madeText(r.made, b.cards, BADGE, r.tried));
     for (const y of cards.values()) y.ask?.refresh();
   }
   // Add to board: the cited record, beside the answer or chat card it was cited in (an ordinary, undoable add)
@@ -846,7 +850,7 @@ export function mountBoard(el, board, { me, api, esc, toast, spark, onGone, offl
     v = centreOn(v, y.card, vp.clientWidth, vp.clientHeight); apply(true);
     y.el.focus({ preventScroll: true });
   }
-  const RENDER = { record: renderRecord, note: renderNote, sheet: renderSheet, cad: renderSheet, model3d: renderModel, trend: renderTrend, spec: renderSpec, assessment: renderAssessment, figure: renderFigure, answer: renderAnswer, chat: renderChat, safety: renderSafety, procedure: renderProcedure };
+  const RENDER = { record: renderRecord, note: renderNote, sheet: renderSheet, cad: renderSheet, model3d: renderModel, trend: renderTrend, spec: renderSpec, assessment: renderAssessment, figure: renderFigure, answer: renderAnswer, idea: renderIdea, chat: renderChat, safety: renderSafety, procedure: renderProcedure };
   const render = (x) => (RENDER[x.card.kind] || ((y) => { y.body.textContent = `${BADGE[y.card.kind]} · ${labelOf(y.card)}`; }))(x);
   const disposeCard = (x) => { x.dispose?.(); x.el.remove(); };
 
