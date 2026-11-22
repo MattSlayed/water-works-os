@@ -5,7 +5,7 @@ import { createOfflineApi } from "/offline.js";
 import { PACK_PERSONAS, packSummary, packGroups } from "/context-pack.js";
 import { outsideHtml } from "/mcp-connect.js";
 import { chipsHtml, chipFill, resolveBody, acceptCall, adaptHtml, agentChangesHtml, scopePickerHtml, decisionToast, REASONS } from "/adapt.js";
-import { propsHtml, navOf, runCallsHtml, citeHtml, askMemo } from "/render.js";
+import { propsHtml, navOf, runCallsHtml, citeHtml, answerHtml, askMemo } from "/render.js";
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 // a citation reads by its label, its id kept for tracing (Phase C review 1)
@@ -283,7 +283,7 @@ const views = {
     const chans = await api("/api/channels").catch(() => []), mine = chans.filter((c) => c.groupName || c.personId === state.user || (c.members || []).includes(state.user));
     view.innerHTML = `<div id="askv"><div class="row"><div><h1>Ask</h1></div></div>
       <nav class="convos" aria-label="Conversations"><a href="#/ask" aria-current="page">Site Agent</a>${mine.map((c) => `<a href="#/chat/${encodeURIComponent(c.id)}">${esc(c.label)}</a>`).join("")}${chans.length > mine.length ? `<a href="#/chat">All chats · ${chans.length}</a>` : ""}</nav>
-      <form id="askf" class="askbar" role="search"><label for="askq" class="sr">Ask about any project, permit or procedure</label><input id="askq" placeholder="Ask about any project, permit or procedure" autocomplete="off"><button class="btn primary">Ask</button></form>
+      <form id="askf" class="askbar" role="search"><label for="askq" class="sr">Ask about any project, permit or procedure</label><textarea id="askq" rows="1" placeholder="Ask about any project, permit or procedure" autocomplete="off"></textarea><button class="btn primary">Ask</button></form>
       <div class="row askchips"><div class="btns" role="group" aria-label="Suggested questions">${ASK_SUGGEST.map((s) => `<button type="button" class="btn" data-suggest="${esc(s)}">${esc(s)}</button>`).join("")}</div>
         <span class="meta">Answers only use records your role can read. People show as roles and counts.</span></div>
       <p id="askannounce" class="sr" aria-live="polite"></p><div id="askout"></div></div>`;
@@ -315,10 +315,11 @@ const views = {
       btns.forEach((b) => { b.disabled = false; });
     };
     $("#askf").addEventListener("submit", (e) => { e.preventDefault(); run($("#askq").value); });
+    $("#askq").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#askf").requestSubmit(); } });
     view.querySelectorAll("[data-suggest]").forEach((b) => b.addEventListener("click", () => run(b.dataset.suggest)));
     // a route visit (back, reload, a link) shows the answer this tab already has; only the top bar's fresh question asks
     if (q) {
-      const kept = asks.get(state.user, q);
+      const kept = asks.get(state.user, q) || (state.askNow === q ? null : await api(`/api/plant/ask?q=${encodeURIComponent(q)}`).catch(() => null)); // a new tab or device gets the asker's last answer (D-5)
       if (kept) { question = q; res = kept; $("#askq").value = q; picked = res.sources.length ? 1 : 0; draw(); }
       else if (state.askNow === q) run(q);
       else { $("#askq").value = q; out.innerHTML = `<p class="meta">Not asked in this tab yet. Press Ask to ask the Site Agent.</p>`; }
@@ -823,7 +824,7 @@ const views = {
       out.innerHTML = `<div class="msg me">${esc(q)}</div><div class="msg meta">Reading live data and documents…</div>`;
       try {
         const r = await api("/api/plant/ask", { method: "POST", body: { question: q } });
-        out.lastElementChild.outerHTML = `<div class="msg">${citeHtml(r.answer, r.citations)}${r.citations.length ? `<br><span class="cite">${citeHtml(r.citations.map((c) => `[${c.id}]`).join(" · "), r.citations)}</span>` : ""}<br><span class="cite">${r.model ? "written by Claude from live data and documents" : "from the active alert and its live readings"}${r.focus.length ? "" : "; nothing to show on the map"}</span></div>`;
+        out.lastElementChild.outerHTML = `<div class="msg">${answerHtml(r.answer, r.citations)}${r.citations.length ? `<br><span class="cite">${citeHtml(r.citations.map((c) => `[${c.id}]`).join(" · "), r.citations)}</span>` : ""}<br><span class="cite">${r.model ? "written by Claude from live data and documents" : "from the active alert and its live readings"}${r.focus.length ? "" : "; nothing to show on the map"}</span></div>`;
         if (r.project) out.insertAdjacentHTML("beforeend", indicatorCards(r.project, r.changed));
         asks.set(state.user, q, r);
         out.insertAdjacentHTML("beforeend", `<div class="btns"><a class="btn" href="#/ask/${encodeURIComponent(q)}">Open in Ask with its evidence</a></div>`);
@@ -1131,7 +1132,7 @@ const views = {
       ${agents.map((a) => `<tr><td><b>${esc(a.name)}</b><div class="meta">${esc(a.purpose)}</div></td><td class="meta">${esc(a.trigger.kind)}${a.trigger.every ? " · " + esc(a.trigger.every) : ""}${a.trigger.on ? " · " + esc(a.trigger.on) : ""}</td>
         <td class="dial">${a.tools.map((t) => `<label style="display:flex;gap:6px;align-items:center;margin-bottom:4px"><span class="mono" style="font-size:12px;min-width:170px">${esc(t)}</span><select data-agent="${esc(a.name)}" data-action="${esc(t)}" ${canDial ? "" : "disabled"}>${lv.map((l) => `<option ${a.autonomy[t] === l ? "selected" : ""}>${l}</option>`).join("")}</select></label>`).join("") || `<span class="meta">read-only</span>`}</td>
         <td class="val">${a.runs}</td><td class="val">${a.acceptance == null ? "—" : a.acceptance + "%"}</td>
-        <td>${scopePickerHtml(a, pick[a.scope] || [])}<div class="btns"><button class="btn primary" data-run="${esc(a.name)}">Run</button><button class="btn" data-evals="${esc(a.name)}">Evals</button></div><div data-evalout="${esc(a.name)}"></div></td></tr>`).join("")}
+        <td>${scopePickerHtml(a, pick[a.scope] || [], scopeKept[a.name])}<div class="btns"><button class="btn primary" data-run="${esc(a.name)}">Run</button><button class="btn" data-evals="${esc(a.name)}">Evals</button></div>${(() => { const last = runs.find((r) => r.agent === a.name); return last ? `<div class="meta">Last run <a href="#/run/${esc(last.id)}">${esc(last.id)}</a></div>` : ""; })()}<div data-evalout="${esc(a.name)}"></div></td></tr>`).join("")}
       </tbody></table></div></section>
       <section class="panel" id="stmts" style="margin-top:14px"><h2>Decision statements</h2><p class="meta">What each agent may do, who answers it, and its off switches. Open one to read it back.</p>
         ${agents.map((a) => `<details class="stmt" data-spec="${esc(a.name)}"><summary><b>${esc(a.name)}</b></summary><div data-specout="${esc(a.name)}"><span class="meta">loading…</span></div></details>`).join("")}</section>
@@ -1176,7 +1177,8 @@ const views = {
       for (const i of f.querySelectorAll("[data-setting]")) if (rb.params[i.dataset.setting] != null) i.value = rb.params[i.dataset.setting];
       f.querySelector("[data-release-reason]").value = `Roll back to v${rb.version}`;
       f.dataset.rollback = "1";
-      f.querySelector("[data-release-reason]").focus();
+      const ov = f.querySelector("[data-override-reason]"); ov.required = !!rb.tests?.failed.length; // asked before submit, never after a 400 (D-3)
+      (ov.required ? ov : f.querySelector("[data-release-reason]")).focus();
     });
     view.querySelectorAll("select[data-agent]").forEach((s) => s.addEventListener("change", async () => {
       try { await api(`/api/agents/${encodeURIComponent(s.dataset.agent)}/autonomy`, { method: "PUT", body: { action: s.dataset.action, level: s.value } }); toast(`${s.dataset.agent}: ${s.dataset.action} set to ${s.value}.`); } catch (e) { toast(e.message); }
@@ -1243,13 +1245,13 @@ const views = {
     const whyHtml = (w) => (w ? `${REASONS[w.reasonCode] ? `<b>${esc(REASONS[w.reasonCode])}</b> ` : ""}${esc(own(w))}` : "");
     const ps = await api("/api/proposals");
     const open = ps.filter((p) => p.state === "open" && p.action !== "update_spec"), done = ps.filter((p) => p.state !== "open");
-    $("#prop-count").textContent = ps.filter((p) => p.state === "open" && p.canResolve).length || ""; // a resolve shows at once (D-2)
     // spec changes (job brief design §8): the winner beside every passed-over source; only the site manager acts
     const specP = ps.filter((p) => p.state === "open" && p.action === "update_spec"), specData = {};
     for (const p of specP) if (p.params.assetId && !specData[p.params.assetId]) specData[p.params.assetId] = await api(`/api/assets/${encodeURIComponent(p.params.assetId)}/specs`).catch(() => null);
     const orgs = specP.length ? await api("/api/objects?type=Organisation").catch(() => []) : [];
     // drafts of an agent's settings, for a manager to release: the hash shown is the one read here
     const changes = state.me?.clearance === "manager" ? await Promise.all((await api("/api/agents").catch(() => [])).filter((a) => a.adjustable).map(async (a) => ({ agent: a.name, ...(await api(`/api/agents/${encodeURIComponent(a.name)}/adapt`).catch(() => ({ drafts: [] }))) }))) : [];
+    $("#prop-count").textContent = ps.filter((p) => p.state === "open" && p.canResolve).length + changes.reduce((n, c) => n + (c.mayRelease ? c.drafts.length : 0), 0) || ""; // a resolve shows at once (D-2), agent drafts too (D-3)
     const specCard = (p) => {
       const d = specData[p.params.assetId], byId = Object.fromEntries((d ? d.candidates : []).map((c) => [c.id, c]));
       const sp = d && d.specs.find((s) => s.id === p.params.specId), win = byId[p.params.candidateId], mine = state.me.id === p.approver;
@@ -1366,6 +1368,8 @@ const views = {
     view.innerHTML = `<h2>${esc(ob.type)}</h2><h1>${esc(ob.name || ob.title || ob.id)}</h1>${ob.type === "Asset" && ob.template ? `<p><a class="btn primary" href="#/asset/${encodeURIComponent(ob.id)}">Open in the Asset Workbench</a></p>` : ""}${ob.type === "Alert" && ob.assetId ? `<p><button class="btn primary" data-rca="${esc(ob.id)}">Find root cause</button></p>` : ""}${!NO_CANVAS.includes(ob.type) && !ob.audience?.length ? `<p><button class="btn" data-canvas="${esc(ob.id)}">Open on canvas</button></p>` : ""}
       <div class="grid console"><section class="panel"><h2>Properties</h2>${propsHtml(ob)}<h2 style="margin-top:12px">Provenance</h2><dl class="kv">${Object.entries(ob.prov || {}).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl></section>
       <div class="grid">${boards.length ? `<section class="panel" aria-label="Boards about this"><h2>Boards about this</h2><ul class="list bpanel-boards">${boards.map((x) => `<li><a href="#/board/${encodeURIComponent(x.id)}">${esc(x.title)}</a> ${pill(x.minClearance, "noted")}${x.status === "archived" ? ` ${pill("archived", "dropped")}` : ""}</li>`).join("")}</ul></section>` : ""}${wb ? `<section class="panel" aria-label="Brief"><h2>Brief before you start</h2>${briefHtml(wb.full)}</section>` : ""}<section class="panel"><h2>Links · ${o.links.length}</h2><ul class="list">${o.links.map((l) => `<li>${l.dir === "out" ? "→" : "←"} <span class="mono">${esc(l.rel)}</span> ${l.other ? link(l.other.id, `${l.other.type} ${l.other.name}`) : ""}</li>`).join("") || `<li class="empty">None visible.</li>`}</ul></section>
+      ${o.step ? `<section class="panel"><h2>Cited step ${esc(o.step.step)}</h2><p>${esc(o.step.text)}</p>${o.step.hazard ? `<p class="meta">Hazard: ${esc(o.step.hazard)}</p>` : ""}</section>` : ""}
+      ${o.window ? `<section class="panel"><h2>Cited window</h2><p class="meta">${time(o.window.from)} to ${time(o.window.to)} · ${o.window.values.length} readings${o.window.values.length ? `, ${num(Math.min(...o.window.values.map((x) => x.v)))} to ${num(Math.max(...o.window.values.map((x) => x.v)))} ${esc(ob.unit || "")}` : ""}</p></section>` : ""}
       ${o.sensors.length ? `<section class="panel"><h2>Live values</h2><ul class="list">${o.sensors.map((s) => `<li class="row"><span>${esc(s.name)}</span><span class="val" style="color:${isAlarm(s) ? "var(--red)" : "inherit"}">${num(s.value)} ${esc(s.unit)}</span></li>`).join("")}</ul></section>` : ""}
       ${o.runs.length ? `<section class="panel"><h2>Agents that read this</h2><ul class="list">${o.runs.map((r) => `<li><a href="#/run/${r.id}">${esc(r.agent)}</a> <span class="meta">${time(r.plantTime)}</span></li>`).join("")}</ul></section>` : ""}
       ${o.related.decisions.length ? `<section class="panel"><h2>Decisions</h2><ul class="list">${o.related.decisions.map((d) => `<li class="row"><span>${esc(d.action)} by ${esc(d.actorId)}${d.approvedBy ? ` · approved by ${esc(d.approvedBy)}` : ""}</span>${d.reversed ? pill("reversed", "rejected") : d.canReverse ? `<button class="btn" data-reverse="${esc(d.id)}">Reverse</button>` : ""}</li>`).join("")}</ul></section>` : ""}
@@ -1735,19 +1739,20 @@ async function route() {
   try { await fn(arg ? decodeURIComponent(arg) : undefined); } catch (e) { view.innerHTML = `<h1>${e.offline ? "Offline" : e.status === 404 ? "Not found, or not visible to you" : "Something went wrong"}</h1><p class="sub">${esc(e.message)}</p>`; }
   view.focus({ preventScroll: true });
 }
+const scopeKept = {}; // agent -> the scope its last Run from this page used
 document.addEventListener("click", async (e) => {
   const b = e.target.closest("[data-run]");
   if (!b) return;
   b.disabled = true;
   // an agent that needs an alert or a work order runs on the one picked beside its button
   const sel = document.querySelector(`[data-scope-for="${CSS.escape(b.dataset.run)}"]`), scope = sel ? { [sel.dataset.scopeKey]: sel.value } : undefined;
+  if (sel) scopeKept[b.dataset.run] = sel.value; // the re-render after the run shows the scope it used (D-4)
   try {
     const r = await api(`/api/agents/${encodeURIComponent(b.dataset.run)}/run`, { method: "POST", body: scope ? { scope } : {} });
     const n = Array.isArray(r.outputs) ? r.outputs.length : r.outputs;
     await route();
     // a link to the new run (a studio agent's log is its builder's, so none then)
     toast(`${r.agent}: ${r.status}, ${n} output(s).${r.note ? ` ${r.note}` : ` Open ${r.id}.`}`, r.note ? null : `#/run/${r.id}`);
-    if (!r.note) document.querySelector(`[data-evalout="${CSS.escape(r.agent)}"]`)?.insertAdjacentHTML("afterbegin", `<div class="meta">Last run <a href="#/run/${esc(r.id)}">${esc(r.id)}</a></div>`); // stays after the toast fades
   } catch (err) { toast(err.message); } finally { b.disabled = false; }
 });
 document.addEventListener("click", async (e) => {
@@ -1826,10 +1831,10 @@ async function loadMe() {
   if (!c) return bell();
   $("#clock").textContent = new Date(c.clock).toISOString().slice(0, 16).replace("T", " ") + " plant";
   const chip = $("#llm-chip");
-  chip.textContent = c.llm ? "Claude on" : "deterministic agents";
+  chip.textContent = c.llm ? "Claude on" : c.siteAgent ? "Site Agent: Claude · agents deterministic" : "deterministic agents";
   chip.classList.toggle("on", c.llm);
   state.llm = !!c.llm;
-  $("#prop-count").textContent = c.proposals.filter((p) => p.canResolve).length || ""; // only what this person can answer
+  $("#prop-count").textContent = c.proposals.filter((p) => p.canResolve).length + (c.agentDrafts || 0) || ""; // only what this person can answer or release
   bell();
 }
 // ---- the bell (Phase D ruling 5): my notifications newer than its last opening, per person; no menu item ----
@@ -1893,7 +1898,7 @@ function connect() {
     // once per notification: a board raise re-upserts old ones, which must not toast again
     if (e.kind === "ontology.upsert" && e.type === "Notification" && !toasted.has(e.id)) api("/api/me/notifications").then((l) => { if (l[0]?.id === e.id && !toasted.has(e.id)) { toasted.add(e.id); toast(l[0].message, noteHref(l[0])); bell(); } }, () => {});
     if (e.kind === "clock") $("#clock").textContent = e.clock.slice(0, 16).replace("T", " ") + " plant";
-    propsDirty ||= e.type === "Proposal"; // the badge re-reads proposals only after one changed, never on a clock tick (U3)
+    propsDirty ||= ["Proposal", "AgentRelease"].includes(e.type); // the badge re-reads proposals only after one changed, never on a clock tick (U3)
     clearTimeout(pending);
     // refresh live views only; forms on other views are left alone
     pending = setTimeout(async () => {
@@ -1903,7 +1908,7 @@ function connect() {
       if (live.includes(name) && !typing) views[name](arg ? decodeURIComponent(arg) : undefined);
       if (name === "plant" && state.plant) views.refreshPlant().catch(() => {});
       if (name === "region" && state.region) views.refreshRegion().catch(() => {});
-      if (propsDirty) { propsDirty = false; try { const c = await api("/api/proposals?state=open"); $("#prop-count").textContent = c.filter((p) => p.canResolve).length || ""; } catch {} }
+      if (propsDirty) { propsDirty = false; try { const c = await api("/api/console"); $("#prop-count").textContent = c.proposals.filter((p) => p.canResolve).length + (c.agentDrafts || 0) || ""; } catch {} }
     }, 1500);
   };
 }

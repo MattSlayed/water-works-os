@@ -327,7 +327,9 @@ main:focus { outline: none; }
 
 /* Ask: the answer, the records it rests on, and when they fall due. A source is one number everywhere it appears. */
 .askbar { display: flex; gap: 8px; max-width: 900px; margin: 4px 0 10px; }
-.askbar input { flex: 1; min-width: 0; min-height: 44px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 8px 12px; }
+.askbar input, .askbar textarea { flex: 1; min-width: 0; min-height: 44px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 8px 12px; }
+/* the question wraps and grows instead of scrolling sideways on a phone (D-5) */
+.askbar textarea { field-sizing: content; max-height: 9em; resize: none; font: inherit; color: inherit; }
 .askchips { flex-wrap: wrap; justify-content: flex-start; gap: 6px 16px; margin-bottom: 14px; }
 .askchips .btns { margin: 0; }
 .askgrid { display: grid; grid-template-columns: minmax(300px, 460px) minmax(0, 1fr); gap: 14px; align-items: stretch; }
@@ -348,7 +350,8 @@ button.srcn:hover { border-color: var(--teal); }
 .anote { margin: auto 0 0; padding: 8px 10px; background: var(--raise); font-size: 13px; }
 .agraph { overflow-x: auto; }
 .agraph h2, .atime h2 { margin: 0; }
-.agwrap { display: grid; grid-template-columns: minmax(0, 1fr) 184px minmax(0, 1fr); align-items: center; min-width: 620px; padding: 14px 0 4px; }
+.agwrap { display: grid; grid-template-columns: minmax(0, 1fr) 184px minmax(0, 1fr); align-items: center; padding: 14px 0 4px; }
+@media (max-width: 700px) { .agwrap { min-width: 620px; } } /* fits its panel at 1280; only a phone scrolls it sideways (D-5) */
 .agcol { display: flex; flex-direction: column; gap: 10px; padding: 4px 0; }
 .agcol.left { border-right: 2px solid var(--line); } .agcol.right { border-left: 2px solid var(--line); }
 .agrow { display: flex; align-items: center; }

@@ -37,6 +37,10 @@ export function citeHtml(text, citations) {
   return String(text).split(/\[([^\]]+)\]/).map((x, k) => (k % 2 === 0 ? esc(x)
     : x.split(/\s*,\s*/).filter((id) => known.has(id)).map((id) => { const to = id.split("@")[0]; return `<a href="#/object/${encodeURIComponent(to)}" class="cite" title="${esc(id)}">${esc(id.includes("@") ? to : id)}</a>`; }).join(CITESEP))).join("").replaceAll("</a><a href", `</a>${CITESEP}<a href`);
 }
+// The same answer as the Plant panel shows it: a "- " line is a bullet, **bold** is bold, never raw markdown (D-5)
+export const answerHtml = (text, citations) => String(text).split(/\n+/).map((l) => l.trim()).filter(Boolean)
+  .map((l) => { const h = citeHtml(l.replace(/^[-*•]\s+/, ""), citations).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>"); return /^[-*•]\s+/.test(l) ? `<li>${h}</li>` : `<p>${h}</p>`; })
+  .join("").replace(/(?:<li>.*?<\/li>)+/g, (m) => `<ul>${m}</ul>`);
 
 // Answers this tab has had, per person and question, so going back to or reloading #/ask/<question> shows the answer
 // instead of asking Claude again. Session storage, wrapped: blocked storage still remembers for this page.

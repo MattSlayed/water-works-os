@@ -206,7 +206,7 @@ test("site agent: every answer is written back as an Answer citing its sources, 
   assert.ok(!JSON.stringify(a).includes("P-001") && !JSON.stringify(a).includes("reservoir 2 status"), "never the asker or the question");
   assert.deepEqual(s.ont.links(a.id, { rel: "CITES", dir: "out" }).map((l) => l.to).sort(), [...new Set(r.citations.map((c) => c.id.split(/[@#]/)[0]))].sort());
   assert.deepEqual(r.sources.map((x) => [x.n, x.id]), r.citations.map((c, k) => [k + 1, c.id]));
-  assert.deepEqual(r.sources.map((x) => [x.id.split("@")[0], x.status]), [["PRJ-RES2", "red"], ["PTW-PRJ-2", "red"], ["SEN-RAW-turb", "none"]]);
+  assert.deepEqual(r.sources.map((x) => [x.id.split("@")[0], x.status]), [["PRJ-RES2", "red"], ["PTW-PRJ-2", "red"], ["SEN-RAW-turb", "green"]]); // inside its alarm band (fix wave 3, V4, D-5)
   assert.equal(s.ont.view({ id: "P-028", clearance: "technician" }).get(a.id), null);
 });
 

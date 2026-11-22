@@ -46,8 +46,10 @@ export function answerEvidence(ont, tel, viewer, citations = []) {
     }
   }
   return citations.map((c, k) => {
-    const id = String(c.id).split(/[@#]/)[0], o = view.get(id);
-    const base = { n: k + 1, id: c.id, type: o?.type || "Record", title: o ? titleOf(o) : c.label || c.id, status: "none", note: "", area: null, dates: o ? datesOf(view, o, now) : [] };
+    const id = String(c.id).split(/[@#]/)[0], o = view.get(id), [from, to] = (String(c.id).split("@")[1] || "").split("..");
+    // a windowed sensor cite is dated by its window (D-5)
+    const dates = o ? [...datesOf(view, o, now), ...(from && to ? [{ at: day(from), label: "Window from", done: true }, { at: day(to), label: "Window to", done: true }] : [])] : [];
+    const base = { n: k + 1, id: c.id, type: o?.type || "Record", title: o ? titleOf(o) : c.label || c.id, status: "none", note: "", area: null, dates };
     if (!o) return base;
     const ind = projects.get(id);
     if (ind) {
@@ -60,6 +62,13 @@ export function answerEvidence(ont, tel, viewer, citations = []) {
       return { ...base, status: top.status, note: top.text, area: top.area };
     }
     if (o.type === "Alert") return { ...base, status: SEVERITY[o.severity] || "none", note: `${o.severity} alert, ${o.state}` };
+    // a sensor is rated by its latest reading against its alarm band: red outside it, green inside (D-5)
+    const l = o.type === "Sensor" && (o.alarmHi != null || o.alarmLo != null) ? tel.latest(id) : null;
+    if (l) {
+      const out = (o.alarmHi != null && l.value > o.alarmHi) || (o.alarmLo != null && l.value < o.alarmLo);
+      const band = [o.alarmLo != null && `below ${o.alarmLo}`, o.alarmHi != null && `above ${o.alarmHi}`].filter(Boolean).join(" or ");
+      return { ...base, status: out ? "red" : "green", note: `${l.value}${o.unit ? ` ${o.unit}` : ""}, alarm ${band}` };
+    }
     return base;
   });
 }

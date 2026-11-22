@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createSystem } from "../src/system.mjs";
 import { createServer } from "../src/server.mjs";
-import { V1_SKILL, releaseHash } from "../src/agent-release.mjs";
+import { V1_SKILL, releaseHash, skillFor } from "../src/agent-release.mjs";
 import { adaptHtml, agentChangesHtml, scopePickerHtml } from "../web/adapt.js";
 
 const FDE = "P-047", ENG = "P-002", TECH = "P-028", MGR = "P-001";
@@ -71,11 +71,13 @@ test("rollback: the release before the current one is offered with its params an
     assert.equal((await adapt(get, FDE)).rollback, null, "nothing to roll back to under v1");
     assert.equal(releaseOf(sys, propose(sys, { backwashMinRisk: 0.42 }).decision.objects[0]).status, "done");
     const rb = (await adapt(get, FDE)).rollback;
-    assert.deepEqual(rb, { version: 1, params: { backwashMinRisk: 0.35 }, skill: V1_SKILL["Process Watch"] });
+    // the skill line rebuilt for v1's setting, so the new version never says "(0.35 in v1)"; the replay asks for the override up front (fix wave 3, V4, D-3)
+    assert.deepEqual(rb, { version: 1, params: { backwashMinRisk: 0.35 }, skill: skillFor("Process Watch", V1_SKILL["Process Watch"], { backwashMinRisk: 0.35 }), tests: rb.tests });
+    assert.ok(rb.tests.failed.length > 0);
     // the prefilled call goes through propose_agent_release as usual (the old values fail the holds, so a reason to override)
     const r = propose(sys, rb.params, { skill: rb.skill, reason: "Roll back to v1", overrideReason: "the filters ran dirty" });
     assert.equal(r.status, "done", JSON.stringify(r));
-    assert.equal(sys.ont.get(r.decision.objects[0]).skill, V1_SKILL["Process Watch"]);
+    assert.equal(sys.ont.get(r.decision.objects[0]).skill, rb.skill);
   } finally { srv.close(); }
   const rollback = { version: 1, params: { backwashMinRisk: 0.35 }, skill: "s" };
   assert.match(adaptHtml("Process Watch", { ...base, rollback }), /<button type="button" class="btn" data-rollback="Process Watch">Roll back to v1<\/button>/);

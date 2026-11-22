@@ -262,7 +262,8 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       z.roles[p.role] = (z.roles[p.role] || 0) + 1;
     }
     return {
-      clock: tel.now(), llm: llmEnabled(), muster: muster.on,
+      clock: tel.now(), llm: llmEnabled(), siteAgent: llmEnabled() || !!siteAgentClient, muster: muster.on, // the Site Agent can use Claude while the agents run deterministic (D-5)
+      agentDrafts: rank(v.clearance) >= rank("manager") ? view.list("AgentRelease", (r) => r.state === "draft").length : 0, // for the Work badge: a manager releases these (D-3)
       train,
       alerts: view.list("Alert", (a) => a.state === "active").sort((a, b) => (b.score || 0) - (a.score || 0)),
       proposals: view.list("Proposal", (p) => p.state === "open").map(mayResolve(v)),
@@ -400,10 +401,18 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
   // a resolved one says why (its feedback's reason) and who resolved it, as a role (fix wave 2, U3)
   const whyOf = (p) => { const f = p.state === "open" ? null : ont.links(p.id, { rel: "ON", dir: "in" }).map((l) => ont.get(l.from)).find((x) => x?.type === "Feedback" && (x.comment || x.reasonCode)); return f ? { reasonCode: f.reasonCode || null, reason: f.comment || null } : null; };
   const mayResolve = (v) => (p) => ({ ...p, canResolve: p.state === "open" && actions.canResolve(p, v), approverRole: approverRole(ont, p), why: whyOf(p), resolvedRole: roleOf(ont, p.resolvedBy) });
-  function objectPayload(v, id) {
+  function objectPayload(v, cited) {
     const view = ont.view(v);
-    const o = shown(view.get(id));
-    if (!o) throw new HttpError(404, "not found");
+    // a windowed cite (SEN-…@from..to) names its sensor and keeps its window (fix wave 2, U3; D-5); a chunk's # is its own
+    // id, so it resolves first; a procedure-step cite (PRC-…#<step id>) opens its procedure at that step (D-5)
+    const [ref, win] = cited.split("@"), hash = ref.indexOf("#"), byStep = !view.get(ref) && hash > 0;
+    const id = byStep ? ref.slice(0, hash) : ref, found = shown(view.get(id));
+    const step = byStep ? (found?.steps || []).find((s) => s.id === ref.slice(hash + 1)) : null;
+    if (!found || (byStep && !step)) throw new HttpError(404, "not found");
+    // a run the viewer cannot open is not linked: its id goes, so the page shows no link to a Not found (D-4)
+    const o = Object.fromEntries(Object.entries(found).map(([k, x]) => [k, typeof x === "string" && /^RUN-/.test(x) && !view.get(x) ? null : x]));
+    const [from, to] = (win || "").split("..");
+    const window = found.type === "Sensor" && from && to ? { from, to, values: tel.series(id, from, to) } : null;
     const links = view.links(id).map((l) => ({ rel: l.rel, dir: l.from === id ? "out" : "in", props: l.props || null, other: brief(view.get(l.from === id ? l.to : l.from)) }));
     const sensors = tel.sensorsFor(id).filter((s) => view.get(s.id)).map(latest);
     const runs = runtime.runs().filter((r) => r.read.includes(id) && view.get(r.id)).slice(-10).map((r) => ({ id: r.id, agent: r.agent, plantTime: r.plantTime }));
@@ -413,11 +422,12 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       findings: view.list("Finding", (f) => f.state !== "withdrawn" && (f.assetId === id || f.partId === id)),
       decisions: view.list("Decision", (d) => d.assetId === id || (d.objects || []).includes(id)).map((d) => ({ ...d, canReverse: actions.canReverse(d, v) }))
     };
-    return { object: o, links, sensors, runs, related };
+    return { object: o, links, sensors, runs, related, ...(step && { step }), ...(window && { window }) };
   }
 
   // ---------- Region (Region design §6, §9): pruned like the plant; lines are cut at hidden zones in site metres ----------
   const lastSeen = new Map(); // person -> ISO time of their last "Mark seen"; in memory like the rest of the state
+  const asked = new Map(); // person + question -> their last Site Agent answer; in memory, as a stored Answer never keeps its question
   const seenOf = (v) => lastSeen.get(v.id) || new Date(Date.parse(tel.now()) - 86400000).toISOString();
   const clipLineFor = (v) => { const rects = hiddenRects(v); return (coords) => clipPath(coords.map(toLocal), rects).map((part) => part.map(toLonLat)); };
   let live = null; // GEO_LIVE=1: real statistics for a user-supplied area, fetched once at start
@@ -683,7 +693,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       return { path, flowMlD, measured: !given && !!meas, window: travelWindow(path, g, { flowMlD, lagMin: Number(url.searchParams.get("lag")) || 0 }) };
     }],
     ["GET", /^\/api\/objects$/, (v, m, url) => { const view = ont.view(v); const q = url.searchParams.get("q"); const type = url.searchParams.get("type"); return (q ? view.search(q, 50, type ? [type] : null) : view.list(type || null)).filter((o) => !type || o.type === type).slice(0, 500).map(shown); }],
-    ["GET", /^\/api\/objects\/([^/]+)$/, (v, m) => objectPayload(v, decodeURIComponent(m[1]).split("@")[0])], // a windowed cite (SEN-…@from..to) names its sensor (fix wave 2, U3); a chunk's # is its own id
+    ["GET", /^\/api\/objects\/([^/]+)$/, (v, m) => objectPayload(v, decodeURIComponent(m[1]))],
     ["GET", /^\/api\/schema$/, (v) => { const view = ont.view(v); const types = {}; for (const o of view.list()) types[o.type] = (types[o.type] || 0) + 1; return { types }; }],
     ["GET", /^\/api\/assets\/([^/]+)\/model$/, (v, m) => {
       const view = ont.view(v);
@@ -827,8 +837,13 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     ["POST", /^\/api\/plant\/ask$/, async (v, m, url, req) => {
       const q = (await body(req)).question;
       if (typeof q !== "string" || !q.trim() || q.length > 500) throw new HttpError(400, "question must be 1-500 characters");
-      return siteAgent.ask({ question: q.trim(), viewer: v });
+      const r = await siteAgent.ask({ question: q.trim(), viewer: v });
+      asked.delete(`${v.id}\n${q.trim()}`); asked.set(`${v.id}\n${q.trim()}`, r);
+      if (asked.size > 500) asked.delete(asked.keys().next().value); // shortcut: the 500 newest asks are kept in memory, lost on restart; keep them per person if that bites
+      return r;
     }],
+    // #/ask/<question> opened in a new tab: the asker's own last answer to it, while they can still open the stored Answer (D-5)
+    ["GET", /^\/api\/plant\/ask$/, (v, m, url) => { const r = asked.get(`${v.id}\n${(url.searchParams.get("q") || "").trim()}`); if (!r || !ont.view(v).get(r.answerId)) throw new HttpError(404, "not asked"); return r; }],
     ["POST", /^\/api\/copilot\/open$/, async (v, m, url, req) => {
       const b = await body(req);
       try { const s = copilot.open({ ...b, user: v }); return { id: s.id, insight: s.insight }; } catch (e) { throw new HttpError(404, e.message); }

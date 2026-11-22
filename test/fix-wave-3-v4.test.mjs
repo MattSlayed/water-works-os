@@ -99,7 +99,7 @@ test("D-2, D-8: Approvals is named Approvals; an open card links its proposal; t
   assert.doesNotMatch(app, /<h1>Proposals<\/h1>/);
   assert.match(app, /\$\{link\(p\.id\)\} · \$\{esc\(p\.actorId\)\}/);
   assert.ok(app.includes('t.toLowerCase().startsWith(l.toLowerCase()) ? t.slice(l.length)'), "a chip label the reason starts with is taken off");
-  assert.match(app, /async proposals\(\) \{[\s\S]{0,1200}\$\("#prop-count"\)\.textContent = ps\.filter/);
+  assert.match(app, /async proposals\(\) \{[\s\S]{0,2400}\$\("#prop-count"\)\.textContent = ps\.filter/); // after the agent drafts load (fix round 1, D-3)
 });
 
 test("D-4, D-7: the run page Outputs link the objects a call produced; Objects read ids never break at a hyphen", () => {

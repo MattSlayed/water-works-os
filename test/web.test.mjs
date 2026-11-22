@@ -685,7 +685,7 @@ test("U3: the Site Agent's answer on the Plant page turns cites into links, wind
   assert.ok(!/NOPE/.test(html), "a cite the viewer cannot see is dropped, as on the Ask page");
   assert.match(citeHtml("a <b> & c", []), /a &lt;b&gt; &amp; c/);
   const js = await (await fetch(base + "/app.js")).text();
-  assert.ok(js.includes("citeHtml(r.answer, r.citations)"), "the plant panel renders through it");
+  assert.ok(js.includes("answerHtml(r.answer, r.citations)"), "the plant panel renders through it (answerHtml wraps citeHtml, fix wave 3, V4, D-5)");
 });
 
 test("U3: going back to, or reloading, #/ask/<question> shows the stored answer and never asks Claude again", async () => {
@@ -727,7 +727,7 @@ test("U3: the context pack offers 'propose' only to who may; the MCP status is a
   assert.match(outsideHtml({ oauth: true, resource: "x", signedIn: true, bindings: [], policies: null }), /<span class="pill watch">not bound<\/span>/);
   assert.match(outsideHtml({ oauth: true, resource: "x", signedIn: true, bindings: [{ id: "MCB-1", personId: "P-1", role: "r", at: "2026-11-20" }], policies: null }), /<span class="pill done">bound<\/span>/);
   const js = await (await fetch(base + "/app.js")).text(), onmsg = js.slice(js.indexOf("es.onmessage"));
-  assert.ok(onmsg.includes('propsDirty ||= e.type === "Proposal"') && onmsg.includes("if (propsDirty)"), "the badge re-reads proposals only after a proposal changed");
+  assert.ok(onmsg.includes('propsDirty ||= ["Proposal", "AgentRelease"].includes(e.type)') && onmsg.includes("if (propsDirty)"), "the badge re-reads proposals only after a proposal changed");
   const html = await (await fetch(base + "/")).text();
   assert.match(html, /<link rel="icon" href="data:,">/);
 });

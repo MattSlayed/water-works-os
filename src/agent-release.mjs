@@ -141,7 +141,8 @@ export function adaptFor(ont, agent, v, now) {
     drafts: rels.filter((r) => r.state === "draft").map((r) => ({ ...row(r), params: r.params, skill: un(r.skill ?? ""), overrideReason: r.overrideReason ? un(r.overrideReason) : null, fromSuggestion: !!r.fromSuggestion, created: r.created, ...(manager ? { hash: r.hash } : {}) })),
     history: rels.map(row), reasons: [...by.values()].sort((a, b) => b.count - a.count), perVersion, handover: [...byQ.values()].sort((a, b) => a.quarter.localeCompare(b.quarter)),
     suggestion: sug ? { id: sug.id, title: sug.title, basis: un(sug.basis ?? ""), proposal: sug.proposal, tests: rep && { passed: rep.passed, total: rep.total }, stale: !!rep?.failed.length, ...(rep?.failed.length ? { fresh } : {}) } : null,
-    rollback: prev ? { version: prev.version, params: prev.params, skill: un(prev.skill ?? "") } : null,
+    // the old settings replayed now, so the form asks for an override before submit; the skill line rebuilt for them, so the new version never says "(0.35 in v1)" (D-3)
+    rollback: prev ? { version: prev.version, params: prev.params, skill: un(skillFor(agent, prev.skill ?? "", prev.params)), tests: replayCases(cases, agent, prev.params) } : null,
     mayPropose: rank(v.clearance) >= rank("engineer") && ont.list("Competency", (c) => c.personId === v.id && c.competency === "c-author" && c.validTo >= today).length > 0, mayRelease: manager
   };
 }

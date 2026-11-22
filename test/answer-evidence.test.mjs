@@ -23,7 +23,7 @@ test("answer evidence: a cited permit, requirement and procedure take their indi
 
 test("answer evidence: numbers follow citation order; alerts map severity; unknown and hidden records stay unrated", () => {
   const out = ev(mgr, "ALT-00005", "SEN-RAW-turb@2026-10-14T05:00Z..2026-10-14T06:00Z", "NOPE");
-  assert.deepEqual(out.map((s) => [s.n, s.type, s.status]), [[1, "Alert", "amber"], [2, "Sensor", "none"], [3, "Record", "none"]]);
+  assert.deepEqual(out.map((s) => [s.n, s.type, s.status]), [[1, "Alert", "amber"], [2, "Sensor", "green"], [3, "Record", "none"]]); // a sensor inside its alarm band is green (fix wave 3, V4, D-5)
   assert.equal(out[0].dates[0].at, "2026-10-14");
   const [hidden] = ev(tech, "SEN-CHL-A-flow");
   assert.deepEqual([hidden.type, hidden.status, hidden.dates], ["Record", "none", []]);

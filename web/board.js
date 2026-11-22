@@ -114,7 +114,8 @@ export const answerHtml = (card, { esc, nameOf, cards }) => {
   return `<div class="banswer"><p class="bq">Asked by ${esc(nameOf(o.by))}${o.question != null ? `: ${esc(o.question)}` : ""}</p>${replyHtml(o, { esc, cards })}<p class="bprov">${esc(cardSource("answer", o))}</p></div>`;
 };
 // A search row (Phase D ruling 11): the name to read first, then the id and type, muted.
-export const searchRowHtml = (o, esc) => `<span class="srow-name">${esc(o.name || o.title || o.tag || o.id)}</span> <span class="srow-id">${esc(o.id)} · ${esc(o.type)}</span>`;
+// a Decision has no title: its action and what it was about name it, so the id is not said twice (D-4)
+export const searchRowHtml = (o, esc) => `<span class="srow-name">${esc(o.name || o.title || o.tag || (o.action && [o.action, o.params?.title || o.assetId].filter(Boolean).join(" · ")) || o.id)}</span> <span class="srow-id">${esc(o.id)} · ${esc(o.type)}</span>`;
 // The debounced search (the board's record picker and the top bar, Phase D ruling 12): find(q) once typing pauses for ms,
 // and draw(list, q) only for the newest query, so a slow answer to an older one never overwrites it.
 export function typeAhead(inp, find, draw, ms = 250) {

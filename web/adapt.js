@@ -57,11 +57,11 @@ function suggestionHtml(a) {
 }
 const SCOPE_NOUN = { alertId: "alert", workOrderId: "work order" };
 // Agents > Run for an agent that needs an alert or a work order: a picker over what the person can see (fix wave 2, U2)
-export function scopePickerHtml(agent, options) {
+export function scopePickerHtml(agent, options, chosen) { // chosen: the scope its last Run used, kept across a re-render (D-4)
   if (!agent?.scope) return "";
   const noun = SCOPE_NOUN[agent.scope] || agent.scope;
   return options.length
-    ? `<select data-scope-for="${esc(agent.name)}" data-scope-key="${esc(agent.scope)}" aria-label="${esc(noun[0].toUpperCase() + noun.slice(1))} for ${esc(agent.name)}">${options.map((o) => `<option value="${esc(o.id)}">${esc(o.id)} ${esc(o.title ?? "")}</option>`).join("")}</select>`
+    ? `<select data-scope-for="${esc(agent.name)}" data-scope-key="${esc(agent.scope)}" aria-label="${esc(noun[0].toUpperCase() + noun.slice(1))} for ${esc(agent.name)}">${options.map((o) => `<option value="${esc(o.id)}"${o.id === chosen ? " selected" : ""}>${esc(o.id)} ${esc(o.title ?? "")}</option>`).join("")}</select>`
     : `<span class="meta">No ${esc(noun)} you can see</span>`;
 }
 
@@ -80,7 +80,7 @@ export function adaptHtml(agent, a) {
     ${a.drafts.length ? `<p class="meta">Draft v${esc(a.drafts.at(-1).version)} waiting for release.</p>` : a.mayPropose ? `<form data-propose-release="${esc(agent)}">${a.suggestion ? suggestionHtml(a) : ""}${fields}
       <label class="field">Reason<textarea data-release-reason maxlength="500" rows="3" required>${esc(reason)}</textarea></label>
       <label class="field">Override reason (needed if past decisions fail)<textarea data-override-reason maxlength="500" rows="2"></textarea></label>
-      <div class="btns"><button class="btn primary" type="submit">Propose this change</button>${a.rollback ? `<button type="button" class="btn" data-rollback="${esc(agent)}">Roll back to v${esc(a.rollback.version)}</button>` : ""}</div></form>` : `<p class="meta">Proposing a change needs the c-author competence.</p>`}</div>`;
+      <div class="btns"><button class="btn primary" type="submit">Propose this change</button>${a.rollback ? `<button type="button" class="btn" data-rollback="${esc(agent)}">Roll back to v${esc(a.rollback.version)}</button>` : ""}</div>${a.rollback?.tests ? `<p class="meta">${esc(a.rollback.tests.passed)} of ${esc(a.rollback.tests.total)} past decisions pass with v${esc(a.rollback.version)}'s settings${a.rollback.tests.failed.length ? "; rolling back needs an override reason" : ""}.</p>` : ""}</form>` : `<p class="meta">Proposing a change needs the c-author competence.</p>`}</div>`;
 }
 const pillish = (t) => `<span class="pill">${esc(t)}</span>`;
 
