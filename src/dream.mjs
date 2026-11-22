@@ -151,10 +151,12 @@ export function dream(ctx, { maxItems = MAX_ITEMS, threshold = SIMILAR } = {}) {
       item("verify-merge", ver.id, `${c.id} on ${tagOf(c.assetId)} repeats verified ${ver.id}: verify it for its asset, crediting its contributor, or dismiss it.`, [ver.id, c.id], { action: "verify", params: { noteId: c.id, scope: "asset" } });
     }
   }
-  const found = patterns(ctx, since), fresh = found.filter((p) => !ctx.get(p.id));
-  for (const p of fresh) {
-    item("pattern", p.id, `${p.text}.`, [p.id, ...p.cites], { action: "accept_pattern", params: { patternId: p.id } });
-    item("steward", p.id, `Put ${p.id} to the stewards who own the change: ${p.kind === "fault" ? "the plant's SOP authors" : "the c-author holders"}.`, [p.id, ...p.cites], { action: "suggest", params: { patternId: p.id } });
+  // a pattern's items come once, by whether a report has proposed them, not whether the Pattern exists: the cap may have
+  // cut them on a night that still wrote the Pattern
+  const found = patterns(ctx, since), proposed = new Set(ctx.list("DreamReport").flatMap((r) => (r.items || []).map((i) => `${i.category}|${i.subject}`)));
+  for (const p of found) {
+    if (!proposed.has(`pattern|${p.id}`)) item("pattern", p.id, `${p.text}.`, [p.id, ...p.cites], { action: "accept_pattern", params: { patternId: p.id } });
+    if (!proposed.has(`steward|${p.id}`)) item("steward", p.id, `Put ${p.id} to the stewards who own the change: ${p.kind === "fault" ? "the plant's SOP authors" : "the c-author holders"}.`, [p.id, ...p.cites], { action: "suggest", params: { patternId: p.id } });
   }
 
   // at most maxItems a night, by impact; the rest are counted, never silently dropped; nothing proposed before comes again

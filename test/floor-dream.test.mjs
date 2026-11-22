@@ -200,6 +200,22 @@ test("at most 20 items; the rest are counted in dropped", () => {
   assert.equal(rep.items[0].category, "contradiction", "contradictions first");
 });
 
+test("a pattern whose items the cap cut comes back on a quiet night with its pattern and steward items", () => {
+  const sys = createSystem({ seed: 7 });
+  plantDreamWeek(sys, { extraSuperseded: 24 });
+  dreamOn(sys);
+  const p = sys.ont.list("Pattern", (x) => x.kind === "fault")[0];
+  assert.ok(p, "the fault pattern was found");
+  assert.ok(!reportOf(sys).items.some((i) => i.subject === p.id), "night 1: the cap cut its items");
+  sys.tel.tick(1440);
+  dreamOn(sys);
+  const night2 = reportOf(sys);
+  assert.notEqual(night2.id, sys.ont.list("DreamReport")[0].id, "a second night");
+  assert.deepEqual(night2.items.filter((i) => i.subject === p.id).map((i) => i.category).sort(), ["pattern", "steward"]);
+  dreamOn(sys);
+  assert.equal(sys.ont.list("DreamReport").flatMap((r) => r.items).filter((i) => i.subject === p.id).length, 2, "and only once");
+});
+
 test("no person id or name in any Pattern or DreamReport item text", () => {
   const { sys } = week();
   dreamOn(sys);
