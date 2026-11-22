@@ -136,9 +136,11 @@ export function promotionGap(ont, spec) {
 
 // The plant dream earns autonomy one category at a time (floor story design §8): promotionGap's criteria over what
 // engineers did with that category's DreamReport items (accepted agrees; edited or dismissed differs), the dream's own
-// accepts left out. A contradiction is never promoted: it always stays with a person.
+// accepts left out.
+// A contradiction always stays with a person, and so does verifying knowledge (a verify-merge accept verifies the candidate).
+export const DREAM_NEVER = ["contradiction", "verify-merge"];
 export function dreamPromotion(ont, category) {
-  if (category === "contradiction") return "never";
+  if (DREAM_NEVER.includes(category)) return "never";
   const spec = specFor(ont, "Plant Dream"), c = spec?.promotion || { minCases: 20, minAgreePct: 90, maxBreaches: 0 };
   const done = ont.list("DreamReport").flatMap((r) => r.items || []).filter((i) => i.category === category && !i.auto && ["accepted", "edited", "dismissed"].includes(i.state));
   const agreePct = done.length ? Math.round((done.filter((i) => i.state === "accepted").length / done.length) * 100) : 0;

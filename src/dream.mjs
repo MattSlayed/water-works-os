@@ -3,8 +3,8 @@
 //   1. derived, rebuildable, no change of meaning: SIMILAR_TO links, "possibly stale" flags on unverified notes, recurrence
 //      counts (Pattern), and the day's rollups (written with the report);
 //   2. on unverified candidates only: duplicates merge into the earliest, crediting every contributor, undone by unmerge;
-//   3. everything else is an item in the DreamReport for an engineer: contradictions, retirements, additions to a verified
-//      note, patterns. A verified note, a procedure or an agent release is never changed here.
+//   3. everything else is an item in the DreamReport for an engineer: contradictions, retirements, candidates to verify that
+//      repeat a verified note, patterns and their stewards. A verified note, a procedure or an agent release is never changed here.
 // Deterministic; Claude only rewords contradiction and pattern items afterwards (wordDream), metered, with the template
 // text as the fallback. Items and patterns name assets, steps and agents, never people.
 import { createHash } from "node:crypto";
@@ -13,7 +13,8 @@ import { unnamer } from "./kg/tools.mjs";
 import { REASON_LABELS } from "./agent-release.mjs";
 import { askClaude } from "./llm.mjs";
 import { costOf } from "./spend.mjs";
-import { DREAM_CATEGORIES } from "./actions.mjs";
+import { DREAM_CATEGORIES, awaitingTranscript } from "./actions.mjs";
+import { DREAM_NEVER } from "./harness.mjs";
 
 export const MAX_ITEMS = 20, SIMILAR = 0.6, WORDING_CAP = 10;
 const DAY = 864e5, WINDOW_DAYS = 7, RECUR = 3;
@@ -74,10 +75,11 @@ export function superseded(notes, procedures) {
 }
 
 // Recurrence since a time, each a Pattern with an id from what it is about: faults by asset family and step, rejections
-// by agent and reason code, questions by the asset answers cite. Never who wrote, raised, rejected or asked.
+// by agent and reason code, questions by the asset answers cite. Never who wrote, raised, rejected or asked: an answer kept
+// for its asker (an audience) lends its count only, never its id or words.
 export function patterns(ont, since, { min = RECUR } = {}) {
   const after = (o) => String(o.at || "") >= since, out = [], day = since.slice(0, 10);
-  const add = (kind, key, subject, cites, text) => out.push({ id: `PAT-${createHash("sha256").update(`${kind}|${key}`).digest("hex").slice(0, 12)}`, type: "Pattern", kind, subject, key, count: cites.length, since, cites, text });
+  const add = (kind, key, subject, cites, text, count = cites.length) => out.push({ id: `PAT-${createHash("sha256").update(`${kind}|${key}`).digest("hex").slice(0, 12)}`, type: "Pattern", kind, subject, key, count, since, cites, text });
   const procs = new Map(ont.list("Procedure").map((p) => [p.id, p]));
   const atStep = Map.groupBy([...ont.list("KnowledgeNote", (n) => n.state !== "withdrawn" && !n.audience), ...ont.list("Issue", (i) => !i.audience)].filter((o) => after(o) && procs.get(o.procedureId) && o.step != null),
     (o) => `${procs.get(o.procedureId).template}:${o.step}`);
@@ -93,11 +95,11 @@ export function patterns(ont, since, { min = RECUR } = {}) {
     add("rejection", key, { agent: ls[0].agent }, ls.map((l) => l.id), `${ls[0].agent}: ${ls.length} proposals turned down for ${code ? REASON_LABELS[code] || code : "a reason not coded"} since ${day}`);
   }
   const asked = new Map();
-  for (const a of ont.list("Answer", (x) => after(x) && !x.audience)) {
+  for (const a of ont.list("Answer", after)) {
     const assets = new Set((a.citations || []).map((c) => { const o = ont.get(String(c?.id).split(/[@#]/)[0]); return o?.type === "Asset" ? o.id : o?.assetId; }).filter(Boolean));
-    for (const id of assets) (asked.get(id) || asked.set(id, []).get(id)).push(a.id);
+    for (const id of assets) (asked.get(id) || asked.set(id, []).get(id)).push(a.audience ? null : a.id);
   }
-  for (const [assetId, ids] of asked) if (ids.length >= min) add("question", assetId, { assetId }, ids, `${ont.get(assetId)?.positionTag || assetId} came up in ${ids.length} Site Agent answers since ${day}`);
+  for (const [assetId, ids] of asked) if (ids.length >= min) add("question", assetId, { assetId }, [assetId, ...ids.filter(Boolean)], `${ont.get(assetId)?.positionTag || assetId} came up in ${ids.length} Site Agent answers since ${day}`, ids.length);
   return out;
 }
 
@@ -109,8 +111,9 @@ export function dream(ctx, { maxItems = MAX_ITEMS, threshold = SIMILAR } = {}) {
   const since = new Date(Date.parse(ctx.now) - WINDOW_DAYS * DAY).toISOString(), reportId = `DRM-${ctx.today}`, un = unnamer(ctx);
   const tagOf = (id) => (id && ctx.get(id)?.positionTag) || "no asset";
   const procs = ctx.list("Procedure"), procOf = new Map(procs.map((p) => [p.id, p]));
-  // a note with an audience is someone's own: the dream (seeing as SYSTEM) leaves it out of everything it writes
-  const notes = ctx.list("KnowledgeNote", (n) => live(n) && !n.audience && typeof n.text === "string" && !!n.text);
+  // a note with an audience is someone's own: the dream (seeing as SYSTEM) leaves it out of everything it writes; so is a
+  // photo-only capture still waiting for its transcript, whose placeholder words match every other one
+  const notes = ctx.list("KnowledgeNote", (n) => live(n) && !n.audience && typeof n.text === "string" && !!n.text && !awaitingTranscript(n));
   const family = (n) => (n.assetId && ctx.get(n.assetId)?.template) || n.assetId || null;
   const stepKey = (n) => (procOf.get(n.procedureId) && n.step != null ? `${procOf.get(n.procedureId).template}:${n.step}` : null);
   const written = [], merged = [], items = [];
@@ -145,11 +148,14 @@ export function dream(ctx, { maxItems = MAX_ITEMS, threshold = SIMILAR } = {}) {
   for (const g of groups) {
     const ver = g.find((n) => n.verified);
     if (ver) for (const c of g.filter((n) => candidate(n) && !gone.has(n.id) && !disagreement(ver.text, n.text))) {
-      item("verify-merge", ver.id, `${c.id} on ${tagOf(c.assetId)} repeats verified ${ver.id}: add it to that note, crediting its contributors.`, [ver.id, c.id], { action: "merge", params: { intoId: ver.id, fromIds: [c.id] } });
+      item("verify-merge", ver.id, `${c.id} on ${tagOf(c.assetId)} repeats verified ${ver.id}: verify it for its asset, crediting its contributor, or dismiss it.`, [ver.id, c.id], { action: "verify", params: { noteId: c.id, scope: "asset" } });
     }
   }
   const found = patterns(ctx, since), fresh = found.filter((p) => !ctx.get(p.id));
-  for (const p of fresh) item("pattern", p.id, `${p.text}.`, [p.id, ...p.cites], { action: "accept_pattern", params: { patternId: p.id } });
+  for (const p of fresh) {
+    item("pattern", p.id, `${p.text}.`, [p.id, ...p.cites], { action: "accept_pattern", params: { patternId: p.id } });
+    item("steward", p.id, `Put ${p.id} to the stewards who own the change: ${p.kind === "fault" ? "the plant's SOP authors" : "the c-author holders"}.`, [p.id, ...p.cites], { action: "suggest", params: { patternId: p.id } });
+  }
 
   // at most maxItems a night, by impact; the rest are counted, never silently dropped; nothing proposed before comes again
   const before = new Set(ctx.list("DreamReport").flatMap((r) => (r.items || []).map((i) => i.key)));
@@ -158,14 +164,9 @@ export function dream(ctx, { maxItems = MAX_ITEMS, threshold = SIMILAR } = {}) {
   const start = ctx.get(reportId)?.items?.length || 0, kept = todo.slice(0, maxItems).map((it, i) => ({ id: `I${start + i + 1}`, ...it })), dropped = todo.length - kept.length;
   ctx.act("write_dream_report", { items: kept, written, merged, dropped, patterns: found });
 
-  // a new pattern goes to the stewards who own the change: SOP authors for a fault, every c-author holder otherwise
-  const holders = [...new Set(ctx.list("Competency", (c) => c.competency === "c-author" && c.validTo >= ctx.today).map((c) => c.personId))];
-  for (const p of fresh) for (const personId of holders.filter((id) => p.kind !== "fault" || ctx.get(id)?.orgId !== "ORG-NOVATEK")) {
-    ctx.act("record_suggestion", { personId, signal: "dream-pattern", key: p.id, title: `${p.text}: review it`, evidence: p.cites, basis: p.text, proposal: { patternId: p.id } });
-  }
-  // a category a person has promoted applies itself, as the dream's own accept, undone by reversing its decision
+  // a category a person has promoted applies itself, as the dream's own accept; its item keeps the undo (undo_dream_item)
   const promoted = new Set(ctx.statement.promoted || []);
-  for (const it of kept) if (it.category !== "contradiction" && promoted.has(it.category)) ctx.act("resolve_dream_item", { reportId, itemId: it.id, verdict: "accept" });
+  for (const it of kept) if (!DREAM_NEVER.includes(it.category) && promoted.has(it.category)) ctx.act("resolve_dream_item", { reportId, itemId: it.id, verdict: "accept" });
   ctx.think(`${written.length} derived writes, ${merged.length} merges, ${kept.length} items${dropped ? `, ${dropped} more counted` : ""}.`);
   return { written, merged, items: kept, dropped };
 }

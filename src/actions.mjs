@@ -3,7 +3,7 @@
 import { rank, PEOPLE } from "./ontology.mjs";
 import { currentProcedure, procedureFor, stepLock, isolationOf, bandCheck, partNamesIn, stepRequires, staleAfter, reviewEvent, isStale, stepNamed, verifiedIso, assetIsolation, pointIso, qualifies, grantable } from "./functions.mjs";
 import { packageHash, currentPlantModel, writePlant } from "./plant.mjs";
-import { specFor, specId, promotionGap, dreamPromotion, MODES, checkWrite, approvalTerms, expectedEffect, shadowId, APPROVER_ROLES, answersFor } from "./harness.mjs";
+import { specFor, specId, promotionGap, dreamPromotion, DREAM_NEVER, MODES, checkWrite, approvalTerms, expectedEffect, shadowId, APPROVER_ROLES, answersFor } from "./harness.mjs";
 import { REASON_CODES, SETTINGS, V1_SKILL, releaseHash, releasedFor, casesFor, replayCases, skillFor } from "./agent-release.mjs";
 import { unnamer } from "./kg/tools.mjs";
 import { digestDoc } from "./digest.mjs";
@@ -56,7 +56,9 @@ const withdrawNote = (ont, id) => {
 // in; the others are kept, "merged" and linked MERGED_INTO. premerge holds what into had, so unmerge works from the data
 // after a restart; the returned undo is the in-memory reverse.
 const creditOf = (n) => n.contributorIds || [n.contributorId || n.authorId].filter(Boolean);
-const mergeable = (n) => n?.type === "KnowledgeNote" && n.status === "candidate" && !n.verified && !["withdrawn", "merged"].includes(n.state);
+// a photo-only capture whose only text is capture_knowledge's placeholder: alike in words, so never merged or compared
+export const awaitingTranscript = (n) => String(n?.text ?? "").startsWith("Needs a transcript (");
+const mergeable = (n) => n?.type === "KnowledgeNote" && n.status === "candidate" && !n.verified && !["withdrawn", "merged"].includes(n.state) && !awaitingTranscript(n);
 const mergeNotes = (ont, into, froms, at) => {
   const level = [into, ...froms].map((n) => n.minClearance ?? null).reduce((a, c) => (rank(c) > rank(a) ? c : a), null);
   const undos = [setProps(ont, into.id, { contributorIds: [...new Set([into, ...froms].flatMap(creditOf))], minClearance: level, mergedFrom: [...(into.mergedFrom || []), ...froms.map((n) => n.id)],
@@ -64,25 +66,45 @@ const mergeNotes = (ont, into, froms, at) => {
   for (const n of froms) { undos.push(setProps(ont, n.id, { state: "merged", mergedInto: into.id, mergedAt: at })); ont.link(n.id, "MERGED_INTO", into.id); }
   return () => { undos.forEach((u) => u()); froms.forEach((n) => ont.unlink(n.id, "MERGED_INTO", into.id)); };
 };
-// What accepting a DreamReport item does, by its proposal; each only on what the item cites. Returns {objects, revert} or null.
+// What accepting a DreamReport item does, by its proposal; each only on what the item cites. Returns {objects, revert,
+// undo} or null; undo is the data that puts back what it changed ([{id, ...props}]), kept on an item the dream accepted
+// itself, so a person undoes it after a restart (undo_dream_item; Review Focus 3).
+const citedPattern = (ont, q, it) => {
+  const x = it.cites.includes(q.patternId) ? ont.get(q.patternId) : null;
+  if (x?.type !== "Pattern") throw new Error(`${q.patternId} is not a pattern this item cites`);
+  return x;
+};
 const DREAM_APPLY = {
   none: () => null,
   archive: (ont, q, it) => {
     const n = it.cites.includes(q.noteId) ? ont.get(q.noteId) : null;
     if (n?.type !== "KnowledgeNote" || n.state === "withdrawn") throw new Error(`${q.noteId} is not a live note this item cites`);
-    return { objects: [n.id], revert: withdrawNote(ont, n.id) };
+    // shortcut: the notifications withdrawNote removes are not in undo; they went out when the note was verified
+    const undo = [{ id: n.id, state: n.state ?? null, status: n.status ?? null }, ...ont.list("Finding", (f) => f.fromNoteId === n.id).map((f) => ({ id: f.id, verified: f.verified ?? null, state: f.state ?? null }))];
+    return { objects: [n.id], revert: withdrawNote(ont, n.id), undo };
   },
-  merge: (ont, q, it, ctx) => {
-    const ids = [q.intoId, ...[].concat(q.fromIds || [])];
-    if (ids.some((id) => !it.cites.includes(id))) throw new Error("a merge only of what the item cites");
-    const into = ont.get(q.intoId), froms = [].concat(q.fromIds).map((id) => ont.get(id));
-    if (into?.type !== "KnowledgeNote" || into.state === "withdrawn" || froms.some((n) => !mergeable(n))) throw new Error("only a live note takes in unverified candidates");
-    return { objects: ids, revert: mergeNotes(ont, into, froms, ctx.now()) };
+  // a candidate repeating a verified note goes to verify_knowledge_note, an engineer's act (never promoted: DREAM_NEVER)
+  verify: (ont, q, it, ctx) => {
+    const n = it.cites.includes(q.noteId) ? ont.get(q.noteId) : null;
+    if (!mergeable(n)) throw new Error(`${q.noteId} is not an unverified candidate this item cites`);
+    return ACTIONS.verify_knowledge_note.apply(ont, { noteId: n.id, scope: q.scope }, ctx);
   },
   accept_pattern: (ont, q, it, ctx) => {
-    const x = it.cites.includes(q.patternId) ? ont.get(q.patternId) : null;
-    if (x?.type !== "Pattern") throw new Error(`${q.patternId} is not a pattern this item cites`);
-    return { objects: [x.id], revert: setProps(ont, x.id, { status: "accepted", acceptedAt: ctx.now() }) };
+    const x = citedPattern(ont, q, it);
+    return { objects: [x.id], revert: setProps(ont, x.id, { status: "accepted", acceptedAt: ctx.now() }), undo: [{ id: x.id, status: x.status ?? null, acceptedAt: x.acceptedAt ?? null }] };
+  },
+  // the pattern to the stewards who own the change, through record_suggestion as the dream's (its allowlist): SOP authors
+  // for a fault, every c-author holder otherwise; each holder cleared for the pattern, once
+  suggest: (ont, q, it, ctx) => {
+    const x = citedPattern(ont, q, it), today = ctx.now().slice(0, 10), level = neededLevel(ont, x.id);
+    const to = [...new Set(ont.list("Competency", (c) => c.competency === "c-author" && c.validTo >= today).map((c) => c.personId))]
+      .filter((id) => (x.kind !== "fault" || ont.get(id)?.orgId !== "ORG-NOVATEK") && rank(ont.get(id)?.clearance) >= rank(level)
+        && !ont.list("Suggestion", (s) => s.signal === "dream-pattern" && s.key === x.id && s.personId === id).length);
+    if (!to.length) throw new Error(`no steward left to put ${x.id} to`);
+    const as = { ...ctx, actor: { kind: "agent", id: "Plant Dream", clearance: ctx.actor.clearance } };
+    const done = to.map((personId) => ACTIONS.record_suggestion.apply(ont, { personId, signal: "dream-pattern", key: x.id, title: `${x.text}: review it`, evidence: x.cites, basis: x.text, proposal: { patternId: x.id } }, as));
+    const ids = done.flatMap((d) => d.objects);
+    return { objects: [x.id, ...ids], revert: () => done.forEach((d) => d.revert()), undo: ids.map((id) => ({ id, state: "withdrawn" })) };
   }
 };
 export const DREAM_CATEGORIES = ["contradiction", "retire", "verify-merge", "pattern", "steward"];
@@ -1177,7 +1199,7 @@ export const ACTIONS = {
       if (!/^PAT-[0-9a-f]{12}$/.test(x?.id) || !["fault", "rejection", "question"].includes(x.kind)) throw new Error("a pattern needs a PAT id and a kind");
       const cites = ids(x.cites).filter((c) => view.get(c));
       return ont.upsert({ id: x.id, type: "Pattern", kind: x.kind, subject: Object.fromEntries(Object.entries(x.subject || {}).filter(([k]) => ["assetFamily", "assetId", "agent", "zoneId"].includes(k)).map(([k, v]) => [k, String(v)])),
-        key: String(x.key ?? ""), count: cites.length, since: String(x.since ?? ""), cites, text: String(x.text ?? "").slice(0, 400), status: ont.get(x.id)?.status ?? "proposed", minClearance: strictest(cites, null), at }).id;
+        key: String(x.key ?? ""), count: Number.isInteger(x.count) && x.count >= cites.length ? x.count : cites.length, since: String(x.since ?? ""), cites, text: String(x.text ?? "").slice(0, 400), status: ont.get(x.id)?.status ?? "proposed", minClearance: strictest(cites, null), at }).id;
     });
     const taken = new Set((prev?.items || []).map((i) => i.id));
     const items = p.items.map((it) => {
@@ -1205,13 +1227,23 @@ export const ACTIONS = {
     if (it.state !== "open") throw new Error(`${it.id} is ${it.state}`);
     if (!["accept", "edit", "dismiss"].includes(p.verdict)) throw new Error("verdict is accept, edit or dismiss");
     const auto = ctx.actor.kind !== "person";
-    if (auto && (ctx.actor.id !== "Plant Dream" || p.verdict !== "accept" || it.category === "contradiction" || !(specFor(ont, "Plant Dream")?.promoted || []).includes(it.category))) throw new Error(`${it.category} is not promoted; a person answers it`);
+    if (auto && (ctx.actor.id !== "Plant Dream" || p.verdict !== "accept" || DREAM_NEVER.includes(it.category) || !(specFor(ont, "Plant Dream")?.promoted || []).includes(it.category))) throw new Error(`${it.category} is not promoted; a person answers it`);
     const edit = p.verdict === "edit" && p.edit && typeof p.edit === "object" ? Object.fromEntries(Object.entries(p.edit).filter(([k]) => Object.hasOwn(it.proposal.params, k))) : {};
     const params = { ...it.proposal.params, ...edit };
     const done = p.verdict === "dismiss" ? null : DREAM_APPLY[it.proposal.action](ont, params, it, ctx);
     const setItem = (patch) => ont.upsert({ id: r.id, type: "DreamReport", items: ont.get(r.id).items.map((i) => (i.id === it.id ? { ...i, ...patch } : i)) });
-    setItem({ state: { accept: "accepted", edit: "edited", dismiss: "dismissed" }[p.verdict], resolvedAt: ctx.now(), ...(auto ? { auto: true } : {}), ...(p.verdict === "edit" ? { edited: params } : {}) });
-    return { objects: [r.id, ...(done?.objects || [])], revert: () => { done?.revert?.(); setItem({ state: "open", resolvedAt: null, auto: null, edited: null }); } };
+    setItem({ state: { accept: "accepted", edit: "edited", dismiss: "dismissed" }[p.verdict], resolvedAt: ctx.now(), ...(auto ? { auto: true, undo: done?.undo ?? null } : {}), ...(p.verdict === "edit" ? { edited: params } : {}) });
+    return { objects: [r.id, ...(done?.objects || [])], revert: () => { done?.revert?.(); setItem({ state: "open", resolvedAt: null, auto: null, undo: null, edited: null }); } };
+  }, "engineer"),
+  // The undo item of an accept the dream made itself in a promoted category: puts back what it changed from the data kept
+  // on the item, so it works after a restart (Review Focus 3), and the item is open again for a person.
+  undo_dream_item: def("act", "human", ["reportId", "itemId"], (ont, p, ctx) => {
+    const r = ont.get(p.reportId), it = (r.items || []).find((i) => i.id === p.itemId);
+    if (!it) throw new Error(`item ${p.itemId} not found`);
+    if (!it.auto || !Array.isArray(it.undo)) throw new Error(`${it.id} was not applied by the dream; nothing to undo here`);
+    for (const u of it.undo) { const o = ont.get(u.id); if (o) ont.upsert({ ...u, id: o.id, type: o.type }); }
+    ont.upsert({ id: r.id, type: "DreamReport", items: ont.get(r.id).items.map((i) => (i.id === it.id ? { ...i, state: "open", resolvedAt: null, auto: null, undo: null, undoneBy: actorId(ctx), undoneAt: ctx.now() } : i)) });
+    return { objects: [r.id, ...it.undo.map((u) => u.id)] };
   }, "engineer"),
   // Projects: what a chat says is a claim until a supervisor confirms the milestone.
   record_progress_claim: def("act", "act", ["projectId", "messageId", "text"], (ont, p, ctx) => {
@@ -1520,7 +1552,7 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
     const view = ont.view({ id: actor.onBehalfOf || actor.id, clearance: actor.clearance });
     for (const [key, types] of Object.entries(TARGET_TYPES)) {
       if (params[key] === undefined || params[key] === null) continue;
-      if (key === "itemId" && action === "resolve_dream_item") continue; // a DreamReport item's id, checked inside it, not a stock item
+      if (key === "itemId" && /_dream_item$/.test(action)) continue; // a DreamReport item's id, checked inside it, not a stock item
       if (key === "partIds" && (!Array.isArray(params[key]) || !params[key].length)) return `${key} must be a non-empty list`;
       // every other id is one string: a list would be stored as is, skip zoneOf and land in every view (phase 5 review round 1)
       if (key !== "partIds" && typeof params[key] !== "string") return `${key} must be one id`;

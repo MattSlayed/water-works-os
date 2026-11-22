@@ -115,10 +115,79 @@ test("a pattern of recurring soft foot on the HLP family is a Pattern (proposed)
   assert.ok(p, "a fault pattern on the family");
   assert.equal(p.status, "proposed");
   assert.match(p.text, /soft foot/i);
-  const s = sys.ont.list("Suggestion", (x) => x.signal === "dream-pattern" && x.key === p.id);
-  assert.ok(s.length >= 1);
-  assert.ok(s.every((x) => ["P-002", "P-003"].includes(x.personId)), "plant SOP authors only");
-  assert.ok(reportOf(sys).items.some((i) => i.category === "pattern" && i.subject === p.id));
+  const rep = reportOf(sys);
+  assert.ok(rep.items.some((i) => i.category === "pattern" && i.subject === p.id));
+  // the steward suggestion is a "steward" item; an engineer's accept sends it through record_suggestion
+  const st = rep.items.find((i) => i.category === "steward" && i.subject === p.id);
+  assert.ok(st, JSON.stringify(rep.items.map((i) => i.category)));
+  const sugg = () => sys.ont.list("Suggestion", (x) => x.signal === "dream-pattern" && x.key === p.id);
+  assert.equal(sugg().length, 0, "proposed, not sent");
+  const r = act(sys, "P-003", "resolve_dream_item", { reportId: rep.id, itemId: st.id, verdict: "accept" });
+  assert.equal(r.status, "done", r.reason);
+  assert.ok(sugg().length >= 1);
+  assert.ok(sugg().every((x) => ["P-002", "P-003"].includes(x.personId)), "plant SOP authors only");
+});
+
+test("a verify-merge accept runs verify_knowledge_note on the candidate, and the category is never promoted", () => {
+  const { sys, w } = week();
+  const c = sys.ont.get(w.verifiedC);
+  sys.ont.upsert({ id: "KN-REP", type: "KnowledgeNote", text: c.text, authorId: "P-030", contributorId: "P-030", assetId: c.assetId, status: "candidate", source: "capture", minClearance: "technician", at: sys.tel.now() });
+  const before = JSON.stringify(c);
+  dreamOn(sys);
+  const rep = reportOf(sys), it = rep.items.find((i) => i.category === "verify-merge" && i.cites.includes("KN-REP"));
+  assert.ok(it, JSON.stringify(rep.items.map((i) => [i.category, i.cites])));
+  assert.equal(it.subject, w.verifiedC);
+  assert.equal(act(sys, "P-003", "resolve_dream_item", { reportId: rep.id, itemId: it.id, verdict: "accept" }).status, "done");
+  const n = sys.ont.get("KN-REP");
+  assert.ok(Array.isArray(n.verified) && n.verified.length === 1, JSON.stringify(n));
+  assert.equal(n.status, "stable");
+  assert.equal(JSON.stringify(sys.ont.get(w.verifiedC)), before, "the verified note is unchanged");
+  assert.equal(dreamPromotion(sys.ont, "verify-merge"), "never");
+  assert.equal(act(sys, "P-003", "promote_agent", { agent: "Plant Dream", to: "bounded", category: "verify-merge" }).status, "refused");
+});
+
+test("photo-only captures waiting for a transcript are never clustered, merged or contradicted", () => {
+  const { sys } = week();
+  const at = new Date(Date.parse(sys.tel.now()) - 864e5).toISOString();
+  for (const [id, t] of [["KN-PH1", "HLP-A"], ["KN-PH2", "HLP-B"]]) {
+    const a = sys.ont.list("Asset", (x) => x.positionTag === t)[0];
+    sys.ont.upsert({ id, type: "KnowledgeNote", text: "Needs a transcript (image/jpeg)", needsTranscript: true, transcript: null, authorId: "P-028", contributorId: "P-028", assetId: a.id, status: "candidate", source: "capture", minClearance: "technician", at });
+  }
+  dreamOn(sys);
+  for (const id of ["KN-PH1", "KN-PH2"]) assert.notEqual(sys.ont.get(id).state, "merged", id);
+  const rep = reportOf(sys);
+  assert.ok(!JSON.stringify([rep.merged, rep.items.map((i) => i.cites), rep.written]).includes("KN-PH"), "in nothing the dream wrote");
+  const r = sys.actions.invoke({ action: "merge_candidates", params: { intoId: "KN-PH1", fromIds: ["KN-PH2"] }, actor: { kind: "agent", id: "Plant Dream", clearance: "manager", onBehalfOf: "SYSTEM" }, autonomy: "act" });
+  assert.equal(r.status, "refused", "merge_candidates refuses them too");
+});
+
+test("rejection recurrence by agent is a Pattern naming the agent and reason, never who rejected", () => {
+  const sys = createSystem({ seed: 7 });
+  const now = sys.tel.now();
+  for (let i = 0; i < 3; i++) sys.ont.upsert({ id: `LEV-T${i}`, type: "LearnedEval", agent: "Process Watch", case: {}, expect: "not x", reason: "P-003 says the sensor is off", reasonCode: "sensor-wrong", resolvedBy: "P-003", at: now });
+  dreamOn(sys);
+  const ps = sys.ont.list("Pattern", (x) => x.kind === "rejection" && x.key === "Process Watch|sensor-wrong");
+  assert.equal(ps.length, 1);
+  assert.deepEqual(ps[0].subject, { agent: "Process Watch" });
+  assert.deepEqual([...ps[0].cites].sort(), ["LEV-T0", "LEV-T1", "LEV-T2"]);
+  assert.match(ps[0].text, /sensor looks wrong/);
+  assert.doesNotMatch(JSON.stringify(ps[0]), /P-\d{3}/);
+});
+
+test("question recurrence counts answers by the asset they cite, never askers or question text, private answers by count only", () => {
+  const sys = createSystem({ seed: 7 });
+  const a = sys.ont.list("Asset", (x) => x.positionTag === "HLP-A")[0], now = sys.tel.now();
+  for (const [i, asker] of ["P-028", "P-030", "P-031"].entries()) sys.ont.upsert({ id: `ANS-${90 + i}`, type: "Answer", at: now, minClearance: "technician", by: "Site Agent", model: "m", answer: `How do I align ${a.positionTag}? asked by ${asker}`, citations: [{ id: a.id }], audience: [asker] });
+  sys.ont.upsert({ id: "ANS-93", type: "Answer", at: now, minClearance: "technician", by: "Site Agent", model: null, answer: "x", citations: [{ id: a.id }], audience: null });
+  dreamOn(sys);
+  const ps = sys.ont.list("Pattern", (x) => x.kind === "question");
+  assert.equal(ps.length, 1, JSON.stringify(ps));
+  const p = ps[0];
+  assert.deepEqual(p.subject, { assetId: a.id });
+  assert.equal(p.count, 4);
+  assert.deepEqual([...p.cites].sort(), [a.id, "ANS-93"].sort(), "a private answer lends its count, never its id");
+  assert.match(p.text, /HLP-A came up in 4/);
+  assert.doesNotMatch(JSON.stringify([p, reportOf(sys).items]), /P-\d{3}|align|ANS-9[012]/);
 });
 
 test("at most 20 items; the rest are counted in dropped", () => {
@@ -165,9 +234,16 @@ test("a promoted category applies itself, with its item marked as the dream's an
   assert.deepEqual([it.state, it.auto], ["accepted", true]);
   assert.equal(sys.ont.get(w.superseded).state, "withdrawn");
   assert.equal(reportOf(sys).items.find((i) => i.category === "contradiction").state, "open", "a contradiction stays with a person");
-  const dec = sys.ont.list("Decision", (d) => d.action === "resolve_dream_item" && d.actorId === "Plant Dream")[0];
-  assert.equal(sys.actions.reverse(dec.id, person(sys, "P-003")).status, "done");
-  assert.notEqual(sys.ont.get(w.superseded).state, "withdrawn");
+  // the undo is data on the item, so a person undoes it after a restart (Review Focus 3)
+  assert.ok(it.undo, "the item carries its undo");
+  const f = path.join(mkdtempSync(path.join(tmpdir(), "wwos-dream-")), "state.json");
+  saveState(f, sys);
+  const b = createSystem({ seed: 7, state: loadState(f, 7) });
+  const r = act(b, "P-003", "undo_dream_item", { reportId: reportOf(b).id, itemId: it.id });
+  assert.equal(r.status, "done", r.reason);
+  assert.deepEqual([b.ont.get(w.superseded).state ?? null, b.ont.get(w.superseded).status], [null, "stable"]);
+  assert.equal(reportOf(b).items.find((i) => i.id === it.id).state, "open", "back with a person");
+  assert.equal(act(b, "P-003", "undo_dream_item", { reportId: reportOf(b).id, itemId: it.id }).status, "refused", "once");
 });
 
 test("Claude words contradiction and pattern items under the meter; without an answer the template stays", async () => {
