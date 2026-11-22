@@ -163,7 +163,7 @@ export function dream(ctx, { maxItems = MAX_ITEMS, threshold = SIMILAR } = {}) {
   const before = new Set(ctx.list("DreamReport").flatMap((r) => (r.items || []).map((i) => i.key)));
   const safe = (it) => SAFETY.test(it.why) || it.cites.some((id) => SAFETY.test(String(ctx.get(id)?.text ?? "")));
   const todo = items.filter((i) => !before.has(i.key)).map((i) => [i, impact(i, safe(i))]).sort((x, y) => x[1] - y[1]).map(([i]) => i);
-  const start = ctx.get(reportId)?.items?.length || 0, kept = todo.slice(0, maxItems).map((it, i) => ({ id: `I${start + i + 1}`, ...it })), dropped = todo.length - kept.length;
+  const start = ctx.get(reportId)?.items?.length || 0, kept = todo.slice(0, Math.max(0, maxItems - start)).map((it, i) => ({ id: `I${start + i + 1}`, ...it })), dropped = todo.length - kept.length;
   ctx.act("write_dream_report", { items: kept, written, merged, dropped, patterns: found });
 
   // a category a person has promoted applies itself, as the dream's own accept; its item keeps the undo (undo_dream_item)

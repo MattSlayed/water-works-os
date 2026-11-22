@@ -200,6 +200,22 @@ test("at most 20 items; the rest are counted in dropped", () => {
   assert.equal(rep.items[0].category, "contradiction", "contradictions first");
 });
 
+test("a second run the same night keeps the report at 20 items and recounts dropped", () => {
+  const sys = createSystem({ seed: 7 });
+  plantDreamWeek(sys, { extraSuperseded: 24 });
+  dreamOn(sys);
+  const first = reportOf(sys).dropped;
+  dreamOn(sys);
+  const rep = reportOf(sys);
+  assert.equal(sys.ont.list("DreamReport").length, 1, "the same night's report");
+  assert.equal(rep.items.length, 20);
+  assert.equal(rep.dropped, first, "the same items still wait; dropped is recounted, not added");
+  const extra = { ...rep.items[0], id: "I99", key: "extra" };
+  const r = sys.actions.invoke({ action: "write_dream_report", params: { items: [extra] }, actor: { kind: "agent", id: "Plant Dream", clearance: "manager", onBehalfOf: "SYSTEM" }, autonomy: "act" });
+  assert.notEqual(r.status, "done", "the report itself refuses a 21st item");
+  assert.equal(reportOf(sys).items.length, 20);
+});
+
 test("a pattern whose items the cap cut comes back on a quiet night with its pattern and steward items", () => {
   const sys = createSystem({ seed: 7 });
   plantDreamWeek(sys, { extraSuperseded: 24 });

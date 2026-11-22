@@ -1187,12 +1187,13 @@ export const ACTIONS = {
     ont.upsert({ id: into.id, type: into.type, ...into.premerge, mergedFrom: null, premerge: null });
     return { objects: [into.id, ...froms.map((n) => n.id)] };
   }, "engineer"),
-  // One report a night (DRM-<plant date>); a second run that night adds to it. It writes the night's Patterns (a person's
+  // One report a night (DRM-<plant date>), at most 20 items; a second run that night adds to it and recounts dropped. It writes the night's Patterns (a person's
   // accept kept) and rebuilds the day's rollups. Each item is levelled at the strictest of what it cites, the report at the
   // strictest of engineer and its items: it never widens what a reader sees.
   write_dream_report: def("draft", "act", ["items"], (ont, p, ctx) => {
-    if (!Array.isArray(p.items) || p.items.length > 20) throw new Error("items is a list of at most 20");
+    if (!Array.isArray(p.items)) throw new Error("items is a list");
     const view = ont.view({ id: actorId(ctx), clearance: ctx.actor.clearance }), at = ctx.now(), id = `DRM-${at.slice(0, 10)}`, prev = ont.get(id);
+    if ((prev?.items?.length || 0) + p.items.length > 20) throw new Error(`${id} holds at most 20 items`);
     const strictest = (ids, base) => ids.map((x) => neededLevel(ont, x)).reduce((a, c) => (rank(c) > rank(a) ? c : a), base);
     const ids = (v) => (Array.isArray(v) ? v.map(String) : []);
     const pats = (Array.isArray(p.patterns) ? p.patterns : []).map((x) => {
@@ -1215,7 +1216,7 @@ export const ACTIONS = {
     const all = [...(prev?.items || []), ...items];
     ont.upsert({ id, type: "DreamReport", at, written: [...new Set([...(prev?.written || []), ...ids(p.written), ...rolls])],
       merged: [...(prev?.merged || []), ...(Array.isArray(p.merged) ? p.merged : []).map((m) => ({ intoId: String(m.intoId), fromIds: ids(m.fromIds) }))], items: all,
-      dropped: (prev?.dropped || 0) + (Number(p.dropped) || 0), minClearance: all.map((i) => i.minClearance).reduce((a, c) => (rank(c) > rank(a) ? c : a), "engineer") });
+      dropped: Number(p.dropped) || 0, minClearance: all.map((i) => i.minClearance).reduce((a, c) => (rank(c) > rank(a) ? c : a), "engineer") });
     return { objects: [id, ...pats] };
   }, "engineer"),
   // An engineer's answer to one item: accept applies its proposal, edit applies it with the engineer's changes (only to
