@@ -100,9 +100,11 @@ export function procedureFor(procedures, wo, template) {
 
 // A step that needs a permit or an isolation stays locked until both are on record; with an isolation list, every
 // point on it (Phase C ruling 5).
-export function stepLock(step, { permit, isolated, missing = [], unverified = [], listed = 0, clash = null }) {
+// An expired permit still open is named as expired, so the person renews it (fix wave 3, V1).
+export function stepLock(step, { permit, isolated, missing = [], unverified = [], listed = 0, clash = null, expired = [] }) {
   const r = step.requires || {};
   if ((r.permit || r.isolation) && clash) return { locked: true, reason: `Step ${step.step} is locked: ${clash}.` };
+  if (r.permit && !permit && expired.length) return { locked: true, reason: `Step ${step.step} is locked: permit ${expired[0].id} expired ${String(expired[0].expires).slice(0, 16).replace("T", " ")} and covers nothing now. Renew it before step ${step.step}.` };
   if (r.permit && !permit) return { locked: true, reason: `Step ${step.step} needs an open permit to work and an applied isolation first.` };
   if (r.isolation && !isolated) return { locked: true, reason: listed && missing.length ? `Step ${step.step} needs every isolation on the list applied first: ${missing.length} of ${listed} not applied.`
     : listed && unverified.length ? `Step ${step.step} needs every isolation verified by a second person first: ${unverified.length} of ${listed} not verified.`
@@ -135,6 +137,14 @@ export function assetIsolation(src, assetId, now = null) {
   if (all.length < 2) return { ...iso, clash: null };
   return { ...iso, isolated: false, clash: `${all.length} open permits on ${src.get(assetId)?.positionTag || assetId} (${all.map((p) => p.id).join(", ")}): close one` };
 }
+// A project job's isolation (it has no asset): from its project's open zone-bound permits, read as assetIsolation reads
+// an asset's, expiry and clash included (fix wave 3, V1). jobIsolation picks the one a job's steps are locked by.
+export function projectIsolation(src, projectId, now = null) {
+  const all = src.list("Permit", (x) => x.projectId === projectId && !x.assetId && x.state === "open").sort((a, b) => String(a.id).localeCompare(String(b.id)));
+  const iso = { ...isolationOf(all.filter((p) => !permitExpired(p, now))[0]), expired: all.filter((p) => permitExpired(p, now)) };
+  return all.length < 2 ? { ...iso, clash: null } : { ...iso, isolated: false, clash: `${all.length} open permits on ${projectId} (${all.map((p) => p.id).join(", ")}): close one` };
+}
+export const jobIsolation = (src, ex, now = null) => (!ex.assetId && ex.projectId ? projectIsolation(src, ex.projectId, now) : assetIsolation(src, ex.assetId, now));
 // The open permits with no asset that still cover an asset (fix wave 1, T3): a project's permit, zone-bound, on the asset
 // its project targets (covers "project"), or any such permit in the asset's zone (covers "zone"). assetIsolation keeps
 // reading the asset's own permit only, so step locks and write caps keep their meaning.

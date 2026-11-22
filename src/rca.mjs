@@ -48,7 +48,7 @@ function symptomOf(ctx, targetId, at) {
   // an asset with an active alert is read at the alert's moment, so the report does not drift with the plant clock
   const active = alert || ctx.list("Alert", (a) => a.assetId === asset.id && a.state === "active").sort((a, b) => a.at.localeCompare(b.at))[0];
   const when = at || (active && active.at) || ctx.now, filter = asset.assetClass === FILTER;
-  const ids = t.type === "Sensor" ? [t.id] : filter ? [`SEN-${asset.positionTag}-headloss`] : [...((alert && alert.evidence) || []).filter((x) => /^SEN-/.test(x)), ...ctx.sensorsFor(asset.id).map((s) => s.id)];
+  const ids = t.type === "Sensor" ? [t.id] : filter ? [`SEN-${asset.positionTag}-headloss`] : [...((alert && alert.evidence) || []).filter((x) => /^SEN-/.test(x)), ...(asset.levelSensor ? [asset.levelSensor] : []), ...ctx.sensorsFor(asset.id).map((s) => s.id)].filter((id) => ctx.get(id)); // only sensors the run may read, so the reason names none it can't
   for (const id of new Set(ids)) {
     const on = onsetAt(ctx, id, when, filter);
     if (on) return { asset, sensorId: id, onsetAt: on, at: when, filter };
@@ -71,7 +71,8 @@ export function rootCause(ctx, { targetId, at } = {}) {
   if (!sym) return insufficient(`${targetId} is not an asset, a sensor or an alert on an asset`);
   const { asset } = sym, tag = asset.positionTag || asset.id;
   const symptom = { id: asset.id, sensorId: sym.sensorId, onsetAt: sym.onsetAt };
-  if (!sym.onsetAt) return insufficient(`no onset on ${sym.sensorId || tag} in the ${LOOKBACK_MIN / 60} h before ${sym.at}`, symptom);
+  // the search's span varies (onsetAt doubles it), so the reason names what was read, not a fixed window (fix wave 3, V1)
+  if (!sym.onsetAt) return insufficient(sym.sensorId ? `no onset found on ${sym.sensorId} before ${sym.at}` : `no sensor on ${tag} to read`, symptom);
   const age = (iso) => (iso ? minutesBetween(iso, ctx.now) : null);
   const g = graphFrom(ctx.list(null, (o) => o.modelId === model.id));
   const node = g.alias.get(asset.positionId) || asset.positionId;
@@ -120,13 +121,13 @@ export function rootCause(ctx, { targetId, at } = {}) {
   const kindOf = (a) => a.template || a.assetClass; // filters carry a class, not a template
   const siblings = ctx.list("Asset", (a) => kindOf(a) === kindOf(asset) && a.id !== asset.id && a.positionTag && stageOf(a) === stageOf(asset));
   const near = (on) => on && Math.abs(minutesBetween(on, sym.onsetAt)) <= 6 * 60;
-  const alike = siblings.filter((a) => near(onsetAt(ctx, `SEN-${a.positionTag}${suffix}`, sym.at, sym.filter))).map((a) => a.positionTag);
+  const peers = siblings.filter((a) => near(onsetAt(ctx, `SEN-${a.positionTag}${suffix}`, sym.at, sym.filter))), alike = peers.map((a) => a.positionTag);
   if (alike.length < 2) {
     const history = [...ctx.list("Finding", (f) => f.assetId === asset.id && f.verified), ...ctx.list("WorkOrder", (w) => w.assetId === asset.id)].slice(-3);
     causes.push({ id: asset.id, label: `${tag} ${String(asset.assetClass || "").toLowerCase()}`.trim(), kind: "local", weight: 1, onsetAt: sym.onsetAt, showMe: `#/plant/${asset.positionId || asset.id}`,
       evidence: [{ id: sym.sensorId, ageMin: age(sym.onsetAt), note: `onset ${sym.onsetAt.slice(0, 16)}; ${alike.length} of ${siblings.length} siblings show one` },
         ...history.map((h) => ({ id: h.id, ageMin: age(h.at || h.requested || null), note: h.text || h.title || h.type }))] });
-  } else rejected.push({ id: asset.id, label: `${tag} (local)`, reason: `${alike.length} siblings (${alike.join(", ")}) show the same onset: a common cause, not a local one` });
+  } else rejected.push({ id: asset.id, label: `${tag} (local)`, reason: `${alike.length} siblings (${alike.join(", ")}) show the same onset: a common cause, not a local one`, peers: peers.map((a) => a.id) }); // peers: named, so the draft is levelled by them too
 
   causes.sort((a, b) => b.weight - a.weight);
   return { symptom, causes, rejected, verdict: causes.length ? "explained" : "Insufficient evidence", window: window && { onsetH: window.onsetH, meanH: window.meanH, tailH: window.tailH } };

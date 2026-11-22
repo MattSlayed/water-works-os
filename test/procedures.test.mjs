@@ -12,8 +12,8 @@ test("every SOP template has a released v3 procedure with locks and readings", (
   assert.equal(p.state, "released");
   assert.equal(p.version, 3);
   assert.equal(p.steps.length, 11);
-  assert.equal(p.steps[0].requires.permit, true);
-  assert.equal(p.steps[1].requires.permit, false);
+  assert.equal(p.steps[0].requires.permit, false); // the running readings come first (fix wave 3, V1)
+  assert.equal(p.steps[1].requires.permit, true);
   assert.equal(p.steps[6].requires.reading.partName, "Bearing housing");
   assert.equal(p.steps[6].requires.reading.unit, "mm");
   assert.equal(p.steps[5].expectedMinutes, 45);

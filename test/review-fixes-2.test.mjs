@@ -22,7 +22,7 @@ test("#1: a procedure edit derives locks, readings and parts from each step's te
   assert.equal(t.act("propose_procedure_version", { procedureId: "PRC-CENTRIFUGAL_PUMP-v3", steps: [{ text: "Walk down the pump and look for leaks" }, ...texts, { text: "Hand back the permit to work and sign off" }], reason: "r" }, "P-002").status, "done");
   const v4 = t.sys.ont.get("PRC-CENTRIFUGAL_PUMP-v4");
   const by = (txt) => v4.steps.find((s) => s.text.startsWith(txt));
-  assert.equal(by("Confirm the permit to work").requires.permit, true);
+  assert.equal(by("Stop the pump, then confirm the permit to work").requires.permit, true);
   assert.equal(by("Record DE and NDE vibration").requires.permit, false);
   assert.equal(by("Measure the DE bearing housing bore").requires.reading.partName, "Bearing housing");
   assert.equal(by("Inspect the shaft sleeve").requires.reading.partName, "Shaft sleeve");
@@ -56,7 +56,7 @@ test("#2: 'no' to the note question still brings the job card; 'ok …' is the n
   await c.finishJob();
   const st = await c.say("start");
   assert.equal(c.sys.ont.list("KnowledgeNote", (n) => n.text === "start").length, 0);
-  assert.match(st.replies[0].text, /No open job/);
+  assert.match(st.replies[0].text, /You are on .*\(EXE-PRJ-1\)/); // no open work order left; P-028's project job is still on (fix wave 3, V1)
   assert.equal(c.sys.ont.list("Draft", (d) => d.kind === "job-card").length, 1);
 });
 

@@ -1,6 +1,6 @@
 // The four project dashboard indicators, rated at the plant clock for one viewer. The one place the rules live; the UI only renders.
 // Items carry roles, counts and object ids, never a person's id or name (POPIA).
-import { projectStatus } from "./functions.mjs";
+import { projectStatus, verifiedIso } from "./functions.mjs";
 import { spendAt } from "./regionview.mjs";
 
 const DAY = 86400000, RANK = { none: 0, green: 1, amber: 2, red: 3 };
@@ -19,7 +19,7 @@ export function projectIndicators(ont, tel, viewer, projectId) {
   const zones = project.zoneIds || [], targets = view.links(projectId, { rel: "TARGETS", dir: "out" }).map((l) => l.to);
   const permits = view.list("Permit", (p) => p.projectId === projectId);
   const isExpired = (p) => p.expires && p.expires < now;
-  const verified = (p) => p.isolations.length > 0 && p.isolations.every((i) => i.verifiedBy);
+  const verified = (p) => p.isolations.length > 0 && p.isolations.every(verifiedIso);
   const openPermits = permits.filter((p) => p.state === "open" && !isExpired(p));
 
   // Project Executions are people data, hidden by audience from supervisors and technicians, yet only their step counts are used here.
@@ -73,16 +73,26 @@ export function projectIndicators(ont, tel, viewer, projectId) {
     if (!proc || (execs.some((e) => e.procedureId === l.to) && !mine.length)) continue;
     const doneN = new Set(mine.flatMap((e) => e.steps.filter((s) => s.state === "done").map((s) => s.step)));
     // a done step is judged at its own time (a permit that has since expired still covered it); one in progress against now
-    const covered = (x, iso) => (x.state === "done" && x.at
-      ? permits.filter((p) => p.opened <= x.at && (!p.expires || p.expires >= x.at) && (p.state === "open" || p.closed >= x.at))
-      : openPermits).some((p) => !iso || verified(p));
-    const gaps = proc.steps.filter((s) => {
-      const iso = s.requiresIsolation || s.requires?.isolation;
-      return (iso || s.requiresPermit || s.requires?.permit) && mine.some((e) => e.steps.some((x) => x.step === s.step && x.state !== "todo" && !covered(x, iso)));
+    const atOf = (x) => (x.state === "done" && x.at ? x.at : now);
+    const live = (p, t) => p.opened <= t && (p.state === "open" || p.closed >= t);
+    const valid = (x) => (x.state === "done" && x.at ? permits.filter((p) => live(p, x.at) && (!p.expires || p.expires >= x.at)) : openPermits);
+    // why a step that needs cover lacked it, or null: an expired permit is reported as expired, not as an unverified
+    // isolation (fix wave 3, V1, B-1)
+    const gapOf = (s, x) => {
+      const iso = s.requiresIsolation || s.requires?.isolation, ok = valid(x);
+      if (ok.some((p) => !iso || verified(p))) return null;
+      const old = !ok.length && permits.find((p) => live(p, atOf(x)) && p.expires && p.expires < atOf(x));
+      if (old) return `under permit ${old.id}, which expired ${old.expires.slice(0, 10)}${iso && !verified(old) ? ", with its isolation not verified" : ""}`;
+      return `without ${iso && ok.length ? "a verified isolation" : "an open permit"}`;
+    };
+    const gaps = proc.steps.flatMap((s) => {
+      if (!(s.requiresIsolation || s.requires?.isolation || s.requiresPermit || s.requires?.permit)) return [];
+      const why = mine.flatMap((e) => e.steps.filter((x) => x.step === s.step && x.state !== "todo")).map((x) => gapOf(s, x)).find(Boolean);
+      return why ? [{ ...s, why }] : [];
     });
     const left = proc.steps.length - doneN.size;
     const status = gaps.length ? "red" : left && late ? "amber" : "green";
-    const why = gaps.length ? `; step ${gaps[0].step} ("${gaps[0].text}") started without ${(gaps[0].requiresIsolation || gaps[0].requires?.isolation) ? "a verified isolation" : "an open permit"}` : left && late ? `; ${left} outstanding past milestone ${next.id}` : "";
+    const why = gaps.length ? `; step ${gaps[0].step} ("${gaps[0].text}") started ${gaps[0].why}` : left && late ? `; ${left} outstanding past milestone ${next.id}` : "";
     procedures.push({ status, text: `${proc.title}: ${doneN.size} of ${proc.steps.length} steps done${why}`, cite: proc.id });
   }
 
@@ -96,7 +106,7 @@ export function projectIndicators(ont, tel, viewer, projectId) {
     else compliance.push({ status: r.dueBy && r.dueBy < today ? "red" : "amber", text: `${r.criterion}: no valid evidence${r.dueBy ? `, due ${r.dueBy}` : ""}`, cite: r.id });
   }
   for (const p of permits.filter((x) => x.state === "open")) {
-    const unverified = p.isolations.some((i) => !i.verifiedBy);
+    const unverified = p.isolations.some((i) => !verifiedIso(i));
     if (isExpired(p)) compliance.push({ status: workActive ? "red" : "amber", text: `The ${p.kind} permit expired ${p.expires.slice(0, 10)} and is still open${workActive ? " while work continues" : ""}`, cite: p.id });
     else compliance.push({ status: unverified ? "amber" : "green", text: unverified ? `The ${p.kind} permit has an isolation applied but not verified` : `The ${p.kind} permit is open to ${(p.expires || "").slice(0, 10) || "further notice"} with its isolations verified`, cite: p.id });
   }

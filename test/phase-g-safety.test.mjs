@@ -35,8 +35,9 @@ test("G2.1: an applied isolation unlocks nothing until a second supervisor verif
   const iso = o.get(pt).isolations[0];
   assert.deepEqual([iso.appliedBy, iso.verifiedBy ?? null], ["P-009", null], "verifiedBy is never taken from the params");
   const ex = act(s, "P-028", "start_execution", { workOrderId: wo, personId: "P-028" }).objects[0];
-  const step = () => s.actions.invoke({ action: "complete_step", params: { executionId: ex, step: 1 }, actor: as(s, "P-028") });
-  assert.match(step().reason, /Step 1 needs the isolation verified by a second person first/);
+  act(s, "P-028", "complete_step", { executionId: ex, step: 1 }); // the running readings need no isolation (fix wave 3, V1)
+  const step = () => s.actions.invoke({ action: "complete_step", params: { executionId: ex, step: 2 }, actor: as(s, "P-028") });
+  assert.match(step().reason, /Step 2 needs the isolation verified by a second person first/);
   assert.match(refused(s, "P-009", "verify_isolation", { permitId: pt, isoId: iso.isoId }), /the person who applied it can't verify it/);
   assert.match(refused(s, "P-028", "verify_isolation", { permitId: pt, isoId: iso.isoId }), /needs supervisor clearance/);
   const d = act(s, "P-008", "verify_isolation", { permitId: pt, isoId: iso.isoId });
@@ -58,8 +59,9 @@ test("G2.1: after a sync every listed point must be applied and verified; the pa
   const points = o.list("IsolationPoint", (x) => x.assetId === HLPB);
   for (const x of points) act(s, "P-009", "record_isolation", { permitId: pt, point: "-", isolationPointId: x.id });
   const ex = act(s, "P-028", "start_execution", { workOrderId: wo, personId: "P-028" }).objects[0];
-  const step = () => s.actions.invoke({ action: "complete_step", params: { executionId: ex, step: 1 }, actor: as(s, "P-028") });
-  assert.match(step().reason, /Step 1 needs every isolation verified by a second person first: 8 of 8 not verified/);
+  act(s, "P-028", "complete_step", { executionId: ex, step: 1 }); // the running readings need no isolation (fix wave 3, V1)
+  const step = () => s.actions.invoke({ action: "complete_step", params: { executionId: ex, step: 2 }, actor: as(s, "P-028") });
+  assert.match(step().reason, /Step 2 needs every isolation verified by a second person first: 8 of 8 not verified/);
   const sup = o.view({ id: "P-009", clearance: "supervisor" });
   let pack = safetyPack(sup, o.get(HLPB));
   assert.ok(pack.isolation.every((x) => x.applied && !x.verified));
@@ -255,7 +257,8 @@ test("G2 review 2, I-2: undoing a close is refused while another permit is open;
   const cl = act(s, "P-009", "close_permit", { permitId: p1 });
   const p2 = act(s, "P-010", "open_permit", { assetId: HLPB, kind: "general", holderId: "P-028" }).objects[0];
   const ex = act(s, "P-028", "start_execution", { workOrderId: wo, personId: "P-028" }).objects[0];
-  const step = () => s.actions.invoke({ action: "complete_step", params: { executionId: ex, step: 1 }, actor: as(s, "P-028") });
+  act(s, "P-028", "complete_step", { executionId: ex, step: 1 }); // the running readings need no isolation (fix wave 3, V1)
+  const step = () => s.actions.invoke({ action: "complete_step", params: { executionId: ex, step: 2 }, actor: as(s, "P-028") });
   assert.equal(step().status, "refused");
   const r = s.actions.reverse(cl.id, as(s, "P-009"));
   assert.equal(r.status, "refused");

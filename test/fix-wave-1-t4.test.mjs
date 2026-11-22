@@ -88,12 +88,12 @@ test("start_execution: a vibration survey runs only the running checks, and its 
   const r = act(s, "P-028", "start_execution", { workOrderId: "WO-T4-SURVEY", personId: "P-028" });
   assert.equal(r.status, "done", JSON.stringify(r));
   const ex = s.ont.get(r.decision.objects[0]);
-  assert.deepEqual(ex.steps.map((x) => x.step), [2], "record vibration with the machine running, not the strip-down");
+  assert.deepEqual(ex.steps.map((x) => x.step), [1], "record vibration with the machine running, not the strip-down");
   assert.ok(!ex.specPins.length);
   const br = s.ont.list("Brief", (b) => b.executionId === ex.id)[0];
-  assert.ok(br.lines.at(-1).includes('"start step 2"'), br.lines.join(" | "));
+  assert.ok(br.lines.at(-1).includes('"start step 1"'), br.lines.join(" | "));
   assert.ok(!br.lines.some((l) => /Target|bore|sleeve|strip/i.test(l)), br.lines.join(" | "));
-  assert.equal(act(s, "P-028", "complete_step", { executionId: ex.id, step: 2 }).status, "done");
+  assert.equal(act(s, "P-028", "complete_step", { executionId: ex.id, step: 1 }).status, "done");
   assert.equal(s.ont.get("WO-T4-SURVEY").state, "closed", "the survey closes after its one step");
 
   // the seeded HLP-B job is the inspection and overhaul, and still follows the whole procedure

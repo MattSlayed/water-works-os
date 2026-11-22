@@ -94,7 +94,7 @@ test("indicators: finished work stays green after its permit expires; work in pr
   assert.equal(projectIndicators(ont, later, mgr, "PRJ-SLG").areas.procedures.status, "green");
   const res2 = projectIndicators(ont, tel, mgr, "PRJ-RES2").areas.procedures;
   assert.equal(res2.status, "red");
-  assert.match(res2.items[0].text, /started without/);
+  assert.match(res2.items[0].text, /started under permit PTW-PRJ-2, which expired 2026-10-13/); // the expiry for what it is (fix wave 3, V1)
 });
 
 test("indicators: a done step needs a permit valid at its own time", () => {

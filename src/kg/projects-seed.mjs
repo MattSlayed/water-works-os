@@ -68,7 +68,7 @@ export function seedProjects(ont) {
     // zone-bound, with no assetId: an asset permit would cap agent writes on that asset (permit-holder) and lock its job steps
     for (const p of d.permits) {
       ont.upsert({ id: ptwId(), type: "Permit", projectId: pid, kind: p.kind, state: p.state, zoneId: zone, holderId: who(ont, p.holder, d.crew), opened: p.opened, expires: p.expires,
-        isolations: p.isolations.map((i) => ({ point: i.point, state: "applied", appliedBy: who(ont, i.appliedBy, d.crew), verifiedBy: i.verifiedBy && who(ont, i.verifiedBy, d.crew) })), prov });
+        isolations: p.isolations.map((i) => ({ point: i.point, state: "applied", appliedBy: who(ont, i.appliedBy, d.crew), verifiedBy: i.verifiedBy && who(ont, i.verifiedBy, d.crew), verified: !!i.verifiedBy })), prov });
     }
 
     // an execution lists every step of its procedure: the first `done` are done, the rest are todo, 40 minutes apart ending at `at`.

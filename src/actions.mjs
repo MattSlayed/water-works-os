@@ -1,7 +1,7 @@
 // Typed ontology actions, shared by people and agents (PRD §6.3, AD-02), and the action service that applies the
 // autonomy dial (BR-04, BR-05, FR-AGT-004) and writes Decisions, Proposals and Feedback (FR-GOV-002).
 import { rank, PEOPLE } from "./ontology.mjs";
-import { currentProcedure, procedureFor, stepLock, isolationOf, bandCheck, partNamesIn, stepRequires, staleAfter, reviewEvent, isStale, stepNamed, verifiedIso, assetIsolation, pointIso, qualifies, grantable } from "./functions.mjs";
+import { currentProcedure, procedureFor, stepLock, isolationOf, bandCheck, partNamesIn, stepRequires, staleAfter, reviewEvent, isStale, stepNamed, verifiedIso, jobIsolation, pointIso, qualifies, grantable } from "./functions.mjs";
 import { packageHash, currentPlantModel, writePlant } from "./plant.mjs";
 import { specFor, specId, promotionGap, MODES, checkWrite, approvalTerms, expectedEffect, shadowId, APPROVER_ROLES, answersFor } from "./harness.mjs";
 import { REASON_CODES, SETTINGS, V1_SKILL, releaseHash, releasedFor, casesFor, replayCases, skillFor, searchSettings, STALE_SUGGESTION } from "./agent-release.mjs";
@@ -153,9 +153,6 @@ const tellReach = (ont, n, ctx) => {
     return [create(ont, { id: nextId("NTF"), type: "Notification", to: [pid], audience: [pid], minClearance: level, message, aboutId: n.id, at: ctx.now() }).id];
   });
 };
-// every point on the asset's isolation list, hidden or not, counts (Phase C ruling 5)
-// two open permits lock it (G2 review round 2)
-const isolatedPermit = (ont, assetId, now = null) => assetIsolation(ont, assetId, now);
 // The person holds the job's competence (Phase G2): schedule_work, start_execution and an abandon's undo, as the Scheduler
 // asks, plus the zone's hazard competence, and their own view holds the work order (G2 review round 2). The refusal names
 // the competence or the work order, never the person.
@@ -921,12 +918,13 @@ export const ACTIONS = {
   complete_step: def("act", "act", ["executionId", "step"], (ont, p, ctx) => {
     const ex = ont.get(p.executionId);
     if (actorId(ctx) !== ex.personId && !atLeast(ctx, "supervisor")) throw new Error("only the person on the job or a supervisor completes its steps");
-    if (ex.state !== "running") throw new Error(`${ex.id} is ${ex.state}`);
+    // a project job (no work order, no asset) is seeded "in-progress"; it runs under its project's permit (fix wave 3, V1)
+    if (ex.state !== "running" && !(ex.projectId && ex.state === "in-progress")) throw new Error(`${ex.id} is ${ex.state}`);
     if (woOver(ont, ex)) throw new Error(`${ex.workOrderId} was ${ont.get(ex.workOrderId).state}`);
     const next = ex.steps.find((s) => s.state === "todo");
     if (Number(p.step) !== next.step) throw new Error(`the next step is ${next.step}`);
     const spec = ont.get(ex.procedureId).steps.find((s) => s.step === next.step);
-    const lock = stepLock(spec, isolatedPermit(ont, ex.assetId, ctx.now())); // an expired permit unlocks nothing (fix wave 2, U0)
+    const lock = stepLock(spec, jobIsolation(ont, ex, ctx.now())); // an expired permit unlocks nothing (fix wave 2, U0)
     if (lock.locked) throw new Error(lock.reason);
     const need = readingNeed(ont, ex, spec);
     const value = p.value === undefined || p.value === null || p.value === "" ? null : Number(p.value);
@@ -950,19 +948,19 @@ export const ACTIONS = {
     const moved = !ex.specNotice && (ex.specPins || []).map((pin) => ({ pin, cur: ont.get(pin.specId) })).find((x) => x.cur && x.cur.version > x.pin.version);
     const specNotice = moved ? { specId: moved.pin.specId, measure: moved.pin.measure, from: moved.pin.version, to: moved.cur.version, atStep: next.step } : ex.specNotice || null;
     ont.upsert({ id: ex.id, type: "Execution", steps, specNotice, ...(last ? { state: "done", finishedAt: ctx.now() } : {}) });
-    const undoWo = last ? setProps(ont, ex.workOrderId, { state: "closed", closed: ctx.now().slice(0, 10) }) : null;
-    const undoLeft = last ? permitLeftOpen(ont, ex.workOrderId, ctx) : null;
+    const undoWo = last && ex.workOrderId ? setProps(ont, ex.workOrderId, { state: "closed", closed: ctx.now().slice(0, 10) }) : null;
+    const undoLeft = undoWo ? permitLeftOpen(ont, ex.workOrderId, ctx) : null;
     const revert = (rev) => {
       const now = ont.get(ex.id), doneSteps = now.steps.filter((s) => s.state === "done");
       if (doneSteps[doneSteps.length - 1].step !== next.step) throw new Error(`reverse the later steps of ${ex.id} first`);
-      if (!["running", "done"].includes(now.state)) throw new Error(`${ex.id} is ${now.state}`);
+      if (![ex.state, "done"].includes(now.state)) throw new Error(`${ex.id} is ${now.state}`);
       // the work order's close is undone only if it is still closed; a job never runs again on a cancelled one
       if (last && ont.get(ex.workOrderId)?.state === "cancelled") throw new Error(`${ex.workOrderId} is cancelled`);
       if (sampleId && ont.get(det.id).status !== "suggested") throw new Error(`${det.id} has been reviewed with this sample; reverse the review first`);
-      if (last) oneJob(ont, ont.get(ex.assetId) || { id: ex.assetId }); // the job runs again (review 4, I-1)
+      if (last && ex.assetId) oneJob(ont, ont.get(ex.assetId) || { id: ex.assetId }); // the job runs again (review 4, I-1)
       // the job runs again on a live work order: its person and the assignee need sight, through the gate (G2 round 5)
       const wo = ont.get(ex.workOrderId), regrant = last && wo ? regate(ont, wo, [{ pid: ex.personId, kind: "job", ex: ex.id }, { pid: wo.assigneeId, kind: "assign" }], ctx, rev) : () => {};
-      ont.upsert({ id: ex.id, type: "Execution", state: "running", finishedAt: null, steps: now.steps.map((s) => (s.step === next.step ? { ...s, state: "todo", at: null, minutes: null, value: null, inBand: null, readingId: null, specId: null, specVersion: null, note: null } : s)), specNotice: moved ? null : now.specNotice || null });
+      ont.upsert({ id: ex.id, type: "Execution", state: ex.state, finishedAt: null, steps: now.steps.map((s) => (s.step === next.step ? { ...s, state: "todo", at: null, minutes: null, value: null, inBand: null, readingId: null, specId: null, specVersion: null, note: null } : s)), specNotice: moved ? null : now.specNotice || null });
       if (readingId) setProps(ont, readingId, { state: "withdrawn" });
       if (sampleId) {
         setProps(ont, sampleId, { state: "withdrawn" });
@@ -971,7 +969,7 @@ export const ACTIONS = {
       if (undoWo) { undoWo(); undoLeft(); }
       regrant();
     };
-    return { objects: [ex.id, ...(readingId ? [readingId] : []), ...(sampleId ? [sampleId] : []), ...(last ? [ex.workOrderId] : [])], revert };
+    return { objects: [ex.id, ...(readingId ? [readingId] : []), ...(sampleId ? [sampleId] : []), ...(undoWo ? [ex.workOrderId] : [])], revert };
   }),
   raise_issue: def("act", "act", ["title"], (ont, p, ctx) => {
     const assetId = p.assetId || (p.partId && ont.get(p.partId).assetId) || null;

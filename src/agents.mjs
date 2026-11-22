@@ -316,21 +316,26 @@ const LOGIC = {
 
     const me = m.from;
     const ex = runningJobOf(ctx, me);
-    const permitOn = (assetId) => F.assetIsolation(ctx, assetId, ctx.now);
+    // the sender's project job (no work order or asset, seeded "in-progress"), seen when no work-order job runs (fix wave 3, V1)
+    const pj = ex ? null : ctx.list("Execution", (e) => e.personId === me && e.projectId && !e.workOrderId && e.state === "in-progress" && e.steps.some((x) => x.state === "todo"))
+      .sort((a, b) => String(a.id).localeCompare(String(b.id)))[0] || null;
+    const lockOf = (e, st) => ctx.fn("stepLock", st, F.jobIsolation(ctx, e, ctx.now));
     const stepLine = (e) => {
       const pr = ctx.get(e.procedureId);
       const st = pr.steps.find((s) => s.step === e.steps.find((x) => x.state === "todo").step);
-      const lock = ctx.fn("stepLock", st, permitOn(e.assetId));
+      const lock = lockOf(e, st);
       const r = readingNeed(ctx, e, st);
       return `Step ${st.step}/${pr.steps.length}: ${st.text}.${r ? ` Reply "done" with the ${r.measure} in ${r.unit}${r.lo != null ? ` (target ${r.lo}–${r.hi})` : ""}.` : ' Reply "done" when finished.'}${lock.locked ? ` Locked: ${lock.reason}` : ""}`;
     };
     const tagOf = (id) => { const o = ctx.get(id) || {}; return o.positionTag || o.name || id; }; // a sample point has a name, not a position tag
+    const jobOn = (e) => (e.assetId ? tagOf(e.assetId) : `${(ctx.get(e.projectId) || {}).title || e.projectId} (${e.id})`);
 
     const card = awaiting && awaiting.kind === "note" ? [{ agent: "Scribe", scope: { executionId: awaiting.executionId } }] : null;
     const handled = (() => { switch (kind) {
       case "start": {
         if (ex) { say(`You are on ${ex.workOrderId}. ${stepLine(ex)}`); return outcome("asked"); }
         const wos = ctx.list("WorkOrder", (w) => w.assigneeId === me && !["closed", "cancelled"].includes(w.state) && (!f.workOrderId || w.id === f.workOrderId));
+        if (!wos.length && pj && !f.workOrderId) { say(`You are on ${jobOn(pj)}. ${stepLine(pj)}`); return outcome("asked"); }
         if (!wos.length) { say(f.workOrderId ? `${f.workOrderId} is not an open job assigned to you.` : "No open job is assigned to you."); return outcome("asked"); }
         if (wos.length > 1) { say(`You have ${wos.length} open jobs: ${wos.map((w) => `${w.id} (${w.title})`).join("; ")}. Reply "start <WO id>".`); return outcome("asked"); }
         const r = ctx.act("start_execution", { workOrderId: wos[0].id, personId: me });
@@ -344,27 +349,32 @@ const LOGIC = {
         return outcome("recorded");
       }
       case "brief": {
+        if (!ex && pj) { say(`You are on ${jobOn(pj)}. ${stepLine(pj)}`); return outcome("asked"); }
         if (!ex) { say('No job is running. Reply "start" first.'); return outcome("asked"); }
         const b = jobBrief(ctx, ex.workOrderId, { execution: ex, now: ctx.now, jobs: ctx.pastJobs(ex.assetId) });
         say(b ? Object.values(b.full).flat().map((x) => x.text).join("\n") : "No brief for this job.");
         return outcome("asked");
       }
       case "done": {
-        if (!ex) { say('No job is running. Reply "start" first.'); return outcome("asked"); }
-        const next = ex.steps.find((s) => s.state === "todo");
-        if (f.step && f.step !== next.step) { say(`The next step is ${next.step}. ${stepLine(ex)}`); return outcome("asked"); }
-        const r = ctx.act("complete_step", { executionId: ex.id, step: next.step, value: f.value });
+        const job = ex || pj;
+        if (!job) { say('No job is running. Reply "start" first.'); return outcome("asked"); }
+        const next = job.steps.find((s) => s.state === "todo");
+        if (f.step && f.step !== next.step) { say(`The next step is ${next.step}. ${stepLine(job)}`); return outcome("asked"); }
+        // a locked step is not attempted: the person hears why, an expired permit by name (fix wave 3, V1)
+        const lock = lockOf(job, ctx.get(job.procedureId).steps.find((s) => s.step === next.step));
+        if (lock.locked) { say(`You are on ${jobOn(job)}. ${lock.reason}`); return outcome("asked"); }
+        const r = ctx.act("complete_step", { executionId: job.id, step: next.step, value: f.value });
         if (r.status === "proposed") { say(`Step ${next.step} waits for a person's approval (${r.ref}).`); return outcome("asked"); }
         if (r.status !== "done") { say(r.reason || `Step ${next.step} was not recorded.`); return outcome("asked"); }
-        const st = ctx.get(ex.procedureId).steps.find((s) => s.step === next.step);
-        const need = readingNeed(ctx, ex, st);
+        const st = ctx.get(job.procedureId).steps.find((s) => s.step === next.step);
+        const need = readingNeed(ctx, job, st);
         let lead = `Step ${next.step} done.`, out = "recorded";
         if (need) {
-          const part = ctx.list("Part", (p) => p.assetId === ex.assetId && p.name === need.partName)[0];
+          const part = ctx.list("Part", (p) => p.assetId === job.assetId && p.name === need.partName)[0];
           const b = need.lo != null ? ctx.fn("bandCheck", { band: { lo: need.lo, hi: need.hi, measure: need.measure, unit: need.unit } }, f.value) : { inBand: true, finding: `${need.measure} ${f.value} ${need.unit} recorded` };
           if (b.inBand) lead += ` ${b.finding}.`;
           else {
-            const d = ctx.act("raise_deviation", { targetId: part.id, finding: b.finding, disposition: part.band ? "repair or replace; engineer to decide" : "adjust and test again; engineer to decide", assetId: ex.assetId });
+            const d = ctx.act("raise_deviation", { targetId: part.id, finding: b.finding, disposition: part.band ? "repair or replace; engineer to decide" : "adjust and test again; engineer to decide", assetId: job.assetId });
             const ref = d.ref ? ` (${d.ref})` : "";
             // a worn part is not reused; a calibration off its spec is adjusted and tested again
             lead += part.band ? ` ${need.measure} is ${b.by} ${need.unit} ${b.side} the band. Do not reuse the ${part.name.toLowerCase()} as it is; I have proposed a deviation for the engineer${ref}.`
@@ -372,10 +382,11 @@ const LOGIC = {
             out = "proposed";
           }
         }
-        const after = ctx.get(ex.id);
+        const after = ctx.get(job.id);
         const sn = after.specNotice;
         if (sn && sn.atStep === next.step) lead += ` The spec for ${sn.measure.toLowerCase()} changed to v${sn.to} after you started; this job keeps v${sn.from}.`;
-        if (after.state === "done") say(`${lead} Job done on ${tagOf(ex.assetId)}. What would you tell the next person who does this job?`, { kind: "note", executionId: ex.id });
+        if (after.state === "done" && !job.assetId) say(`${lead} Job done on ${jobOn(job)}.`); // a project job has no asset to file a note on
+        else if (after.state === "done") say(`${lead} Job done on ${tagOf(job.assetId)}. What would you tell the next person who does this job?`, { kind: "note", executionId: job.id });
         else say(`${lead} ${stepLine(after)}`);
         return outcome(out);
       }
@@ -554,7 +565,7 @@ const LOGIC = {
       `Work order ${wo.id} for ${asset.name} (${asset.positionTag}, serial ${asset.serial}).`,
       `Why: ${fits(alert) ? alert.title : alert.id}.`,
       `Likely causes (OEM manual ${ins.manual ? ins.manual.id : "n/a"}): ${faults.join(" | ")}`,
-      ...ins.findings.map((f) => `Similar finding ${f.id} on ${at.get(f.assetId) ? at.get(f.assetId).positionTag : f.assetId}: ${f.text}`),
+      ...ins.findings.map((f) => `${f.assetId === asset.id ? "Earlier" : "Similar"} finding ${f.id} on ${at.get(f.assetId) ? at.get(f.assetId).positionTag : f.assetId}: ${f.text}`),
       "Steps:",
       ...ins.allSteps.map((s) => `${s.step}. ${s.text}${s.intrusive ? " [needs permit and isolation]" : ""}`),
       `Safety: ${pack.isolation.length ? `${pack.isolation.length} isolation points (${applied} applied)` : "no isolation list"}; JSA: ${pack.jsa ? pack.jsa.title : "none"}; gaps: ${pack.gaps.join("; ") || "none"}.`
@@ -894,7 +905,10 @@ const LOGIC = {
     if (!t) return ctx.think("Nothing in scope to explain.");
     const r = rootCause(ctx, { targetId, at: ctx.scope.at });
     ctx.think(`${r.verdict}: ${r.causes.map((c) => `${c.label} (${c.kind})`).join(", ") || r.why}.`);
-    ctx.act("draft_document", { kind: "rca", title: `Root cause: ${t.title || t.name || targetId}`, body: rcaSummary(r), aboutId: targetId, assetId: r.symptom ? r.symptom.id : null, data: r });
+    // levelled by what it cites, as Work Pack is, so the engineers it is for read it (fix wave 3, V1); never below any cite
+    const cited = [targetId, r.symptom?.id, r.symptom?.sensorId, ...r.causes.flatMap((c) => [c.id, ...(c.evidence || []).map((e) => e.id)]), ...r.rejected.flatMap((x) => [x.id, ...(x.peers || [])])];
+    const level = cited.map((id) => id && ctx.levelOf(id)).filter(Boolean).reduce((a, c) => (clearanceRank(c) > clearanceRank(a) ? c : a), "technician");
+    ctx.act("draft_document", { kind: "rca", title: `Root cause: ${t.title || t.name || targetId}`, body: rcaSummary(r), aboutId: targetId, assetId: r.symptom ? r.symptom.id : null, minClearance: level, data: r });
   },
 
   "Tag Matcher"(ctx) {
@@ -968,8 +982,9 @@ export function createRuntime({ ont, tel, actions, audit, connectors = null, sta
       levelOf: (id) => { const o = view.get(id); return !o ? null : o.type === "Procedure" ? procedureLevel(ont, o) : neededLevel(ont, id); },
       neighbors: (id, rel) => view.neighbors(id, rel).filter(Boolean).map(read),
       sensorsFor: (id) => tel.sensorsFor(id).filter((s) => view.get(s.id)).map(read),
-      latest: (id) => (view.get(id) ? tel.latest(id) : null),
-      history: (id, k) => (view.get(id) ? tel.history(id, k) : []),
+      // telemetry is read like any object, so the run's read trail holds the series it judged (fix wave 3, V1)
+      latest: (id) => (read(view.get(id)) ? tel.latest(id) : null),
+      history: (id, k) => (read(view.get(id)) ? tel.history(id, k) : []),
       fn: (name, ...args) => {
         if (!F[name]) throw new Error(`unknown function ${name}`);
         // the trace names its inputs; a series is logged as its length, not its 4,320 points (they are in the historian)

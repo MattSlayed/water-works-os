@@ -2,7 +2,7 @@
 // Atlas answers every zone to any token, so every item passes ont.view(viewer).get(item.id) or is dropped.
 // Events, documents, geometry and people are WaterOS-only data and are read through ont.view(viewer), never the backend.
 import { rank, PEOPLE } from "../ontology.mjs";
-import { graphFrom, upstreamOf, downstreamOf, processPaths, travelWindow } from "../functions.mjs";
+import { graphFrom, upstreamOf, downstreamOf, processPaths, travelWindow, verifiedIso } from "../functions.mjs";
 import { currentPlantModel } from "../plant.mjs";
 import { lintCypher } from "./cypher-lint.mjs";
 import { labelOf, sameRel } from "./backend-memory.mjs";
@@ -255,9 +255,11 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
   // shortcut: SA-shaped numbers only (a leading + or 0, 9 to 13 digits); widen if foreign numbers show up in chats
   const unphone = (s) => String(s).replace(/(?<![\p{L}\p{N}])(?:\+\d{1,3}|0)[\s-]?\(?\d{2,3}\)?(?:[\s-]?\d){6,8}(?!\p{N})/gu, "[withheld]");
   // fields derived for the tools (fix wave 1, T3): a work order's assignee as a role, only to a viewer allowed past jobs (R2),
-  // since scrub drops the person id; a proposal's ask and its approver's role
+  // since scrub drops the person id; a proposal's ask and its approver's role; an isolation's verified flag and its
+  // verifier's role, a safety fact every viewer keeps once scrub drops the id (fix wave 3, V1, B-1)
   const derived = (view, o) => o.type === "WorkOrder" && o.assigneeId && !noJobs(view) ? { ...o, assigneeRole: who(o.assigneeId) }
-    : o.type === "Proposal" ? { ...o, asks: proposalAsks(o), approverRole: approverRole(ont, o) } : o;
+    : o.type === "Proposal" ? { ...o, asks: proposalAsks(o), approverRole: approverRole(ont, o) }
+    : o.type === "Permit" && Array.isArray(o.isolations) ? { ...o, isolations: o.isolations.map((i) => ({ ...i, verified: verifiedIso(i), verifiedByRole: who(i.verifiedBy) })) } : o;
   const inBand = (v, n) => (v == null || n?.lo == null || n?.hi == null ? null : v >= n.lo && v <= n.hi);
   // a job as its step records, a message as its text, a chat as its kind and members' roles: never an address, a person id
   // or the audience (G1a); scrub still runs over all of it

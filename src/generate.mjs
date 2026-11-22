@@ -64,8 +64,9 @@ const T = {
       "high bearing temperature": ["Over-greasing or wrong grease", "DE bearing wear", "Misalignment loading the bearing"]
     },
     steps: [
-      ["Confirm the permit to work and the isolation are in place", false, ["Coupling guard"], "LOTO"],
+      // running readings first, then stop and isolate: a machine under LOTO cannot run (fix wave 3, V1)
       ["Record DE and NDE vibration and bearing temperature with the machine running", false, ["Bearing housing", "Drive-end bearing"], null],
+      ["Stop the pump, then confirm the permit to work and the isolation are in place", false, ["Coupling guard"], "LOTO"],
       ["Check for soft foot at each motor foot with a feeler gauge (limit 0.05 mm)", true, ["Baseplate", "Motor"], "Rotating parts"],
       ["Remove the coupling guard and inspect the coupling elements", true, ["Coupling guard", "Coupling"], "Rotating parts"],
       ["Check shaft alignment with the laser tool (limit 0.05 mm offset)", true, ["Coupling", "Shaft"], null],
@@ -433,7 +434,7 @@ export function generateWorks(seed = 7) {
 
   // Permits: RWP-C isolated under an open permit; nothing on HLP-B
   const rwpc = assets.find((a) => a.positionTag === "RWP-C");
-  add({ id: "PTW-0412", type: "Permit", kind: "general", state: "open", assetId: rwpc.id, zoneId: "Z01", holderId: millwrights[3].id, opened: "2026-10-14T07:30:00Z", isolations: [{ point: "MCC-1 feeder 7", state: "applied", appliedBy: millwrights[3].id, verifiedBy: people.find((p) => p.role === "shift_supervisor").id }] }, "APP");
+  add({ id: "PTW-0412", type: "Permit", kind: "general", state: "open", assetId: rwpc.id, zoneId: "Z01", holderId: millwrights[3].id, opened: "2026-10-14T07:30:00Z", isolations: [{ point: "MCC-1 feeder 7", state: "applied", appliedBy: millwrights[3].id, verifiedBy: people.find((p) => p.role === "shift_supervisor").id, verified: true }] }, "APP");
   link("PTW-0412", "COVERS", rwpc.id);
 
   // Lab samples (SANS 241): one turbidity non-compliance without a response

@@ -51,7 +51,7 @@ test("GET /api/assets/:id/context is the asset_context tool at the caller's view
   const r = await call("/api/assets/HLP-B/context");
   assert.equal(r.status, 200);
   assert.deepEqual([r.json.asset.id, r.json.procedure.id, r.json.brief.workOrderId], ["AST-85704", "PRC-CENTRIFUGAL_PUMP-v3", "WO-26043"]);
-  assert.deepEqual(r.json.procedure.steps[0].requires, { permit: true, isolation: true, reading: null });
+  assert.deepEqual(r.json.procedure.steps[1].requires, { permit: true, isolation: true, reading: null }); // step 2 takes the isolation (fix wave 3, V1)
   const text = JSON.stringify(r.json);
   for (const p of s.ont.list("Person")) { assert.ok(!text.includes(p.name), p.name); assert.ok(!new RegExp(`\\b${p.id}\\b`).test(text), p.id); }
   assert.match(text, /SOP revision C, confirmed\)/); // review 1, M2: the builder names no confirmer, so nothing is left to withhold
@@ -137,8 +137,9 @@ test("Start job and ticks run as the person through the actions, never as a boar
   const ex = s.actions.invoke({ action: "start_execution", params: { workOrderId: "WO-26043", personId: "P-028" }, actor: nomsa });
   assert.equal(ex.status, "done", ex.reason);
   const exId = ex.decision.objects[0];
-  // step 1 needs a permit: the refusal comes from the action, as the card's toast shows it
-  assert.match(s.actions.invoke({ action: "complete_step", params: { executionId: exId, step: 1 }, actor: nomsa }).reason, /needs an open permit/);
+  // step 2 needs a permit (step 1 is the running readings: fix wave 3, V1): the refusal comes from the action, as the card's toast shows it
+  assert.equal(s.actions.invoke({ action: "complete_step", params: { executionId: exId, step: 1 }, actor: nomsa }).status, "done");
+  assert.match(s.actions.invoke({ action: "complete_step", params: { executionId: exId, step: 2 }, actor: nomsa }).reason, /needs an open permit/);
   assert.equal(JSON.stringify(o.get(b.id)), before, "nothing about the job is stored on the board");
   assert.ok(!boardPreface(o, o.get(b.id)).includes(exId));
   const src = readFileSync(new URL("../web/board.js", import.meta.url), "utf8"), fn = src.slice(src.indexOf("async function renderProcedure"), src.indexOf("// a chip on a chat card"));

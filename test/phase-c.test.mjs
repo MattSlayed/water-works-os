@@ -62,19 +62,20 @@ test("C2 (G1): after a sync an isolation step needs every point on the asset's l
   act(s, "P-009", "record_isolation", { permitId: pt, point: "MCC" });
   const ex = act(s, "P-028", "start_execution", { workOrderId: wo, personId: "P-028" }).objects[0];
   const step = (n) => s.actions.invoke({ action: "complete_step", params: { executionId: ex, step: n }, actor: as(s, "P-028") });
-  assert.match(step(1).reason, /Step 1 needs every isolation on the list applied first: 8 of 8 not applied/);
+  assert.equal(step(1).status, "done", "the running readings come before the isolation (fix wave 3, V1)");
+  assert.match(step(2).reason, /Step 2 needs every isolation on the list applied first: 8 of 8 not applied/);
   // a point of another asset is refused; the list's own points by id unlock it
   assert.match(s.actions.invoke({ action: "record_isolation", params: { permitId: pt, point: "x", isolationPointId: "ISP-HLP-A-01" }, actor: as(s, "P-009") }).reason, /ISP-HLP-A-01 is not on HLP-B's isolation list/);
   const points = o.list("IsolationPoint", (x) => x.assetId === HLPB);
   for (const x of points.slice(0, 7)) act(s, "P-009", "record_isolation", { permitId: pt, point: "ignored", isolationPointId: x.id });
-  assert.match(step(1).reason, /1 of 8 not applied/);
+  assert.match(step(2).reason, /1 of 8 not applied/);
   assert.equal(o.get(pt).isolations.at(-1).point, points[6].point);
   // a synced permit's text matches the list as well
   act(s, "P-009", "record_isolation", { permitId: pt, point: points[7].point });
   // and verified by a second supervisor (Phase G2)
-  assert.match(step(1).reason, /8 of 8 not verified/);
+  assert.match(step(2).reason, /8 of 8 not verified/);
   for (const x of points) act(s, "P-008", "verify_isolation", { permitId: pt, isolationPointId: x.id });
-  assert.equal(step(1).status, "done");
+  assert.equal(step(2).status, "done");
 });
 
 test("C2 (G1): HLP-B's pack holds the list, step hazards, JSA and PPE, lifting and MSDS, cited, with its gaps and no person", async () => {
@@ -132,13 +133,14 @@ test("C2 (G1): Permit Guard alerts once on a running job whose pack is incomplet
   const wo = act(s, "P-009", "create_work_order", { assetId: HLPB, title: "rings" }).objects[0];
   const pt = act(s, "P-009", "open_permit", { assetId: HLPB, kind: "general", holderId: "P-028" }).objects[0];
   act(s, "P-009", "record_isolation", { permitId: pt, point: "MCC" });
-  act(s, "P-028", "start_execution", { workOrderId: wo, personId: "P-028" });
+  const ex = act(s, "P-028", "start_execution", { workOrderId: wo, personId: "P-028" }).objects[0];
+  act(s, "P-028", "complete_step", { executionId: ex, step: 1 }); // the running readings; step 2 takes the isolation (fix wave 3, V1)
   s.runtime.run("Permit Guard", { actingUser: mgr, chain: false });
   s.runtime.run("Permit Guard", { actingUser: mgr, chain: false });
   const alerts = o.list("Alert", (a) => a.targetId === wo);
   assert.equal(alerts.length, 1);
   // Z07's PTW-PRJ-2 expired 2026-10-13: flagged, and no cover (fix wave 2, U0)
-  assert.match(alerts[0].title, /^HLP-B WO-N-\d+: safety pack incomplete before step 1: PTW-PRJ-2 expired 2026-10-13 and is still open: it covers no work on HLP-B until it is renewed or closed; 8 of 8 isolations not applied$/);
+  assert.match(alerts[0].title, /^HLP-B WO-N-\d+: safety pack incomplete before step 2: PTW-PRJ-2 expired 2026-10-13 and is still open: it covers no work on HLP-B until it is renewed or closed; 8 of 8 isolations not applied$/);
   const told = o.list("Notification", (n) => n.aboutId === wo);
   assert.equal(told.length, 1);
   assert.ok(told[0].to.every((id) => o.get(id).role === "shift_supervisor"));

@@ -66,7 +66,7 @@ test("asset_context on the seed: specs, parts held on the part, sourced notes an
   assert.deepEqual(r.safety.isolationPoints, []);
   assert.equal(r.brief.workOrderId, "WO-26043");
   assert.ok(r.brief.lines.length > 0);
-  const s1 = r.procedure.steps[0];
+  const s1 = r.procedure.steps[1]; // running readings first, then the LOTO step (fix wave 3, V1)
   assert.equal(r.procedure.id, "PRC-CENTRIFUGAL_PUMP-v3");
   assert.deepEqual([s1.hazard, s1.requires.permit, s1.requires.isolation, s1.expectedMinutes], ["LOTO", true, true, 10]);
   assert.ok(r.procedure.medians.every((m) => "step" in m && "expectedMinutes" in m && "medianMinutes" in m));
@@ -108,11 +108,11 @@ test("events and documents take a tag; documents follows GOVERNS; procedure step
   assert.ok((await run("events", { scope: "HLP-B" }, NOMSA)).items.some((i) => i.id === "WO-26042"));
   for (const aboutId of ["HLP-B", "AST-85704"]) {
     const steps = (await run("documents", { aboutId }, NOMSA)).items.filter((i) => i.type === "ProcedureStep");
-    const s1 = steps.find((i) => i.step === 1 && i.id === "PRC-CENTRIFUGAL_PUMP-v3");
+    const s1 = steps.find((i) => i.step === 2 && i.id === "PRC-CENTRIFUGAL_PUMP-v3");
     assert.ok(s1, aboutId);
     assert.deepEqual([s1.hazard, s1.requires.permit, s1.expectedMinutes], ["LOTO", true, 10]);
   }
-  const r = await run("read", { chunkId: "PRC-CENTRIFUGAL_PUMP-v3#PRC-CENTRIFUGAL_PUMP-v3-S01" }, NOMSA);
+  const r = await run("read", { chunkId: "PRC-CENTRIFUGAL_PUMP-v3#PRC-CENTRIFUGAL_PUMP-v3-S02" }, NOMSA);
   assert.deepEqual([r.hazard, r.requires.isolation, r.expectedMinutes], ["LOTO", true, 10]);
   const { run: rs } = await sync();
   assert.ok((await rs("documents", { aboutId: "HLP-B" }, NOMSA)).items.some((i) => i.documentId === "DOC-ODOO-48"), "the asset's own isolation document");
@@ -131,8 +131,8 @@ test("the Copilot's Claude context carries the procedure steps, the specs and th
   const cop = createCopilot({ ont: sys.ont, tel: sys.tel, actions: sys.actions, runtime: sys.runtime, llm: async (a) => { calls.push(a); return null; } });
   await cop.open({ assetId: "AST-85704", user: { id: "P-028", clearance: "technician", role: "millwright" } }).ask("what is the SOP?");
   const c = calls[0].context;
-  assert.equal(c.procedure.steps[0].hazard, "LOTO");
-  assert.equal(c.procedure.steps[0].expectedMinutes, 10);
+  assert.equal(c.procedure.steps[1].hazard, "LOTO");
+  assert.equal(c.procedure.steps[1].expectedMinutes, 10);
   assert.ok(c.specs.some((s) => s.measure === "Diametral clearance"));
   assert.deepEqual(c.parts.find((p) => p.name === "Wear ring").stock, { source: "Part", onHand: 2, reserved: 0, free: 2 });
 });
