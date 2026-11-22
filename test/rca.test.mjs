@@ -93,8 +93,8 @@ test("outcome check: back within tolerance, halfway, unchanged, or no data", () 
 test("root cause: agent 20 is in the catalogue (21 with the Recommender) and passes its evals", async () => {
   assert.equal(AGENT_SPECS.length, 23);
   const r = await runEvals(() => createSystem(), "Root Cause");
-  assert.equal(r.total, 3);
-  assert.equal(r.passed, 3, JSON.stringify(r.cases));
+  assert.equal(r.total, 4);
+  assert.equal(r.passed, 4, JSON.stringify(r.cases));
 });
 
 test("root cause from the plant selection: a structure's position resolves to its asset", () => {

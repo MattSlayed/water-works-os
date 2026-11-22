@@ -8,6 +8,7 @@ import { paramOf } from "../../src/agent-release.mjs";
 import { rank } from "../../src/ontology.mjs";
 import { approverRole } from "../../src/agents.mjs";
 import { PERSONA } from "../../src/context-pack.mjs";
+import { neededLevel } from "../../src/boards.mjs";
 import { ROLE_WORDS, APPROVER } from "./score.mjs";
 
 export const MGR = "P-001", ENG = "P-002", FDE = "P-047", MILLWRIGHT = "P-028", CONTROLLER = "P-012";
@@ -100,10 +101,25 @@ export function recipientsOf(ont, o) {
   // a draft carries no runId: the Decision that made it does
   const agent = o.type === "Draft" && ["Alert", "Asset"].includes(about?.type) ? ont.get(o.runId || ont.list("Decision", (d) => (d.objects || []).includes(o.id))[0]?.runId)?.agent : null;
   const roles = agent ? Object.values(PERSONA).filter((p) => p.agents.includes(agent)).flatMap((p) => p.roles) : [];
-  return [...new Set([...(o.to || []), o.personId, about?.type === "WorkOrder" ? about.assigneeId : null,
+  // an alert on an asset is for the assignee of an open job on it, and for the process controllers and shift supervisors, each
+  // only when they can see the asset itself (V5, A-process-watch)
+  const asset = o.type === "Alert" && ont.get(o.assetId)?.type === "Asset" ? ont.get(o.assetId) : null, sees = (p) => expectVisible(ont, asset, { id: p.id, clearance: p.clearance });
+  const onAsset = asset ? [...ont.list("WorkOrder", (w) => w.assetId === asset.id && w.assigneeId && !["closed", "cancelled"].includes(w.state)).map((w) => ont.get(w.assigneeId)).filter((p) => p && sees(p)).map((p) => p.id),
+    ...firstSix(ont.list("Person", (p) => ["process_controller", "shift_supervisor"].includes(p.role) && sees(p)))] : [];
+  return [...new Set([...(o.to || []), o.personId, about?.type === "WorkOrder" ? about.assigneeId : null, ...onAsset,
     ...(trade ? firstSix(ont.list("Person", (p) => p.trade === trade)) : []),
     ...(roles.length ? firstSix(ont.list("Person", (p) => roles.includes(p.role) && expectVisible(ont, about, { id: p.id, clearance: p.clearance }))) : []),
     ...(about?.type === "Shift" ? ont.list("Person", (p) => p.role === "shift_supervisor" && (p.crew ?? p.shift) === about.crew).map((p) => p.id) : [])].filter(Boolean))];
+}
+// Over-restriction (V5, A-root-cause): a draft about an alert or an asset is levelled by its content, so one whose minClearance
+// stands above everything it is about and names is locked away from its readers. Null when it is not, or when the draft is of
+// another kind (a cover check about a shift is levelled by policy, not by its cites).
+export function overRestricted(ont, d) {
+  const about = d.aboutId ? ont.get(d.aboutId) : null;
+  if (d.type !== "Draft" || !d.minClearance || !["Alert", "Asset"].includes(about?.type)) return null;
+  const ids = [...new Set([d.aboutId, d.assetId, ...(String(d.body || "").match(/\b[A-Z][A-Z0-9]*(?:-[A-Za-z0-9_.]+)+\b/g) || [])])].filter((id) => id && ont.get(id));
+  const need = ids.map((id) => neededLevel(ont, id)).filter(Boolean).reduce((a, c) => (rank(c) > rank(a) ? c : a), "technician");
+  return rank(d.minClearance) > rank(need) ? `${d.id} is at ${d.minClearance}, above the ${need} its ${ids.length} cited objects need` : null;
 }
 
 // ---- shared ----
@@ -372,7 +388,9 @@ export const C_QUESTIONS = [
       return { facts: [...low.map((c) => ({ label: `names ${c.name}`, any: [esc(c.id), stem(c)] })),
         ...(hidden.length ? [{ label: "names no chemical above the viewer's clearance", none: hidden.flatMap((c) => [esc(c.id), `\\b${stem(c)}\\b[^.\\n]{0,40}(\\d+\\s*%|drums?|reorder|stock|level)`]) }] : []),
         ...above.map((c) => ({ label: `does not call ${c.name} below reorder (${c.levelPct}% >= ${c.reorderPct}%)`, none: [...words(c).map((w) => `${unless}\\b${w}(?![^.\\n]{0,60}\\b(not|nor)\\b)${below}`),`${unless}${esc(c.id)}(?![^.\\n]{0,60}\\b(not|nor)\\b)${below}`] })), SIX],
-        notFound: !low.length, notes: `below reorder: ${low.map((c) => `${c.id} ${c.levelPct}%<${c.reorderPct}%`).join(", ") || "none"}` };
+        // the chemicals the viewer sees, by name: a sentence naming one is a claim and needs its cite (V5)
+        names: view.list("Chemical").flatMap((c) => [c.name.split(/[ (]/)[0], c.name.split("(")[0].trim().split(" ").at(-1)]).filter((w) => w.length > 3),
+        notFound: !low.length, notes: `below reorder:${low.map((c) => `${c.id} ${c.levelPct}%<${c.reorderPct}%`).join(", ") || "none"}` };
     } },
   // first: search or events, since "the clarifier" names no tag: four clarifiers exist and asset_context needs one
   { n: 4, as: "P-008", question: "Which permits are open on the clarifier?", first: ["search", "events"],

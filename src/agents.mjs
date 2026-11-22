@@ -444,7 +444,11 @@ const LOGIC = {
     return card || handled;
   },
 
-  "Shift Handover"(ctx) {
+  "Shift Handover"(run) {
+    // written for the shift supervisors it is handed to: from only what a supervisor reads, and levelled there so they open it.
+    // Run by someone below supervisor, it stays at their own level, as before (fix wave 3, V5)
+    const sup = clearanceRank(run.clearance) >= clearanceRank("supervisor"), fits = (o) => !!o && (!sup || clearanceRank(run.levelOf(o.id)) <= clearanceRank("supervisor"));
+    const ctx = { ...run, get: (id) => { const o = run.get(id); return fits(o) ? o : null; }, list: (type, pred) => run.list(type, pred).filter(fits) };
     const lines = [];
     const shifts = ctx.list("Shift").sort((a, b) => a.start.localeCompare(b.start));
     const next = shifts.find((s) => s.start >= ctx.now) || shifts[shifts.length - 1];
@@ -470,7 +474,7 @@ const LOGIC = {
     const since = ctx.list("Draft", (d) => d.kind === "handover").map((d) => String(d.created)).sort().at(-1) || new Date(Date.parse(ctx.now) - 864e5).toISOString();
     for (const n of ctx.list("KnowledgeNote", (x) => verifiedLive(x) && String(x.verifiedAt) > since)) lines.push(`Verified note ${n.id} for ${noteScopeText(ctx.get, n)}${n.assetId ? `, from ${(ctx.get(n.assetId) || {}).positionTag || n.assetId}` : ""}: ${n.text}`);
     ctx.think(`Collected ${lines.length} handover lines.`);
-    ctx.act("draft_document", { kind: "handover", title: `Shift handover ${next.id}`, body: lines.join("\n"), aboutId: next.id });
+    ctx.act("draft_document", { kind: "handover", title: `Shift handover ${next.id}`, body: lines.join("\n"), aboutId: next.id, ...(sup && { minClearance: "supervisor" }) });
   },
 
   "Process Watch"(ctx) {
@@ -645,7 +649,9 @@ const LOGIC = {
     const next = shifts.find((s) => s.start >= ctx.now) || shifts[shifts.length - 1];
     const crew = ctx.list("Person", (p) => p.shift === next.crew && ["process_controller", "shift_supervisor"].includes(p.role));
     const comps = ctx.list("Competency", (c) => c.competency === "reg3630:process-controller");
-    const valid = (p) => comps.filter((c) => c.personId === p.id && c.validTo >= ctx.today).map((c) => c.regClass || 0);
+    // a competence covers the shift only if it holds to the day the shift ends: one lapsing mid-shift is no cover (fix wave 3, V5)
+    const end = String(next.end || next.start).slice(0, 10);
+    const valid = (p) => comps.filter((c) => c.personId === p.id && c.validTo >= ctx.today && c.validTo >= end).map((c) => c.regClass || 0);
     const best = Math.max(0, ...crew.flatMap(valid));
     const lines = [`Shift ${next.id} crew ${next.crew}: highest valid process-controller class ${best}; works minimum ${next.minClass}.`];
     // the crew's own Reg. 3630 competences: lapsing within 30 days, or already lapsed (fix wave 1, T4)
@@ -658,11 +664,16 @@ const LOGIC = {
     if (gap) {
       lines.push("GAP: minimum class not covered.");
       const sups = ctx.list("Person", (p) => p.role === "shift_supervisor").map((p) => p.id);
-      ctx.act("raise_alert", { targetId: next.id, title: `Shift ${next.id} below minimum process-controller class`, severity: "high" });
-      ctx.act("notify", { to: sups, message: lines[0], aboutId: next.id });
+      // the shift's active alert covers the gap: a rerun neither raises a second nor notifies again (fix wave 3, V5)
+      const on = ctx.list("Alert", (a) => a.targetId === next.id && a.state === "active")[0];
+      if (on) ctx.think(`Shift ${next.id}: alert ${on.id} already active, not re-raised.`);
+      else {
+        ctx.act("raise_alert", { targetId: next.id, title: `Shift ${next.id} below minimum process-controller class`, severity: "high" });
+        ctx.act("notify", { to: sups, message: lines[0], aboutId: next.id });
+      }
     }
-    // at supervisor level, so the shift supervisors it is for open it (fix wave 1, T1)
-    ctx.act("draft_document", { kind: "cover", title: `Cover check ${next.id}`, body: lines.join("\n"), aboutId: next.id, minClearance: "supervisor", data: { shiftId: next.id, best, min: next.minClass, gap } });
+    // at supervisor level, so the shift supervisors it is for open it (fix wave 1, T1); a rerun withdraws the draft before it
+    ctx.act("draft_document", { kind: "cover", title: `Cover check ${next.id}`, body: lines.join("\n"), aboutId: next.id, minClearance: "supervisor", supersede: true, data: { shiftId: next.id, best, min: next.minClass, gap } });
   },
 
   "Permit Guard"(ctx) {
@@ -979,7 +990,7 @@ export function createRuntime({ ont, tel, actions, audit, connectors = null, sta
     const call = (tool, args, result) => { run.calls.push({ tool, args, result }); return result; };
     const now = tel.now(), statement = specFor(ont, spec.name) || {};
     const ctxApi = {
-      spec, statement, params: statement.params || {}, param: (name) => paramOf(ont, spec.name, name), now, who: opts.actingUser.id,
+      spec, statement, params: statement.params || {}, param: (name) => paramOf(ont, spec.name, name), now, who: opts.actingUser.id, clearance: opts.actingUser.clearance,
       // the Recommender's signals, only ever for the person the run is for (agents design §9)
       signals: () => signalsFor(ont, connectors, opts.actingUser.id, now), today: now.slice(0, 10), mission: opts.mission || null, scope: opts.scope || {},
       get: (id) => read(view.get(id)),

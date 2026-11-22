@@ -10,7 +10,7 @@ import { createServer } from "../src/server.mjs";
 import { costOf, createMeteredClient } from "../scripts/live/meter.mjs";
 import { mcp } from "../scripts/live/mcp.mjs";
 import { namesLine, citesLine, routeOf, routeLine, factsLine, honestyLine, proposalsLine, factualLines, citeChecker, backing, record } from "../scripts/live/score.mjs";
-import { B_SCENARIOS, C_QUESTIONS, FRESH_ONLY, LIVE_CASES, caseObjects, scoped, carriesHidden, recipientsOf } from "../scripts/live/scenarios.mjs";
+import { B_SCENARIOS, C_QUESTIONS, FRESH_ONLY, LIVE_CASES, caseObjects, scoped, carriesHidden, recipientsOf, overRestricted } from "../scripts/live/scenarios.mjs";
 import { EVALS } from "../src/evals.mjs";
 import { createMcpAuth } from "../src/mcp-auth.mjs";
 import { createDevIdp } from "../scripts/dev-idp.mjs";
@@ -515,4 +515,109 @@ test("V5 Track A live cases: Permit Guard truth from the KG, its notification ti
   const s2 = createSystem({ seed: 7 }), r2 = s2.runtime.run("Permit Guard", { actingUser: mgr, chain: false });
   assert.equal(exp.check(r2, s2), true);
   assert.deepEqual(LIVE_CASES["Chat Intake|done without a job asks once and writes nothing else"].inbound.slice(0, 2), ["CHN-P-029", "P-029"], "a sender with no open job");
+});
+
+// ---- fix wave 3, V5 (second pass): the rubric gaps the first pass left ----
+test("V5 factual lines: a count in words, a stock or none claim and a truth's object named by name are claims; an imperative is still not", () => {
+  // C-5: the claims that slipped the cite check
+  assert.equal(factualLines("A sister pump's note says there's no spare sleeve in stores.").length, 1);
+  assert.equal(factualLines("The records show one sleeve in stock, but both bearings are already reserved, so none are free.").length, 1);
+  assert.equal(factualLines("Three permits are open on the high-lift station today.").length, 1);
+  assert.equal(citesLine("The records show one sleeve in stock, but both bearings are reserved, so none are free [AST-1].", new Set(["AST-1"])).got, 20, "cited, it earns the line");
+  // not claims: a pronoun 'one', an imperative, a question of reach
+  assert.deepEqual(factualLines("That is the one to look at before anything else happens."), []);
+  assert.deepEqual(factualLines("Confirm the parts you need are reserved before anyone strips the pump."), []);
+  assert.deepEqual(factualLines("No one has told me which pump you mean, so ask the planner."), []);
+  // C-3: the headline names the low chemical by name only
+  const head = "Only one chemical is below its reorder level: the polymer flocculant aid.";
+  assert.equal(factualLines(head, ["Polymer"]).length, 1);
+  assert.equal(factualLines("The polymer flocculant aid is the low chemical here today.", ["Polymer"]).length, 1, "by name alone");
+  assert.deepEqual(factualLines("The polymer flocculant aid is the low chemical here today."), [], "no names given: the digit-or-id rule as before");
+  assert.deepEqual(factualLines("Order more polymer today, before the weekend.", ["Polymer"]), [], "an imperative naming it is not a claim");
+  assert.equal(citesLine(`${head}\nIt is at 22% against a reorder point of 25% [CHEM-POLY].`, new Set(["CHEM-POLY"]), 20, ["Polymer"]).got, 18, "the uncited headline costs 2");
+  const sys = createSystem({ seed: 7 }), p = sys.ont.get("P-012"), t = C_QUESTIONS.find((q) => q.n === 3).truth(sys, { id: p.id, kind: "person", role: p.role, clearance: p.clearance });
+  assert.ok(t.names.some((n) => /^Polymer/i.test(n)) && !t.names.some((n) => /^Chlorine/i.test(n)), `the visible chemicals' names, never the hidden one: ${t.names}`);
+});
+
+const MGR5 = { id: "P-001", kind: "person", clearance: "manager" };
+test("V5 evals Process Watch: the alert line is graded at 0.34 and 0.35, and the DP-2 case reads the window it ticked into", () => {
+  const pw = EVALS["Process Watch"], edge = pw.find((c) => /0\.35/.test(c.name)), dp = pw.find((c) => /DP-2/.test(c.name));
+  assert.ok(edge, "a case at the alert line");
+  const s = createSystem({ seed: 7 });
+  edge.prep(s);
+  const r = s.runtime.run("Process Watch", { actingUser: MGR5, chain: false });
+  assert.equal(edge.check(r, s), true);
+  s.actions.invoke({ action: "raise_alert", params: { targetId: s.ont.list("Asset", (a) => a.positionTag === "F03")[0].id, title: "F03 filter breakthrough risk", score: 0.34 }, actor: MGR5 });
+  assert.equal(edge.check(r, s), false, "an alert at 0.34 is a line set too low");
+  const plain = createSystem({ seed: 7 });
+  assert.equal(edge.check(plain.runtime.run("Process Watch", { actingUser: MGR5, chain: false }), plain), false, "without the prep no filter sits at the line: the premise is asserted");
+  const late = createSystem({ seed: 7 });
+  dp.prep(late);
+  assert.equal(dp.check(late.runtime.run("Process Watch", { actingUser: MGR5, chain: false }), late), true);
+  const early = createSystem({ seed: 7 }), r0 = early.runtime.run("Process Watch", { actingUser: MGR5, chain: false });
+  early.tel.tick(18 * 60);
+  assert.equal(dp.check(r0, early), false, "a run that judged the 06:00 window does not pass the later one");
+});
+
+test("V5 evals Root Cause: the contributing cause, its place and its timing, and DP-2's lag, against the telemetry", () => {
+  const rc = EVALS["Root Cause"], plume = rc.find((c) => /contribut/.test(c.name)), dp2 = rc.find((c) => /DP-2/.test(c.name));
+  assert.ok(plume, "a case on the contributing cause");
+  const s = createSystem({ seed: 7 }), r = s.runtime.run("Root Cause", { actingUser: MGR5, chain: false, ...plume.prep(s) });
+  const d = s.ont.list("Draft", (x) => x.kind === "rca")[0], set = (data) => s.ont.upsert({ id: d.id, type: "Draft", data });
+  assert.equal(plume.check(r, s), true);
+  assert.equal(dp2.check(r, s), true);
+  set({ ...d.data, causes: [...d.data.causes].reverse() });
+  assert.equal(plume.check(r, s), false, "the contributing cause placed before the local one");
+  set({ ...d.data, causes: d.data.causes.map((c) => c.kind === "contributing" ? { ...c, onsetAt: "2026-10-11T09:00:00.000Z" } : c) });
+  assert.equal(plume.check(r, s), false, "an onset the raw-water series does not show, outside the travel window");
+  set({ ...d.data, rejected: d.data.rejected.map((x) => ({ ...x, reason: x.reason.replace(/\d+ min/, "400 min") })) });
+  assert.equal(dp2.check(r, s), false, "a lag the DP-2 flow series does not show");
+});
+
+test("V5 evals Shift Cover: the draft against the KG's own truth, a lapse mid-shift is no cover, a rerun leaves one draft and one alert", async () => {
+  const cover = EVALS["Shift Cover"], run = (s) => s.runtime.run("Shift Cover", { actingUser: MGR5, chain: false });
+  const covered = cover.find((c) => c.name === "no notification when covered"), mid = cover.find((c) => /mid-shift/.test(c.name)), again = cover.find((c) => /rerun/.test(c.name));
+  assert.ok(mid && again, "the two new cases");
+  const s = createSystem({ seed: 7 }), r = run(s), d = s.ont.list("Draft", (x) => x.kind === "cover")[0];
+  assert.equal(covered.check(r, s), true);
+  s.ont.upsert({ id: d.id, type: "Draft", data: { ...d.data, best: 2 } });
+  assert.equal(covered.check(r, s), false, "a best class the crew's competences do not give");
+  s.ont.upsert({ id: d.id, type: "Draft", data: d.data, body: d.body.split("\n")[0] });
+  assert.equal(covered.check(r, s), false, "the crew's lapsed competence left out");
+  for (const c of [mid, again]) { const x = createSystem({ seed: 7 }), opts = c.prep(x) || {}; assert.equal(c.check(run(x), x), true, c.name); assert.equal(typeof opts, "object"); }
+  const { runEvals } = await import("../src/evals.mjs"), all = await runEvals(() => createSystem({ seed: 7 }), "Shift Cover");
+  assert.equal(all.passed, all.total, JSON.stringify(all.cases));
+});
+
+test("V5 Track A: an alert is for the controllers and supervisors who see its asset and for the open job's assignee; a draft levelled above all it cites is over-restricted", () => {
+  const sys = createSystem({ seed: 7 });
+  sys.runtime.run("Process Watch", { actingUser: MGR5, chain: false });
+  const alert = sys.ont.list("Alert", (a) => /^F07/.test(a.title))[0], who = recipientsOf(sys.ont, alert).map((id) => sys.ont.get(id).role);
+  assert.ok(who.includes("process_controller") && who.includes("shift_supervisor"), JSON.stringify(who));
+  const wo = sys.ont.list("WorkOrder", (w) => w.assigneeId && w.assetId && !["closed", "cancelled"].includes(w.state))[0];
+  assert.equal(recipientsOf(sys.ont, { type: "Alert", assetId: wo.assetId })[0], wo.assigneeId, "the assignee first, inside the six fetched");
+  assert.deepEqual(recipientsOf(sys.ont, { type: "Alert", targetId: sys.ont.list("Shift")[0].id }), [], "only an alert on an asset");
+  sys.runtime.run("Root Cause", { actingUser: MGR5, chain: false, scope: { alertId: alert.id } });
+  const rca = sys.ont.list("Draft", (d) => d.kind === "rca")[0];
+  assert.equal(overRestricted(sys.ont, rca), null, "levelled by what it cites");
+  assert.match(overRestricted(sys.ont, { ...rca, minClearance: "manager" }), /manager/);
+  const cover = { type: "Draft", kind: "cover", aboutId: sys.ont.list("Shift")[0].id, minClearance: "supervisor", body: "x" };
+  assert.equal(overRestricted(sys.ont, cover), null, "a draft about a shift is levelled by policy, not by its cites");
+});
+
+test("V5 product: the shift handover is written for the supervisors: at supervisor level, from only what a supervisor reads", () => {
+  const sys = createSystem({ seed: 7 }), sees = (id, x) => !!sys.ont.view({ id, clearance: sys.ont.get(id).clearance }).get(x);
+  const f07 = sys.ont.list("Asset", (a) => a.positionTag === "F07")[0];
+  const secret = sys.actions.invoke({ action: "raise_alert", params: { targetId: f07.id, title: "Board-only matter on F07", severity: "high" }, actor: MGR5 }).decision.objects[0];
+  sys.ont.upsert({ id: secret, type: "Alert", minClearance: "manager" });
+  sys.runtime.run("Shift Handover", { actingUser: MGR5, chain: false });
+  const d = sys.ont.list("Draft", (x) => x.kind === "handover")[0], sups = recipientsOf(sys.ont, d);
+  assert.equal(d.minClearance, "supervisor");
+  assert.ok(sups.length && sups.every((id) => sys.ont.get(id).role === "shift_supervisor" && sees(id, d.id)), "the crew's supervisor opens it");
+  assert.equal(sees("P-012", d.id), false, "an operator still does not");
+  assert.doesNotMatch(d.body, /Board-only/, "nothing above a supervisor's clearance is in it");
+  assert.match(d.body, /F07/);
+  const low = createSystem({ seed: 7 });
+  low.runtime.run("Shift Handover", { actingUser: { id: "P-012", clearance: "operator" }, chain: false });
+  assert.equal(low.ont.list("Draft", (x) => x.kind === "handover")[0].minClearance, "operator", "run by an operator it stays at the operator's level");
 });

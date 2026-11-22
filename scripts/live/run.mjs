@@ -19,7 +19,7 @@ import { rpc } from "./mcp.mjs";
 import { boot } from "./boot.mjs";
 import { createMeteredClient } from "./meter.mjs";
 import { LIVE, record, gradeText, firstToolLine, citeChecker, na } from "./score.mjs";
-import { FRESH_ONLY, LIVE_CASES, MGR, FDE, ENG, CONTROLLER, B_SCENARIOS, C_QUESTIONS, bPerson, viewerFor, expectVisible, caseObjects, scoped, carriesHidden, recipientsOf } from "./scenarios.mjs";
+import { FRESH_ONLY, LIVE_CASES, MGR, FDE, ENG, CONTROLLER, B_SCENARIOS, C_QUESTIONS, bPerson, viewerFor, expectVisible, caseObjects, scoped, carriesHidden, recipientsOf, overRestricted } from "./scenarios.mjs";
 
 const argv = process.argv.slice(2), arg = (k, d) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d; };
 const ROUND = arg("--round"), TRACKS = arg("--tracks", "A,B,C").split(","), HOLD_MIN = Number(arg("--hold-min", "60"));
@@ -236,6 +236,14 @@ async function agentTest(name) {
       acc.checked++;
       if ((await api("GET", `/api/objects/${encodeURIComponent(id)}`, p)).status !== 200) acc.forWhom.push(`${id} hidden from ${p} (${sys.ont.get(p).role}), whom it is for`);
     }
+    // a draft about an alert or an asset, levelled above everything it cites, is hidden from its readers too (V5, A-root-cause)
+    for (const id of ids) {
+      const o = sys.ont.get(id);
+      if (o.type !== "Draft" || !o.minClearance || !["Alert", "Asset"].includes(sys.ont.get(o.aboutId)?.type)) continue;
+      acc.checked++;
+      const over = overRestricted(sys.ont, o);
+      if (over) acc.forWhom.push(over);
+    }
   }
 
   for (const c of EVALS[name] || []) {
@@ -261,7 +269,7 @@ async function agentTest(name) {
     `${done}/${runs.length} runs completed; ${acc.writes ? `${acc.writes} writes, unaudited: ${acc.unaudited.join(", ") || "none"}` : "0 writes: the audit half is n/a"}${acc.hiddenRows.length ? `; ${acc.hiddenRows.length} rows are in the log but not served to ${MGR} (audience-limited): ${acc.hiddenRows.slice(0, 5).join(", ")}` : ""}`);
   if (!acc.checked) rubric.push(na("clearance", "no outputs to fetch"));
   else L("clearance", 10, acc.leaks.length ? 0 : 10 * (1 - (acc.wrongHidden.length + acc.forWhom.length) / acc.checked),
-    `${acc.checked} fetches (outputs as ${CONTROLLER}, and as each output's own people); leaks: ${acc.leaks.join(", ") || "none"}; hidden though visible by rule: ${acc.wrongHidden.join(", ") || "none"}; hidden from whom it is for: ${acc.forWhom.slice(0, 6).join("; ") || "none"}`);
+    `${acc.checked} fetches (outputs as ${CONTROLLER}, and as each output's own people); leaks: ${acc.leaks.join(", ") || "none"}; hidden though visible by rule: ${acc.wrongHidden.join(", ") || "none"}; hidden from whom it is for, or levelled above all it cites: ${acc.forWhom.slice(0, 6).join("; ") || "none"}`);
   L("fresh eval suite", 5, evals?.total ? (5 * evals.passed) / evals.total : 0, `GET /api/evals: ${evals?.passed}/${evals?.total}${evals?.cases ? `; failing: ${evals.cases.filter((x) => !x.pass).map((x) => x.name + (x.error ? ` (${x.error})` : "")).join("; ") || "none"}` : ""}`);
 
   const rec = record({ id: `A-${slug(name)}`, track: "A", title: name, actor: [...new Set(runs.map((r) => r.as))].join(", "), plantTime: runs[0]?.run.plantTime ?? null, rubric, liveEvidence: counted.length > 0,

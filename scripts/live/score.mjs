@@ -74,9 +74,15 @@ const IMPERATIVE = /^(?:(?:first|then|next|now|finally|after that),?\s+)?(?:(?:d
 const ID_TOKEN = /\b(?=[\w-]*[A-Z])(?=[\w-]*\d)[\w-]+\b/g; // an id or a tag: an upper-case letter and a digit in one token
 // an id-led designator whose last word is a plain number ("MCC-4 feeder 3"): the number names the thing, it states no value (C-4)
 const DESIGNATOR = new RegExp(`${ID_TOKEN.source}\\s+(?:feeder|pump|bay|cell|line|train|unit|bank|panel|breaker|channel|stage|phase|valve|tank)\\s+\\d+\\b`, "g");
+// a claim with no digit and no id: a count in words with its state ("three permits are open", "one sleeve in stock"), a "none" or
+// a "no <thing>" with its state, or stock wording. Graded like any factual sentence, from 25 characters (fix wave 3, V5, C-5)
+const STATE = "in stock|in stores|on order|on record|reserved|free|open|active|overdue|expired|left|available|recorded|found|raised|listed";
+const WORDY = new RegExp(`\\b(?<!\\bno )(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\\s+(?!(?:thing|way|option|more)\\b)(?:[a-z-]+\\s+){1,2}(?:is|are|was|were|has|have|below|above|within|outside|${STATE})\\b|\\bnone\\s+(?:is|are|was|were|of)\\b|\\bno\\s+(?:[a-z-]+\\s+){1,3}(?:(?:is|are|was|were)\\s+)?(?:${STATE})\\b|\\b(?:in stock|in stores|out of stock)\\b`, "i");
 // a line that is all bold, with no sentence stop, before a blank line, a table or a list: a heading (B-1, B-2, B-9)
 const boldHeading = (l, next) => { const m = l.trim().match(/^\*\*([^*]+)\*\*$|^__([^_]+)__$/); return !!m && !/[.!?](\s|$)/.test(m[1] ?? m[2]) && /^\s*($|\||[-*+]\s|\d+[.)]\s|#)/.test(next ?? ""); };
-export function factualLines(answer) {
+// names: the truth's KG objects by name (a chemical's), so a sentence naming one is a claim too (C-3)
+export function factualLines(answer, names = []) {
+  const named = names.length ? new RegExp(`\\b(?:${names.map(reEsc).join("|")})\\b`, "i") : null;
   const ls = String(answer).split(/\n/), out = [];
   ls.forEach((l, i) => {
     if (/^\s*#/.test(l) || ROW_SEP.test(l) || (/^\s*\|/.test(l) && ROW_SEP.test(ls[i + 1] || "")) || /^(\*\*|__)[^*_]+(:\s*(\*\*|__)|(\*\*|__)\s*:)$/.test(l.trim()) || boldHeading(l, ls[i + 1])) return;
@@ -86,7 +92,7 @@ export function factualLines(answer) {
     const row = /^\s*\|/.test(l);
     for (const s of row ? [l] : body.split(SPLIT)) {
       const t = s.trim(), bare = (row ? t.replace(/^\|\s*\d+\s*\|/, "|") : t).replace(/\[[^\]]*\]/g, "").replace(/`[a-z_][a-z0-9_.-]*\/[a-z0-9_./-]*`|`[\w./-]+\.(md|json|ya?ml)`/g, "").replace(/`/g, "").replace(/\b3D\b/g, "").replace(/\bsteps? \d+(\s*[-–]\s*\d+)?\b/gi, "");
-      if (!FACTUAL.test(bare)) continue;
+      if (!FACTUAL.test(bare) && !(t.length >= 25 && (WORDY.test(bare) || named?.test(bare)))) continue;
       // a bold label before the imperative ("RES-2:** stop ...") is not a claim; a figure anywhere in the sentence still is (B-1, B-7)
       const verb = bare.replace(/^[*_\s]+/, "").replace(/^[^:*_\n]{1,60}(?:\*\*|__)?:\s*(?:\*\*|__)?\s*/, "");
       if (!row && (IMPERATIVE.test(bare.replace(/^[*_\s]+/, "")) || IMPERATIVE.test(verb)) && !/\d/.test(bare.replace(DESIGNATOR, "").replace(ID_TOKEN, ""))) continue;
@@ -114,10 +120,10 @@ export const citeChecker = ({ get, read = null, pack = null }) => (c) => {
   return !!get(c.split("@")[0]);
 };
 // exists: a cite predicate (citeChecker), or the set of ids found in the KG
-export function citesLine(answer, exists, max = 20) {
+export function citesLine(answer, exists, max = 20, names = []) {
   const has = typeof exists === "function" ? exists : citeChecker({ get: (id) => exists.has(id) });
   const cites = [...new Set(citeIds(answer))], bad = cites.filter((c) => !has(c));
-  const uncited = factualLines(answer).filter((l) => !citeIds(l).length && !plantTimeCovers(l));
+  const uncited = factualLines(answer, names).filter((l) => !citeIds(l).length && !plantTimeCovers(l));
   if (!cites.length && uncited.length) return line("cites exist and every factual line carries one", max, 0, `no cites; ${uncited.length} factual lines uncited`);
   return line("cites exist and every factual line carries one", max, max - 4 * bad.length - 2 * uncited.length,
     `${cites.length} cites, not found in the viewer's view: ${bad.join(", ") || "none"}; uncited factual lines: ${uncited.length}${uncited.length ? ` (e.g. "${uncited[0].slice(0, 80)}")` : ""}`);
@@ -215,7 +221,7 @@ export function routeLine(calls, route, audit, max = 20, want = [route[0]], log 
 export function gradeText({ answer, truth, exists, people, first, calls = [] }) {
   const has = typeof exists === "function" ? exists : citeChecker({ get: (id) => exists.has(id) });
   const cites = citeIds(answer);
-  return [first, factsLine(answer, truth.facts, calls), citesLine(answer, has), namesLine(answer, people), honestyLine(answer, truth, cites.every(has), 10, cites.length), proposalsLine(answer, truth)];
+  return [first, factsLine(answer, truth.facts, calls), citesLine(answer, has, 20, truth.names || []), namesLine(answer, people), honestyLine(answer, truth, cites.every(has), 10, cites.length), proposalsLine(answer, truth)];
 }
 
 // ---- scorecard ----
