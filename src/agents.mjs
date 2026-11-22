@@ -130,7 +130,9 @@ export function assetContext(ont, viewer, assetId, { now = null, jobs: withJobs 
       ...(asset.runHoursSinceBackwash != null && { runHoursSinceBackwash: asset.runHoursSinceBackwash }) },
     specs: [...specs.map((x) => ({ id: x.id, partName: x.partName, step: x.step, measure: x.measure, unit: x.unit, lo: x.lo, hi: x.hi, target: x.target, condition: x.condition, version: x.version, state: x.state, latest: x.latest, cite: x.id })), ...bands],
     parts: view.list("Part", (p) => p.assetId === asset.id).map((p) => ({ id: p.id, name: p.name, erpNo: p.erpNo || null, band: p.band || null, stock: stock(p) })),
-    openIssues: view.list("Issue", (i) => i.assetId === asset.id && !["done", "dropped"].includes(i.state)).map((i) => ({ id: i.id, title: i.title, state: i.state, at: i.at })),
+    openIssues: view.list("Issue", (i) => i.assetId === asset.id && !["done", "dropped"].includes(i.state)).map((i) => ({ id: i.id, title: i.title, state: i.state, at: i.at, cite: i.id })),
+    // the asset's active alerts at the viewer's view, each to cite (fix wave 3, V2, C-2)
+    alerts: ins.alerts.map((a) => ({ id: a.id, title: a.title, severity: a.severity || null, score: a.score ?? null, at: a.at || null, evidence: a.evidence || [], cite: a.id })),
     // the author is a person: the agents get the role as a label, never a name or id (Phase E ruling 6)
     notes: ins.notes.map((n) => ({ id: n.id, sourceTag: tagOf(n.assetId), step: n.step ?? null, text: n.text, at: n.at, verified: !!n.verified, scope: n.scope || null, by: ont.get(n.authorId)?.role?.replace(/_/g, " ") || n.authorLabel || null })),
     // verified, and who verified and wrote it, as roles (fix wave 1, T3, B-8): verifiedBy is a person id or a role word
@@ -156,7 +158,9 @@ export function assetContext(ont, viewer, assetId, { now = null, jobs: withJobs 
     brief: open ? { workOrderId: open.id, lines: brief ? brief.lines : [] } : null,
     openWork: openWork.map((w) => ({ id: w.id, title: w.title || null, state: w.state, planned: w.planned || null, cite: w.id })),
     // what waits on a person for this asset: what each asks for and who approves it (fix wave 1, T3, B-9)
-    openProposals: view.list("Proposal", (p) => p.assetId === asset.id && p.state === "open").map((p) => ({ id: p.id, action: p.action, state: p.state, created: p.created || null, asks: proposalAsks(p), approverRole: approverRole(ont, p), cite: p.id })),
+    // and the work order and window it schedules, never who (fix wave 3, V2, C-1); scrub keeps a role without job history to PLAIN fields
+    openProposals: view.list("Proposal", (p) => p.assetId === asset.id && p.state === "open").map((p) => ({ id: p.id, action: p.action, state: p.state, created: p.created || null, asks: proposalAsks(p), approverRole: approverRole(ont, p),
+      workOrderId: p.params?.workOrderId ?? null, window: p.params?.window ?? null, risk: p.risk || null, cite: p.id })),
     // the work order a job is under way on, whoever runs it, so the card offers no Start (review 2, M-2); no person, no Execution
     underWay: (() => { const ex = ont.list("Execution", (e) => e.assetId === asset.id && e.state === "running" && !["closed", "cancelled"].includes(ont.get(e.workOrderId)?.state))[0];
       return ex ? (view.get(ex.workOrderId) ? ex.workOrderId : "another work order") : null; })(),

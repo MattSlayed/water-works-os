@@ -233,8 +233,17 @@ function summary(pts, alarmHi) {
   const sxx = sum(h.map((x) => (x - hm) ** 2)), sxy = sum(h.map((x, i) => (x - hm) * (vs[i] - vm)));
   return {
     n, min: vs.reduce((a, b) => Math.min(a, b)), max: vs.reduce((a, b) => Math.max(a, b)), mean: r(vm), first: vs[0], last: vs[n - 1],
-    slopePerH: sxx ? r(sxy / sxx) : 0, firstAboveAlarmAt: alarmHi == null ? null : pts.find((p) => p.v > alarmHi)?.t ?? null
+    slopePerH: sxx ? r(sxy / sxx) : 0, ...alarmRun(pts, alarmHi)
   };
+}
+// the alarm exposure (fix wave 3, V2, C-1, C-6): the first crossing is not a continuous run, so also the minutes above,
+// whether every minute with data was above, and the start of the run still above at the last point (a no-data gap breaks it)
+function alarmRun(pts, alarmHi) {
+  if (alarmHi == null) return { alarmHi: null, firstAboveAlarmAt: null, minutesAboveAlarm: null, stayedAboveAlarm: null, aboveAlarmSince: null };
+  const above = pts.filter((p) => p.v > alarmHi).length;
+  let i = pts.length - 1;
+  while (i > 0 && pts[i - 1].v > alarmHi && Date.parse(pts[i].t) - Date.parse(pts[i - 1].t) === MIN) i--;
+  return { alarmHi, firstAboveAlarmAt: pts.find((p) => p.v > alarmHi)?.t ?? null, minutesAboveAlarm: above, stayedAboveAlarm: above === pts.length, aboveAlarmSince: pts[pts.length - 1].v > alarmHi ? pts[i].t : null };
 }
 
 export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process.env }) {
@@ -380,7 +389,7 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
     walkTool("downstream", downstreamOf),
     {
       name: "readings",
-      description: `A sensor's value at each minute of [from, to] (to is clamped to the plant clock): a summary {n, min, max, mean, first, last, slopePerH, firstAboveAlarmAt} or the raw minute points (at most ${RAW_CAP}, evenly spaced, with truncated and count when cut). Stored values hold until they change; no-data minutes are left out, never read as zero. Defaults to the last 24 h of plant time.`,
+      description: `A sensor's value at each minute of [from, to] (to is clamped to the plant clock): a summary {n, min, max, mean, first, last, slopePerH, alarmHi, firstAboveAlarmAt (the first crossing in the window, not a continuous run), minutesAboveAlarm, stayedAboveAlarm (above at every minute with data), aboveAlarmSince (when the run still above alarm at the last point began, else null)} or the raw minute points (at most ${RAW_CAP}, evenly spaced, with truncated and count when cut). Stored values hold until they change; no-data minutes are left out, never read as zero. Defaults to the last 24 h of plant time.`,
       inputSchema: schema({ sensorId: str, from: str, to: str, agg: { enum: ["summary", "raw"] } }, ["sensorId"]),
       async run({ sensorId, from, to, agg = "summary" }, viewer) {
         const view = viewFor(ont, viewer), s = view.get(resolve(view, sensorId));
@@ -501,7 +510,7 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
     },
     {
       name: "asset_context",
-      description: "Everything about one asset for a maintenance job, at your level, in one call: specs (band, version, latest reading), parts with stock (onHand: physical count; reserved: held for a job; free: onHand less reserved), open issues, field notes and verified findings from it and its make-and-model sisters (each with sourceTag, verified, and its author's role as by), past jobs (asFound: as-found readings, and by: who did it, as a role) and deviations, the asset's own permit and every open zone or project permit that covers it (safety.zonePermits, covers: project or zone), any open permit past its expiry (safety.expiredPermits: it covers nothing), isolation points and zone hazard, the open work order's brief, open work, the open proposals on the asset (what each asks for and approverRole), a filter's runHoursSinceBackwash and, with no specs, its sensors' alarm bands under specs, and the released procedure's steps (hazard, permit and isolation, expected minutes, each with its cite <procedureId>#<stepId> for read) with step medians, the safety pack (safety.pack: the isolation list and which points are applied, step hazards, JSA and PPE, lifting masses and beam SWL, MSDS, and its gaps, each document line cited by chunk id), and the OEM manual chapters to read and cite (manual). asset is an asset id, a position id or a tag such as HLP-B.",
+      description: "Everything about one asset for a maintenance job, at your level, in one call: specs (band, version, latest reading), parts with stock (onHand: physical count; reserved: held for a job; free: onHand less reserved), open issues (each with its cite), field notes and verified findings from it and its make-and-model sisters (each with sourceTag, verified, and its author's role as by), past jobs (asFound: as-found readings, and by: who did it, as a role) and deviations, the asset's own permit and every open zone or project permit that covers it (safety.zonePermits, covers: project or zone), any open permit past its expiry (safety.expiredPermits: it covers nothing), isolation points and zone hazard, the open work order's brief, open work, its active alerts (each with severity, score, evidence and its cite), the open proposals on the asset (what each asks for, approverRole, and the workOrderId and window it schedules), a filter's runHoursSinceBackwash and, with no specs, its sensors' alarm bands under specs, and the released procedure's steps (hazard, permit and isolation, expected minutes, each with its cite <procedureId>#<stepId> for read) with step medians, the safety pack (safety.pack: the isolation list and which points are applied, step hazards, JSA and PPE, lifting masses and beam SWL, MSDS, and its gaps, each document line cited by chunk id), and the OEM manual chapters to read and cite (manual). asset is an asset id, a position id or a tag such as HLP-B.",
       inputSchema: schema({ asset: str }, ["asset"]),
       async run({ asset }, viewer) {
         const jobs = !viewer?.outside || JOB_HISTORY_ROLES.has(viewer.role);
