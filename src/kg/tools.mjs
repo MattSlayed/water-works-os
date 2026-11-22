@@ -82,7 +82,9 @@ const OPEN_TYPES = new Set(["Site", "Zone", "Region", "RemoteSite", "ProcessUnit
   // round 10: proposals and decisions with their plain fields (PLAIN, no inputs); job-linked ones stay out through pastJob
   "Proposal", "Decision",
   // round 11: boards, but only a project's (a safety or engineering review); an asset's or a job's is where a job is talked through
-  "Board", "BoardComment"]);
+  "Board", "BoardComment",
+  // floor story: a rollup is topics and counts by place, never people or job inputs
+  "Rollup"]);
 // what a role's own work adds (product owner: by role and the information the work needs): the IT admin's connectors (round 8)
 const ROLE_TYPES = { it_admin: new Set(["Connector"]),
   // round 11: invoice matching is the clerk's and the finance officer's own work (the intake's audience still limits it)

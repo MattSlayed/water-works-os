@@ -647,6 +647,9 @@ export function generateWorks(seed = 7) {
   }
   [["ORG-OWNER", "Riverbend Water Board", "owner"], ["ORG-SYNCON", "Synthetic Contractor (Pty) Ltd", "contractor"], ["ORG-DOSATEC", "Dosatec", "oem"], ["ORG-NOVATEK", "NOVATEK LLC", "vendor"]]
     .forEach(([id, name, kind]) => add({ id, type: "Organisation", name, kind }, "SYNTH-ERP"));
+  // the works under its owner, the boundary for later cross-site knowledge (floor story §4); no draw, so no seeded id moves
+  byId("SITE-RB").orgId = "ORG-OWNER";
+  link("SITE-RB", "PART_OF", "ORG-OWNER");
   const dp1 = astOf("DP-1"), dp2a = astOf("DP-2");
   add({ id: "PRJ-H2025-DOSE", type: "Project", title: "Coagulant dosing upgrade", kind: "contract", state: "closed", start: "2025-04-01", end: "2025-07-31", ownerId: "P-004",
     assetIds: [dp1.id, dp2a.id], assetId: dp1.id, contractorEmployer: "Synthetic Contractor (Pty) Ltd", milestones: [], channelId: null, autoSubmit: false }, "SYNTH-ERP");
