@@ -99,3 +99,17 @@ test("a note the level can see that names a hidden object lends no hidden name o
   const sup = ont.get(`ROL-supervisor-SITE-RB-${DAY}`).items.find((i) => i.assetId === hlpB.id).topics.join(" ");
   assert.ok(sup.includes("ast-50676") || sup.includes("AST-50676"), sup);
 });
+
+test("a cited note raised above a level, or withdrawn, leaves that level's rollup at once, with no explicit rebuild", () => {
+  buildRollups(ont, { at: AT, levels: ["operator", "supervisor"] });
+  const topics = (lvl) => JSON.stringify(ont.get(`ROL-${lvl}-SITE-RB-${DAY}`)).toLowerCase();
+  assert.ok(topics("operator").includes("soft foot"), "built with the verified KN-RB2");
+  ont.upsert({ id: "KN-RB2", type: "KnowledgeNote", minClearance: "supervisor" });
+  const op = ont.get(`ROL-operator-SITE-RB-${DAY}`);
+  assert.ok(!topics("operator").includes("soft foot"), `the operator rollup still carries the raised note: ${op.text}`);
+  assert.ok(!op.items.some((i) => i.cites.includes("KN-RB2")));
+  assert.equal(op.at, AT, "the rebuild keeps the rollup's own time");
+  assert.ok(topics("supervisor").includes("soft foot"), "a supervisor still sees it");
+  ont.upsert({ id: "KN-RB2", type: "KnowledgeNote", state: "withdrawn" });
+  assert.ok(!topics("supervisor").includes("soft foot"), "a withdrawn note leaves every level");
+});

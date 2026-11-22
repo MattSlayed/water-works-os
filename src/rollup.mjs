@@ -37,3 +37,20 @@ export function buildRollups(ont, { at, levels = ["operator", "supervisor", "man
   if (audit) audit.append({ actor: "SYSTEM", actorKind: "system", action: "build_rollups", outcome: "done", objects: made });
   return made;
 }
+
+// A rollup is rebuilt the moment anything it cites (a note, a case, an item's asset) changes or goes, so a clearance raised,
+// a note withdrawn or a case closed never lingers in a stored rollup's topics, text or embedding (review fix round 3).
+// shortcut: an object only named inside a cited note's words is not tracked, so raising that object's clearance waits for the
+// next rebuild; track mentioned ids here if objects' clearances start moving after capture.
+export function keepRollupsFresh(ont) {
+  const cited = new Map(); // object id -> ids of the rollups citing it; a stale entry costs one extra rebuild, nothing more
+  const track = (r) => r?.type === "Rollup" && (r.items || []).forEach((i) => [i.assetId, ...i.cites].forEach((c) => (cited.get(c) || cited.set(c, new Set()).get(c)).add(r.id)));
+  ont.list("Rollup").forEach(track);
+  ont.on((e) => {
+    if (e.kind === "upsert" && e.type === "Rollup") return void track(ont.get(e.id));
+    if (!["upsert", "remove"].includes(e.kind) || !cited.has(e.id)) return;
+    const levelsAt = new Map(); // a rollup keeps its own time and level when rebuilt
+    for (const rid of cited.get(e.id)) { const r = ont.get(rid); if (r) (levelsAt.get(r.at) || levelsAt.set(r.at, new Set()).get(r.at)).add(r.level); }
+    for (const [at, levels] of levelsAt) buildRollups(ont, { at, levels: [...levels] });
+  });
+}

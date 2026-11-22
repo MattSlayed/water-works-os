@@ -21,6 +21,7 @@ import { perceive as geminiPerceive } from "./perception.mjs";
 import { perceiveMedia } from "./capture.mjs";
 import { createIndex } from "./kg/index.mjs";
 import { createEmbedder } from "./kg/embed.mjs";
+import { keepRollupsFresh } from "./rollup.mjs";
 
 // state: a saved snapshot (src/state.mjs), laid over a fresh seed so a redeploy's new seed objects still appear.
 // The start-of-shift events at the end are already in it, so they run only on a fresh start.
@@ -33,6 +34,7 @@ export function createSystem({ seed = 7, state = null, media = createMediaStore(
   const changes = trackChanges(ont);
   if (state) { overlay(ont, state.ont, changes); actionIds.reserve(state.ids.actions); channelIds.reserve(state.ids.channels); }
   const index = createIndex({ ont, embedder }); // embeds on the first search, then only what changed
+  keepRollupsFresh(ont); // after the overlay: a saved rollup is rebuilt when what it cites changes
   ensureReleases(ont, "2026-10-01T00:00:00Z"); // after the state overlay, so a resumed system has it too; before the pack, which holds the released skill text
   ensureSiteAgentRelease(ont, "2026-10-01T00:00:00Z");
   migrateAskSpec(ont); // the Site Agent replaced Ask (floor story design §1)
