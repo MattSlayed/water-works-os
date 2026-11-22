@@ -472,3 +472,12 @@ test("floor meter: Gemini and Claude spend one budget, so a Claude-spent round r
   assert.equal(g.budgetStopped, true);
   assert.equal(createGeminiMeter({ spendFile, round: 7, capRound: 0.5 }).allow("gemini"), true, "a new round under the total cap");
 });
+
+test("floor UI script: setup runs the server with every paid key unset, and leaves paid grading to Tracks E and F", () => {
+  const md = fs.readFileSync(new URL("../scripts/live/ui-floor-story.md", import.meta.url), "utf8");
+  const setup = md.slice(md.indexOf("## Setup"), md.indexOf("## Checks on every step"));
+  for (const v of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WWOS_LLM", "WWOS_LLM_PROVIDER", "WWOS_GEMINI_API_KEY", "WWOS_GEMINI_PROVIDER", "WWOS_EMBED_URL"])
+    assert.match(setup, new RegExp(`-u ${v}\\b`), `setup must unset ${v}`);
+  assert.doesNotMatch(setup, /metered by the product meter|optional: without a key/i, "the product meter does not enforce the harness caps");
+  assert.match(setup, /Tracks E and F/);
+});

@@ -8,11 +8,13 @@ each step.
 
 ## Setup
 
-1. Start a fresh server, no saved state, on a free loopback port (never 18841):
-   `WWOS_STATE_FILE= node src/server.mjs 18960`. Claude is optional: without a key the Site Agent answers
-   deterministically and the story still runs; note which in the record.
-2. Perception needs Gemini (`WWOS_GEMINI_API_KEY`, metered by the product meter). Without it the captures are stored as
-   "needs a transcript": record that and go on.
+1. Start a fresh server, no saved state, on a free loopback port (never 18841), with every paid key unset:
+   `env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u WWOS_LLM -u WWOS_LLM_PROVIDER -u WWOS_GEMINI_API_KEY
+   -u WWOS_GEMINI_PROVIDER -u WWOS_EMBED_URL WWOS_STATE_FILE= node src/server.mjs 18960`. The Site Agent then answers
+   deterministically and the captures are stored as "needs a transcript". The product meter has only a monthly cap per
+   site and does not enforce the live harness caps ($1 a round, $5 in total), so this track makes no paid calls.
+2. Paid perception and synthesis are graded only by Tracks E and F, under the harness meter. Here, grade the
+   deterministic answers and the "needs a transcript" path.
 3. The artefacts are `scripts/live/fixtures/floor-story/` (all synthetic, see its README). Upload them with
    `browser_file_upload` using their absolute paths.
 4. The acting person is the `#role` select in the header. Switch it with `browser_select_option` before each step.
@@ -34,10 +36,11 @@ each step.
    Pass: the answer shows the capture notice, a link to each candidate note, and a Withdraw form whose select defaults
    to Archive.
 2. **Perception** (as P-028). Open the candidate note from the notice (`#/object/<KN id>`), or Records > Knowledge.
-   Pass with Gemini: the transcript holds "soft foot" and the note is on HLP-B. Pass without: it says it needs a
-   transcript, and the file is listed by name for P-028.
+   Pass: it says it needs a transcript, and the file is listed by name for P-028. (A real transcript holding "soft foot"
+   is Track F's check.)
 3. **Candidate knowledge** (as P-028, then P-012). The note is a candidate with its media, transcript, model and the
-   contributor by role. As P-012 (process controller), the raw recording link is not offered; the transcript is.
+   contributor by role. As P-012 (process controller), the raw recording link is not offered; the transcript line ("needs
+   a transcript" here) is.
 4. **Delegation** (as P-028). Ask "Why is HLP-B vibrating?". Then open Console > Agent activity. Pass: the Site Agent run
    is at the top with Root Cause and Technician Copilot runs indented beneath it, each "· delegated", acting for P-028.
    Open the Site Agent run (`#/run/<id>`): its "Delegated runs" list names them.
