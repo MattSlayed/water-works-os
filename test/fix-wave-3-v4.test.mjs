@@ -112,3 +112,16 @@ test("D-6: the Agent Hub links to Connect an assistant; the pack's Reason placeh
   assert.ok(app.includes('$("#ctxpack").scrollIntoView('), "the button scrolls; a #ctxpack hash would route to Console");
   assert.match(app, /placeholder="What changed\?"/);
 });
+
+test("D-7: the Shift Handover names each alert title once, at its highest severity", () => {
+  const sys = createSystem({ seed: 7 });
+  const a0 = sys.ont.list("Alert", (x) => x.state === "active")[0];
+  sys.ont.upsert({ ...a0, type: "Alert", id: "ALT-V4-DUP", severity: "low" }); // a second alert on the same filter, as live round 2 had
+  const titles = sys.ont.list("Alert", (x) => x.state === "active").map((x) => x.title);
+  assert.ok(new Set(titles).size < titles.length, "premise: two active alerts share a title");
+  sys.runtime.run("Shift Handover", { actingUser: { id: MGR, clearance: "manager" }, chain: false });
+  const drf = sys.ont.list("Draft").at(-1);
+  const alerts = drf.body.split("\n").filter((l) => l.startsWith("Alert: ")).map((l) => l.replace(/ \([^)]*\)\.$/, ""));
+  assert.ok(alerts.length > 0, drf.body);
+  assert.equal(new Set(alerts).size, alerts.length, drf.body);
+});

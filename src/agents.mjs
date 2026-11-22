@@ -457,7 +457,10 @@ const LOGIC = {
       const t = ctx.latest(`SEN-${f.positionTag}-turb`), h = ctx.latest(`SEN-${f.positionTag}-headloss`);
       if (t && h && (t.value > 0.3 || h.value > 2.1)) lines.push(`Filter ${f.positionTag}: turbidity ${t.value} NTU, head loss ${h.value} m. Consider an early backwash.`);
     }
-    for (const a of ctx.list("Alert", (x) => x.state === "active")) lines.push(`Alert: ${a.title} (${a.severity}).`);
+    // one line per alert title, at its highest severity: two alerts on one filter are one thing to hand over (D-7)
+    const sev = (a) => ["low", "medium", "high", "critical"].indexOf(a.severity), byTitle = new Map();
+    for (const a of ctx.list("Alert", (x) => x.state === "active")) if (!byTitle.has(a.title) || sev(a) > sev(byTitle.get(a.title))) byTitle.set(a.title, a);
+    for (const a of byTitle.values()) lines.push(`Alert: ${a.title} (${a.severity}).`);
     for (const a of ctx.list("Asset", (x) => x.state && !["running", "in service"].includes(x.state))) lines.push(`Asset ${a.positionTag || a.name} is ${a.state}.`);
     for (const p of ctx.list("Permit", (x) => x.state === "open")) lines.push(`Permit ${p.id} open on ${ctx.get(p.assetId) ? ctx.get(p.assetId).positionTag : p.assetId || (ctx.get(p.zoneId) || {}).name}.`);
     for (const c of ctx.list("Chemical", (x) => x.levelPct < x.reorderPct)) lines.push(`Chemical below reorder: ${c.name} at ${c.levelPct}%.`);
