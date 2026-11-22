@@ -89,7 +89,7 @@ test("phone probe: a scroll box running past the screen edge, or content past th
   assert.equal(again(d.doc, d.win).ok, true);
 });
 
-test("API recorder: JSON from /api is kept with its actor; a repeated identical GET is kept once, a change and every write always", async () => {
+test("API recorder: JSON from /api is kept with its actor; a repeated identical GET is a light sameAs row, a change and every write a full one", async () => {
   const file = path.join(fs.mkdtempSync(path.join(process.env.TMPDIR || process.env.TEMP || "/tmp", "ui-")), "D-9.api.jsonl");
   let n = 0;
   const srv = http.createServer((req, res) => {
@@ -110,11 +110,11 @@ test("API recorder: JSON from /api is kept with its actor; a repeated identical 
   await (await fetch(u("/index.html"))).text();
   srv.close();
   const rows = fs.readFileSync(file, "utf8").trim().split("\n").map((l) => JSON.parse(l));
-  assert.deepEqual(rows.map((r) => `${r.method} ${r.url} ${r.as}`), ["GET /api/me P-012", "GET /api/me P-028", "GET /api/tick null", "GET /api/tick null", "POST /api/me P-012", "POST /api/me P-012"]);
+  assert.deepEqual(rows.map((r) => `${r.method} ${r.url} ${r.as}${r.sameAs ? ` sameAs ${r.sameAs}` : ""}`), ["GET /api/me P-012", "GET /api/me P-012 sameAs 1", "GET /api/me P-012 sameAs 1", "GET /api/me P-028", "GET /api/tick null", "GET /api/tick null", "POST /api/me P-012", "POST /api/me P-012"]);
   assert.deepEqual(rows[0].body, { n: 1 });
   assert.equal(rows[0].status, 200);
   assert.equal(rows[0].plantTime, "2026-10-14T06:00:00.000Z");
-  assert.deepEqual(rows.map((r) => r.seq), [1, 2, 3, 4, 5, 6]);
+  assert.deepEqual(rows.map((r) => r.seq), [1, 2, 3, 4, 5, 6, 7, 8]);
 });
 
 test("every UI test names its clearance probe, below the actor's clearance, or as the asker plus an outside role when the asker is already lowest", () => {
@@ -178,4 +178,46 @@ test("ui.mjs boots a fresh seed-7 platform on a free port, prints {port}, record
     child.kill();
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// ---- fix wave 3, V5: the UI track's rubric gaps from round 2 (D-1 to D-8 in .superpowers/live/round-2/qa.json) ----
+test("V5 recorder: a repeated identical GET still gets its own row, marked sameAs the first, so every screen load can be cited", async () => {
+  const file = path.join(fs.mkdtempSync(path.join(process.env.TMPDIR || process.env.TEMP || "/tmp", "ui-")), "D-9.api.jsonl");
+  const srv = http.createServer((req, res) => { res.setHeader("content-type", "application/json"); res.end('{"n":1}'); });
+  srv.prependListener("request", apiRecorder(file, () => "2026-10-14T06:00:00.000Z"));
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  const u = `http://127.0.0.1:${srv.address().port}/api/agents`;
+  for (let i = 0; i < 3; i++) await (await fetch(u, { headers: { "x-acting-user": "P-002" } })).text();
+  srv.close();
+  const rows = fs.readFileSync(file, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  assert.deepEqual(rows.map((r) => [r.seq, r.sameAs ?? null, "body" in r]), [[1, null, true], [2, 1, false], [3, 1, false]]);
+  assert.ok(rows.every((r) => r.at && r.plantTime && r.url === "/api/agents" && r.as === "P-002" && r.status === 200));
+});
+
+test("V5 phone probe: a typed value longer than its input is fieldOverflow, apart from layout clipping", () => {
+  const d = dom();
+  d.el("input", { id: "askq", sw: 600, cw: 300, left: 20, right: 320, ox: "hidden", parent: d.main });
+  const r = phoneWidthProbe(d.doc, d.win);
+  assert.equal(r.clipped.length, 0);
+  assert.equal(r.fieldOverflow.length, 1);
+  assert.equal(r.ok, true, "graded by its own stated rule, not as clipping");
+});
+
+test("V5 UI tests: the D verdicts' wording (probe 404s, private answers, 40 runs, an OPEN proposal, four eyes reachable)", () => {
+  const t = (id) => UI_TESTS.find((x) => x.id === id), errors = UI_RUBRIC.find((l) => /no errors/.test(l.line)).check;
+  assert.match(errors, /clearance probe/);
+  assert.match(UI_RUBRIC.find((l) => /UI only/.test(l.line)).check, /after the matching API seq/);
+  assert.match(UI_RUBRIC.find((l) => /matches the API/.test(l.line)).check, /every count/i);
+  assert.match(UI_RUBRIC.find((l) => /phone width/.test(l.line)).check, /raw probe JSON/);
+  assert.match(t("D-5").probe.expect, /private to its asker/);
+  assert.match(t("D-7").steps[0], /40/);
+  assert.match(t("D-7").steps[1], /refusal|constraint hit/);
+  assert.match(t("D-8").steps[1], /OPEN proposal/);
+  assert.match(t("D-3").steps[0], /Run on Agent Steward/);
+  assert.match(t("D-4").probe.expect, /typed #\/object/);
+  assert.match(t("D-2").probe.expect, /U3/);
+  const sys = createSystem({ seed: 7 });
+  t("D-3").prep(sys);
+  assert.ok(sys.ont.list("Competency", (c) => c.personId === "P-001" && c.competency === "c-author").length, "a manager with c-author, so the four-eyes rule is reachable");
+  assert.match(uiTask(t("D-1"), { port: 1, dir: "x", role: "tester" }), /sameAs/);
 });

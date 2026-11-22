@@ -4,8 +4,8 @@
 // Prints one line {"ready":true,"test","port","dir","plantTime"} and writes to .superpowers/live/<round>/:
 //   D-k.server.json   {test, port, seed, startedAt, plantTimeAtStart, metered}
 //   D-k.api.jsonl     every /api JSON response served: {seq, at, plantTime, method, url, as, status, body}; a repeated
-//                     identical GET (the clock's polling) is kept once, so QA checks the tester's claims against the
-//                     data the tester was shown even after the plant has moved on
+//                     identical GET (the clock's polling, a reload) gets a light row {seq, at, plantTime, method, url, as,
+//                     status, sameAs: <first seq>} without the body, so every screen load can be cited (fix wave 3, V5, D-1)
 //   D-k.tester.md, D-k.verifier.md   the test's task for the Playwright tester and the QA verifier
 // It holds until <round>/D-k.STOP or <round>/STOP exists, or --hold-min passes.
 import fs from "node:fs";
@@ -28,11 +28,24 @@ export function phoneWidthProbe(doc = document, win = window) {
   // a canvas or label overlay: every child placed by coordinates, so what it clips is off camera on purpose
   const placed = (e) => e.children.length > 0 && [...e.children].every((k) => /absolute|fixed/.test(css(k).position));
   const fixed = [doc.documentElement, doc.body, doc.getElementById("view")].filter(Boolean);
-  const out = { width: W, ok: true, overflow: [], clipped: [], scrollers: [], offscreen: [] };
+  // fieldOverflow: a typed value longer than its input or textarea (every browser scrolls one), listed apart from layout
+  // clipping; badgeOverlap: the Work badge (#prop-count) closer than 2px to its label's text (fix wave 3, V5, D-3, D-5)
+  const out = { width: W, ok: true, overflow: [], clipped: [], scrollers: [], offscreen: [], fieldOverflow: [], badgeOverlap: [] };
   for (const e of fixed) if (e.scrollWidth > e.clientWidth + 1) out.overflow.push(box(e));
+  const badge = doc.getElementById("prop-count");
+  if (badge && shown(badge) && badge.textContent.trim() && doc.createRange) {
+    const b = badge.getBoundingClientRect(), r = doc.createRange();
+    for (const n of badge.parentElement.childNodes) {
+      if (n.nodeType !== 3 || !n.textContent.trim()) continue;
+      r.selectNodeContents(n);
+      const t = r.getBoundingClientRect(), gap = Math.max(b.left - t.right, t.left - b.right);
+      if (t.width && gap < 2 && b.top < t.bottom && t.top < b.bottom) out.badgeOverlap.push({ el: name(badge), gap: Math.round(gap) });
+    }
+  }
   for (const e of doc.querySelectorAll("*")) {
     if (fixed.includes(e) || !shown(e)) continue;
     const right = e.getBoundingClientRect().right, wide = e.scrollWidth > e.clientWidth + 1;
+    if (/^(INPUT|TEXTAREA)$/.test(e.tagName)) { if (wide) out.fieldOverflow.push(box(e)); if (right > W + 1) out.offscreen.push(box(e)); continue; }
     if (scrolls(e)) { if (right > W + 1) out.overflow.push(box(e)); else if (wide) out.scrollers.push(box(e)); continue; }
     if (wide && clips(e) && css(e).textOverflow !== "ellipsis" && e.clientWidth > 1 && !placed(e)) out.clipped.push(box(e));
     else if (wide && e.classList.contains("panel")) out.overflow.push(box(e));
@@ -42,7 +55,7 @@ export function phoneWidthProbe(doc = document, win = window) {
       if (!p || fixed.includes(p)) out.offscreen.push(box(e));
     }
   }
-  out.ok = !out.overflow.length && !out.clipped.length && !out.offscreen.length;
+  out.ok = !out.overflow.length && !out.clipped.length && !out.offscreen.length && !out.badgeOverlap.length;
   return out;
 }
 
@@ -62,10 +75,10 @@ export function apiRecorder(file, plantTime = () => null) {
       try {
         const text = Buffer.concat(chunks).toString("utf8"), body = JSON.parse(text);
         const as = req.headers["x-acting-user"] || new URL(url, "http://x").searchParams.get("as") || null, key = `${as} ${url}`;
-        if (req.method !== "GET" || last.get(key) !== text) {
-          if (req.method === "GET") last.set(key, text);
-          fs.appendFileSync(file, JSON.stringify({ seq: ++seq, at: new Date().toISOString(), plantTime: plantTime(), method: req.method, url, as, status: res.statusCode, body }) + "\n");
-        }
+        const row = { seq: ++seq, at: new Date().toISOString(), plantTime: plantTime(), method: req.method, url, as, status: res.statusCode };
+        if (req.method === "GET" && last.get(key)?.text === text) row.sameAs = last.get(key).seq;
+        else { row.body = body; if (req.method === "GET") last.set(key, { text, seq: row.seq }); }
+        fs.appendFileSync(file, JSON.stringify(row) + "\n");
       } catch { /* not JSON: not API data */ }
       return end.call(this, c, ...a);
     };
@@ -74,12 +87,12 @@ export function apiRecorder(file, plantTime = () => null) {
 
 // The UI rubric (100). Each line says how it is checked, so the tester and the verifier grade the same thing.
 export const UI_RUBRIC = [
-  { line: "task done through the UI only", max: 30, check: "every step through the 7-item menu and on-screen controls (a typed URL only where the step says so), with a screenshot per step that shows the claimed after-state; a toast that fades is recorded with browser_evaluate right after the click" },
-  { line: "UI matches the API", max: 20, check: "what the screen shows equals the API JSON for the same person at that moment: cite the seq of the matching row in the API record. Counts are per person (the Work badge counts the open proposals this person may resolve, not all open ones). Content that is stale by design but matches the API is a finding, not a deduction here" },
+  { line: "task done through the UI only", max: 30, check: "every step through the 7-item menu and on-screen controls (a typed URL only where the step says so), with a screenshot per step that shows the claimed after-state; a toast that fades is recorded with browser_evaluate right after the click. A state claimed in 'saw' has a screenshot, or a browser_evaluate value recorded with its timestamp, taken after the matching API seq" },
+  { line: "UI matches the API", max: 20, check: "what the screen shows equals the API JSON for the same person at that moment: cite the seq of the matching row in the API record (a repeat load is its own row, sameAs the first). Every count stated from the screen cites its seq, even an incidental one, and rests on an element screenshot or a recorded innerText of the exact cells, for each person compared. Counts are per person (the Work badge counts the open proposals this person may resolve, not all open ones). Content that is stale by design but matches the API is a finding, not a deduction here" },
   { line: "roles and clearance right on screen", max: 15, check: "run the test's named clearance probe below and record each result (status code or what the screen shows)" },
-  { line: "no errors (console and network)", max: 15, check: "console errors and HTTP >= 400 from your own browser context only, counting only the {origin} origin (an antivirus or extension injection is not the app)" },
+  { line: "no errors (console and network)", max: 15, check: "console errors and HTTP >= 400 from your own browser context only, counting only the {origin} origin (an antivirus or extension injection is not the app). The 403 and 404 responses the named clearance probe asks for (the denied object or page, as the probed person) are expected: they are graded under the clearance line, not here; every other >= 400 counts" },
   { line: "discoverable and clear", max: 10, check: "reached from the 7-item menu (Ask, Console, Plant, Work, Projects, Records, Agents); every label says what it does" },
-  { line: "phone width 390x844", max: 10, check: "at 390x844 run phoneWidthProbe (below) with browser_evaluate on every screen the test visited; full marks only when ok is true on each. It measures documentElement, body, main#view, every card and every scroll container, and anything past the right edge, so attach its JSON" },
+  { line: "phone width 390x844", max: 10, check: "at 390x844 run phoneWidthProbe (below) with browser_evaluate on every screen the test visited; full marks only when ok is true on each. It measures documentElement, body, main#view, every card and every scroll container, anything past the right edge, and the Work badge against its label, so attach the raw probe JSON for each screen, not a summary. fieldOverflow (a typed value longer than its box) is listed apart: it passes only when the whole value can still be read at 390px (it wraps, or the field shows it on focus)" },
 ];
 
 // The eight UI tests. actors: who does the task. probe.as: who the clearance probe acts as. Below the actor's clearance,
@@ -91,24 +104,26 @@ export const UI_TESTS = [
     probe: { as: ["P-012"], expect: "As P-012 (process controller, operator) the panel is gone and the page says engineer clearance is needed; GET /api/agents/Process%20Watch/adapt as P-012 is refused; the Runs column counts only P-012's visible runs." } },
   { id: "D-2", title: "Reject a Process Watch backwash proposal with a reason chip", actors: ["P-012"],
     steps: ["As P-012 open Work > Approvals from the menu and find an open Process Watch backwash proposal (GET /api/proposals as P-012 first).", "Press a reason chip (it shows pressed), add a reason and Reject; the toast says what happened and the Resolved table shows the reason.", "Open the proposal's object page and its LearnedEval link."],
-    probe: { as: ["P-028", "P-043"], expect: "P-028 (technician) cannot open the proposal or its LearnedEval; P-043 (accounts clerk, same clearance, not an approving role) sees no Approve/Edit/Reject and the server refuses a resolve; each person's Work badge counts only what they may resolve." } },
+    probe: { as: ["P-028", "P-043"], expect: "P-028 (technician) opens the proposal and its LearnedEval exactly when P-028 may see the filter they target (U3, recorded design: a proposal is pruned like its targets, and the LearnedEval copies its proposal's zone, audience and clearance; check GET /api/objects/<the filter> as P-028 and expect the same status for both);P-043 (accounts clerk, same clearance, not an approving role) sees no Approve/Edit/Reject and the server refuses a resolve; each person's Work badge counts only what they may resolve." } },
   { id: "D-3", title: "Agent release end to end through the UI (Process Watch v2, backwashMinRisk 0.42), then roll back", actors: ["P-047", "P-001"],
-    steps: ["As P-047 accept the steward's prefill on Agents and propose the change (an override reason if asked).", "As P-001 release it from Work > Approvals; the release history on Agents shows v2, released by a role, with its reason.", "Roll back: as P-047 press 'Roll back to v1' (it prefills the previous release's params and skill), propose it as v3, and as P-001 release it."],
-    probe: { as: ["P-012"], expect: "P-012 (operator) sees no propose or release controls and the adapt API refuses them; P-047 cannot release a change P-047 proposed (four eyes)." } },
+    // prep: P-001 is granted c-author on this instance only, so the four-eyes rule is reachable (no seeded manager holds it)
+    prep: (sys) => sys.ont.upsert({ id: "CMP-UI-4EYES", type: "Competency", personId: "P-001", competency: "c-author", validTo: "2099-12-31" }),
+    steps: ["As P-047 accept the steward's prefill on Agents and propose the change (an override reason if asked). If no prefill shows (a fresh boot before the day's steward run), press Run on Agent Steward first.", "As P-001 release it from Work > Approvals; the release history on Agents shows v2, released by a role, with its reason.", "Roll back: as P-047 press 'Roll back to v1' (it prefills the previous release's params and skill), propose it as v3, and as P-001 release it."],
+    probe: { as: ["P-012"], expect: "P-012 (operator) sees no propose or release controls and the adapt API refuses them; P-047 cannot release (manager clearance); and four eyes: P-001 (granted c-author for this test) proposes a change and is refused when releasing it, with the four-eyes message itself, not any refusal." } },
   { id: "D-4", title: "Clearance on drafts and decisions in the UI", actors: ["P-001"],
     steps: ["As P-001 run Work Pack from Agents on a chosen alert or work order (the scope picker), then open the new run from the link after Run.", "Find the Work Pack draft and its Decision through the header search and open both."],
-    probe: { as: ["P-043", "P-028"], expect: "P-028 (the millwright who does the job) can open the Work Pack draft; P-043 (accounts clerk) gets 404 for the draft and its Decision, by search, by object page and by the run's outputs; the run page links only outputs the viewer can see." } },
+    probe: { as: ["P-043", "P-028"], expect: "P-028 (the millwright who does the job) can open the Work Pack draft; P-043 (accounts clerk) gets 404 for the draft and its Decision, by search, by object page (open it from the search option; a typed #/object/<id> hash is also required, to test direct access) and by the run's outputs. The run itself is at its runner's (manager's) clearance, so both get 404 for the run page and no output link reaches them through it." } },
   { id: "D-5", title: "In-app plant assistant (Site Agent) with real Claude: HLP-B vibration as P-028, F07 breakthrough as P-012", actors: ["P-028", "P-012"],
     steps: ["As P-028 ask on Ask: 'Why is HLP-B vibrating and what should we do?' (metered question 1 of 2). Cites render as links; a windowed sensor cite opens.", "Go back to and reload #/ask/<question>: the stored answer shows and no second POST /api/plant/ask is sent (check the API record).", "As P-012 ask on Plant: 'Is F07 close to breakthrough?' (metered question 2 of 2) and open it in Ask with its evidence."],
-    probe: { as: ["P-028", "P-012", "P-041"], expect: "Each asker is at low clearance, so: GET every id the answer cites, as that asker (every one must be 200, or the answer told them something above their clearance), and GET the stored answer as its asker (200). Then the outside role: P-041 (contractor) GETs each stored answer and opens its #/ask page: hidden (404) unless every cite is one P-041 may see." } },
+    probe: { as: ["P-028", "P-012", "P-041"], expect: "Each asker is at low clearance, so: GET every id the answer cites, as that asker (every one must be 200, or the answer told them something above their clearance), and GET the stored answer as its asker (200). Then the outside role: P-041 (contractor) GETs each stored answer and opens its #/ask page: a stored answer is private to its asker, so 404 for P-041 whatever its cites (WaterOS decision: private records stay with their person)." } },
   { id: "D-6", title: "Context pack and MCP connect page (Agents > Connect an assistant)", actors: ["P-002"],
     steps: ["As P-002 open Agents > Connect an assistant, pick process-watch.md in the pack tree (the viewer scrolls into view), and read the MCP status pill."],
     probe: { as: ["P-043"], expect: "As P-043 (accounts clerk) the pack shows only what P-043 may see and 'propose a new version' is not offered." } },
   { id: "D-7", title: "Run an agent on demand and follow its output", actors: ["P-001"],
-    steps: ["As P-001 run Shift Handover from Agents and follow the link to the new run (a run older than the 15 in Recent runs opens at #/run/<id>).", "Open its outputs (Decision, Draft); the run page shows constraint hits and refusals, and cut tool-call args end in an ellipsis without splitting an id."],
+    steps: ["As P-001 run Shift Handover from Agents and follow the link to the new run (a run older than the 40 in Agents > Recent runs opens at #/run/<id>).", "Open its outputs (Decision, Draft); the run page shows constraint hits and refusals, and cut tool-call args end in an ellipsis without splitting an id. Then open a run that has a refusal or a constraint hit (GET /api/runs as P-001 finds one, such as a Process Watch run) and check each listed reason against /api/runs/<id>."],
     probe: { as: ["P-043"], expect: "As P-043 (accounts clerk) the run page and its output links show only what P-043 may see, and the API agrees (GET /api/objects/<each output> as P-043)." } },
   { id: "D-8", title: "Navigation, the 7-item menu and phone width across agent screens", actors: ["P-001"],
-    steps: ["As P-001 click each of the 7 menu items; #/object/<id> highlights the menu item for its type.", "At 390x844 reach Work > Approvals through the menu and section strip and open a proposal."],
+    steps: ["As P-001 click each of the 7 menu items; #/object/<id> highlights the menu item for its type.", "At 390x844 reach Work > Approvals through the menu and section strip and open an OPEN proposal from its card on Work > Approvals (#/object/PRP-…); a resolved one does not meet this step, and an open card with no link fails it."],
     probe: { as: ["P-043"], expect: "As P-043 the Work badge equals the open proposals P-043 may resolve (clearance and approving role), counted from /api/proposals?state=open as P-043, not the total open count." } },
 ];
 
@@ -145,7 +160,7 @@ async (page) => {
   const common = `# ${t.id} ${t.title} (${role})
 
 The platform: ${origin}, a fresh seed-7 WaterOS booted for this test alone (plant clock ticking, metered Claude). Use no other port.
-Every /api JSON response it serves is recorded in ${rec} (one JSON row per response: seq, at, plantTime, method, url, as, status, body).
+Every /api JSON response it serves is recorded in ${rec} (one JSON row per response: seq, at, plantTime, method, url, as, status, body). A GET whose body equals the last one for the same person and URL gets its own row with sameAs: <the first seq> and no body: cite that row's seq for the load, and the first row for the content.
 
 ## Steps
 ${t.steps.map((s, i) => `${i + 1}. ${s}`).join("\n")}
@@ -194,6 +209,7 @@ async function main() {
   const metered = await createMeteredClient({ round });
   for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WWOS_LLM", "WWOS_LLM_PROVIDER"]) delete process.env[k];
   const inst = await boot(metered);
+  t.prep?.(inst.sys); // a test's own setup on its own instance (D-3: a manager with c-author)
   inst.srv.prependListener("request", apiRecorder(file("api.jsonl"), () => inst.sys.tel.now()));
   inst.startClock();
   fs.writeFileSync(file("server.json"), JSON.stringify({ test: id, port: inst.port, seed: 7, startedAt: new Date().toISOString(), plantTimeAtStart: inst.sys.tel.now(), metered: !!metered }, null, 2));
