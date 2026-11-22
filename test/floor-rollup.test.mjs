@@ -86,3 +86,16 @@ test("an outside viewer without job history reads a rollup with no topic from a 
   assert.ok(s.includes("soft foot recur"), r.item.text);
   assert.equal((await tools.find((t) => t.name === "get").run({ id: "KN-RB1" }, outside)).found, false);
 });
+
+test("a note the level can see that names a hidden object lends no hidden name or id to that level's rollup", () => {
+  // verified, on HLP-B (operators see it), but naming the Z06 chlorinator by name, tag and id
+  ont.upsert({ id: "KN-RB7", type: "KnowledgeNote", text: `${chlA.name} ${chlA.id} CHL-A feed line couples here`, assetId: hlpB.id, status: "stable",
+    verified: [{ by: "human:reliability_engineer", at: AT }], at: AT });
+  ont.upsert({ id: "KN-RB8", type: "KnowledgeNote", topic: `${chlA.id} dosing`, text: "x", assetId: hlpB.id, status: "stable", verified: [{ by: "human:reliability_engineer", at: AT }], at: AT });
+  buildRollups(ont, { at: AT, levels: ["operator", "supervisor"] });
+  const op = JSON.stringify(ont.get(`ROL-operator-SITE-RB-${DAY}`)).toLowerCase();
+  for (const w of ["chlor", chlA.id.toLowerCase(), "chl-a"]) assert.ok(!op.includes(w), `the operator rollup carries "${w}": ${op}`);
+  assert.ok(op.includes("feed line"), op);
+  const sup = ont.get(`ROL-supervisor-SITE-RB-${DAY}`).items.find((i) => i.assetId === hlpB.id).topics.join(" ");
+  assert.ok(sup.includes("ast-50676") || sup.includes("AST-50676"), sup);
+});

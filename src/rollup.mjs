@@ -3,7 +3,7 @@
 // at that level may see, and topics only: no person id, no name, no question text. Derived and rebuildable, so it is
 // written directly, one id per place, level and day, upserted on every rebuild.
 import { searchWords } from "./ontology.mjs";
-import { unnamer, verifiedNow } from "./kg/tools.mjs";
+import { unnamer, verifiedNow, withholder } from "./kg/tools.mjs";
 
 const live = (n) => n.state !== "withdrawn" && n.status !== "deprecated";
 const OPEN_CASE = (i) => !["done", "dropped", "withdrawn"].includes(i.state);
@@ -12,10 +12,11 @@ export function buildRollups(ont, { at, levels = ["operator", "supervisor", "man
   const day = String(at).slice(0, 10), un = unnamer(ont), made = [];
   // topics only from verified notes: a rollup is open to every role, and a candidate or unverified note is a past job's to an
   // outside viewer without job history (R2, review fix round 1); the counts still include them
-  // a cluster label (the dream's) when the note has one, else its first five significant words, with any name withheld first
-  const topicOf = (n) => (typeof n.topic === "string" && n.topic ? un(n.topic) : searchWords(un(String(n.text ?? ""))).filter((w) => w !== "withheld").slice(0, 5).join(" "));
   for (const level of levels) {
-    const view = ont.view({ id: null, clearance: level });
+    const view = ont.view({ id: null, clearance: level }), w = withholder(ont, view);
+    // a cluster label (the dream's) when the note has one, else its first five significant words, with any name, and any object
+    // above this level, withheld first: the stored words are stemmed, so a withhold at read time could not match them
+    const topicOf = (n) => (typeof n.topic === "string" && n.topic ? un(w(n.topic)) : searchWords(un(w(String(n.text ?? "")))).filter((x) => x !== "withheld").slice(0, 5).join(" "));
     const itemOf = (a) => {
       const notes = view.list("KnowledgeNote", (n) => n.assetId === a.id && live(n)), cases = view.list("Issue", (i) => i.assetId === a.id && OPEN_CASE(i));
       return { assetId: a.id, topics: [...new Set(notes.filter(verifiedNow).map(topicOf).filter(Boolean))], captures: notes.filter((n) => n.source === "capture").length,
