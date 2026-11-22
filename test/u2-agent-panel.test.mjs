@@ -47,7 +47,7 @@ test("held-proposal reasons carry who held them, as roles with counts, never a p
 test("release history shows with a single release: who released it, by role, and why", () => {
   const html = adaptHtml("Process Watch", { ...base, history: [{ version: 1, state: "released", proposedRole: null, releasedBy: "works_manager", reason: "Initial release: today's behaviour" }] });
   assert.match(html, /Release history/);
-  assert.match(html, /v1 released, released by Works manager: Initial release: today&#39;s behaviour/);
+  assert.match(html, /v1 released by Works manager: Initial release: today&#39;s behaviour/); // the state said once (fix wave 3, V4, D-1)
 });
 
 test("the Runs column counts only the runs the viewer can see", async () => {

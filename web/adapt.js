@@ -42,8 +42,8 @@ const changes = (d, a) => Object.entries(d.params).map(([k, v]) => { const st = 
 const tested = (t) => t ? `${t.passed} of ${t.total} past decisions pass${t.unreplayable ? `, ${t.unreplayable} could not be replayed` : ""}` : "not replayed";
 const stop = (t) => String(t ?? "").replace(/[.\s]+$/, ""); // the sentence's own full stop is added once
 const roles = (rs) => (rs || []).map((x) => `${esc(roleLabel(x.role))} ${esc(x.count)}`).join(", ");
-// the lines a skill text drops and adds, so a reader sees the change and not two whole texts
-const skillDiff = (was, now) => { const a = String(was ?? "").split("\n"), b = String(now ?? "").split("\n"); return [...a.filter((l) => l && !b.includes(l)).map((l) => `- ${l}`), ...b.filter((l) => l && !a.includes(l)).map((l) => `+ ${l}`)].join("\n"); };
+// the lines a skill text drops and adds, in words: a bare -/+ on a markdown bullet reads as one more bullet
+const skillDiff = (was, now) => { const a = String(was ?? "").split("\n"), b = String(now ?? "").split("\n"); return [...a.filter((l) => l && !b.includes(l)).map((l) => `Removed: ${l}`), ...b.filter((l) => l && !a.includes(l)).map((l) => `Added: ${l}`)].join("\n"); };
 // the steward's suggestion as served: replayed against today's decisions; a stale one says so and offers a fresh setting
 function suggestionHtml(a) {
   const sug = a.suggestion, p = sug.proposal?.params || {}, t = sug.tests;
@@ -74,12 +74,12 @@ export function adaptHtml(agent, a) {
     ${a.reasons.length ? `<h4>Why people held its proposals</h4><ul class="list">${a.reasons.map((r) => `<li class="row"><span>${esc(r.label)}</span><span class="meta">${esc(r.count)} time${r.count === 1 ? "" : "s"}, last ${esc(day(r.last))}${r.roles?.length ? `; ${roles(r.roles)}` : ""}</span></li>`).join("")}</ul>` : `<p class="meta">Nobody has held a proposal yet.</p>`}
     <div class="tscroll"><table><thead><tr><th>Version</th><th>Decided</th><th>Approved</th><th>Edited</th><th>Rejected</th><th></th></tr></thead><tbody>${a.perVersion.map((v) => `<tr><td>v${esc(v.version)}</td><td class="val">${esc(v.proposals)}</td><td class="val">${esc(v.approved)}</td><td class="val">${esc(v.edited)}</td><td class="val">${esc(v.rejected)}</td>
       <td class="meta">${v.seeded ? `${esc(v.seeded)} of these are seeded history. ` : ""}${v.proposals < MIN_CASES ? "too few cases" : ""}</td></tr>`).join("")}</tbody></table></div>
-    ${a.handover.length ? `<p class="meta">Who adapts it: ${a.handover.map((h) => `${esc(h.quarter)}: ${esc(h.byFde)} by the forward deployed engineer, ${esc(h.byPlant)} by the plant, ${esc(h.fromSteward)} from the steward`).join("; ")}.</p>` : ""}
+    ${a.handover.length ? `<p class="meta">Who adapts it: ${a.handover.map((h) => `${esc(h.quarter)}: ${esc(h.byFde)} by the forward deployed engineer${h.fromSteward ? ` (${esc(h.fromSteward)} of them from the steward's suggestion)` : ""}, ${esc(h.byPlant)} by the plant`).join("; ")}.</p>` : ""}
     ${a.drafts.length ? `<ul class="list">${a.drafts.map((d) => `<li>${pillish("draft")} v${esc(d.version)}: ${changes(d, a)}, proposed by ${esc(roleLabel(d.proposedRole))}; ${esc(tested(d.tests))}. A works manager releases it in Work, Approvals.</li>`).join("")}</ul>` : ""}
-    ${a.history.length ? `<details class="stmt"><summary>Release history</summary><ul class="list">${a.history.map((h) => `<li>v${esc(h.version)} ${esc(h.state)}${h.proposedRole ? `, proposed by ${esc(roleLabel(h.proposedRole))}` : ""}${h.releasedBy ? `, released by ${esc(roleLabel(h.releasedBy))}` : ""}: ${esc(h.reason)}</li>`).join("")}</ul></details>` : ""}
+    ${a.history.length ? `<details class="stmt"><summary>Release history</summary><ul class="list">${a.history.map((h) => `<li>v${esc(h.version)} ${h.releasedBy ? `released by ${esc(roleLabel(h.releasedBy))}` : esc(h.state)}${h.proposedRole ? `, proposed by ${esc(roleLabel(h.proposedRole))}` : ""}: ${esc(stop(h.reason))}.${h.overrideReason ? ` Override: ${esc(stop(h.overrideReason))}.` : ""}</li>`).join("")}</ul></details>` : ""}
     ${a.drafts.length ? `<p class="meta">Draft v${esc(a.drafts.at(-1).version)} waiting for release.</p>` : a.mayPropose ? `<form data-propose-release="${esc(agent)}">${a.suggestion ? suggestionHtml(a) : ""}${fields}
-      <label class="field">Reason<input data-release-reason maxlength="500" required value="${esc(reason)}"></label>
-      <label class="field">Override reason (needed if past decisions fail)<input data-override-reason maxlength="500"></label>
+      <label class="field">Reason<textarea data-release-reason maxlength="500" rows="3" required>${esc(reason)}</textarea></label>
+      <label class="field">Override reason (needed if past decisions fail)<textarea data-override-reason maxlength="500" rows="2"></textarea></label>
       <div class="btns"><button class="btn primary" type="submit">Propose this change</button>${a.rollback ? `<button type="button" class="btn" data-rollback="${esc(agent)}">Roll back to v${esc(a.rollback.version)}</button>` : ""}</div></form>` : `<p class="meta">Proposing a change needs the c-author competence.</p>`}</div>`;
 }
 const pillish = (t) => `<span class="pill">${esc(t)}</span>`;

@@ -7,6 +7,8 @@ import { unnamer } from "./kg/tools.mjs";
 // The settings a release may adjust, with the bounds a proposal must stay inside. min is today's behaviour: never looser.
 // Why a person overrode a proposal; a fixed list so the replay later can group them.
 export const REASON_CODES = ["already-requested", "not-needed-yet", "sensor-wrong", "other"];
+// a role code as people read it ("works_manager" -> "Works manager"), the same rule as web/adapt.js roleLabel
+export const roleLabel = (r) => { const s = String(r || "person").replace(/_/g, " "); return s[0].toUpperCase() + s.slice(1); };
 export const REASON_LABELS = { "already-requested": "backwash already requested", "not-needed-yet": "not needed yet", "sensor-wrong": "sensor looks wrong", other: "other" };
 
 export const SETTINGS = {
@@ -111,7 +113,7 @@ const quarterOf = (t) => { const d = new Date(t); return `${d.getUTCFullYear()}-
 export function adaptFor(ont, agent, v, now) {
   const view = ont.view(v), role = (id) => ont.get(id)?.role ?? null, manager = rank(v.clearance) >= rank("manager"), today = now.slice(0, 10), un = unnamer(ont); // an engineer's free text may name a person
   const rels = view.list("AgentRelease", (r) => r.agent === agent).sort((a, b) => a.version - b.version), cur = releasedFor(ont, agent);
-  const row = (r) => ({ id: r.id, version: r.version, state: r.state, proposedRole: r.proposedRole ?? null, releasedBy: role(r.releasedBy), reason: un(r.reason ?? ""), tests: r.tests });
+  const row = (r) => ({ id: r.id, version: r.version, state: r.state, proposedRole: r.proposedRole ?? null, releasedBy: role(r.releasedBy), reason: un(r.reason ?? ""), ...(r.overrideReason ? { overrideReason: un(r.overrideReason) } : {}), tests: r.tests });
   const { cases } = casesFor(ont, agent), by = new Map();
   for (const c of cases.filter((c) => c.expect === "hold")) {
     const code = c.reasonCode || "other", g = by.get(code) || { code, label: REASON_LABELS[code] || code, count: 0, last: null, roles: [] }, who = c.role || "person";

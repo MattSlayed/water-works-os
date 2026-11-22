@@ -237,7 +237,7 @@ async function drawPack(host, persona = "", draft = false) {
       <nav aria-label="Pack files"><ul class="list">${packGroups(shown.files).map((g) => `<li><div class="meta">${esc(g.group)}</div><div class="btns">${g.paths.map((f) => `<button class="btn" data-ctxfile="${esc(f)}">${esc(g.group === "Layer 0" ? f : f.slice(g.group.length + 1))}</button>`).join("")}</div></li>`).join("")}</ul></nav>
       <div><div class="row"><b class="mono" id="ctxname"></b><button class="btn" id="ctxcopy">Copy</button></div><pre id="ctxtext" tabindex="0"></pre></div>
     </div>
-    ${p.mayPropose ? `<form id="ctxpropose" class="btns"><label class="field">Reason<input id="ctxreason" required placeholder="What changed in the plant's rules"></label><button class="btn">Propose new version</button></form>` : ""}
+    ${p.mayPropose ? `<form id="ctxpropose" class="btns"><label class="field">Reason<input id="ctxreason" required placeholder="What changed?"></label><button class="btn">Propose new version</button></form>` : ""}
     <h3>Outside assistants</h3>${outsideHtml(p.mcp)}`;
   const show = (f) => { $("#ctxname", host).textContent = f; $("#ctxtext", host).textContent = shown.files[f]; host.querySelectorAll("[data-ctxfile]").forEach((b) => b.classList.toggle("primary", b.dataset.ctxfile === f)); };
   show(shown.files["CLAUDE.md"] != null ? "CLAUDE.md" : Object.keys(shown.files)[0]);
@@ -1126,7 +1126,7 @@ const views = {
     if (needs.has("workOrderId")) pick.workOrderId = (await api("/api/objects?type=WorkOrder").catch(() => [])).filter((x) => !["closed", "cancelled"].includes(x.state));
     const canDial = ["engineer", "manager"].includes(state.me?.clearance);
     const lv = ["read", "draft", "notify", "propose", "act"];
-    view.innerHTML = `<h2>agents on the same ontology as people</h2><h1>Agent Hub</h1><p class="sub">${canDial ? "You can change each agent's autonomy dial." : "Engineer clearance is needed to change the autonomy dial."} The effective level is the lower of the dial and the action's ceiling.</p>
+    view.innerHTML = `<h2>agents on the same ontology as people</h2><h1>Agent Hub</h1><p class="meta"><button type="button" class="btn" data-goto="ctxpack">Connect an assistant</button></p><p class="sub">${canDial ? "You can change each agent's autonomy dial." : "Engineer clearance is needed to change the autonomy dial."} The effective level is the lower of the dial and the action's ceiling.</p>
       <section class="panel"><div class="tscroll"><table><thead><tr><th>Agent</th><th>Trigger</th><th>Autonomy per action</th><th>Runs</th><th>Accepted</th><th></th></tr></thead><tbody>
       ${agents.map((a) => `<tr><td><b>${esc(a.name)}</b><div class="meta">${esc(a.purpose)}</div></td><td class="meta">${esc(a.trigger.kind)}${a.trigger.every ? " · " + esc(a.trigger.every) : ""}${a.trigger.on ? " · " + esc(a.trigger.on) : ""}</td>
         <td class="dial">${a.tools.map((t) => `<label style="display:flex;gap:6px;align-items:center;margin-bottom:4px"><span class="mono" style="font-size:12px;min-width:170px">${esc(t)}</span><select data-agent="${esc(a.name)}" data-action="${esc(t)}" ${canDial ? "" : "disabled"}>${lv.map((l) => `<option ${a.autonomy[t] === l ? "selected" : ""}>${l}</option>`).join("")}</select></label>`).join("") || `<span class="meta">read-only</span>`}</td>
@@ -1139,6 +1139,8 @@ const views = {
       <section class="panel" style="margin-top:14px"><h2>Recent runs</h2><div class="tscroll"><table><thead><tr><th>Run</th><th>Agent</th><th>Trigger</th><th>Status</th><th>Read</th><th>Calls</th><th>Outputs</th></tr></thead><tbody>${runs.slice(0, 40).map((r) => `<tr><td><a href="#/run/${r.id}">${r.id}</a></td><td>${esc(r.agent)}</td><td class="meta">${esc(r.trigger.kind)}</td><td>${pill(r.status)}</td><td class="val">${r.read.length}</td><td class="val">${r.calls.length}</td><td class="val">${r.outputs.length}</td></tr>`).join("")}</tbody></table></div></section>
       <section class="panel" id="ctxpack" style="margin-top:14px" aria-label="Connect an assistant"><h2>Connect an assistant</h2><span class="meta">loading…</span></section>`;
     drawPack($("#ctxpack"));
+    // the hash is the router, so an in-page jump scrolls instead of setting #ctxpack (D-6)
+    $("[data-goto=ctxpack]")?.addEventListener("click", () => $("#ctxpack").scrollIntoView({ behavior: "smooth", block: "start" }));
     // what the floor is telling an agent's adapters: engineer clearance and up, for an agent with an adjustable setting
     const adaptBox = $("#adapt"), adaptData = {};
     const drawAdapt = async () => {
@@ -1220,7 +1222,7 @@ const views = {
       <p class="sub">Trigger ${esc(r.trigger.kind)}${r.trigger.from ? ` from <a href="#/run/${esc(r.trigger.from)}">${esc(r.trigger.from)}</a>` : ""} · acting for ${esc(r.actingUserId)} · plant time ${time(r.plantTime)} · ${pill(r.status)}</p>
       <div class="grid console"><section class="panel"><h2>Reasoning</h2><ol>${r.reasoning.map((x) => `<li>${esc(x)}</li>`).join("") || `<li class="empty">No reasoning notes.</li>`}</ol>
         ${runCallsHtml(r)}</section>
-      <section class="panel"><h2>Outputs</h2><ul class="list">${r.outputs.map((o) => `<li>${o.ref ? `${esc(o.action)} → ${link(o.ref)} ${pill(o.status)}` : `<pre>${esc(o.text || JSON.stringify(o))}</pre>`}</li>`).join("") || `<li class="empty">None.</li>`}</ul>
+      <section class="panel"><h2>Outputs</h2><ul class="list">${r.outputs.map((o) => `<li>${o.ref ? `${esc(o.action)} → ${link(o.ref)} ${pill(o.status)}${(r.calls.find((c) => c.result?.ref === o.ref)?.result?.objects || []).filter((id) => id !== o.ref).map((id) => ` ${link(id)}`).join("")}` : `<pre>${esc(o.text || JSON.stringify(o))}</pre>`}</li>`).join("") || `<li class="empty">None.</li>`}</ul>
         <h2>Objects read (${r.read.length})</h2><p class="meta">${r.read.slice(0, 120).map((x) => link(x)).join(" · ")}</p></section></div>`;
   },
 
@@ -1236,10 +1238,12 @@ const views = {
   },
 
   async proposals() {
-    // the reason chip in bold, then the person's own words when they say more than the chip
-    const whyHtml = (w) => (w ? `${REASONS[w.reasonCode] ? `<b>${esc(REASONS[w.reasonCode])}</b> ` : ""}${w.reason && w.reason !== REASONS[w.reasonCode] ? esc(w.reason) : ""}` : "");
+    // the reason chip in bold, then the person's own words with the chip's label taken off their front (D-2)
+    const own = (w, l = REASONS[w.reasonCode], t = String(w.reason ?? "")) => (l && t.toLowerCase().startsWith(l.toLowerCase()) ? t.slice(l.length).replace(/^[:.\s]+/, "") : t);
+    const whyHtml = (w) => (w ? `${REASONS[w.reasonCode] ? `<b>${esc(REASONS[w.reasonCode])}</b> ` : ""}${esc(own(w))}` : "");
     const ps = await api("/api/proposals");
     const open = ps.filter((p) => p.state === "open" && p.action !== "update_spec"), done = ps.filter((p) => p.state !== "open");
+    $("#prop-count").textContent = ps.filter((p) => p.state === "open" && p.canResolve).length || ""; // a resolve shows at once (D-2)
     // spec changes (job brief design §8): the winner beside every passed-over source; only the site manager acts
     const specP = ps.filter((p) => p.state === "open" && p.action === "update_spec"), specData = {};
     for (const p of specP) if (p.params.assetId && !specData[p.params.assetId]) specData[p.params.assetId] = await api(`/api/assets/${encodeURIComponent(p.params.assetId)}/specs`).catch(() => null);
@@ -1249,7 +1253,7 @@ const views = {
     const specCard = (p) => {
       const d = specData[p.params.assetId], byId = Object.fromEntries((d ? d.candidates : []).map((c) => [c.id, c]));
       const sp = d && d.specs.find((s) => s.id === p.params.specId), win = byId[p.params.candidateId], mine = state.me.id === p.approver;
-      return `<section class="panel" style="margin-bottom:12px"><div class="row"><b>${esc(d ? d.asset.positionTag : "")} ${esc(sp ? sp.measure.toLowerCase() : p.params.specId)}: ${sp ? `${esc(sp.lo)}–${esc(sp.hi)} → ` : ""}${esc(p.params.lo)}–${esc(p.params.hi)} ${esc(p.params.unit || "")}</b><span class="meta">${esc(p.id)} · ${link(p.params.assetId)}</span></div>
+      return `<section class="panel" style="margin-bottom:12px"><div class="row"><b>${esc(d ? d.asset.positionTag : "")} ${esc(sp ? sp.measure.toLowerCase() : p.params.specId)}: ${sp ? `${esc(sp.lo)}–${esc(sp.hi)} → ` : ""}${esc(p.params.lo)}–${esc(p.params.hi)} ${esc(p.params.unit || "")}</b><span class="meta">${link(p.id)} · ${link(p.params.assetId)}</span></div>
         <p>${esc(p.params.why || "")}${p.params.flag ? ` <span style="color:var(--amber)">${esc(p.params.flag)}</span>` : ""}</p>${win && win.text ? `<blockquote class="meta">“${esc(win.text)}”</blockquote>` : ""}
         <div class="tscroll"><table><thead><tr><th>Passed over</th><th>Value</th><th>Why</th>${mine ? "<th>Wrong, not just older?</th>" : ""}</tr></thead><tbody>${p.params.passedOver.map((x) => { const c = byId[x.candidateId] || {}; return `<tr><td>${esc(x.title)}${c.text ? `<div class="meta">${esc(c.text)}</div>` : ""}</td><td>${esc(x.value ?? "unread")}</td><td>${esc(x.reason)}</td>${mine ? `<td>
           <label><input type="checkbox" data-wrong="${esc(x.candidateId)}"> this source is wrong</label>
@@ -1262,9 +1266,9 @@ const views = {
     };
     // unsure sources stay listed until someone deals with them, whether or not a change is open
     const unsure = (await api("/api/objects?type=SpecCandidate").catch(() => [])).filter((c) => c.grade === "AMBIGUOUS" && c.status === "suggested");
-    view.innerHTML = `<h2>agents propose, people decide</h2><h1>Proposals</h1>
+    view.innerHTML = `<h2>agents propose, people decide</h2><h1>Approvals</h1>
       ${agentChangesHtml(changes)}${specP.length ? `<h2>Spec changes · ${specP.length}</h2>${specP.map(specCard).join("")}` : ""}${unsure.length ? `<section class="panel" style="margin-bottom:12px"><h2>Read these yourself</h2><p class="meta">Triage could not read these, so it proposes nothing from them.</p><ul class="list">${unsure.map((c) => `<li>${esc(c.source.title)} <span class="meta">${link(c.subject)} · ${esc(String(c.source.at || "").slice(0, 10))}</span></li>`).join("")}</ul></section>` : ""}
-      ${open.map((p) => `<section class="panel" style="margin-bottom:12px"><div class="row"><b>${esc(p.action)}</b><span class="meta">${esc(p.id)} · ${esc(p.actorId)}${p.runId ? ` · <a href="#/run/${esc(p.runId)}">${esc(p.runId)}</a>` : ""}</span></div>
+      ${open.map((p) => `<section class="panel" style="margin-bottom:12px"><div class="row"><b>${esc(p.action)}</b><span class="meta">${link(p.id)} · ${esc(p.actorId)}${p.runId ? ` · <a href="#/run/${esc(p.runId)}">${esc(p.runId)}</a>` : ""}</span></div>
         <pre>${esc(JSON.stringify(p.params, null, 2))}</pre>${p.evidence?.length ? `<p class="meta">Evidence: ${p.evidence.map((e) => esc(typeof e === "string" ? e : JSON.stringify(e))).join(" · ")}</p>` : ""}
         ${p.card ? `<dl class="kv"><dt>Expected effect</dt><dd>${esc(p.card.expectedEffect)}</dd><dt>Evidence age</dt><dd>${p.card.evidence.map((e) => `${link(e.id)} (${e.ageMin == null ? "time unknown" : `${esc(e.ageMin)} min old`})`).join(" · ") || "none cited"}</dd>
           <dt>Constraints checked</dt><dd>${esc(p.card.constraintsChecked.join(", "))}</dd><dt>Alternatives</dt><dd>${p.card.alternatives.length ? esc(p.card.alternatives.map((x) => (typeof x === "string" ? x : JSON.stringify(x))).join("; ")) : "none given"}</dd>

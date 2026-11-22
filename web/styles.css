@@ -598,3 +598,7 @@ button.srcn:hover { border-color: var(--teal); }
 .bctx button:is(:hover, :focus) { background: #f3f4f6; }
 .bctx button:focus-visible { outline: 2px solid #1d4ed8; outline-offset: -2px; }
 .bctx button[aria-disabled="true"] { color: #6b7280; cursor: default; }
+/* fix wave 3, V4: an id link in a meta line wraps at its separators, never mid-id (D-7); adjacent cites read apart (D-5) */
+.meta a { white-space: nowrap; }
+.citesep { color: var(--muted); }
+.srcn + .srcn { margin-left: 6px; }

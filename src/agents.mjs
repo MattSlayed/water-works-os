@@ -12,7 +12,7 @@ import { manifestFromSpec } from "./studio.mjs";
 import { signalsFor } from "./recommend.mjs";
 import { matchAssets, readValue, authorityOf, rank, decide } from "./specs.mjs";
 import { correctionsFor, jobBrief, readingNeed, pastJobs, specsWithLatest, notesReaching, noteScopeText, verifiedLive, roleOf } from "./brief.mjs";
-import { paramOf, releasedFor, SETTINGS, V1_SKILL, REASON_LABELS, casesFor, searchSettings, skillFor, STALE_SUGGESTION } from "./agent-release.mjs";
+import { paramOf, releasedFor, SETTINGS, V1_SKILL, REASON_LABELS, casesFor, searchSettings, skillFor, STALE_SUGGESTION, roleLabel } from "./agent-release.mjs";
 import { unnamer } from "./kg/tools.mjs";
 import { neededLevel, procedureLevel } from "./boards.mjs";
 import { rank as clearanceRank } from "./ontology.mjs";
@@ -857,7 +857,10 @@ const LOGIC = {
       }
       const v = found.params.backwashMinRisk, topSaid = said(top.find((c) => c.reason) || top[0] || holds[0]).replace(/[.!?\s]+$/, "");
       const skill = skillFor(agent, rel?.skill ?? V1_SKILL[agent], found.params, topSaid);
-      const basis = holds.map((c) => `${c.role || "operator"}, ${c.at.slice(0, 10)}, ${said(c)}: risk ${c.snapshot.risk} would hold at ${v}`).join("\n");
+      // every replayed decision is accounted for: the recent holds one by one, the rest in one line (fix wave 3, V4, D-1)
+      const rest = all.length - holds.length;
+      const basis = [...holds.map((c) => `${roleLabel(c.role || "operator")}, ${c.at.slice(0, 10)}, ${said(c)}: risk ${c.snapshot.risk} would hold at ${v}`),
+        ...(rest ? [`And ${rest} other past decision${rest === 1 ? "" : "s"} (approved, or held more than 14 days ago) that ${v} still gets right`] : [])].join("\n");
       // no replay count in the words: the draft's own replay, run when it is proposed, is the count (fix wave 2, U2)
       const reason = `${holds.length} held proposals in 14 days; ${v} would have held them and keeps every past decision right.`;
       // one suggestion per release for each holder; one a later decision broke (STALE_SUGGESTION) makes way for a fresh one

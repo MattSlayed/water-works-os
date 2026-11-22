@@ -4,7 +4,7 @@ import { rank, PEOPLE } from "./ontology.mjs";
 import { currentProcedure, procedureFor, stepLock, isolationOf, bandCheck, partNamesIn, stepRequires, staleAfter, reviewEvent, isStale, stepNamed, verifiedIso, jobIsolation, pointIso, qualifies, grantable } from "./functions.mjs";
 import { packageHash, currentPlantModel, writePlant } from "./plant.mjs";
 import { specFor, specId, promotionGap, MODES, checkWrite, approvalTerms, expectedEffect, shadowId, APPROVER_ROLES, answersFor } from "./harness.mjs";
-import { REASON_CODES, SETTINGS, V1_SKILL, releaseHash, releasedFor, casesFor, replayCases, skillFor, searchSettings, STALE_SUGGESTION } from "./agent-release.mjs";
+import { REASON_CODES, SETTINGS, V1_SKILL, releaseHash, releasedFor, casesFor, replayCases, skillFor, searchSettings, STALE_SUGGESTION, roleLabel } from "./agent-release.mjs";
 import { unnamer } from "./kg/tools.mjs";
 import { digestDoc } from "./digest.mjs";
 import { jobBrief, readingNeed, pastJobs, noteScopeText, roleOf } from "./brief.mjs";
@@ -50,6 +50,10 @@ const withdrawNote = (ont, id) => {
   told.forEach((n) => ont.remove(n.id));
   return () => { undos.forEach((u) => u()); told.forEach((n) => ont.upsert(n)); };
 };
+// a replay refusal names five failed cases and says how many more, so the count and the list agree (fix wave 3, V4, D-3)
+const failedIds = (f) => `${f.slice(0, 5).join(", ")}${f.length > 5 ? ` and ${f.length - 5} more` : ""}`;
+// a person's reason inside a sentence: cut, and its own full stop dropped, so the sentence ends with one
+const stopped = (t) => String(t ?? "").slice(0, 300).replace(/[.\s]+$/, "");
 // a new id never lands on an object already there (an id Odoo holds from an earlier boot, A2 review 2): refuse, never merge
 const create = (ont, obj, linksTo = []) => {
   if (ont.get(obj.id)) throw new Error(`${obj.id} already exists`);
@@ -1571,7 +1575,7 @@ Object.assign(ACTIONS, {
     const packs = ont.list("ContextPack"), version = Math.max(0, ...packs.map((x) => x.version)) + 1, cur = packs.find((x) => x.state === "released");
     const sources = packSources(ont), ref = ont.view(REF_VIEWER), files = renderPack(sources, (id) => !!ref.get(id));
     const pk = create(ont, { id: `CTX-v${version}`, type: "ContextPack", version, hash: packHash(files), state: "draft", minClearance: "engineer", sources, basedOn: cur?.id ?? null, proposedBy: ctx.actor.id, releasedBy: null, reason: String(p.reason).slice(0, 500), created: ctx.now() }, [["REVISES", cur?.id]]);
-    const message = `${ont.get(ctx.actor.id)?.name || ctx.actor.id} proposed context pack v${version}: ${String(p.reason).slice(0, 300)}. Release it with release_context_pack.`;
+    const message = `${roleLabel(ont.get(ctx.actor.id)?.role)} proposed context pack v${version}: ${stopped(p.reason)}. Release it in Agents, Connect an assistant.`;
     const notes = ont.list("Person", (x) => x.role === "works_manager").map((x) => create(ont, { id: nextId("NTF"), type: "Notification", to: [x.id], audience: [x.id], minClearance: null, message, aboutId: pk.id, at: ctx.now() }).id);
     return { objects: [pk.id, ...notes], revert: () => { setProps(ont, pk.id, { state: "withdrawn" }); for (const n of notes) if (ont.get(n)) ont.remove(n); } };
   }, "engineer"),
@@ -1613,14 +1617,14 @@ Object.assign(ACTIONS, {
     if (rep.failed.length && !p.overrideReason) {
       // a steward suggestion accepted after later decisions broke it: say so, and name the setting that passes them all now
       const fresh = p.fromSuggestion ? searchSettings(cases, agent, base) : null, said = fresh && Object.entries(fresh.params).map(([k, v]) => `${reg[k].label} ${v}`).join(", ");
-      if (p.fromSuggestion) throw new Error(`the Agent Steward's suggestion no longer passes: it fails ${rep.failed.length} of ${rep.total} past decisions (${rep.failed.slice(0, 5).join(", ")}). ${fresh ? `A fresh draft that passes all ${rep.total}: ${said}.` : "No setting passes every past decision now; this needs a person."} Propose that, or give an overrideReason`);
-      throw new Error(`these settings fail ${rep.failed.length} of ${rep.total} past decisions (${rep.failed.slice(0, 5).join(", ")}); fix them or give an overrideReason`);
+      if (p.fromSuggestion) throw new Error(`the Agent Steward's suggestion no longer passes: it fails ${rep.failed.length} of ${rep.total} past decisions (${failedIds(rep.failed)}). ${fresh ? `A fresh draft that passes all ${rep.total}: ${said}.` : "No setting passes every past decision now; this needs a person."} Propose that, or give an overrideReason`);
+      throw new Error(`these settings fail ${rep.failed.length} of ${rep.total} past decisions (${failedIds(rep.failed)}); fix them or give an overrideReason`);
     }
     const version = Math.max(0, ...all.map((r) => r.version)) + 1;
     const d = create(ont, { id: `AGR-${agent.toLowerCase().replace(/\W+/g, "-")}-v${version}`, type: "AgentRelease", agent, version, state: "draft", skill, params, basedOn: cur?.id ?? null, proposedBy: ctx.actor.id, proposedRole: ont.get(ctx.actor.id)?.role ?? null,
       releasedBy: null, reason: String(p.reason).slice(0, 500), ...(p.overrideReason ? { overrideReason: String(p.overrideReason).slice(0, 500) } : {}), ...(p.fromSuggestion ? { fromSuggestion: String(p.fromSuggestion).slice(0, 80) } : {}),
       evidence: cases.map((c) => c.id), tests: { passed: rep.passed, total: rep.total, unreplayable, seeded: cases.filter((c) => ont.get(c.id)?.seeded).length }, hash: releaseHash({ agent, version, skill, params }), minClearance: "engineer", created: ctx.now() }, [["REVISES", cur?.id]]);
-    const message = `${ont.get(ctx.actor.id)?.name || ctx.actor.id} proposed ${agent} v${version}: ${String(p.reason).slice(0, 300)}. Release it with release_agent_release.`;
+    const message = `${roleLabel(ont.get(ctx.actor.id)?.role)} proposed ${agent} v${version}: ${stopped(p.reason)}. Release it in Work, Approvals.`;
     const notes = ont.list("Person", (x) => x.role === "works_manager").map((x) => create(ont, { id: nextId("NTF"), type: "Notification", to: [x.id], audience: [x.id], minClearance: null, message, aboutId: d.id, at: ctx.now() }).id);
     const reopen = p.fromSuggestion ? closeAgentSuggestions(ont, agent, ctx, "adopted by a colleague", String(p.fromSuggestion)) : [];
     return { objects: [d.id, ...notes], revert: () => { if (ont.get(d.id).state !== "draft") throw new Error(`${d.id} is ${ont.get(d.id).state}; propose a new version to change it`); setProps(ont, d.id, { state: "withdrawn" }); for (const n of notes) if (ont.get(n)) ont.remove(n); reopen.forEach((f) => f()); } };

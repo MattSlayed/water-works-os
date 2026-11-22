@@ -610,7 +610,7 @@ test("the adapt panel shows the setting, 'too few cases' under 10 per version, a
   assert.ok(!/data-propose-release/.test(html) && /Draft v2 waiting for release/.test(html), "no second proposal while a draft is open (F5)");
   const open = adaptHtml("Process Watch", { ...payload, drafts: [] });
   assert.match(open, /data-propose-release="Process Watch"/);
-  assert.match(open, /Override reason \(needed if past decisions fail\)<input data-override-reason maxlength="500">/, "F3");
+  assert.match(open, /Override reason \(needed if past decisions fail\)<textarea data-override-reason maxlength="500"/, "F3"); // wraps at 390px (fix wave 3, V4)
   assert.ok(!/data-propose-release/.test(adaptHtml("Process Watch", { ...payload, drafts: [], mayPropose: false })));
   const rel = agentChangesHtml([{ agent: "Process Watch", ...payload }]);
   assert.match(rel, /Agent changes/);
@@ -681,7 +681,7 @@ test("U3: the Site Agent's answer on the Plant page turns cites into links, wind
   const html = citeHtml("Headloss rose [SEN-F07-headloss@2026-10-13T20:28:00.000Z..2026-10-14T06:00:00.000Z]. Permit open [PTW-1, DOC-3#c2] [NOPE].", cites);
   assert.ok(!/\[|\]/.test(html), html);
   assert.match(html, /<a href="#\/object\/SEN-F07-headloss" class="cite"[^>]*>SEN-F07-headloss<\/a>/);
-  assert.match(html, /<a href="#\/object\/PTW-1" class="cite"[^>]*>PTW-1<\/a> <a href="#\/object\/DOC-3%23c2" class="cite"[^>]*>DOC-3#c2<\/a>/, "a chunk keeps its own id");
+  assert.match(html, /<a href="#\/object\/PTW-1" class="cite"[^>]*>PTW-1<\/a><span class="citesep">, <\/span><a href="#\/object\/DOC-3%23c2" class="cite"[^>]*>DOC-3#c2<\/a>/, "a chunk keeps its own id");
   assert.ok(!/NOPE/.test(html), "a cite the viewer cannot see is dropped, as on the Ask page");
   assert.match(citeHtml("a <b> & c", []), /a &lt;b&gt; &amp; c/);
   const js = await (await fetch(base + "/app.js")).text();

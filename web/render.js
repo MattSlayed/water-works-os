@@ -7,7 +7,7 @@ const href = (id) => (/^RUN-/.test(id) ? `#/run/${encodeURIComponent(id)}` : `#/
 const idLink = (id) => `<a href="${href(id)}">${esc(id)}</a>`;
 
 // the menu item an object's page belongs under; Records when nothing else fits
-const NAV = { work: ["Proposal", "WorkOrder", "Issue", "Procedure", "Execution", "Decision", "Draft", "Permit"], plant: ["Asset", "Sensor", "Structure", "Position", "Valve", "Line", "Zone", "Part", "MachinePlacement", "SamplePoint", "PlantModel", "Board"],
+const NAV = { console: ["Alert"], work: ["Proposal", "WorkOrder", "Issue", "Procedure", "Execution", "Decision", "Draft", "Permit"], plant: ["Asset", "Sensor", "Structure", "Position", "Valve", "Line", "Zone", "Part", "MachinePlacement", "SamplePoint", "PlantModel", "Board"],
   projects: ["Project", "ProjectSnapshot"], agents: ["AgentRun", "AgentSpec", "AgentRelease", "LearnedEval", "RootCause"], ask: ["Answer", "Channel", "Message"] };
 export const navOf = (type) => Object.keys(NAV).find((k) => NAV[k].includes(type)) || "records";
 
@@ -27,14 +27,15 @@ export const propsHtml = (ob) => kvHtml(ob, ["prov", "geom", "explode"]);
 export const clip = (s, n = 220) => (s.length > n ? `${s.slice(0, n)}…` : s);
 export const runCallsHtml = (r) => `<h2>Tool calls</h2><ol class="calls">${r.calls.map((c) => `<li><span class="mono">${esc(c.tool)}</span> <span class="meta">${esc(clip(JSON.stringify(c.args) ?? ""))}</span><br><span class="meta">→ ${esc(clip(JSON.stringify(c.result) ?? ""))}</span></li>`).join("")}</ol>
   <h2>Constraint hits</h2>${(r.constraintHits || []).length ? `<ul>${r.constraintHits.map((h) => `<li>${esc(h)}</li>`).join("")}</ul>` : `<p class="meta">None.</p>`}
-  ${r.refusals.length ? `<h2>Refused</h2><ul>${r.refusals.map((x) => `<li>${esc(x.action)}: ${esc(x.reason)}</li>`).join("")}</ul>` : ""}`;
+  <h2>Refused</h2>${(r.refusals || []).length ? `<ul>${r.refusals.map((x) => `<li>${esc(x.action)}: ${esc(x.reason)}</li>`).join("")}</ul>` : `<p class="meta">None.</p>`}`;
 
 // The Site Agent's answer with each [cite] as a link to its record (a window's @from..to names its sensor); a cite the
-// viewer was not given is dropped, as on the Ask page
+// viewer was not given is dropped, as on the Ask page. Adjacent cites get a separator, so two never read as one (D-5).
+const CITESEP = '<span class="citesep">, </span>';
 export function citeHtml(text, citations) {
   const known = new Set(citations.map((c) => c.id));
   return String(text).split(/\[([^\]]+)\]/).map((x, k) => (k % 2 === 0 ? esc(x)
-    : x.split(/\s*,\s*/).filter((id) => known.has(id)).map((id) => { const to = id.split("@")[0]; return `<a href="#/object/${encodeURIComponent(to)}" class="cite" title="${esc(id)}">${esc(id.includes("@") ? to : id)}</a>`; }).join(" "))).join("");
+    : x.split(/\s*,\s*/).filter((id) => known.has(id)).map((id) => { const to = id.split("@")[0]; return `<a href="#/object/${encodeURIComponent(to)}" class="cite" title="${esc(id)}">${esc(id.includes("@") ? to : id)}</a>`; }).join(CITESEP))).join("").replaceAll("</a><a href", `</a>${CITESEP}<a href`);
 }
 
 // Answers this tab has had, per person and question, so going back to or reloading #/ask/<question> shows the answer

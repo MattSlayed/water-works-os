@@ -553,7 +553,7 @@ test("the suggestion basis names roles and dates only", () => {
   const s = sugsOf(sys)[0];
   assert.ok(s.basis.split("\n").length >= 6);
   for (const p of sys.ont.list("Person")) assert.ok(!s.basis.includes(p.id) && !s.basis.includes(p.name), `${p.id} ${p.name}`);
-  assert.match(s.basis, /works_manager, \d{4}-\d{2}-\d{2}/);
+  assert.match(s.basis, /Works manager, \d{4}-\d{2}-\d{2}/); // a role label, not its code (fix wave 3, V4, D-1)
 });
 
 test("a reason that names a person reaches neither the basis nor the skill text; a code with no text shows its label", () => {
