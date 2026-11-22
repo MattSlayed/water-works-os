@@ -18,6 +18,7 @@ import { neededLevel, procedureLevel } from "./boards.mjs";
 import { rank as clearanceRank } from "./ontology.mjs";
 import { WORKS_MAILBOX, DOSE_SHEET } from "./connectors/engineering.mjs";
 import { safetyPack } from "./safety.mjs";
+import { dream } from "./dream.mjs";
 
 const v = (s) => ({ version: "1.0.0", owner: "P-002", ...s }); // P-002, a reliability engineer, owns the default agents (agents design §4.1)
 // a capability card (floor story design §2): delegable specs name the scope keys they take and, in one sentence, when to use them
@@ -48,6 +49,9 @@ export const AGENT_SPECS = [
     tools: ["record_spec_candidates", "update_spec", "withdraw_spec_change"], autonomy: { record_spec_candidates: "act", update_spec: "propose", withdraw_spec_change: "act" }, approver: "P-001",
     reads: [{ source: "connector:m365.mail" }, { source: "connector:m365.files" }, { source: "connector:google.sheets" }] }),
   v({ name: "Agent Steward", purpose: "Find repeated overrides and draft a reviewed change to the agent's settings or skill text", trigger: { kind: "schedule", every: "day" }, tools: ["record_suggestion", "notify"], autonomy: { record_suggestion: "act", notify: "act" } }),
+  // the plant dream (floor story design §8): assisted, never delegated to; it earns autonomy per DreamReport category
+  v({ name: "Plant Dream", purpose: "Each night, link and count what the day captured, merge duplicate candidate notes, and put contradictions, retirements and patterns to an engineer in one report", trigger: { kind: "schedule", every: "daily" },
+    tools: ["link_similar", "flag_stale", "merge_candidates", "write_dream_report", "resolve_dream_item", "record_suggestion"], autonomy: { link_similar: "act", flag_stale: "act", merge_candidates: "act", write_dream_report: "act", resolve_dream_item: "act", record_suggestion: "act" }, mode: "assisted", delegable: false }),
 ];
 
 const { HAZARD_COMPETENCE } = F; // shared with the competence gate on assignment and start (G2 review round 2)
@@ -887,6 +891,8 @@ const LOGIC = {
     }
   },
 
+  "Plant Dream"(ctx) { dream(ctx); },
+
   "Root Cause"(ctx) {
     const targetId = ctx.scope.alertId || ctx.scope.targetId, t = targetId && ctx.get(targetId);
     if (!t) return ctx.think("Nothing in scope to explain.");
@@ -943,7 +949,8 @@ const artifactsOf = (r) => r.outputs.map((o) => ({ data: { action: o.action ?? o
   metadata: { cites: o.cites ?? [...new Set(r.sources.map((s) => s.id))].slice(0, 20) } }));
 
 // state: what state() returned before a restart (src/state.mjs); the runs themselves come back from the ontology.
-export function createRuntime({ ont, tel, actions, audit, connectors = null, state = null }) {
+// index: the semantic index (src/kg/index.mjs), for similarity between two objects the run sees; null uses none
+export function createRuntime({ ont, tel, actions, audit, connectors = null, state = null, index = null }) {
   const specs = new Map(AGENT_SPECS.map((s) => [s.name, structuredClone(s)]));
   const logic = new Map(Object.entries(LOGIC));
   const runs = state ? ont.list("AgentRun").sort((a, b) => (a.id < b.id ? -1 : 1)) : [];
@@ -966,6 +973,7 @@ export function createRuntime({ ont, tel, actions, audit, connectors = null, sta
       list: (type, pred) => view.list(type, pred).map(read),
       search: (q, k) => view.search(q, k).map(read),
       links: (id, o) => view.links(id, o),
+      similarity: (a, b) => (index && view.get(a) && view.get(b) ? index.similarity(a, b) : null),
       // past jobs on an asset as person-free summaries: the one read of other people's Executions (plan Phase B, ruling 3)
       pastJobs: (assetId) => pastJobs(ont, view, assetId),
       // the least clearance that reads an object the run sees; a procedure's is the level it is read at (review 1, C1)

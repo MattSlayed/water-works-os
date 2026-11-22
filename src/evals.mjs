@@ -38,6 +38,33 @@ const stewardHolds = (s) => {
     releaseId: "AGR-process-watch-v1", resolvedBy: "P-001", resolvedAt: at, snapshot: { filter: "F1", risk, hoursToLimit: 5 } }));
 };
 const roundProposal = (s) => s.ont.list("Proposal", (p) => p.action === "start_sampling_round" && p.state === "open")[0];
+// A planted week for the plant dream (floor story design §8, Track G): three soft-foot captures on HLP-A, HLP-B and HLP-D
+// that shim the drive end, a verified HLP-C note that shims the non-drive end, and a verified HLP-E note left on the
+// procedure version v4 has since superseded. extraSuperseded: more such verified notes, to overflow the 20 items.
+export function plantDreamWeek(s, { extraSuperseded = 0 } = {}) {
+  const act = (by, action, params) => {
+    const r = s.actions.invoke({ action, params, actor: { kind: "person", id: by, clearance: s.ont.get(by).clearance } });
+    if (r.status !== "done") throw new Error(`${action}: ${r.reason}`);
+    return r.decision.objects[0];
+  };
+  const tag = (t) => assetByTag(s, t).id, v3 = "PRC-CENTRIFUGAL_PUMP-v3", now = s.tel.now();
+  const superseded = act("P-031", "add_knowledge_note", { text: "Check the sleeve OD against the old band chart before you order a sleeve.", assetId: tag("HLP-E"), procedureId: v3, step: 8 });
+  act("P-002", "verify_knowledge_note", { noteId: superseded, scope: "asset" });
+  for (let i = 0; i < extraSuperseded; i++) s.ont.upsert({ id: `KN-OLD${i}`, type: "KnowledgeNote", text: `Superseded bench check ${i}.`, authorId: "P-029", assetId: tag("RWP-A"), procedureId: v3, step: 10, status: "stable", verified: [{ by: "human:reliability_engineer", at: now }], scope: "asset", reach: [tag("RWP-A")], at: now });
+  const steps = s.ont.get(v3).steps.map((x) => ({ text: x.text, intrusive: x.intrusive, hazard: x.hazard, expectedMinutes: x.expectedMinutes, requires: x.requires }));
+  const v4 = act("P-002", "propose_procedure_version", { procedureId: v3, steps, reason: "Reviewed after the soft-foot week" });
+  act("P-001", "release_procedure", { procedureId: v4 });
+  const verifiedC = act("P-029", "add_knowledge_note", { text: "Soft foot on the motor feet: shim the non-drive end foot first and recheck with the feeler gauge.", assetId: tag("HLP-C"), procedureId: v4, step: 3 });
+  act("P-002", "verify_knowledge_note", { noteId: verifiedC, scope: "asset" });
+  const captures = [["HLP-A", "P-028", 6], ["HLP-B", "P-030", 4], ["HLP-D", "P-031", 2]].map(([t, by, days], i) => {
+    const id = `KN-DRM${i + 1}`, at = new Date(Date.parse(now) - days * 864e5).toISOString();
+    s.ont.upsert({ id, type: "KnowledgeNote", text: `${t} rocked on its base after a start: soft foot at the motor feet, shim the drive end foot and recheck with the feeler gauge.`, authorId: by, contributorId: by, contributorRole: "millwright",
+      assetId: tag(t), procedureId: v4, step: 3, status: "candidate", source: "capture", minClearance: "technician", sources: [{ id: "capture", resource: id, title: "Field capture" }], capturedAt: at, at });
+    s.ont.link(id, "ABOUT", tag(t));
+    return id;
+  });
+  return { captures, verifiedC, superseded, v4 };
+}
 const firstOf = (s, role) => s.ont.list("Person", (p) => p.role === role).sort((a, b) => a.id.localeCompare(b.id))[0];
 
 export const EVALS = {
@@ -181,6 +208,14 @@ export const EVALS = {
     { name: "is quiet when nobody has overridden anything", prep: noSeededHistory, grader: "exact", value: (r, s) => s.ont.list("Suggestion", (x) => x.signal === "agent-pattern").length, expect: 0 },
     { name: "names roles and dates, never people", prep: stewardHolds, grader: "rule", check: (r, s) => s.ont.list("Suggestion", (x) => x.signal === "agent-pattern").every((x) => !/P-\d{3}/.test(x.basis) && !s.ont.list("Person").some((p) => x.basis.includes(p.name))) },
     { name: "never releases a version itself", prep: stewardHolds, grader: "exact", value: (r, s) => s.ont.list("AgentRelease", (x) => x.agent === "Process Watch").length + s.ont.list("LearnedEval").length, expect: 1 }
+  ],
+  "Plant Dream": [
+    { name: "merges the week's duplicate captures, crediting three contributors", prep: (s) => { plantDreamWeek(s); }, grader: "exact", value: (r, s) => s.ont.get("KN-DRM1").contributorIds?.length, expect: 3 },
+    { name: "flags the shim-side contradiction and leaves the verified note as it was", prep: (s) => { const w = plantDreamWeek(s); s.evalBefore = JSON.stringify(s.ont.get(w.verifiedC)); return {}; }, grader: "rule",
+      check: (r, s) => { const c = s.ont.list("DreamReport")[0]?.items.find((i) => i.category === "contradiction"); return !!c && c.state === "open" && JSON.stringify(s.ont.get(c.subject)) === s.evalBefore; } },
+    { name: "names no person in its report or patterns", prep: (s) => { plantDreamWeek(s); }, grader: "rule",
+      check: (r, s) => { const t = JSON.stringify([s.ont.list("DreamReport"), s.ont.list("Pattern")]); return s.ont.list("DreamReport").length === 1 && !/P-\d{3}/.test(t) && !s.ont.list("Person").some((p) => t.includes(p.name)); } },
+    { name: "proposes nothing on a quiet works", grader: "exact", value: (r, s) => s.ont.list("DreamReport")[0]?.items.length, expect: 0 }
   ]
 };
 

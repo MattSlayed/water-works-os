@@ -36,6 +36,7 @@ import { projectIndicators } from "./project-indicators.mjs";
 import { figureFor } from "./figures.mjs";
 import { nOf, changedAreas } from "./project-snapshot.mjs";
 import { lessonsAt, creditOf } from "./lessons.mjs";
+import { wordDream } from "./dream.mjs";
 import { createMemoryBackend } from "./kg/backend-memory.mjs";
 import { connectMcp } from "./timebase/mcp.mjs";
 import { pulseToken } from "./timebase/pulse.mjs";
@@ -1029,6 +1030,11 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
   triageSpecs();
   // a scene is processed 3 h after acquisition; Geo Watch runs when one becomes due (Region design §5.4)
   const dueScenes = () => ont.list("Scene", (s) => s.inWindow && Date.parse(s.acquiredAt) + 3 * 3600000 <= Date.parse(tel.now())).length;
+  // the plant dream, after the stewards (floor story design §8); Claude rewords its items afterwards, metered, when a provider is set
+  const dreamNight = () => {
+    runtime.run("Plant Dream", { actingUser: SYSTEM_USER, chain: false, trigger: { kind: "schedule" } });
+    if (llmEnabled()) wordDream({ ont, reportId: `DRM-${tel.now().slice(0, 10)}`, spend: sys.spend }).catch((e) => console.warn(`[dream] ${String(e?.message).slice(0, 200)}`));
+  };
   function tick(minutes) {
     const before = dueScenes(), last = tel.now();
     tel.tick(minutes);
@@ -1038,7 +1044,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     for (const name of dueStudioAgents(ont, tel.now(), last)) runtime.run(name, { actingUser: SYSTEM_USER, trigger: { kind: "schedule" } }); // as their builders
     if (dueScenes() > before) runtime.run("Geo Watch", { actingUser: SYSTEM_USER, trigger: { kind: "event", on: "Scene ingested" } });
     if (tel.now().slice(0, 13) !== hour) { hour = tel.now().slice(0, 13); runtime.run("Project Watch", { actingUser: SYSTEM_USER, trigger: { kind: "schedule" } }); }
-    if (tel.now().slice(0, 10) !== day) { day = tel.now().slice(0, 10); runtime.run("Procedure Steward", { actingUser: SYSTEM_USER, trigger: { kind: "schedule" } }); runtime.run("Agent Steward", { actingUser: SYSTEM_USER, trigger: { kind: "schedule" } }); recommendAll(); triageSpecs(); expireCaptures(ont, tel.now(), audit); }
+    if (tel.now().slice(0, 10) !== day) { day = tel.now().slice(0, 10); runtime.run("Procedure Steward", { actingUser: SYSTEM_USER, trigger: { kind: "schedule" } }); runtime.run("Agent Steward", { actingUser: SYSTEM_USER, trigger: { kind: "schedule" } }); dreamNight(); recommendAll(); triageSpecs(); expireCaptures(ont, tel.now(), audit); }
     since += minutes;
     if (since >= 15) {
       since = 0;

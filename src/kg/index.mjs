@@ -50,6 +50,8 @@ export function createIndex({ ont, embedder, types = INDEXED }) {
       for (const [id, r] of vectors) if (view.get(id)) hits.push({ id, score: Math.round(dot(u, r.vector) * 100) / 100 });
       return hits.sort((a, b) => b.score - a.score).slice(0, k);
     },
+    // two indexed objects' similarity, a score only (the plant dream's duplicates); null until both are embedded by one model
+    similarity(a, b) { const x = vectors.get(a), y = vectors.get(b); return x && y && x.model === y.model ? Math.round(dot(x.vector, y.vector) * 100) / 100 : null; },
     size: () => vectors.size,
     srcHashOf: (id) => vectors.get(id)?.srcHash ?? null
   };

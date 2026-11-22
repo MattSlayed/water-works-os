@@ -5,7 +5,7 @@
 import { searchWords } from "./ontology.mjs";
 import { unnamer, verifiedNow, withholder } from "./kg/tools.mjs";
 
-const live = (n) => n.state !== "withdrawn" && n.status !== "deprecated";
+const live = (n) => !["withdrawn", "merged"].includes(n.state) && n.status !== "deprecated"; // a merged duplicate counts once, in the note it went into
 const OPEN_CASE = (i) => !["done", "dropped", "withdrawn"].includes(i.state);
 
 export function buildRollups(ont, { at, levels = ["operator", "supervisor", "manager"], audit = null }) {

@@ -134,6 +134,20 @@ export function promotionGap(ont, spec) {
   return null;
 }
 
+// The plant dream earns autonomy one category at a time (floor story design §8): promotionGap's criteria over what
+// engineers did with that category's DreamReport items (accepted agrees; edited or dismissed differs), the dream's own
+// accepts left out. A contradiction is never promoted: it always stays with a person.
+export function dreamPromotion(ont, category) {
+  if (category === "contradiction") return "never";
+  const spec = specFor(ont, "Plant Dream"), c = spec?.promotion || { minCases: 20, minAgreePct: 90, maxBreaches: 0 };
+  const done = ont.list("DreamReport").flatMap((r) => r.items || []).filter((i) => i.category === category && !i.auto && ["accepted", "edited", "dismissed"].includes(i.state));
+  const agreePct = done.length ? Math.round((done.filter((i) => i.state === "accepted").length / done.length) * 100) : 0;
+  if (done.length < c.minCases) return `minCases: ${done.length} of ${c.minCases} cases seen`;
+  if (agreePct < c.minAgreePct) return `minAgreePct: ${agreePct}% agreement, needs ${c.minAgreePct}%`;
+  if ((spec?.breaches || 0) > c.maxBreaches) return `maxBreaches: ${spec.breaches} hard-constraint breaches`;
+  return null;
+}
+
 export function demoteIfNeeded(ont, spec, run) {
   if (!spec || spec.mode !== "bounded") return null;
   if ((run.constraintHits || []).length) return `hit a hard constraint: ${[...new Set(run.constraintHits)].join(", ")}`;

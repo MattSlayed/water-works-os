@@ -45,7 +45,7 @@ export function createSystem({ seed = 7, state = null, media = createMediaStore(
   const connectors = createConnectors({ seed, nowIso: tel.now, ont });
   trackers.syncTo(ont, tel.cursor(), audit);
   const actions = createActionService({ ont, audit, clock: tel.now, tel, connectors, media });
-  const runtime = createRuntime({ ont, tel, actions, audit, connectors, state: state?.runtime });
+  const runtime = createRuntime({ ont, tel, actions, audit, connectors, state: state?.runtime, index });
   const copilot = createCopilot({ ont, tel, actions, runtime });
   const spend = createSpend({ ont, audit }); // the monthly cap every paid call checks first
   const channels = createChannels({ ont, tel, actions, runtime, copilot, audit, sense: (md) => perceiveMedia({ media, spend, perceive }, md) });

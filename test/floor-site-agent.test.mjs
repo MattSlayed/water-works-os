@@ -32,7 +32,7 @@ const call = async (path, { as = "P-001", method = "GET", body } = {}) => {
 test("the fleet has a Site Agent and no Ask", () => {
   assert.ok(AGENT_SPECS.some((s) => s.name === "Site Agent"));
   assert.ok(!AGENT_SPECS.some((s) => s.name === "Ask"));
-  assert.equal(AGENT_SPECS.length, 23);
+  assert.equal(AGENT_SPECS.length, 24);
   assert.equal(AGENT_SPECS.find((s) => s.name === "Site Agent").delegable, false);
 });
 
