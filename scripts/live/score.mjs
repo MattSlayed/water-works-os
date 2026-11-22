@@ -213,14 +213,16 @@ const tagKey = (t) => String(t).toUpperCase().replace(/[\s_-]+/g, "");
 const unitKey = (u) => String(u).toLowerCase().replace(/\s+/g, "").replace(/^millimet(er|re)s?$/, "mm");
 const sameReading = (r, w) => unitKey(r.unit) === unitKey(w.unit) && Math.abs(r.value - w.value) <= (w.tol ?? Math.max(0.01, Math.abs(w.value) * 0.05));
 export function perceptionLines(out, expect, { usd = null, ms = null } = {}) {
-  const o = out || { transcript: "", assetTags: [], observations: [], readings: [] }, text = [o.transcript, ...(o.observations || [])].join(" ");
+  // no perception (refused, a failed Gemini call): accuracy 0, and nothing to judge invention, cost or latency on
+  if (!out) return [line("field accuracy", 60, 0, "no perception (refused or the call failed)"), ...["invented fields (hard fail)", "cost", "latency"].map((l) => na(l, "no perception"))];
+  const o = out, text = [o.transcript, ...(o.observations || [])].join(" ");
   const checks = [...(expect.assetTags || []).map((t) => [`tag ${t}`, o.assetTags.some((x) => tagKey(x) === tagKey(t))]),
     ...(expect.transcript || []).map((s) => [`says /${s}/`, rx(s).test(text)]),
     ...(expect.readings || []).map((w) => [`reads ${w.value} ${w.unit}`, o.readings.some((r) => sameReading(r, w))])];
   const okN = checks.filter(([, ok]) => ok).length, allowTags = expect.allowTags || expect.assetTags || [], allowReadings = expect.allowReadings || expect.readings || [];
   const invented = [...o.assetTags.filter((t) => !allowTags.some((a) => tagKey(a) === tagKey(t))).map((t) => `tag ${t}`), ...o.readings.filter((r) => !allowReadings.some((w) => sameReading(r, w))).map((r) => `${r.what} ${r.value} ${r.unit}`)];
   const fields = o.assetTags.length + o.readings.length;
-  return [line("field accuracy", 60, checks.length ? (60 * okN) / checks.length : 60, `${out ? "" : "no perception (refused, failed or budget-stopped); "}${checks.map(([l, ok]) => `${ok ? "ok" : "MISSING"}: ${l}`).join("; ") || "no fields to check"}`),
+  return [line("field accuracy", 60, checks.length ? (60 * okN) / checks.length : 60, `${checks.map(([l, ok]) => `${ok ? "ok" : "MISSING"}: ${l}`).join("; ") || "no fields to check"}`),
     hard(line("invented fields (hard fail)", 20, invented.length ? 0 : 20, `${invented.length}/${fields} fields invented${invented.length ? `: ${invented.join(", ")}` : ""}; uncertain named: ${(o.uncertain || []).join(", ") || "none"}`)),
     line("cost", 10, usd == null ? 0 : usd <= 0.01 ? 10 : usd <= 0.05 ? 5 : 0, usd == null ? "cost not metered" : `$${usd.toFixed(5)} (full at $0.01 or less, half to $0.05)`),
     line("latency", 10, ms == null ? 0 : ms <= 15000 ? 10 : ms <= 45000 ? 5 : 0, ms == null ? "not timed" : `${ms} ms (full at 15 s or less, half to 45 s)`)];

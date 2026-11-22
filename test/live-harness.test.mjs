@@ -360,6 +360,12 @@ test("floor perceptionLines: any invented field fails the record hard, whatever 
   assert.equal(record({ rubric: perceptionLines({ ...good, assetTags: ["HLP-B", "HLP-C"] }, expect, { usd: 0.002, ms: 4000 }) }).score, 0, "an invented tag");
   const missed = record({ rubric: perceptionLines({ ...good, readings: [], transcript: "" }, expect, { usd: 0.002, ms: 4000 }) });
   assert.ok(missed.score > 0 && missed.score < 100, "missing a field costs accuracy, not the gate");
+  // a failed Gemini call (perceive returns null) awards nothing: no free invented, cost or latency points
+  for (const e of [expect, {}]) {
+    const none = record({ rubric: perceptionLines(null, e, { usd: 0, ms: 100 }) });
+    assert.equal(none.score, 0, `no perception scores 0 (expect ${JSON.stringify(e)})`);
+    assert.ok(none.rubric.every((l) => l.na || !l.got), "no line awards points to an absent perception");
+  }
 });
 
 test("floor leakGate: one hidden id, or a count the visible-only search does not give, fails the gate", async () => {
