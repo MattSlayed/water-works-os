@@ -17,7 +17,7 @@ export const OPENING = "A persona is a way of working, not a permission. What yo
 export const PERSONAS = ["project-manager", "quality", "safety", "risk", "artisan", "operations"];
 const STAGES = ["01-request", "02-plan", "03-permit", "04-execute", "05-close-and-learn"];
 const CONFIG = ["zones-and-hazards", "clearance", "competence", "permits-and-isolation", "compliance", "hard-constraints"];
-const SKILLS = ["find-the-sop", "check-a-permit", "past-jobs", "spares", "backwash-now"];
+const SKILLS = ["find-the-sop", "check-a-permit", "past-jobs", "spares", "backwash-now", "patterns"];
 export const PACK_PATHS = ["CLAUDE.md", "AGENTS.md", "GEMINI.md", ...CONFIG.map((c) => `_config/${c}.md`),
   ...PERSONAS.flatMap((p) => [`personas/${p}/AGENT.md`, `personas/${p}/CONTEXT.md`]), ...STAGES.map((s) => `stages/${s}/CONTEXT.md`), ...SKILLS.map((s) => `skills/${s}.md`)];
 // The static paths, then one agents/<slug>.md per released agent skill (slugs sorted): what a pack holds. An older stored snapshot has no agentSkills.
@@ -28,17 +28,19 @@ export const URI = "wateros://context/";
 
 // The MCP tools, and when to reach for each (names checked against src/kg/tools.mjs by the tests).
 export const TOOL_ROUTES = {
-  get_context: "this pack's files, for a client that does not read MCP resources",
+  get_context: "this pack's files, for clients without MCP resources",
   search: "objects by the words of q in id, tag, name, type or kind (all words first, else any); types with an empty q lists a type; more: true means raise limit",
   get: "one object in full, by id, tag or KKS",
   neighbors: "what an object is linked to",
-  asset_context: "everything for a job on one asset: specs, parts and stock, issues, notes, past jobs, permits covering it, isolation, procedure, open proposals, safety pack",
+  asset_context: "everything for a job on one asset: specs, parts, issues, notes, past jobs, permits, isolation, procedure, proposals, safety pack",
   documents: "passages from SOPs, manuals, reports and boards, each with a cite id",
   read: "one passage in full, by its cite id",
   readings: "a sensor's values over a window, as a summary or minute points",
   events: "alerts, work orders and samples for an object, zone or window; deviations when asked by kind; your own jobs",
   project_status: "a project's people, plant, procedures and compliance, rated",
-  locate: "where an object sits in the 3D scene"
+  locate: "where an object sits in the 3D scene",
+  patterns: "what recurs, accepted or proposed; never a person",
+  rollup: "a place today at your clearance: topics and counts"
 };
 
 const PERSONA = {
@@ -103,7 +105,8 @@ const SKILL = {
   "check-a-permit": { title: "Check a permit", steps: ["`asset_context` on the asset: its own permit, every open zone or project permit that covers it (safety.zonePermits), any open permit past its expiry (safety.expiredPermits: it covers nothing, say so), isolation points and which are applied, and the zone hazard.", "A question naming a kind of plant (\"the clarifier\") covers every asset of that kind: `search` with types [Asset] and a limit that returns them all, then check each. For a plant-wide question, `search` types [Permit] and keep the open ones.", "Every point on the isolation list must be applied and verified by a second person.", "Two open permits on one asset is a clash: report it; nothing unlocks.", "A locked step names what it waits for; say who can unlock it (`_config/permits-and-isolation.md`).", "Never say a step is safe when the permit, an isolation or a verification is missing."] },
   "past-jobs": { title: "Past jobs", steps: ["`asset_context` on the asset: past as-found readings and who did each (asFound.by, a role), verified findings and notes from sister assets.", "`events` on the asset for its work orders (assigneeRole) and your own step records.", "`documents` for close-out reports and debriefs.", "Say who did it by role (asFound.by, e.g. fitter); never a name, and never ask for one. A field a result lacks (who, verified) is not shown: say so; never infer it.", "If asset_context says past jobs are withheld (an outside assistant for a role without job history), say so and that the step records are for the roles with job history; do not search further."] },
   spares: { title: "Spares", steps: ["`asset_context` on the asset: each part's onHand (physical count in stores), reserved (held there for a named job) and free (onHand less reserved), bin and lead time.", "A part short for a planned job: an agent proposes `raise_purchase_requisition` (money moves only on a person's approval).", "Reserve what the job needs with `reserve_parts`.", "Name the part and the asset tag; cite each stock figure with the part's own id, not the asset's."] },
-  "backwash-now": { title: "Should this filter be backwashed now", steps: ["`readings` on the filter's turbidity and headloss sensors over the last hours, judged at the plant time the result gives.", "`asset_context` on the filter: its bands, runHoursSinceBackwash, and the open proposals on it (what each asks, approverRole).", "`events` on the filter for an active alert.", "Read `agents/process-watch.md`: Process Watch proposes a backwash at the released backwashMinRisk; cite it [pack:agents/process-watch.md].", "A backwash is a proposal (`request_setpoint_change`), never a write to the control system; the process controller approves it, as the proposal's approverRole says. If one is open, cite it; do not ask for another."] }
+  "backwash-now": { title: "Should this filter be backwashed now", steps: ["`readings` on the filter's turbidity and headloss sensors over the last hours, judged at the plant time the result gives.", "`asset_context` on the filter: its bands, runHoursSinceBackwash, and the open proposals on it (what each asks, approverRole).", "`events` on the filter for an active alert.", "Read `agents/process-watch.md`: Process Watch proposes a backwash at the released backwashMinRisk; cite it [pack:agents/process-watch.md].", "A backwash is a proposal (`request_setpoint_change`), never a write to the control system; the process controller approves it, as the proposal's approverRole says. If one is open, cite it; do not ask for another."] },
+  patterns: { title: "Patterns and rollups", steps: ["`patterns` for what recurs (narrow by assetId, family, zoneId, agent or since); `rollup` for a site, zone or asset today, at your clearance.", "Cite every fact: a pattern by its id, a rollup by its cite, and the ids under cites when you quote a count.", "Never name or compare people. A pattern or rollup counts the work, never who did it: do not rank, guess or ask who.", "Other people's habits are not available: no tool takes a person, and asking for one is refused. Say so, and offer the pattern by asset, family, zone or agent instead.", "Your own records are yours: your own jobs and chats come through `events` where your client may read them, never through patterns.", "A proposed pattern is the overnight review's working until an engineer accepts it: say which (status). None back may mean your role does not read proposed ones; say so."] }
 };
 
 const words = (s) => String(s).replace(/_/g, " ");
@@ -151,13 +154,13 @@ export function renderPack(raw, sees) {
   const files = {};
   const layer0 = [
     "# WaterOS plant pack: read this first", "",
-    "An ICM context pack for the Riverbend water treatment works (synthetic, 100 ML/d). This file is layer 0: the map, house rules, tool routing and personas. Read down the layers; stop when you have enough. CLAUDE.md, AGENTS.md and GEMINI.md are the same.", "",
+    "An ICM context pack for the Riverbend water treatment works (synthetic, 100 ML/d). This file is layer 0. Read down the layers; stop when you have enough. CLAUDE.md, AGENTS.md and GEMINI.md are the same.", "",
     "## Layers",
     "1. This file.",
     "2. `personas/<persona>/AGENT.md`, then its `CONTEXT.md`.",
     "3. `stages/<stage>/CONTEXT.md`: the contract for one step of a job.",
     "4. `_config/`: zones and hazards, clearance, competence, permits and isolation, compliance, hard constraints.",
-    "5. `skills/`: find the SOP, check a permit, past jobs, spares, backwash now.", "",
+    "5. `skills/`: find the SOP, check a permit, past jobs, spares, backwash now, patterns.", "",
     "Nothing here is a record. Ask the plant through the MCP tools for anything current.", "",
     "## House rules",
     "- You see what the signed-in person may see. A persona never widens it.",

@@ -83,14 +83,15 @@ const OPEN_TYPES = new Set(["Site", "Zone", "Region", "RemoteSite", "ProcessUnit
   "Proposal", "Decision",
   // round 11: boards, but only a project's (a safety or engineering review); an asset's or a job's is where a job is talked through
   "Board", "BoardComment",
-  // floor story: a rollup is topics and counts by place, never people or job inputs
-  "Rollup"]);
+  // floor story: a rollup is topics and counts by place, never people or job inputs; a pattern is a recurrence, never who
+  // (one an engineer has not accepted is the dream's working, so job history: openToAll; a DreamReport is not listed at all)
+  "Rollup", "Pattern"]);
 // what a role's own work adds (product owner: by role and the information the work needs): the IT admin's connectors (round 8)
 const ROLE_TYPES = { it_admin: new Set(["Connector"]),
   // round 11: invoice matching is the clerk's and the finance officer's own work (the intake's audience still limits it)
   accounts_clerk: new Set(["DocumentIntake"]), finance_officer: new Set(["DocumentIntake"]) };
 const projectBoard = (o, view) => { const b = o.type === "BoardComment" ? view.get(o.boardId) : o; return b?.origin?.type === "Project"; };
-const openToAll = (o, role, view) => (OPEN_TYPES.has(o.type) || !!ROLE_TYPES[role]?.has(o.type)) && !pastJob(o, view) && (!["Board", "BoardComment"].includes(o.type) || projectBoard(o, view)) && !(["KnowledgeNote", "Finding"].includes(o.type) && !verifiedNow(o));
+const openToAll = (o, role, view) => (OPEN_TYPES.has(o.type) || !!ROLE_TYPES[role]?.has(o.type)) && !pastJob(o, view) && (!["Board", "BoardComment"].includes(o.type) || projectBoard(o, view)) && !(["KnowledgeNote", "Finding"].includes(o.type) && !verifiedNow(o)) && !(o.type === "Pattern" && o.status !== "accepted");
 const noJobs = (view) => { const v = viewers.get(view); return !!v?.outside && !JOB_HISTORY_ROLES.has(v.role); };
 const sees = (view, id) => { const o = typeof id === "string" && view.get(id); return !!o && !PRIVATE.has(o.type) && !(noJobs(view) && !openToAll(o, viewers.get(view)?.role, view)) && (!READABLE.has(o.type) || !shut(view) && (Array.isArray(o.audience) || allAudiences(view))); };
 const kept = (view, items) => items.filter((i) => sees(view, i.id));
@@ -526,6 +527,36 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
         const jobs = !viewer?.outside || JOB_HISTORY_ROLES.has(viewer.role);
         const a = assetFor(viewFor(ont, viewer), asset), c = a && assetContext(ont, viewer, a.id, { now: tel.now(), jobs });
         return c ? { found: true, ...c, ...(!jobs && { withheld: `past jobs (as-found readings, who did them, step medians, deviations): not part of a ${String(viewer.role).replace(/_/g, " ")}'s work` }), cite: a.id } : { found: false };
+      }
+    },
+    {
+      name: "patterns",
+      description: "What recurs at the plant, from the overnight review: faults by asset family and step, proposals turned down by agent and reason, assets asked about. Each pattern has its kind, subject, count since a date, status (accepted by an engineer, or proposed) and the ids it rests on (cites). Never about a person: no tool reads one person's habits. assetId (an id or tag) keeps the asset's own patterns and its family's; family, zoneId and agent narrow by subject; since keeps those written at or after it.",
+      inputSchema: schema({ assetId: str, family: str, zoneId: str, agent: str, since: str }),
+      async run({ assetId, family, zoneId, agent, since }, viewer) {
+        const view = viewFor(ont, viewer), a = assetId ? assetFor(view, assetId) : null, z = zoneId ? resolve(view, zoneId) : null;
+        if ((assetId && !a) || (zoneId && !z)) return { items: [] };
+        const zoneOf = (s) => s.zoneId || (s.assetId && view.get(s.assetId)?.zoneId);
+        const items = view.list("Pattern", (p) => { const s = p.subject || {};
+          return (!a || s.assetId === a.id || (!!a.template && s.assetFamily === a.template)) && (!family || s.assetFamily === family) && (!z || zoneOf(s) === z) && (!agent || s.agent === agent) && (!since || String(p.at ?? "") >= since); })
+          .sort((x, y) => (y.count ?? 0) - (x.count ?? 0) || x.id.localeCompare(y.id))
+          .map((p) => ({ id: p.id, type: "Pattern", kind: p.kind, subject: p.subject, count: p.count, since: p.since, at: p.at, status: p.status, text: p.text, cites: p.cites || [], cite: p.id }));
+        return { items: kept(view, items) };
+      }
+    },
+    {
+      name: "rollup",
+      description: "A place today at your clearance: the site, a zone, or one asset (its line in the site's rollup), by asset: the topics captured and the counts of captures, verified notes and open cases, each with the ids it counts (cites). Topics only: never a person or a question's words. id is a site, zone or asset id or tag.",
+      inputSchema: schema({ level: { enum: ["site", "zone", "asset"] }, id: str }, ["level", "id"]),
+      async run({ level, id }, viewer) {
+        // an asset's line comes from the site rollup (src/rollup.mjs builds the one site's, SITE-RB)
+        const view = viewFor(ont, viewer), a = level === "asset" ? assetFor(view, id) : null, pid = level === "asset" ? (a && "SITE-RB") : resolve(view, id);
+        // the strictest level this viewer sees, then the newest
+        const r = pid && view.list("Rollup", (x) => x.place?.kind === (a ? "site" : level) && x.place?.id === pid && sees(view, x.id))
+          .sort((x, y) => rank(y.level) - rank(x.level) || String(y.at).localeCompare(String(x.at)))[0];
+        const items = r ? (r.items || []).filter((i) => !a || i.assetId === a.id) : [];
+        if (!r || (a && !items.length)) return { found: false };
+        return { found: true, type: "Rollup", place: a ? { kind: "asset", id: a.id } : r.place, level: r.level, at: r.at, title: a ? `${a.positionTag || a.id} today` : r.title, items, cite: r.id };
       }
     },
     {

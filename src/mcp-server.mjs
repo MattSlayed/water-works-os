@@ -79,6 +79,9 @@ export async function handleMcp(req, res, { tools, viewer, resources = NO_RESOUR
     // a tool the viewer may not see answers exactly like one that does not exist
     if (!tool) return fail(res, 200, id, -32602, `Unknown tool: ${String(params?.name).slice(0, 80)}`);
     onUse?.("tools/call", tool.name);
+    // a closed schema refuses what it does not name (a personId on patterns), rather than running without it
+    const extra = tool.inputSchema?.additionalProperties === false && Object.keys(params.arguments ?? {}).find((k) => !Object.hasOwn(tool.inputSchema.properties ?? {}, k));
+    if (extra) return fail(res, 200, id, -32602, `${tool.name} takes no ${String(extra).slice(0, 40)}`);
     try {
       const out = await tool.run(params.arguments ?? {}, viewer);
       const text = JSON.stringify(plantTime && out && typeof out === "object" && !Array.isArray(out) ? { plantTime: plantTime(), ...out } : out);
