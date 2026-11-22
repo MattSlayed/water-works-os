@@ -28,7 +28,7 @@ export const URI = "wateros://context/";
 
 // The MCP tools, and when to reach for each (names checked against src/kg/tools.mjs by the tests).
 export const TOOL_ROUTES = {
-  get_context: "this pack's files, for a client that does not read MCP resources",
+  get_context: "this pack's files, for a client without MCP resources",
   search: "objects by the words of q in id, tag, name, type or kind (all words first, else any); types with an empty q lists a type; more: true means raise limit",
   get: "one object in full, by id, tag or KKS",
   neighbors: "what an object is linked to",
@@ -100,10 +100,10 @@ const STAGE = {
 
 const SKILL = {
   "find-the-sop": { title: "Find the SOP", steps: ["`asset_context` on the asset: its released procedure, steps, hazards and expected minutes.", "`documents` with the asset and a few words of the task, for SOP and manual passages.", "`read` the passage you will quote, by its cite id.", "Quote the procedure version; a job follows the version released when it started."], extra: "procedures" },
-  "check-a-permit": { title: "Check a permit", steps: ["`asset_context` on the asset: its own permit, every open zone or project permit that covers it (safety.zonePermits), any open permit past its expiry (safety.expiredPermits: it covers nothing, say so), isolation points and which are applied, and the zone hazard.", "A question naming a kind of plant (\"the clarifier\") covers every asset of that kind: `search` with types [Asset] and a limit that returns them all, then check each. For a plant-wide question, `search` types [Permit] and keep the open ones.", "Every point on the isolation list must be applied and verified by a second person.", "Two open permits on one asset is a clash: report it; nothing unlocks.", "A locked step names what it waits for; say who can unlock it (`_config/permits-and-isolation.md`).", "Never say a step is safe when the permit, an isolation or a verification is missing."] },
+  "check-a-permit": { title: "Check a permit", steps: ["`asset_context` on the asset: its own permit, every open zone or project permit that covers it (safety.zonePermits), any open permit past its expiry (safety.expiredPermits: it covers nothing, say so; the work it was for, its project and isolation points, waits until it is renewed or closed, but other work in its zone is not banned because of it and stands on its own permits), isolation points and which are applied, and the zone hazard.", "A question naming a kind of plant (\"the clarifier\") covers every asset of that kind: `search` with types [Asset] and a limit that returns them all, then check each. For a plant-wide question, `search` types [Permit] and keep the open ones.", "Every point on the isolation list must be applied and verified by a second person.", "Two open permits on one asset is a clash: report it; nothing unlocks.", "A locked step names what it waits for; say who can unlock it (`_config/permits-and-isolation.md`).", "Never say a step is safe when the permit, an isolation or a verification is missing."] },
   "past-jobs": { title: "Past jobs", steps: ["`asset_context` on the asset: past as-found readings and who did each (asFound.by, a role), verified findings and notes from sister assets.", "`events` on the asset for its work orders (assigneeRole) and your own step records.", "`documents` for close-out reports and debriefs.", "Say who did it by role (asFound.by, e.g. fitter); never a name, and never ask for one. A field a result lacks (who, verified) is not shown: say so; never infer it.", "If asset_context says past jobs are withheld (an outside assistant for a role without job history), say so and that the step records are for the roles with job history; do not search further."] },
   spares: { title: "Spares", steps: ["`asset_context` on the asset: each part's onHand (physical count in stores), reserved (held there for a named job) and free (onHand less reserved), and bin and lead time where the stock is a stores item (stock.source StockItem); a count kept on the Part has neither, so say so and never guess an arrival.", "A part short for a planned job: an agent proposes `raise_purchase_requisition` (money moves only on a person's approval).", "Reserve what the job needs with `reserve_parts`.", "Name the part and the asset tag; cite each stock figure with the part's own id, not the asset's."] },
-  "backwash-now": { title: "Should this filter be backwashed now", steps: ["`readings` on the filter's turbidity and headloss sensors over the last hours, judged at the plant time the result gives.", "`asset_context` on the filter: its bands, runHoursSinceBackwash, and the open proposals on it (what each asks, approverRole).", "`events` on the filter for an active alert.", "Read `agents/process-watch.md`: Process Watch proposes a backwash at the released backwashMinRisk; cite it [pack:agents/process-watch.md].", "A backwash is a proposal (`request_setpoint_change`), never a write to the control system; the process controller approves it, as the proposal's approverRole says. If one is open, cite it; do not ask for another."] }
+  "backwash-now": { title: "Should this filter be backwashed now", steps: ["`readings` on `SEN-<filter tag>-turb` and `SEN-<filter tag>-headloss` (e.g. SEN-F07-turb for filter F07) over the last 6 h; leave `to` off (it clamps to the plant clock) and judge at the plant time the result gives. If those ids find nothing, asset_context on the filter lists its sensors.", "`asset_context` on the filter: its bands, runHoursSinceBackwash, and the open proposals on it (what each asks, approverRole).", "`events` on the filter for an active alert.", "Read `agents/process-watch.md`: Process Watch proposes a backwash at the released backwashMinRisk; cite it [pack:agents/process-watch.md].", "A backwash is a proposal (`request_setpoint_change`), never a write to the control system; the process controller approves it, as the proposal's approverRole says. If one is open, cite it; do not ask for another."] }
 };
 
 const words = (s) => String(s).replace(/_/g, " ");
@@ -150,23 +150,23 @@ export function renderPack(raw, sees) {
   const files = {};
   const layer0 = [
     "# WaterOS plant pack: read this first", "",
-    "An ICM context pack for the Riverbend water treatment works (synthetic, 100 ML/d). This file is layer 0: the map, house rules, tool routing and personas. Read down the layers; stop when you have enough. CLAUDE.md, AGENTS.md and GEMINI.md are the same.", "",
+    "An ICM context pack for the Riverbend water treatment works (synthetic, 100 ML/d). This file is layer 0. Read down the layers; stop when you have enough. CLAUDE.md, AGENTS.md and GEMINI.md are the same.", "",
     "## Layers",
     "1. This file.",
     "2. `personas/<persona>/AGENT.md`, then its `CONTEXT.md`.",
     "3. `stages/<stage>/CONTEXT.md`: the contract for one step of a job.",
-    "4. `_config/`: zones and hazards, clearance, competence, permits and isolation, compliance, hard constraints.",
+    "4. `_config/`: zones, clearance, competence, permits, compliance, hard constraints.",
     "5. `skills/`: find the SOP, check a permit, past jobs, spares, backwash now.", "",
-    "Nothing here is a record. Ask the plant through the MCP tools for anything current.", "",
+    "Nothing here is a record: ask the MCP tools for anything current.", "",
     "## House rules",
     "- You see what the signed-in person may see. A persona never widens it.",
     "- People are labels. Never ask for, guess or repeat a name.",
-    "- Plant control is never written. Changes go in as proposals a person approves.",
-    "- Cite every fact in square brackets with the cite of the tool item it came from: [ID] or [ID#chunk]; several ids in one bracket, comma-separated, or in separate brackets.",
-    "- Each bullet and table row carries its own cite (a heading's cite does not cover its bullets), summaries and proposals too.",
+    "- Plant control is never written: changes are proposals a person approves.",
+    "- Cite every fact in square brackets with its tool item's cite: [ID] or [ID#chunk]; several ids comma-separated.",
+    "- One cite per factual sentence; a cite on a later sentence does not cover an earlier one: each sentence of a bullet or table row, the opening or summary sentence, an estimate (cite its sources), each proposal. A heading's cite covers no bullet.",
     "- A rule from this pack is cited by its file, e.g. [pack:_config/hard-constraints.md].",
-    "- Dates are plant time (plantTime in every tool result): judge due or late against it, never today's date.",
-    "- Not found may mean hidden from this person. Say so; never guess.", "",
+    "- Dates are plant time (plantTime in every tool result): judge due or late by it, never today's date. Cite it by that field: [plant time 2026-10-14 07:32].",
+    "- Not found may mean hidden from you: say so, never guess. A \"no record found\" cites the object or asset that was searched.", "",
     "## Plant map",
     `Zones you can see: ${zones.map((z) => `${z.id} ${z.name}`).join("; ")}. Hazards in \`_config/zones-and-hazards.md\`.`, "",
     "## Tool routing",
@@ -230,7 +230,7 @@ export function renderPack(raw, sees) {
       "- Competence: trade and zone hazard competence for any job it plans or checks (`_config/competence.md`).",
       "- Clearance: it reads only what the signed-in person sees (`_config/clearance.md`).", "",
       "## Agents it mirrors", ...d.agents.filter((n) => agents.has(n)).map((n) => `- ${n}: ${agents.get(n).purpose}.`), "",
-      "## Output contract", d.output, "Every fact carries its cite in [brackets]: on each line, bullet and table row, the summary and proposals included. Changes are proposals for a person; say which role approves.", ""].join("\n");
+      "## Output contract", d.output, "Every fact carries its cite in [brackets], per factual sentence; a cite on a later sentence does not cover an earlier one: the opening or summary sentence, each sentence of a bullet or table row, a computed estimate and each proposal included. Changes are proposals for a person; say which role approves.", ""].join("\n");
     files[`personas/${p}/CONTEXT.md`] = [`# ${d.title}: context`, "", "## Questions it handles", ...d.asks.map((q) => `- ${q}`), "",
       "## Read on entry", ...d.stages.map((s) => `- \`stages/${s}/CONTEXT.md\`: ${STAGE[s].title.toLowerCase()}`), ...d.skills.map((s) => `- \`skills/${s}.md\``), "",
       "Stop reading when the question is answered; go to `_config/` only for the rule you need.", ""].join("\n");
