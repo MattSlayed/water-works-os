@@ -412,6 +412,9 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
 
   // A PlantModel's cells describe every zone; the generic routes give its summary only (cells come from /api/plant/models/:id, pruned).
   const shown = (o) => (o && o.type === "PlantModel" ? modelSummary(o) : o);
+  // who may play a capture's raw recording or photo, and read its file name: its contributor, or an engineer or above who
+  // can see the note it belongs to (the verifier) and is cleared for the Media record itself; never an archived one
+  const mayPlay = (v, md) => md?.type === "Media" && md.state === "live" && (md.contributorId === v.id || (rank(v.clearance) >= rank("engineer") && rank(v.clearance) >= rank(md.minClearance) && !!md.noteId && !!ont.view(v).get(md.noteId)));
   // an open proposal says whether this viewer may answer it and, as a role, who approves it (fix wave 2, U1)
   const mayResolve = (v) => (p) => ({ ...p, canResolve: p.state === "open" && actions.canResolve(p, v), approverRole: approverRole(ont, p) });
   function objectPayload(v, id) {
@@ -911,7 +914,9 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
         id: n.id, text: n.text, status: n.status, sourceTag: n.assetId ? tag(n.assetId) : null, step: n.step ?? null, procedureId: n.procedureId || null, at: n.at,
         author: ont.get(n.authorId)?.name || n.authorLabel || null, group: !n.verified ? "verify" : isStale(n, now) ? "due" : "verified",
         scope: n.scope ? noteScopeText(view.get, n) : null, reach: n.reach ? n.reach.filter((id) => view.get(id)).length : null,
-        scopes: ["asset", "family", "site"].filter((s) => s === "site" || (n.assetId && (s === "asset" || view.get(n.assetId)?.template))).map((s) => [s, noteScopeText(view.get, n, s)])
+        scopes: ["asset", "family", "site"].filter((s) => s === "site" || (n.assetId && (s === "asset" || view.get(n.assetId)?.template))).map((s) => [s, noteScopeText(view.get, n, s)]),
+        // a capture's provenance: its transcript, and each file by name with playback only for whom the raw route serves
+        ...(n.source === "capture" ? { transcript: n.transcript ?? null, media: (n.mediaIds || []).map((id) => ont.get(id)).filter((md) => md?.type === "Media").map((md) => { const raw = mayPlay(v, md); return { id: md.id, name: raw ? md.name : null, contentType: md.contentType, raw }; }) } : {})
       }));
       return { findings: view.list("Finding", (f) => f.state !== "withdrawn"), feedback: view.list("Feedback"), notes, corrections: view.list("Correction"), issues: view.list("Issue", (i) => !["done", "dropped"].includes(i.state)), canVerify: rank(v.clearance) >= rank("engineer") };
     }],
@@ -1120,8 +1125,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       const raw = req.method === "GET" && url.pathname.match(/^\/api\/media\/([^/]+)\/raw$/);
       if (raw) {
         const v = capLevel(await viewerOf(req, url), url), md = ont.get(decodeURIComponent(raw[1]));
-        const may = md?.type === "Media" && md.state === "live" && (md.contributorId === v.id || (rank(v.clearance) >= rank("engineer") && rank(v.clearance) >= rank(md.minClearance) && !!md.noteId && !!ont.view(v).get(md.noteId)));
-        const bytes = may && media.read(md.sha);
+        const bytes = mayPlay(v, md) && media.read(md.sha);
         if (!bytes) throw new HttpError(404, "not found");
         res.writeHead(200, { "content-type": md.contentType, "content-length": bytes.length, "cache-control": "private, no-store", "x-content-type-options": "nosniff", "content-security-policy": "sandbox" });
         return res.end(bytes);
