@@ -127,7 +127,13 @@ test("a question about another person's habits gets no person-level data", async
     assert.ok(!Object.keys(t.inputSchema.properties).some((k) => /person|who|user|author/i.test(k)), `${name} takes no person`);
   }
   const r = await mcp(MW, "tools/call", { name: "patterns", arguments: { personId: "P-030" } });
-  assert.equal(r.json.error?.code, -32602, "personId is refused, not ignored");
+  // a tool execution error the model can correct, not a protocol failure; -32602 stays for unknown tools
+  assert.equal(r.json.error, undefined);
+  assert.equal(r.json.result?.isError, true, "personId is refused, not ignored");
+  assert.deepEqual(r.json.result.content, [{ type: "text", text: "patterns takes no personId" }], "no items or data come back");
   assert.doesNotMatch(JSON.stringify(r.json), /P-030/);
-  assert.equal((await mcp(MW, "tools/call", { name: "rollup", arguments: { level: "site", id: "SITE-RB", personId: "P-030" } })).json.error?.code, -32602);
+  const roll = (await mcp(MW, "tools/call", { name: "rollup", arguments: { level: "site", id: "SITE-RB", personId: "P-030" } })).json;
+  assert.equal(roll.result?.isError, true);
+  assert.deepEqual(roll.result.content, [{ type: "text", text: "rollup takes no personId" }]);
+  assert.doesNotMatch(JSON.stringify(roll), /P-030/);
 });
