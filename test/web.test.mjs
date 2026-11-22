@@ -773,3 +773,25 @@ test("the Knowledge Hub shows a capture's transcript and file name, and the raw 
     assert.ok(js.includes("/raw?as="), "the playback link carries the acting person");
   } finally { s2.close(); }
 });
+
+test("the console's site rollup comes from a REST read that writes no audit row, not from /mcp", async () => {
+  const { buildRollups } = await import("../src/rollup.mjs");
+  const sys = createSystem({ seed: 7 });
+  buildRollups(sys.ont, { at: sys.tel.now() });
+  const s2 = createServer(sys);
+  await new Promise((r) => s2.listen(0, r));
+  try {
+    const b2 = `http://127.0.0.1:${s2.address().port}`;
+    const before = sys.audit.all().length;
+    const get = async (who) => (await fetch(`${b2}/api/rollup?level=site&id=SITE-RB`, { headers: { "x-acting-user": who } })).json();
+    const r1 = await get("P-012"), r2 = await get("P-012"); // two console renders
+    assert.equal(r1.found, true);
+    assert.equal(r1.level, "operator", "the strictest level the viewer sees, as the rollup tool picks");
+    assert.deepEqual(r2, r1);
+    assert.equal(sys.audit.all().length, before, "a console refresh adds no audit row");
+    assert.equal((await get("P-001")).level, "manager");
+    const js = await (await fetch(`${b2}/app.js`)).text();
+    const shift = js.slice(js.indexOf("async function shiftHtml"), js.indexOf("// ---------- Ask:"));
+    assert.ok(shift.includes("/api/rollup?level=site&id=SITE-RB") && !shift.includes("kg("), "the shift block never goes through /mcp");
+  } finally { s2.close(); }
+});

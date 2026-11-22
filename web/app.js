@@ -153,8 +153,8 @@ function bindWithdraw(el, done = () => {}) {
 }
 // the start-of-shift block: last night's dream (engineer and up see it) and the site rollup at the viewer's level
 async function shiftHtml() {
-  // the rollup through the KG tool the assistants use: the strictest level this viewer sees, then the newest
-  const [reports, roll] = await Promise.all([api("/api/objects?type=DreamReport").catch(() => []), kg("rollup", { level: "site", id: "SITE-RB" }).catch(() => null)]);
+  // the rollup tool's own lookup (the strictest level this viewer sees, then the newest), over REST: /mcp audits each call
+  const [reports, roll] = await Promise.all([api("/api/objects?type=DreamReport").catch(() => []), api("/api/rollup?level=site&id=SITE-RB").catch(() => null)]);
   const d = reports.sort((a, b) => String(b.at).localeCompare(String(a.at)))[0], site = roll?.found ? roll : null;
   const dream = d ? `<p>Last night's dream: ${(d.written || []).length} written · ${(d.merged || []).length} merged · ${(d.items || []).filter((i) => i.state === "open").length} for a person · ${esc(d.dropped || 0)} dropped <a href="#/agents">Review</a></p>` : "";
   return `${dream}${rollupHtml(site, esc)}`;

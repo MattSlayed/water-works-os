@@ -768,6 +768,9 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       if (!c.found) throw new HttpError(404, "not found");
       return c;
     }],
+    // the console's start of shift: the rollup tool itself at the caller's view, but not through /mcp, whose every call is an
+    // audited outside-client row; the console re-renders on each SSE event
+    ["GET", /^\/api\/rollup$/, (v, m, url) => kgTools.find((t) => t.name === "rollup").run({ level: url.searchParams.get("level"), id: url.searchParams.get("id") }, v)],
     ["GET", /^\/api\/workorders\/([^/]+)\/brief$/, (v, m) => {
       const view = ont.view(v), id = decodeURIComponent(m[1]), b = jobBrief(view, id, { now: tel.now(), jobs: pastJobs(ont, view, view.get(id)?.assetId) });
       if (!b) throw new HttpError(404, "not found");
