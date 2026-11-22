@@ -50,7 +50,7 @@ const fromJob = (o) => !!(o.workOrderId || o.executionId || o.debriefId || o.par
 // (review round 7: process controllers and the safety officer lost them)
 const NOT_JOB = new Set(["WorkOrder", "Permit", "PermitRequest", "Sample", "HseEvent"]);
 // verified and still standing: a withdrawn note keeps its verified record, but it is no longer plant knowledge (round 8)
-const verifiedNow = (o) => !!o.verified && o.state !== "withdrawn" && o.status !== "deprecated";
+export const verifiedNow = (o) => !!o.verified && o.state !== "withdrawn" && o.status !== "deprecated";
 // a reading on a part: a dimension against the part's band needs a strip-down, so it is a job's, linked or not (round 10)
 const partReading = (o, view) => o.type === "Reading" && view.get(o.targetId)?.type === "Part";
 const pastJob = (o, view) => o.type === "AsFound" || o.type === "Deviation" || partReading(o, view)

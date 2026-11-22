@@ -4,6 +4,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createSystem } from "../src/system.mjs";
 import { buildRollups } from "../src/rollup.mjs";
+import { createKgTools } from "../src/kg/tools.mjs";
+import { createMemoryBackend } from "../src/kg/backend-memory.mjs";
 
 for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WWOS_LLM", "WWOS_LLM_PROVIDER", "WWOS_GEMINI_API_KEY", "WWOS_GEMINI_PROVIDER", "WWOS_EMBED_URL"]) delete process.env[k];
 
@@ -32,7 +34,8 @@ test("Z07 today at supervisor lists HLP-B topics with counts", () => {
   assert.ok(ids.includes(r.id));
   assert.deepEqual([r.type, r.place, r.level, r.minClearance, r.at], ["Rollup", { kind: "zone", id: "Z07" }, "supervisor", "supervisor", AT]);
   const it = r.items.find((i) => i.assetId === hlpB.id);
-  assert.ok(it.topics.some((t) => t.startsWith("soft foot")), JSON.stringify(it.topics));
+  // topics come from the verified note only; the candidate capture KN-RB1 still counts but lends no words (R2)
+  assert.ok(it.topics.some((t) => t.includes("soft foot")) && !it.topics.some((t) => t.includes("shimm")), JSON.stringify(it.topics));
   assert.deepEqual([it.captures, it.verified, it.cases], [1, 1, 1]);
   assert.deepEqual([...it.cites].sort(), ["ISS-RB1", "KN-RB1", "KN-RB2"]);
   assert.ok(ont.get(`ROL-manager-SITE-RB-${DAY}`).items.some((i) => i.assetId === hlpB.id), "the works manager sees the same across the site");
@@ -69,4 +72,17 @@ test("rebuilding the same day upserts, not duplicates", () => {
   assert.equal(ont.list("Rollup").length, count);
   assert.equal(ont.get(`ROL-supervisor-Z07-${DAY}`).items.find((i) => i.assetId === hlpB.id).captures, 2);
   assert.equal(sys.audit.all().slice(rows).filter((a) => a.action === "build_rollups").length, 1);
+});
+
+test("an outside viewer without job history reads a rollup with no topic from a candidate capture (R2)", async () => {
+  buildRollups(ont, { at: AT });
+  const tools = createKgTools({ backend: createMemoryBackend(sys), ont, tel: sys.tel }), p = ont.get("P-012");
+  const outside = { id: p.id, kind: "person", role: p.role, clearance: p.clearance, outside: { clientId: "c", private: false } };
+  const r = await tools.find((t) => t.name === "get").run({ id: `ROL-operator-SITE-RB-${DAY}` }, outside);
+  assert.ok(r.found, "the rollup itself stays open to every role");
+  const s = JSON.stringify(r.item).toLowerCase();
+  // KN-RB1 and KN-RB3 are candidate captures, which this viewer cannot fetch; KN-RB2 is verified and stays
+  for (const w of ["shimm", "drive", "coupl", "rattl"]) assert.ok(!s.includes(w), `the rollup leaks "${w}" from a candidate note: ${r.item.text}`);
+  assert.ok(s.includes("soft foot recur"), r.item.text);
+  assert.equal((await tools.find((t) => t.name === "get").run({ id: "KN-RB1" }, outside)).found, false);
 });
