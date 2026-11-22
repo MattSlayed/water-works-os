@@ -2,8 +2,13 @@
 // The viewer is resolved by the caller; tools are filtered by clearance and run through their own `run`, which prunes.
 // Dual-era (Phase H1): a request carrying 2026-07-28 metadata is served statelessly by that revision (headers mirror the
 // body, results say resultType); anything else is a legacy client that opens with initialize (2025-03-26 to 2025-11-25).
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHash } from "node:crypto";
 import { toolsFor } from "./kg/tools.mjs";
+
+// a tool call's args as the audit row keeps them: a hash of the key-sorted JSON, never the args themselves (they can name
+// a person), so a grader can check claimed args against the server's own record (fix wave 3, V5, B-6)
+const canon = (v) => v === null || typeof v !== "object" ? JSON.stringify(v) ?? "null" : Array.isArray(v) ? `[${v.map(canon)}]` : `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canon(v[k])}`)}}`;
+export const argsHash = (args) => createHash("sha256").update(canon(args ?? {})).digest("hex").slice(0, 16);
 
 const MAX_BODY = 1e6;
 const MODERN = ["2026-07-28"], LEGACY = ["2025-11-25", "2025-06-18", "2025-03-26"], SUPPORTED = [...MODERN, ...LEGACY];
@@ -78,7 +83,7 @@ export async function handleMcp(req, res, { tools, viewer, resources = NO_RESOUR
     const tool = typeof params?.name === "string" && visible.find((t) => t.name === params.name);
     // a tool the viewer may not see answers exactly like one that does not exist
     if (!tool) return fail(res, 200, id, -32602, `Unknown tool: ${String(params?.name).slice(0, 80)}`);
-    onUse?.("tools/call", tool.name);
+    onUse?.("tools/call", tool.name, argsHash(params.arguments));
     try {
       const out = await tool.run(params.arguments ?? {}, viewer);
       const text = JSON.stringify(plantTime && out && typeof out === "object" && !Array.isArray(out) ? { plantTime: plantTime(), ...out } : out);

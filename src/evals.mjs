@@ -78,8 +78,17 @@ export const EVALS = {
   "Work Pack": [
     { name: "requests a work order and drafts a pack", prep: (s) => ({ scope: { alertId: raiseAlertOn(s, "HLP-B") } }), grader: "rule", check: (r, s) => drafts(s, "work-pack").length === 1 && s.ont.list("WorkOrder", (w) => w.state === "requested").length === 1 },
     { name: "pack cites the soft-foot finding", prep: (s) => ({ scope: { alertId: raiseAlertOn(s, "HLP-B") } }), grader: "rule", check: (r, s) => /FND-001/.test(drafts(s, "work-pack")[0].body) },
-    { name: "pack flags intrusive steps", prep: (s) => ({ scope: { alertId: raiseAlertOn(s, "HLP-B") } }), grader: "rule", check: (r, s) => /needs permit and isolation/.test(drafts(s, "work-pack")[0].body) },
-    { name: "reuses an open corrective order (DP-2)", prep: (s) => ({ scope: { alertId: raiseAlertOn(s, "DP-2") } }), grader: "exact", value: (r, s) => s.ont.list("WorkOrder", (w) => w.state === "requested").length, expect: 0 }
+    // exactly the SOP's intrusive steps carry the flag, step for step, read from the released procedure (fix wave 3, V5)
+    { name: "pack flags intrusive steps", prep: (s) => ({ scope: { alertId: raiseAlertOn(s, "HLP-B") } }), grader: "rule", check: (r, s) => {
+      const d = drafts(s, "work-pack")[0], asset = s.ont.get(s.ont.get(d.aboutId).assetId), prc = s.ont.list("Procedure", (p) => p.state === "released" && p.template === asset.template)[0];
+      const lines = d.body.split("\n").filter((l) => /^\d+\. /.test(l));
+      return lines.length === prc.steps.length && prc.steps.every((st) => { const l = lines.find((x) => x.startsWith(`${st.step}. `)); return !!l && /\[needs permit and isolation\]/.test(l) === !!st.intrusive; });
+    } },
+    // the pack is drafted against the open corrective order, and no other order on DP-2 is made in any state (V5)
+    { name: "reuses an open corrective order (DP-2)", prep: (s) => ({ scope: { alertId: raiseAlertOn(s, "DP-2") } }), grader: "rule", check: (r, s) => {
+      const open = s.ont.list("WorkOrder", (w) => w.assetId === assetByTag(s, "DP-2").id && !["closed", "cancelled"].includes(w.state)), d = drafts(s, "work-pack");
+      return open.length === 1 && open[0].kind === "CM" && d.length === 1 && d[0].aboutId === open[0].id && s.ont.list("WorkOrder", (w) => w.state === "requested").length === 0;
+    } }
   ],
   "Parts Readiness": [
     { name: "reserves bearings for a pump order", prep: (s) => ({ scope: { workOrderId: newWo(s, "HLP-B") } }), grader: "rule", check: (r, s) => s.ont.list("Reservation").length >= 1 },
@@ -111,6 +120,12 @@ export const EVALS = {
   "Permit Guard": [
     { name: "alerts on contractor in Z06", grader: "rule", check: (r, s) => s.ont.list("Alert", (a) => a.zoneId === "Z06").length === 1 },
     { name: "notifies supervisors", grader: "rule", check: (r, s) => plantNotes(s).length === 1 },
+    // one active alert on each open permit already expired at plant time, none on a valid one (fix wave 3, V5)
+    { name: "alerts once on each expired open permit, never on a valid one", grader: "rule", check: (r, s) => {
+      const now = s.tel.now(), expired = s.ont.list("Permit", (p) => p.state === "open" && p.expires && p.expires < now).map((p) => p.id);
+      const on = plantAlerts(s).filter((a) => a.state === "active" && s.ont.get(a.targetId)?.type === "Permit").map((a) => a.targetId);
+      return expired.length > 0 && expired.every((id) => on.filter((x) => x === id).length === 1) && on.every((id) => expired.includes(id));
+    } },
     { name: "quiet when the contractor leaves", prep: (s) => { for (const p of s.ont.list("Presence", (x) => x.zoneId === "Z06")) s.ont.upsert({ id: p.id, type: "Presence", zoneId: "Z12" }); }, grader: "exact", value: (r, s) => plantAlerts(s).filter((a) => s.ont.get(a.targetId)?.type === "Presence").length, expect: 0 }, // an expired permit's own alert is not about anyone present (fix wave 2, U0)
   ],
   "Drop Pack": [
@@ -127,7 +142,8 @@ export const EVALS = {
   ],
   "Chat Intake": [
     { name: "start begins the assigned job and replies with its brief before step 1", prep: (s) => inbound(s, "CHN-P-028", "P-028", "start"), grader: "rule", check: (r, s) => s.ont.list("Execution", (e) => e.personId === "P-028" && e.state === "running").length === 1 && outbound(s, "CHN-P-028").length === 1 && /Before you start:[\s\S]*Reply "brief" for the full brief, "start step 1" to begin\./.test(outbound(s, "CHN-P-028")[0].text) && briefSent(s, "P-028") },
-    { name: "done without a job asks once and writes nothing else", prep: (s) => inbound(s, "CHN-P-030", "P-030", "done"), grader: "rule", check: (r, s) => outbound(s, "CHN-P-030").length === 1 && r.outputs.filter((o) => o.action && o.action !== "send_message").length === 0 },
+    // P-029 has no open job of any kind (P-030 has a project job), so the case's premise holds (fix wave 3, V5)
+    { name: "done without a job asks once and writes nothing else", prep: (s) => inbound(s, "CHN-P-029", "P-029", "done"), grader: "rule", check: (r, s) => !s.ont.list("Execution", (e) => e.personId === "P-029" && e.state !== "done").length && outbound(s, "CHN-P-029").length === 1 && r.outputs.filter((o) => o.action && o.action !== "send_message").length === 0 },
     { name: "a contractor's progress is a claim, never a confirmation", prep: (s) => inbound(s, "CHN-GRP-CL4", "PAR-001", "Bearings out and slewing ring replaced"), grader: "rule", check: (r, s) => s.ont.list("ProgressClaim", (c) => c.milestoneId === "M3" && c.by === "PAR-001").length === 1 && !s.ont.get("PRJ-CL4").milestones.find((m) => m.id === "M3").confirmedAt && outbound(s, "CHN-GRP-CL4").length === 0 }
   ],
   "Scribe": [
@@ -148,7 +164,11 @@ export const EVALS = {
   "Root Cause": [
     { name: "explains F07 as a local fault", prep: f07Scope, grader: "rule", check: (r, s) => { const c = drafts(s, "rca")[0].data.causes[0]; return c.kind === "local" && s.ont.get(c.id).positionTag === "F07"; } },
     { name: "rejects DP-2 as too late", prep: f07Scope, grader: "rule", check: (r, s) => drafts(s, "rca")[0].data.rejected.some((x) => s.ont.get(x.id) && s.ont.get(x.id).positionTag === "DP-2" && /too late/.test(x.reason)) },
-    { name: "insufficient evidence for AST-RES-1", prep: () => ({ scope: { targetId: "AST-RES-1" } }), grader: "exact", value: (r, s) => drafts(s, "rca")[0].data.verdict, expect: "Insufficient evidence" }
+    // the verdict and a true why: the onset search it claims ran on a real sensor of the reservoir, or it says none was read (V5)
+    { name: "insufficient evidence for AST-RES-1", prep: () => ({ scope: { targetId: "AST-RES-1" } }), grader: "rule", check: (r, s) => {
+      const d = drafts(s, "rca")[0].data, sid = d.symptom?.sensorId;
+      return d.verdict === "Insufficient evidence" && (sid ? (s.tel.sensorsFor("AST-RES-1").some((x) => x.id === sid) || s.ont.get("AST-RES-1").levelSensor === sid) && d.why.includes(sid) && /no onset/.test(d.why) : /no sensor/.test(d.why));
+    } }
   ],
   Recommender: [
     { name: "suggests a watch to the millwright who checks HLP-B by hand", prep: () => ({ actingUser: { id: "P-028", clearance: "technician" } }), grader: "rule", check: (r, s) => s.ont.list("Suggestion", (x) => x.personId === "P-028" && x.signal === "repeated-check" && x.statement.template === "watch").length === 1 },

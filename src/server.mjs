@@ -1047,7 +1047,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
         if (!mcpAuth && !iap && !["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.localAddress)) throw new HttpError(403, "x-acting-user is trusted on a loopback connection only: set WWOS_MCP_ISSUER to serve outside clients");
         const v = mcpAuth ? await outsideViewer(req) : await viewerOf(req, null);
         // each call and read is audited as the persona; the carve-out keeps no state, so it logs the row too (Cloud Logging)
-        const onUse = (kind, ref) => { const row = audit.append({ actor: v.id, actorKind: "mcp-client", signedIn: v.signedIn ?? null, clientId: v.outside?.clientId ?? null, action: `mcp.${kind}`, ref }); if (mcpOnly) console.log(JSON.stringify({ mcpAudit: row })); };
+        const onUse = (kind, ref, argsHash) => { const row = audit.append({ actor: v.id, actorKind: "mcp-client", signedIn: v.signedIn ?? null, clientId: v.outside?.clientId ?? null, action: `mcp.${kind}`, ref, ...(argsHash && { argsHash }) }); if (mcpOnly) console.log(JSON.stringify({ mcpAudit: row })); };
         const stepUp = (r, scope) => { const e = mcpAuth.stepUp(scope); r.writeHead(e.status, { "content-type": "application/json", ...e.headers }); r.end(JSON.stringify({ error: e.message })); };
         return await handleMcp(req, res, { tools: mcpTools, viewer: v, resources: mcpResources, onUse, stepUp, plantTime: () => tel.now() });
       }

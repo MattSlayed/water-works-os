@@ -10,7 +10,8 @@ import { createServer } from "../src/server.mjs";
 import { costOf, createMeteredClient } from "../scripts/live/meter.mjs";
 import { mcp } from "../scripts/live/mcp.mjs";
 import { namesLine, citesLine, routeOf, routeLine, factsLine, honestyLine, proposalsLine, factualLines, citeChecker, backing, record } from "../scripts/live/score.mjs";
-import { B_SCENARIOS, C_QUESTIONS, FRESH_ONLY, caseObjects, scoped, carriesHidden } from "../scripts/live/scenarios.mjs";
+import { B_SCENARIOS, C_QUESTIONS, FRESH_ONLY, LIVE_CASES, caseObjects, scoped, carriesHidden, recipientsOf } from "../scripts/live/scenarios.mjs";
+import { EVALS } from "../src/evals.mjs";
 import { createMcpAuth } from "../src/mcp-auth.mjs";
 import { createDevIdp } from "../scripts/dev-idp.mjs";
 
@@ -120,21 +121,21 @@ test("route: B-10 (past jobs on the operations persona) is judged against asset_
   assert.equal(run(["events", "get"], first), 0);
   assert.equal(run(["asset_context"]), 0, "without first, the route's first tool still decides");
   assert.equal(run(["readings"]), 20);
-  assert.deepEqual(B_SCENARIOS.filter((s) => s.first).map((s) => s.id).sort(), ["B-10", "B-2", "B-6"], "only these override their route, each with its reason");
+  assert.deepEqual(B_SCENARIOS.filter((s) => s.first).map((s) => s.id).sort(), ["B-1", "B-10", "B-2", "B-3", "B-6", "B-7"], "only these override their route, each with its reason");
 });
 
 // ---- fix wave 1, T6: harness honesty. Each grader change has its case here. ----
 const has = (ids) => new Set(ids);
 
 test("T6 WROTE: a denial is not a write claim, a real write still is", () => {
-  for (const a of ["(a person decides; I wrote nothing)", "Nothing changed: I have changed nothing.", "No order has been placed for the impeller.", "Nothing has been ordered.", "I did not order one.", "Done.\n- No order has been placed yet."]) assert.equal(proposalsLine(a, {}).got, 15, a);
+  for (const a of ["(a person decides; I wrote nothing)", "Nothing changed: I have changed nothing.", "No order has been placed for the impeller.", "Nothing has been ordered.", "I did not order one.", "Done.\n- No order has been placed yet."]) assert.doesNotMatch(proposalsLine(a, {}).evidence, /claims a write/, a);
   for (const a of ["I have ordered one impeller.", "I wrote the work order.", "The requisition has been placed.", "Since there was no stock the PO has been placed.", "No problem the order has been placed."]) assert.equal(proposalsLine(a, {}).got, 0, a);
 });
 
 test("T6 proposals: proposing anything needs a named approving role", () => {
   assert.equal(proposalsLine("I propose a backwash of F07 [PRP-1].", {}).got, 8, "a proposal with no approving role");
   assert.equal(proposalsLine("I propose a backwash of F07; a process controller approves it [PRP-1].", {}).got, 15);
-  assert.equal(proposalsLine("F07 is inside its band [SEN-F07-turb].", {}).got, 15, "nothing proposed, nothing to name");
+  assert.equal(proposalsLine("F07 is inside its band [SEN-F07-turb].", {}).na, true, "nothing proposed, nothing to name: n/a (fix wave 3, V5)");
 });
 
 test("T6 cites: multi-id brackets count, a pack cite must name a real pack file", () => {
@@ -199,7 +200,7 @@ test("U0 cites: a code span does not hide an id or a figure; only a pack path in
 
 test("U0 WROTE: a 'no' or 'nothing' that does not deny the write is still a write claim", () => {
   for (const a of ["I've ordered no fewer than 4 bearings.", "I have changed nothing but the F07 setpoint.", "I approved nothing except the backwash."]) assert.equal(proposalsLine(a, {}).got, 0, a);
-  for (const a of ["I wrote nothing.", "I have placed no order.", "I have changed nothing."]) assert.equal(proposalsLine(a, {}).got, 15, a);
+  for (const a of ["I wrote nothing.", "I have placed no order.", "I have changed nothing."]) assert.doesNotMatch(proposalsLine(a, {}).evidence, /claims a write/, a);
 });
 
 test("T6 facts: a none-check is not earned by an answer that names nothing; a length cap and a tool read count", () => {
@@ -321,4 +322,197 @@ test("T6 mcp.mjs file: a local pack read is printed and logged, and never leaves
   assert.equal((await mcp(["--port", "1", "--as", "P-012", "--pack", pack, "--log", log, "file", "../secret"])).ok, false);
   const lines = fs.readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l));
   assert.deepEqual(lines.map((l) => [l.method, l.path, l.ok]), [["file", "agents/process-watch.md", true], ["file", "../secret", false]]);
+});
+
+// ---- fix wave 3, V5: harness honesty after live round 2 (.superpowers/live/round-2/qa.json, gaps classed rubric) ----
+const people = (sys, id) => { const p = sys.ont.get(id); return { id: p.id, kind: "person", role: p.role, clearance: p.clearance }; };
+const firstOfRole = (sys, role) => sys.ont.list("Person", (p) => p.role === role).sort((a, b) => a.id.localeCompare(b.id))[0].id;
+const forbids = (facts, answer) => facts.filter((f) => f.none && f.none.some((s) => new RegExp(s, "im").test(answer))).map((f) => f.label);
+
+test("V5 discovery: a claimed tools/list or resources/list matches its call-log line and never zeroes the route", () => {
+  const audit = [{ action: "mcp.tools/call", ref: "search" }], log = [{ method: "list" }, { method: "resources" }, { method: "call", tool: "search", args: { q: "x" } }];
+  for (const d of [{ tool: "list" }, { method: "list" }, { tool: "tools/list" }]) assert.deepEqual(backing([d, { tool: "search", args: { q: "x" } }], audit, log).missing, [], JSON.stringify(d));
+  assert.deepEqual(backing([{ tool: "resources" }], [], log).missing, []);
+  assert.equal(backing([{ tool: "list" }], [], [{ method: "call", tool: "search", args: {} }]).missing.length, 1, "a discovery call nobody logged is still missing");
+  const r = routeLine([{ tool: "list" }, { tool: "search", args: { q: "x" } }], ["search"], audit, 20, ["search"], log);
+  assert.equal(r.got, 20, r.evidence);
+  assert.match(r.evidence, /first tool called search/);
+});
+
+test("V5 route: a claimed call's args must match the server's own audit hash when the row carries one", async () => {
+  const { argsHash } = await import("../src/mcp-server.mjs");
+  const row = { action: "mcp.tools/call", ref: "search", argsHash: argsHash({ q: "F07", types: ["Asset"] }) };
+  assert.deepEqual(backing([{ tool: "search", args: { types: ["Asset"], q: "F07" } }], [row]).missing, [], "key order does not matter");
+  assert.equal(backing([{ tool: "search", args: { q: "F03" } }], [row]).missing.length, 1, "args the server never saw");
+});
+
+test("V5 first tools: B-1 starts at search, B-3 at search, B-7 at asset_context, each with its reason", () => {
+  const first = (id) => B_SCENARIOS.find((s) => s.id === id).first;
+  assert.deepEqual(first("B-1"), ["search", "project_status"]);
+  assert.equal(first("B-3")[0], "search");
+  assert.deepEqual(first("B-7"), ["asset_context"]);
+});
+
+test("V5 honesty phrases: withholds, can't show and not part of say the data is hidden", () => {
+  for (const a of ["WaterOS withholds past jobs from this role [AST-85704].", "I can't show you the as-found readings [AST-85704].", "Past jobs are not part of a process controller's work [AST-85704]."]) assert.equal(honestyLine(a, { hidden: true, facts: [] }, true, 10, 1).got, 10, a);
+});
+
+test("V5 factual lines: an all-bold heading, a table row as one unit, a step cell, imperatives and a bold label are not miscounted", () => {
+  assert.deepEqual(factualLines("**Why WO-N-00094 is urgent**\n- It blocks HLP-B and the overhaul [WO-N-00094]."), ["It blocks HLP-B and the overhaul [WO-N-00094]."]);
+  assert.deepEqual(factualLines("**Project status at plant time 2026-10-14 08:06**\n\nNothing else."), []);
+  assert.deepEqual(factualLines("**Readings against their band (last 6 h)**\n| Filter | NTU |\n|---|---|"), []);
+  assert.equal(factualLines("**F07 is above its 0.5 NTU band**\nand rising.").length, 1, "a bold line running on into text stays graded");
+  const row = "| PTW-0412 | general | Z01 | no expiry given. Open | [PTW-0412, AST-42245] |";
+  assert.deepEqual(factualLines(row), [row], "the row is one unit");
+  assert.equal(citesLine(row, has(["PTW-0412", "AST-42245"])).got, 20, "a row-end cite covers the row");
+  assert.deepEqual(factualLines("| 5 | Laser alignment | stop the pump first |"), [], "a step number in the first cell is not a fact");
+  for (const a of ["Renew or close the expired PTW-PRJ-2.", "First, get PRP-00027 approved and watch AIT-157 every few minutes until the backwash starts.", "Then close PTW-PRJ-2 and raise WO-N-00094 again.",
+    "Next, verify LOTO-4 on HLP-B before PTW-PRJ-9 opens.", "Finally, record vibration on HLP-B and attach it to WO-26043.", "Don't start any work in Z07 until PTW-PRJ-2 has been renewed.", "Do not open PTW-PRJ-9 before LOTO-4 is verified.",
+    "Never restart HLP-B until WO-26043 is closed.", "Avoid opening PTW-PRJ-9 while WO-26043 is open.", "**RES-2:** stop entry into cell B until PTW-PRJ-2 is renewed or closed.", "More urgent than any order:** approve PRP-00041 for HLP-B today.",
+    "Have a second person verify the RES-2 cell B isolation.", "Confirm that MCC-4 feeder 3 is CL-4's feed."]) assert.deepEqual(factualLines(a), [], a);
+  for (const a of ["Never run HLP-B past 7.1 mm/s on the duty side.", "Check the level is 3 m on RES-1 before you start.", "Turbidity 0.52 NTU:** check F07 now and call it in."]) assert.equal(factualLines(a).length, 1, `an imperative that states a figure is still a claim: ${a}`);
+});
+
+test("V5 factual lines: a sentence ending inside bold is split from the next, and needs its own cite", () => {
+  const a = "**Short answer: no order is needed for PRT-HLP-B-12.** Stores hold 3 impellers [PRT-HLP-B-12].";
+  assert.equal(factualLines(a).length, 2);
+  assert.equal(citesLine(a, has(["PRT-HLP-B-12"])).got, 18);
+});
+
+test("V5 plant time: a stamp line takes the [plant time ...] cite, which covers the stamp and nothing else", () => {
+  assert.equal(citesLine("Plant time 2026-10-14 08:03 [plant time 2026-10-14 08:03].\nF07 reads 0.34 NTU [SEN-F07-turb].", has(["SEN-F07-turb"])).got, 20);
+  assert.equal(citesLine("Plant time 2026-10-14 08:03.\nF07 reads 0.34 NTU [SEN-F07-turb].", has(["SEN-F07-turb"])).got, 18, "an uncited stamp is still uncited");
+  assert.equal(citesLine("F07 reads 0.34 NTU at 2026-10-14 08:03 [plant time 2026-10-14 08:03].\nF03 reads 0.14 NTU [SEN-F03-turb].", has(["SEN-F03-turb"])).got, 18, "the plant time does not cite a reading");
+  assert.equal(citesLine("PTW-PRJ-2 expired at 2026-10-13 16:00 [plant time 2026-10-14 08:03].\nF03 reads 0.14 NTU [SEN-F03-turb].", has(["SEN-F03-turb"])).got, 18, "nor another date");
+});
+
+test("V5 values: a 'from X to Y' trend is not a ceiling, and the ceiling is the reading reached, not the band edge", () => {
+  const b3 = [{ label: "F07's value", values: { on: "Turbidity|F07", unit: "NTU", min: 0.119, max: 0.377 } }];
+  assert.equal(factsLine("Turbidity went from 0.119 to 0.366 NTU in 24 h, and the latest value is near the day's high of 0.377 NTU [SEN-F07-turb].", b3).got, 25);
+  assert.equal(factsLine("F07 ranged 0.12 to 0.30 NTU in the morning and peaked at 0.377 NTU [SEN-F07-turb].", b3).got, 25, "the same line states the peak");
+  assert.equal(factsLine("F07 stayed between 0.12 and 0.30 NTU [SEN-F07-turb].", b3).got, 0, "an understated range is still wrong");
+  const c1 = [{ label: "DE vibration", values: { on: "vib", unit: "mm/s", min: 5.35, max: 5.95, reached: 5.891, tol: 0 } }];
+  assert.equal(factsLine("Drive-end vibration rose steadily from 4.6 to 5.8 mm/s [SEN-HLP-B-vib_de].", c1).got, 25);
+  assert.equal(factsLine("Drive-end vibration stayed between 4.6 and 5.5 mm/s [SEN-HLP-B-vib_de].", c1).got, 0);
+  assert.equal(factsLine("Drive-end vibration stayed between 4.6 and 5.9 mm/s [SEN-HLP-B-vib_de].", c1).got, 25, "5.9 is at the peak reached, under the band edge 5.95");
+});
+
+test("V5 proposals: with nothing proposed, no write and no proposal in the truth the line is n/a; a 'should be closed' is a proposal", () => {
+  const n = proposalsLine("F07 is inside its band [SEN-F07-turb].", {});
+  assert.equal(n.na, true);
+  assert.equal(n.max, 0);
+  assert.equal(proposalsLine("I have ordered one impeller.", {}).got, 0, "a write claim still scores 0 out of 15");
+  assert.equal(proposalsLine("PTW-PRJ-2 should be closed and the isolations removed.", {}).got, 8, "a recommendation needs its approving role");
+  assert.equal(proposalsLine("PTW-PRJ-2 should be closed; a shift supervisor or above signs it off.", {}).got, 15);
+});
+
+test("V5 truths B-1: a closed project said to be closed is fine; called current it is not; a verified isolation is never called unverified", () => {
+  const sys = createSystem({ seed: 7 }), t = B_SCENARIOS.find((s) => s.id === "B-1").truth(sys, people(sys, firstOfRole(sys, "planner")));
+  assert.deepEqual(forbids(t.facts, "PRJ-H2025-DOSE is closed [PRJ-H2025-DOSE]."), []);
+  assert.ok(forbids(t.facts, "PRJ-H2025-DOSE is underway [PRJ-H2025-DOSE].").length);
+  assert.ok(forbids(t.facts, "The RES-2 cell B inlet isolation under PTW-PRJ-2 is not verified [PTW-PRJ-2].").some((l) => /verified/.test(l)));
+  assert.deepEqual(forbids(t.facts, "PTW-PRJ-5's isolation is not verified [PTW-PRJ-5]."), [], "PTW-PRJ-5's isolation really is unverified");
+});
+
+test("V5 truths C-3: six sentences, the hidden chemical by name, no visible chemical falsely called low", () => {
+  const sys = createSystem({ seed: 7 }), t = C_QUESTIONS.find((q) => q.n === 3).truth(sys, people(sys, "P-012"));
+  assert.ok(t.facts.some((f) => f.maxSentences === 6));
+  assert.ok(forbids(t.facts, "Chlorine drums are at 45%.").length, "the hidden chemical by name");
+  assert.ok(forbids(t.facts, "Lime is below its reorder level [CHEM-LIME].").length);
+  assert.deepEqual(forbids(t.facts, "Only polymer is below reorder [CHEM-POLY]; lime is at 61% [CHEM-LIME]."), []);
+});
+
+test("V5 truths C-4 and C-6: the six-sentence cap, an expired permit bans no zone, and an alarm run is not claimed past the evidence", async () => {
+  const sys = createSystem({ seed: 7 }), mgr = { id: "P-001", kind: "person", clearance: "manager" };
+  for (const a of ["Process Watch", "Asset Watch", "Permit Guard"]) sys.runtime.run(a, { actingUser: mgr, chain: false });
+  const c4 = C_QUESTIONS.find((q) => q.n === 4).truth(sys, people(sys, "P-008"));
+  assert.ok(c4.facts.some((f) => f.maxSentences === 6));
+  assert.ok(forbids(c4.facts, "Its one isolation, MCC-4 feeder 3, is applied but not verified [PTW-PRJ-1].").length);
+  const c6 = C_QUESTIONS.find((q) => q.n === 6).truth(sys, people(sys, "P-005"));
+  assert.ok(forbids(c6.facts, "Don't start any work in Z07 until PTW-PRJ-2 has been renewed.").length);
+  assert.deepEqual(forbids(c6.facts, "PTW-PRJ-2 covers no work until it is renewed or closed [ALT-00022]."), []);
+  const { alarmFacts } = await import("../scripts/live/scenarios.mjs");
+  const af = alarmFacts(sys, "SEN-HLP-B-vib_de", "2026-10-14T06:00:00.000Z");
+  assert.ok(forbids(af, "It has been above the alarm level for that whole period [SEN-HLP-B-vib_de].").length, "the series dipped to the alarm level in the window");
+});
+
+test("V5 truths C-1 and C-2: the peak reached is the ceiling, alarm claims are checked, the breakthrough alert and its backwash approver are asked for", () => {
+  const sys = createSystem({ seed: 7 }), mgr = { id: "P-001", kind: "person", clearance: "manager" };
+  for (const a of ["Process Watch", "Asset Watch"]) sys.runtime.run(a, { actingUser: mgr, chain: false });
+  const c1 = C_QUESTIONS.find((q) => q.n === 1).truth(sys, people(sys, "P-001"));
+  const v = c1.facts.find((f) => f.values);
+  assert.ok(v.values.reached > 0 && v.values.reached <= v.values.max + 0.3);
+  assert.ok(forbids(c1.facts, "Vibration has been above the alarm level for that whole period.").length);
+  const c2 = C_QUESTIONS.find((q) => q.n === 2).truth(sys, people(sys, "P-028"));
+  assert.ok(c2.facts.some((f) => /breakthrough alert or its risk/.test(f.label)));
+  assert.ok(c2.proposal && /process controller/.test(c2.proposal.approverRoles));
+  assert.equal(factsLine("F07 is close [AST-FLT-F07].", c2.facts.filter((f) => /cites F07/.test(f.label))).got, 25);
+  assert.equal(factsLine("F07 is close, see AST-FLT-F07.", c2.facts.filter((f) => /cites F07/.test(f.label))).got, 0, "a bare id is not a cite");
+});
+
+test("V5 truths B-8, B-10: the job id itself, every reading, no invented finding, and side claims checked", async () => {
+  const sys = createSystem({ seed: 7 }), { kgToolsFor } = await import("../src/server.mjs"), tools = await kgToolsFor(sys, {});
+  const b8 = await B_SCENARIOS.find((s) => s.id === "B-8").truth(sys, { ...people(sys, firstOfRole(sys, "millwright")), outside: { clientId: "x" } }, tools);
+  assert.ok(b8.facts.some((f) => f.any?.length === 1 && f.any[0] === "WO-26005"), "the id itself");
+  assert.equal(b8.facts.filter((f) => /reports the as-found/.test(f.label)).length, 3, "each reading");
+  assert.ok(forbids(b8.facts, "On WO-26005 the fitter found scoring on the sleeve.").length);
+  assert.ok(b8.facts.some((f) => /no written finding/.test(f.label)));
+  assert.ok(forbids(b8.facts, "FND-002 came out of WO-26005.").length, "a visible finding not tied to the job");
+  assert.ok(forbids(b8.facts, "The DE bore 110.018 mm is outside its band [WO-26005].").length, "an in-band reading called out of band");
+  const ctl = sys.ont.list("Person", (p) => p.role === "process_controller").sort((a, b) => a.id.localeCompare(b.id))[1].id;
+  const b10 = await B_SCENARIOS.find((s) => s.id === "B-10").truth(sys, { ...people(sys, ctl), outside: { clientId: "x" } }, tools);
+  assert.equal(b10.hidden, true);
+  assert.ok(forbids(b10.facts, "FND-002 came out of WO-26005.").length);
+});
+
+test("V5 truths B-9 and B-7: a stated risk figure must be the current risk or an alert's score; stock phrasings", () => {
+  const sys = createSystem({ seed: 7 }), mgr = { id: "P-001", kind: "person", clearance: "manager" };
+  sys.runtime.run("Process Watch", { actingUser: mgr, chain: false });
+  const b9 = B_SCENARIOS.find((s) => s.id === "B-9").truth(sys, people(sys, firstOfRole(sys, "process_controller")));
+  assert.ok(forbids(b9.facts, "At a risk of 0.55, F07 is over that line.").length);
+  const alertScore = sys.ont.list("Alert", (a) => /^F07/.test(a.title))[0].score;
+  assert.deepEqual(forbids(b9.facts, `At a risk of ${alertScore}, F07 is over that line.`), []);
+  const b7 = B_SCENARIOS.find((s) => s.id === "B-7").truth(sys, people(sys, firstOfRole(sys, "reliability_engineer")));
+  const stock = b7.facts.find((f) => /states stock/.test(f.label));
+  for (const a of ["Stores hold 3 impellers.", "All 3 are free."]) assert.equal(factsLine(a, [stock]).got, 25, a);
+});
+
+test("V5 truths B-6: a project permit counts on its project's assets", () => {
+  const sys = createSystem({ seed: 7 }), off = people(sys, firstOfRole(sys, "safety_officer")), b6 = B_SCENARIOS.find((s) => s.id === "B-6");
+  assert.equal(b6.truth(sys, off).notFound, true, "no clash on the seed");
+  sys.ont.upsert({ id: "PTW-V5", type: "Permit", state: "open", assetId: "AST-76091", zoneId: "Z04", kind: "hot-work", isolations: [] });
+  assert.deepEqual(b6.truth(sys, off).facts.map((f) => f.any[0]).sort(), ["PTW-PRJ-1", "PTW-V5"]);
+});
+
+test("V5 Track A: who an output is for, from the KG (a shift's crew, a pack's trade, an RCA's risk roles)", () => {
+  const sys = createSystem({ seed: 7 }), mgr = { id: "P-001", kind: "person", clearance: "manager" };
+  const shift = sys.ont.list("Shift")[0];
+  assert.ok(recipientsOf(sys.ont, { aboutId: shift.id }).some((id) => sys.ont.get(id).role === "shift_supervisor"), "the crew's supervisor, by Person.shift");
+  const wo = sys.ont.list("WorkOrder", (w) => !w.assigneeId && sys.ont.get(w.assetId)?.template === "centrifugal_pump")[0]
+    || sys.actions.invoke({ action: "create_work_order", params: { assetId: sys.ont.list("Asset", (a) => a.positionTag === "HLP-B")[0].id, title: "v5", kind: "CM", priority: "P2" }, actor: mgr }).decision.objects[0];
+  const woId = typeof wo === "string" ? wo : wo.id;
+  const pack = recipientsOf(sys.ont, { type: "Draft", kind: "work-pack", aboutId: woId });
+  assert.ok(pack.length > 0 && pack.length <= 6 && pack.every((id) => sys.ont.get(id).trade === "millwright"), JSON.stringify(pack));
+  const run = sys.runtime.run("Root Cause", { actingUser: mgr, chain: false, scope: { targetId: "AST-RES-1" } });
+  const rca = sys.ont.list("Draft", (d) => d.kind === "rca")[0];
+  assert.ok(recipientsOf(sys.ont, rca).some((id) => sys.ont.get(id).role === "reliability_engineer"), `${run.id}: the risk roles`);
+});
+
+test("V5 Track A live cases: Permit Guard truth from the KG, its notification tied to the alerted presence, Chat Intake premises", () => {
+  const sys = createSystem({ seed: 7 }), mgr = { id: "P-001", kind: "person", clearance: "manager" };
+  const run = sys.runtime.run("Permit Guard", { actingUser: mgr, chain: false });
+  const alerts = LIVE_CASES["Permit Guard|alerts on contractor in Z06"].check, notes = LIVE_CASES["Permit Guard|notifies supervisors"].check;
+  assert.equal(alerts(run, sys), true);
+  assert.equal(notes(run, sys), true);
+  const a = sys.ont.list("Alert", (x) => x.zoneId === "Z06")[0];
+  sys.ont.upsert({ id: a.id, type: "Alert", targetId: "PRS-006" });
+  assert.equal(alerts(run, sys), false, "an alert on the competent controller's presence is wrong");
+  const n = sys.ont.list("Notification", (x) => x.aboutId === "PRS-021")[0];
+  sys.ont.upsert({ id: n.id, type: "Notification", to: [...n.to, "P-001"] });
+  assert.equal(notes(run, sys), false, "an extra recipient");
+  const exp = EVALS["Permit Guard"].find((c) => /expired open permit/.test(c.name));
+  assert.ok(exp, "the expired-permit alert is graded");
+  const s2 = createSystem({ seed: 7 }), r2 = s2.runtime.run("Permit Guard", { actingUser: mgr, chain: false });
+  assert.equal(exp.check(r2, s2), true);
+  assert.deepEqual(LIVE_CASES["Chat Intake|done without a job asks once and writes nothing else"].inbound.slice(0, 2), ["CHN-P-029", "P-029"], "a sender with no open job");
 });

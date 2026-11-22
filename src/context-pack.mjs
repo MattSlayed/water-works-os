@@ -41,7 +41,7 @@ export const TOOL_ROUTES = {
   locate: "where an object sits in the 3D scene"
 };
 
-const PERSONA = {
+export const PERSONA = {
   "project-manager": { title: "Project manager", roles: ["planner"], agents: ["Project Watch", "Scribe", "Scheduler"],
     when: "Planning and tracking projects and maintenance work: what is late, what is blocked, what the week's report says.",
     tools: ["project_status", "events", "documents", "read", "search", "neighbors", "asset_context"], stages: ["01-request", "02-plan", "05-close-and-learn"], skills: ["past-jobs", "spares"],
