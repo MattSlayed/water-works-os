@@ -138,18 +138,18 @@ get found '' gcloud billing budgets list "--billing-account=$BILLING_ACCOUNT" "-
   "--budget-amount=${BUDGET_USD}${BUDGET_CURRENCY:-}" "--filter-projects=projects/$PROJECT_NUMBER" --threshold-rule=percent=0.5 --threshold-rule=percent=0.9 --threshold-rule=percent=1.0
 
 echo "== 8. email channel, uptime check, alert policy" >&2
-get channel '' gcloud beta monitoring channels list --project "$PROJECT" "--filter=displayName=$SERVICE-alert-email" '--format=value(name)'
+get channel '' gcloud beta monitoring channels list --project "$PROJECT" "--filter=displayName=\"$SERVICE-alert-email\"" '--format=value(name)'
 if [[ -z $channel ]]; then
   get channel "projects/$PROJECT/notificationChannels/<CHANNEL_ID>" gcloud beta monitoring channels create --project "$PROJECT" \
     "--display-name=$SERVICE-alert-email" --type=email "--channel-labels=email_address=$ALERT_EMAIL" '--format=value(name)'
 fi
-get found '' gcloud monitoring uptime list-configs --project "$PROJECT" "--filter=displayName=$SERVICE-uptime" '--format=value(name)'
+get found '' gcloud monitoring uptime list-configs --project "$PROJECT" "--filter=displayName=\"$SERVICE-uptime\"" '--format=value(name)'
 # A check follows redirects, so IAP's 302 would end on Google's sign-in page (200). To an AJAX request IAP answers 401
 # instead. That proves only that IAP's front door answers: IAP replies before the app is reached.
 [[ -n $found ]] || run gcloud monitoring uptime create "$SERVICE-uptime" --project "$PROJECT" --resource-type=uptime-url \
   "--resource-labels=host=$HOST,project_id=$PROJECT" --protocol=https --headers=X-Requested-With=XMLHttpRequest --status-codes=401 \
   --period=5 --regions=europe,usa-iowa,usa-virginia
-get found '' gcloud monitoring policies list --project "$PROJECT" "--filter=displayName=$SERVICE-down" '--format=value(name)'
+get found '' gcloud monitoring policies list --project "$PROJECT" "--filter=displayName=\"$SERVICE-down\"" '--format=value(name)'
 # --combiner is required: the API rejects the unset default (seen 2026-11-18)
 [[ -n $found ]] || run gcloud monitoring policies create --project "$PROJECT" "--display-name=$SERVICE-down" "--notification-channels=$channel" --combiner=OR \
   "--condition-display-name=$SERVICE uptime check failing" \
