@@ -1,0 +1,28 @@
+Claude for Manufacturing skills, vendored into WaterOS
+
+Source:   Anthropic, "Claude for Manufacturing" plugin, version 1.0.0
+          (claude-plugins-official marketplace, plugins/claude-for-manufacturing)
+License:  Apache License 2.0, see LICENSE in this folder
+Vendored: 2026-11-28
+Status:   unmodified. Every file below is a byte-for-byte copy of the plugin's file
+          at the same relative path.
+
+What was copied
+- skills/<skill>/SKILL.md and skills/<skill>/reference/*.md for seven skills,
+  placed here as skills/manufacturing/<skill>/...:
+  breakdown-diagnosis, breakdown-to-next-report, daily-production-report,
+  data-consolidate, inspection-to-capa, ncr-writeup, root-cause-capa
+- every shared/*.md and shared/contracts/*.md, placed at skills/shared/... so the
+  skills' relative links (../../shared/..., ../../../shared/...) still resolve.
+  The few links from shared/ back into the plugin's skills/ (../skills/<skill>/...)
+  point at skills/manufacturing/<skill>/... here; RIVERBEND.md says so.
+
+What was not copied
+- Executable scripts: shared/scripts/plant_setup.py (and the morning-plant-pulse
+  scripts, whose skill is not vendored). Links to them do not resolve here.
+- The other ten skills. Links into onboarding, custom-connector and
+  supplier-quote-request from the vendored files do not resolve here.
+- The plugin manifest, .mcp.json and icon.
+
+WaterOS's own file in this folder is RIVERBEND.md (not part of the plugin): it maps
+the skills to WaterOS's tools and rules.
