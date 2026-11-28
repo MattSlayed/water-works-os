@@ -7,6 +7,7 @@
 // rewords the pack changes the reference hash, so the released pack shows behind and needs a new release.
 // Everything imported is used only inside functions: actions.mjs imports this module (an import cycle).
 import { createHash } from "node:crypto";
+import { readFileSync, readdirSync } from "node:fs";
 import { CLEARANCES, rank } from "./ontology.mjs";
 import { HARD_CONSTRAINTS } from "./harness.mjs";
 import { ACTIONS, VERIFIERS } from "./actions.mjs";
@@ -18,8 +19,16 @@ export const PERSONAS = ["project-manager", "quality", "safety", "risk", "artisa
 const STAGES = ["01-request", "02-plan", "03-permit", "04-execute", "05-close-and-learn"];
 const CONFIG = ["zones-and-hazards", "clearance", "competence", "permits-and-isolation", "compliance", "hard-constraints"];
 const SKILLS = ["find-the-sop", "check-a-permit", "past-jobs", "spares", "backwash-now"];
+// Anthropic's Claude for Manufacturing skills, vendored unmodified in skills/ (skills/manufacturing/NOTICE). RIVERBEND.md,
+// WaterOS's map of them, is wording like the rest: rendered into every pack and so in the hash. The vendored files are the
+// same for every viewer and far over a pack file's size, so they are served beside the released pack, by path only (RIVERBEND.md
+// lists them; no full listing carries them), outside the hash: an upgrade is a reviewed commit, not a release.
+const SKILLS_DIR = new URL("../skills/", import.meta.url), RIVERBEND_PATH = "skills/manufacturing/RIVERBEND.md";
+const RIVERBEND = readFileSync(new URL("manufacturing/RIVERBEND.md", SKILLS_DIR), "utf8");
+export const VENDORED = Object.freeze(Object.fromEntries(readdirSync(SKILLS_DIR, { recursive: true }).map((p) => `skills/${p.replaceAll("\\", "/")}`)
+  .filter((p) => p.endsWith(".md") && p !== RIVERBEND_PATH).sort().map((p) => [p, readFileSync(new URL(p.slice("skills/".length), SKILLS_DIR), "utf8")])));
 export const PACK_PATHS = ["CLAUDE.md", "AGENTS.md", "GEMINI.md", ...CONFIG.map((c) => `_config/${c}.md`),
-  ...PERSONAS.flatMap((p) => [`personas/${p}/AGENT.md`, `personas/${p}/CONTEXT.md`]), ...STAGES.map((s) => `stages/${s}/CONTEXT.md`), ...SKILLS.map((s) => `skills/${s}.md`)];
+  ...PERSONAS.flatMap((p) => [`personas/${p}/AGENT.md`, `personas/${p}/CONTEXT.md`]), ...STAGES.map((s) => `stages/${s}/CONTEXT.md`), ...SKILLS.map((s) => `skills/${s}.md`), RIVERBEND_PATH];
 // The static paths, then one agents/<slug>.md per released agent skill (slugs sorted): what a pack holds. An older stored snapshot has no agentSkills.
 export const packPaths = (src) => [...PACK_PATHS, ...(src.agentSkills ?? []).map((a) => `agents/${a.slug}.md`).sort()];
 // The reference viewer the released hash is taken for: every zone, no private record.
@@ -156,7 +165,7 @@ export function renderPack(raw, sees) {
     "2. `personas/<persona>/AGENT.md`, then its `CONTEXT.md`.",
     "3. `stages/<stage>/CONTEXT.md`: the contract for one step of a job.",
     "4. `_config/`: zones, clearance, competence, permits, compliance, hard constraints.",
-    "5. `skills/`: find the SOP, check a permit, past jobs, spares, backwash now.", "",
+    "5. `skills/`: find the SOP, check a permit, past jobs, spares, backwash now, manufacturing.", "",
     "Nothing here is a record: ask the MCP tools for anything current.", "",
     "## House rules",
     "- You see what the signed-in person may see. A persona never widens it.",
@@ -249,6 +258,7 @@ export function renderPack(raw, sees) {
     const procs = d.extra === "procedures" ? ["", "## Released procedures", ...src.procedures.filter((x) => sees(x.id)).map((x) => `- ${x.title}, v${x.version} (${x.id})`)] : [];
     files[`skills/${s}.md`] = [`# Skill: ${d.title}`, "", ...d.steps.map((x, i) => `${i + 1}. ${x}`), ...procs, ""].join("\n");
   }
+  files[RIVERBEND_PATH] = RIVERBEND;
   // cited by its pack path: the AgentRelease behind it stays out of an outside role's view (OPEN_TYPES), the file does not
   for (const a of src.agentSkills ?? []) files[`agents/${a.slug}.md`] = `${a.agent}, release v${a.version} — Riverbend's own instructions for this agent. Cite as [pack:agents/${a.slug}.md].
 
@@ -304,12 +314,14 @@ export function packStatus(ont) {
 }
 
 // What a viewer is served: only ever the released pack, rendered through their view (these files instruct an AI, so the
-// release gate holds on every surface). persona narrows to layer 0, _config, stages, skills and that persona; path picks one file.
+// release gate holds on every surface). persona narrows to layer 0, _config, stages, skills and that persona; path picks one file,
+// a vendored manufacturing file too (only by path: they are long).
 export function servedPack(ont, viewer, { persona = null, path = null } = {}) {
   if (persona && !PERSONAS.includes(persona)) throw Object.assign(new Error(`persona is one of ${PERSONAS.join(", ")}`), { status: 400 });
   const r = released(ont), st = packStatus(ont);
   if (!r) throw Object.assign(new Error("no context pack is released"), { status: 404, code: -32002 });
-  return { version: st.version, state: st.state, behind: st.behind, files: narrow(renderPack(r.sources, seer(ont, viewer)), persona, path) };
+  const files = renderPack(r.sources, seer(ont, viewer));
+  return { version: st.version, state: st.state, behind: st.behind, files: narrow(path == null ? files : { ...files, ...VENDORED }, persona, path) };
 }
 
 // The Agents panel's controls: the draft waiting for release (engineer and above see it) with what it changes against

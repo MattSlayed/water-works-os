@@ -11,3 +11,5 @@ data/geo/
 data/geo/**
 !web/
 !web/**
+!skills/
+!skills/**
