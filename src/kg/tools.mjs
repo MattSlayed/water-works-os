@@ -10,6 +10,7 @@ import { projectIndicators } from "../project-indicators.mjs";
 import { aboutIds } from "../boards.mjs";
 import { assetContext, approverRole, proposalAsks } from "../agents.mjs";
 import { readingNeed } from "../brief.mjs";
+import { localEmbedder, cosine } from "./embed.mjs";
 
 const EVENT_KINDS = ["Alert", "WorkOrder", "Sample"], RECORD_KINDS = ["Execution", "Message"];
 // asked for by name only, never by default: a deviation is a past job's (R2), so sees() drops it for a role without job history (fix wave 1, T3, B-4)
@@ -246,7 +247,7 @@ function alarmRun(pts, alarmHi) {
   return { alarmHi, firstAboveAlarmAt: pts.find((p) => p.v > alarmHi)?.t ?? null, minutesAboveAlarm: above, stayedAboveAlarm: above === pts.length, aboveAlarmSince: pts[pts.length - 1].v > alarmHi ? pts[i].t : null };
 }
 
-export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process.env }) {
+export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process.env, embed = env.WWOS_EMBED === "1" ? localEmbedder() : null }) {
   const renamed = new Map((crosswalk.renames || []).filter(([, n]) => n));
   const oldOf = new Map((crosswalk.assets || []).map((a) => [a.canonical, a.old]));
   // a released revision keeps the older revisions' plant objects with the same tags; a tag names the current one
@@ -434,13 +435,13 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
     },
     {
       name: "documents",
-      description: "Document passages about an object and/or matching text, each cited by chunk id. Documents without chunks are searched through their procedure steps, cited <procedureId>#<stepId>. Boards are searched too: a closed board's conclusion (<boardId>#conclusion), its notes (<boardId>#<cardId>) and comments (<commentId>), each marked archived when it is history, not current.",
+      description: "Document passages about an object and/or matching text, each cited by chunk id. Documents without chunks are searched through their procedure steps, cited <procedureId>#<stepId>. Boards are searched too: a closed board's conclusion (<boardId>#conclusion), its notes (<boardId>#<cardId>) and comments (<commentId>), each marked archived when it is history, not current. Text matches passages holding every word; when none does, the eight passages closest in meaning come back instead, marked match: \"semantic\" with a score, so check they answer the question.",
       inputSchema: schema({ aboutId: str, q: str }),
       async run({ aboutId, q }, viewer) {
         const view = viewFor(ont, viewer), a = aboutId ? assetFor(view, aboutId) : null, about = a ? a.id : aboutId ? resolve(view, aboutId) : null, s = String(q ?? "").toLowerCase();
         if (aboutId && !about) return { items: [] };
         // every word, not the exact phrase, each by its stem ("rating" finds "rated")
-        // shortcut: lexical AND with suffix stripping; upgrade to embeddings when the documents are real
+        // lexical AND with suffix stripping first (exact jargon such as "soft foot"); the semantic fallback below catches paraphrases
         const words = s.split(/\s+/).map((w) => w.replace(/^\W+|\W+$/g, "")).filter(Boolean).map((w) => (w.length > 4 ? w.replace(/(ing|ed|es|s)$/, "") : w));
         const has = (text) => words.every((w) => text.toLowerCase().includes(w));
         const near = new Set([about, view.get(about)?.positionId].filter(Boolean));
@@ -453,19 +454,29 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
         const at = (c) => ont.get(c.documentId)?.at || "";
         // a snippet is cut after it is scrubbed, so no part of a hidden term is left at the cut (Phase E review 8, I1)
         const clean = claudeText(ont, view), snip = (s) => clean(String(s ?? "")).slice(0, 240);
-        const chunks = all.filter((c) => isAbout(c) && (!s || has(`${c.heading}\n${c.text}`)))
-          // dated documents (progress reports) about one object read newest first
-          .sort((a, b) => (s ? heads(b) - heads(a) : 0) || (about ? at(b).localeCompare(at(a)) : 0) || a.order - b.order)
-          .map((c) => ({ id: c.id, type: "Chunk", documentId: c.documentId, heading: c.heading, snippet: snip(c.text), cite: c.id }));
-        const steps = view.list("Procedure", (p) => !chunked.has(p.documentId) && (!about || about === p.id || about === p.documentId || governs.has(p.documentId))).flatMap((p) =>
-          (p.steps || []).filter((st) => !s || has(`${p.title}\n${st.text}`))
-            .map((st) => ({ id: p.id, type: "ProcedureStep", documentId: p.documentId, step: st.step, snippet: st.text, ...stepFields(st), cite: `${p.id}#${st.id}` })));
-        // a board is about itself and its aboutIds; conclusions first, then notes and comments, each newest first
-        const boards = view.list("Board", (b) => !about || about === b.id || aboutIds(b).some((x) => near.has(x))).flatMap((b) => passagesOf(view, b))
-          .filter((p) => has(`${p.heading}\n${p.text}`))
-          .sort((a, b) => (b.type === "BoardConclusion") - (a.type === "BoardConclusion") || String(b.at ?? "").localeCompare(String(a.at ?? "")))
-          .map(({ text, at, ...p }) => ({ ...p, snippet: snip(text), ...(p.type === "BoardNote" ? {} : { at }) }));
-        return { items: kept(view, [...chunks, ...steps, ...boards]) };
+        // every passage about the object that match() accepts; _text is the full passage, kept only for semantic ranking
+        const pick = (match) => {
+          const chunks = all.filter((c) => isAbout(c) && match(`${c.heading}\n${c.text}`))
+            // dated documents (progress reports) about one object read newest first
+            .sort((a, b) => (s ? heads(b) - heads(a) : 0) || (about ? at(b).localeCompare(at(a)) : 0) || a.order - b.order)
+            .map((c) => ({ id: c.id, type: "Chunk", documentId: c.documentId, heading: c.heading, snippet: snip(c.text), cite: c.id, _text: `${c.heading}\n${c.text}` }));
+          const steps = view.list("Procedure", (p) => !chunked.has(p.documentId) && (!about || about === p.id || about === p.documentId || governs.has(p.documentId))).flatMap((p) =>
+            (p.steps || []).filter((st) => match(`${p.title}\n${st.text}`))
+              .map((st) => ({ id: p.id, type: "ProcedureStep", documentId: p.documentId, step: st.step, snippet: st.text, ...stepFields(st), cite: `${p.id}#${st.id}`, _text: `${p.title}\n${st.text}` })));
+          // a board is about itself and its aboutIds; conclusions first, then notes and comments, each newest first
+          const boards = view.list("Board", (b) => !about || about === b.id || aboutIds(b).some((x) => near.has(x))).flatMap((b) => passagesOf(view, b))
+            .filter((p) => match(`${p.heading}\n${p.text}`))
+            .sort((a, b) => (b.type === "BoardConclusion") - (a.type === "BoardConclusion") || String(b.at ?? "").localeCompare(String(a.at ?? "")))
+            .map(({ text, at, ...p }) => ({ ...p, snippet: snip(text), ...(p.type === "BoardNote" ? {} : { at }), _text: `${p.heading}\n${text}` }));
+          return kept(view, [...chunks, ...steps, ...boards]);
+        };
+        let items = pick(has);
+        // no passage has every word (a paraphrase, or a question asked whole): rank what the viewer may read by meaning instead
+        if (!items.length && words.length && embed) {
+          const pool = pick(() => true), [qv] = (await embed([s], "query")) ?? [], dv = qv && pool.length ? await embed(pool.map((i) => i._text), "document") : null;
+          if (dv) items = pool.map((i, k) => ({ ...i, match: "semantic", score: +cosine(qv, dv[k]).toFixed(3) })).sort((a, b) => b.score - a.score).slice(0, 8);
+        }
+        return { items: items.map(({ _text, ...i }) => i) };
       }
     },
     {
@@ -570,5 +581,9 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
     const ids = new Set(shown.map((n) => n.id));
     return { nodes: shown, edges: edges.filter((e) => ids.has(e.from) && ids.has(e.to) && (!e.lineId || view.get(e.lineId))) };
   };
+  // warm the model and the static passages at boot so the first paraphrase does not wait for them (boards embed on first use);
+  // texts as documents' pick() builds them, so the cache hits; local only, nothing is sent anywhere
+  tools.warm = !embed ? null : embed([...ont.list("Chunk").map((c) => `${c.heading}\n${c.text}`),
+    ...ont.list("Procedure").flatMap((p) => (p.steps || []).map((st) => `${p.title}\n${st.text}`))], "document").catch(() => null);
   return tools;
 }
