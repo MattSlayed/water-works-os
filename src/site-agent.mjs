@@ -6,7 +6,8 @@ import { llmEnabled, llmModel, claudeClient, requestExtras } from "./llm.mjs";
 import { toolsFor, PRIVATE, forClaude } from "./kg/tools.mjs";
 import { currentPlantModel } from "./plant.mjs";
 import { projectIndicators } from "./project-indicators.mjs";
-import { projectsAsked } from "./agents.mjs";
+import { projectsAsked, AGENT_SPECS } from "./agents.mjs";
+import { PERSONA, getContextTool } from "./context-pack.mjs";
 import { writeSnapshot } from "./project-snapshot.mjs";
 import { answerEvidence, writeAnswer, audienceOf } from "./answer-evidence.mjs";
 import { ARTIFACT_KINDS } from "./boards.mjs";
@@ -20,6 +21,22 @@ const PUT_ON_BOARD = { name: "put_on_board", description: "Put cards on this boa
   input_schema: { type: "object", required: ["cards"], additionalProperties: false, properties: { cards: { type: "array", items: { type: "object", required: ["kind"], additionalProperties: false, properties: {
     kind: { enum: ["doc", ...ARTIFACT_KINDS.filter((k) => k !== "answer")] }, ids: { type: "array", items: { type: "string" } }, window: { enum: ["4h", "24h", "7d"] },
     sheet: { type: "string" }, text: { type: "string" }, assess: { enum: ASSESS_KINDS.filter((k) => k !== "rca") } } } } } } };
+// Quality mode (2026-11-28): a question in a quality lead's words, or asked by someone in a Quality persona role, gets the
+// persona and the vendored NCR / root-cause / CAPA skills (through get_context) and may keep one document as a draft
+const QUALITY_WORDS = /\b(quality|ncrs?|non-?conformanc\w*|capa|8d|root cause|sans ?241|blue drop|complian\w*|exceed\w*|off-spec|calibrat\w*|samples?|lab|audit\w*)\b/i;
+export const isQuality = (ont, viewer, question) => QUALITY_WORDS.test(String(question)) || PERSONA.quality.roles.includes(ont.get(viewer?.id)?.role);
+// the agents that own standing quality work, in their own catalogue words, so this text cannot drift from what they do
+const OWNERS = [...PERSONA.quality.agents, "Root Cause"].map((n) => AGENT_SPECS.find((s) => s.name === n)).filter(Boolean)
+  .map((s) => `${s.name} (${s.purpose.charAt(0).toLowerCase()}${s.purpose.slice(1)}; ${s.trigger.every ?? `on ${String(s.trigger.on).toLowerCase()}`})`).join("; ");
+const QUALITY_PROMPT = `
+This is a quality question: work as the Quality persona. First read its way of working with get_context, path personas/quality/AGENT.md. To write a nonconformance report, a root cause and CAPA (8D) or both, read skills/manufacturing/RIVERBEND.md, then that skill's SKILL.md (skills/manufacturing/ncr-writeup, root-cause-capa or inspection-to-capa) and only the reference it names. Where a skill and these rules disagree, these rules win, and nothing is written to an outside system or register.
+Standing quality work belongs to agents you do not run: ${OWNERS}. When the question is one of theirs, say which agent owns it and what it does, then answer from what the tools show.
+A quality answer may run to ten sentences: each finding against its limit or requirement, with the reading, sample or document cited.
+When the person asks for a document (an NCR, a CAPA or 8D, a quality report), call draft_document once with the whole document in markdown, every fact cited as in a reply. It is kept as a draft for the person on the Work page; a person submits it, never you. Then reply in at most four sentences: what the draft concludes, what it could not find, and its draft id in square brackets.`;
+const DRAFT_DOCUMENT = { name: "draft_document", description: "Keep one quality document as a draft for the person who asked, to review and submit themselves: an NCR, a CAPA or 8D, or a quality report. body is the whole document in markdown with its cites; aboutId is the id of the object it is about, if one.",
+  input_schema: { type: "object", required: ["kind", "title", "body"], additionalProperties: false, properties: { kind: { enum: ["ncr", "capa", "8d", "report"] },
+    title: { type: "string", maxLength: 200 }, body: { type: "string", maxLength: 20000 }, aboutId: { type: "string" } } } };
+
 // a proposal keeps only its six keys, each a string (ids a list of at most 20 strings)
 const proposal = (c) => Object.fromEntries(["kind", "ids", "window", "sheet", "text", "assess"].flatMap((k) =>
   k === "ids" ? (Array.isArray(c[k]) && c[k].every((x) => typeof x === "string") ? [[k, c[k].slice(0, 20)]] : []) : typeof c[k] === "string" ? [[k, c[k]]] : []));
@@ -109,8 +126,9 @@ function projectBrief(ont, tel, viewer, question) {
   return { answer, citations: citationsIn(ont.view(viewer), answer), focus: projectFocus(ont, viewer, ind), model: false, project: { id, title, header, areas } };
 }
 
-export function createSiteAgent({ ont, tel, tools, client = null }) {
-  const system = (propose) => `You are the Site Agent in the 3D twin of the Riverbend water treatment works. The plant clock is ${tel.now()}: "now" means that time, and due or late is judged against it.
+// actions: the action service; with it a quality question may keep one document as a draft (as the Ask agent, for the asker)
+export function createSiteAgent({ ont, tel, tools, client = null, actions = null }) {
+  const system = (propose, quality = false) => `You are the Site Agent in the 3D twin of the Riverbend water treatment works. The plant clock is ${tel.now()}: "now" means that time, and due or late is judged against it.
 Investigate the operator's question with the tools: find the alert or reading it concerns, check the live data around it, and read the relevant documents.${propose ? "" : "\nCall show_on_map once with the ids of the place it concerns (assets, positions, sensors or zones), so the 3D view flies there."}
 Then brief the operator: what happened, where, what the readings show, and what to check first. At most six short sentences of plain prose, for maintenance answers and the alerts summary too: no headings, no bullet lists; name a permit, spares or safety gap only when it blocks the first check.
 For any maintenance question about an asset (its job, specs, parts and stock, history, safety or procedure), call asset_context first with its tag or id; it holds the confirmed bands, stock, past as-found readings and the procedure's steps. For a past job, say what was found and who did it by role (asFound.by), never by name. For a permit, count the asset's own permit and every open zone or project permit that covers it (safety.zonePermits); a kind of plant ("the clarifier") means every asset of that kind. An open permit past its expiry (safety.expiredPermits) covers nothing: the work it was for waits until it is renewed or closed, but other work in its zone is not banned because of it.
@@ -118,18 +136,20 @@ To summarise today's alerts: call events for the alerts, rank the active ones by
 For a question about a maintenance project: call project_status and read its latest progress report with documents (aboutId = the project),${propose ? "" : " call show_on_map with the project's assets or zones,"} then brief: progress against milestones, each area that is not green, and what to check first. At most eight sentences.
 Cite every fact in square brackets with the cite field of the tool item it came from, for example [SEN-RAW-turb], per factual sentence; a cite on a later sentence does not cover an earlier one. Put it at the end of the very sentence it supports: the opening sentence, a bullet's lead sentence and a computed estimate (a slope, a time to alarm: cite the readings or items it comes from) are facts too. Cite the plant time as [plant time ${String(tel.now()).slice(0, 16).replace("T", " ")}]. A "no record found" cites the object or asset that was searched. Cite only what the tools returned.
 If a few searches find nothing, stop and say you cannot find it among what you can see; do not guess.
-Boards are where people worked a problem together: documents also finds a board's conclusion [<boardId>#conclusion], its notes [<boardId>#<cardId>] and its comments [<commentId>]; a conclusion is what the people on that board decided, and anything marked archived is history (tried or dropped), not the current state.${propose ? "\nOn this board you may also call put_on_board when the person asks for a document, a chart or evidence on the canvas; keep your reply short and say what you put there. Only say you put something on the board if you proposed it with put_on_board in this turn; say what is already on the board as already there." : ""}`;
+Boards are where people worked a problem together: documents also finds a board's conclusion [<boardId>#conclusion], its notes [<boardId>#<cardId>] and its comments [<commentId>]; a conclusion is what the people on that board decided, and anything marked archived is history (tried or dropped), not the current state.${propose ? "\nOn this board you may also call put_on_board when the person asks for a document, a chart or evidence on the canvas; keep your reply short and say what you put there. Only say you put something on the board if you proposed it with put_on_board in this turn; say what is already on the board as already there." : ""}${quality ? QUALITY_PROMPT : ""}`;
 
   async function claudeBrief(question, viewer, preface, propose, scrub) {
     // an injected client (tests) is first-party shaped; otherwise the configured provider's
     const c = client ? { client, model: llmModel(), provider: "anthropic" } : await claudeClient();
     if (!c) return null;
-    const mine = toolsFor(tools, viewer).filter((t) => t.name !== "people" && t.name !== "cypher");
+    // a board ask has its own flow (put_on_board), so quality mode is for the Ask page and the plant
+    const quality = !propose && isQuality(ont, viewer, question), drafting = quality && !!actions && !!viewer?.id;
+    const mine = [...toolsFor(tools, viewer).filter((t) => t.name !== "people" && t.name !== "cypher"), ...(quality ? [getContextTool(ont)] : [])];
     // read: every record with an audience a tool handed Claude this turn, cited or not (G1a review, C1 and C2)
     let shown = [], project = null;
     const read = new Set();
-    const proposals = [];
-    const defs = [...mine.map(({ name, description, inputSchema }) => ({ name, description, input_schema: inputSchema })),
+    const proposals = [], drafts = [];
+    const defs = [...mine.map(({ name, description, inputSchema }) => ({ name, description, input_schema: inputSchema })), ...(drafting ? [DRAFT_DOCUMENT] : []),
       // a board has no flying 3D view: offering show_on_map there let Claude claim the view moved
       ...(propose ? [PUT_ON_BOARD] : [{ name: "show_on_map", description: "Fly the 3D view to these objects: ids of assets, positions, sensors, zones or plant items.", input_schema: { type: "object", properties: { ids: { type: "array", items: { type: "string" } } }, required: ["ids"], additionalProperties: false } }])];
     const messages = [{ role: "user", content: scrub(preface ? `${preface}\n\nQuestion: ${question}` : question) }];
@@ -137,13 +157,13 @@ Boards are where people worked a problem together: documents also finds a board'
       // the last turn must answer with what it has, never end on a tool call
       const last = turn === MAX_TURNS - 1;
       if (last) messages.at(-1).content.push({ type: "text", text: "No more tool calls are allowed. Write the brief now from what you have." });
-      const r = await c.client.beta.messages.create({ model: c.model, max_tokens: 8000, ...requestExtras(c.provider), output_config: { effort: "low" }, system: system(propose), tools: defs, messages, ...(last ? { tool_choice: { type: "none" } } : {}) });
+      const r = await c.client.beta.messages.create({ model: c.model, max_tokens: 8000, ...requestExtras(c.provider), output_config: { effort: "low" }, system: system(propose, quality), tools: defs, messages, ...(last ? { tool_choice: { type: "none" } } : {}) });
       if (r.stop_reason === "refusal") return null;
       messages.push({ role: "assistant", content: r.content });
       if (r.stop_reason !== "tool_use") {
         const answer = r.content.filter((b) => b.type === "text").map((b) => b.text).join("\n").trim();
         if (!answer) return null;
-        return { answer, citations: citationsIn(ont.view(viewer), answer), focus: shown.length || !project ? shown : projectFocus(ont, viewer, project), model: true, read: [...read], ...(project && { project }), ...(propose && { proposals }) };
+        return { answer, citations: citationsIn(ont.view(viewer), answer), focus: shown.length || !project ? shown : projectFocus(ont, viewer, project), model: true, read: [...read], ...(project && { project }), ...(propose && { proposals }), ...(drafts.length && { drafts }) };
       }
       const results = await Promise.all(r.content.filter((b) => b.type === "tool_use").map(async (b) => {
         if (b.name === "show_on_map") {
@@ -158,6 +178,16 @@ Boards are where people worked a problem together: documents also finds a board'
           for (const c of Array.isArray(b.input?.cards) ? b.input.cards : []) if (proposals.length < 4 && c && typeof c === "object" && typeof c.kind === "string") proposals.push(proposal(c));
           const n = proposals.length;
           return { type: "tool_result", tool_use_id: b.id, content: `Noted ${n} card${n === 1 ? "" : "s"}; the board checks each at its level and places them after your reply.` };
+        }
+        // one draft per answer, private to the asker (it quotes what Claude read for them) and theirs to submit
+        if (drafting && b.name === "draft_document") {
+          if (drafts.length) return { type: "tool_result", tool_use_id: b.id, content: `Already kept as draft [${drafts[0]}]; one draft per answer.`, is_error: true };
+          const { kind, title, body: text, aboutId } = b.input ?? {};
+          const out = actions.invoke({ action: "draft_document", params: { kind: `quality-${kind}`, title, body: text, ...(aboutId ? { aboutId } : {}), audience: [viewer.id], data: { onBehalfOf: viewer.id } },
+            actor: { kind: "agent", id: "Ask", clearance: viewer.clearance, onBehalfOf: viewer.id }, autonomy: "draft" });
+          if (out.status !== "done") return { type: "tool_result", tool_use_id: b.id, content: `Not kept: ${String(out.reason).slice(0, 200)}`, is_error: true };
+          drafts.push(out.decision.objects[0]);
+          return { type: "tool_result", tool_use_id: b.id, content: `Kept as draft [${drafts[0]}] on the Work page, for the person to review and submit.` };
         }
         const t = mine.find((x) => x.name === b.name);
         if (!t) return { type: "tool_result", tool_use_id: b.id, content: `Unknown tool: ${b.name}`, is_error: true };

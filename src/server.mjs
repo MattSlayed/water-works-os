@@ -182,7 +182,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     bindings: ont.list("McpBinding", (b) => b.personId === v.id && b.state === "active").map((b) => ({ id: b.id, personId: b.personId, role: ont.get(b.personId)?.role ?? null, at: b.at })),
     policies: rank(v.clearance) >= rank("manager") ? ont.list("McpClientPolicy").map((p) => ({ clientId: p.clientId, privateRecords: p.privateRecords === true, at: p.at })) : null
   });
-  const siteAgent = createSiteAgent({ ont, tel, tools: kgTools, client: siteAgentClient });
+  const siteAgent = createSiteAgent({ ont, tel, tools: kgTools, client: siteAgentClient, actions });
   // an assessment artifact reads the board's own trend source, as the assess route does
   const boardAgent = createBoardAgent({ ont, tel, actions, siteAgent, read: (id, w) => readHistory({ tel, ont, historian: sys.historian }, id, w) });
   const workforce = () => [ont.list("Execution"), ont.list("Procedure"), ont.list("Issue"), ont.list("KnowledgeNote")];
