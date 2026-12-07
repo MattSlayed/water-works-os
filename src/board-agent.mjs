@@ -2,22 +2,29 @@
 // board's level (ruling 2), its reply and every artifact are scrubbed at that level (rulings 4 and 26), and it lands as
 // one server-made agent_turn of the asking person, so it is audited, levelled and redacted like any card (ruling 23).
 import { withholder, unnamer, forClaude } from "./kg/tools.mjs";
-import { citationsIn, citeIds } from "./site-agent.mjs";
+import { citationsIn, citeIds, routeByIds, MAX_DELEGATIONS } from "./site-agent.mjs";
 import { aboutIds, checkCard, NOT_CARDS, ARTIFACT_KINDS } from "./boards.mjs";
 import { assess, ASSESS_KINDS } from "./assess.mjs";
 import { readHistory, WINDOWS } from "./history.mjs";
 import { llmModel } from "./llm.mjs";
+import { approverRole } from "./agents.mjs";
+import { verifiedLive } from "./brief.mjs";
 
 export const ASK_LIMIT = 30;
 export const CAP_REFUSAL = `You have asked the agent ${ASK_LIMIT} times on boards today; you can ask again tomorrow.`;
 // the cap's day is the real calendar day in South Africa, so advancing the plant clock never resets it (ruling 7)
 export const saToday = () => new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Johannesburg" });
 export const DRAFT_QUESTION = "Draft this board's conclusion for the people on it to edit: what was decided, on what evidence, and what was tried and dropped. At most five sentences; cite every fact.";
+// "@agent brainstorm <topic>" (floor story Task 9): at most four idea cards, never proposals
+export const BRAINSTORM = /^\s*brainstorm\b/i;
+export const MAX_IDEAS = 4;
 const GONE = "This board was deleted, or you can no longer see it.";
 const CHANGED = "the board changed while I was answering; ask again";
 const NOTHING = "Nothing on this board to conclude from yet: add notes or ask the agent, then draft again.";
 
 const atLevel = (board) => ({ id: null, clearance: board.minClearance });
+// who a delegated run acts as on a board: the board at its level, never the person who asked (design §2); ont.view reads BOARD: ids as nobody
+export const boardPrincipal = (board) => ({ id: `BOARD:${board.id}`, kind: "board", clearance: board.minClearance, role: "board" });
 const num = (id) => Number(String(id).replace(/\D/g, "")); // c7 → 7, BCM-00012 → 12
 const newestChat = (board) => board.cards.filter((c) => c.kind === "chat").sort((a, b) => num(b.id) - num(a.id))[0] ?? null;
 const isArrow = (a) => a.item.from !== undefined;
@@ -113,7 +120,7 @@ export function proposalsFor(question, text, view) {
   return out;
 }
 
-export function createBoardAgent({ ont, tel, actions, siteAgent, read = (id, w) => readHistory({ tel, ont, historian: null }, id, w), today = saToday }) {
+export function createBoardAgent({ ont, tel, actions, siteAgent, runtime = null, tools = [], read = (id, w) => readHistory({ tel, ont, historian: null }, id, w), today = saToday }) {
   // shortcut: the cap lives in memory, so a restart resets it (ruling 7: a cost guard, not a safety rule)
   const counts = new Map(), key = (viewer, d = today()) => `${viewer.id}|${d}`;
   const left = (viewer) => Math.max(0, ASK_LIMIT - (counts.get(key(viewer)) || 0));
@@ -145,6 +152,48 @@ export function createBoardAgent({ ont, tel, actions, siteAgent, read = (id, w) 
       .map((o) => `Earlier board "${o.title}" concluded: ${cut(unnamer(ont)(withholder(ont, view)(o.conclusion.text)), 300)} [${o.id}#conclusion]`);
   };
 
+  // What closed boards about any of this one's things already tried: their idea cards, else their conclusion (design §5)
+  const triedOn = (view, board) => {
+    const mine = new Set(aboutIds(board)), w = withholder(ont, view), un = unnamer(ont);
+    return view.list("Board", (o) => o.id !== board.id && o.status === "archived" && aboutIds(o).some((id) => mine.has(id)))
+      .sort((a, b) => String(b.conclusion?.at ?? "").localeCompare(String(a.conclusion?.at ?? "")))
+      .flatMap((o) => {
+        const ideas = [...o.cards, ...o.archived.map((a) => a.item)].filter((c) => c.kind === "idea" && c.opts?.title).map((c) => c.opts.title);
+        return (ideas.length ? ideas : o.conclusion?.text ? [o.conclusion.text] : []).map((t) => ({ text: cut(un(w(t)), 300), boardId: o.id }));
+      }).slice(0, 8);
+  };
+  // A brainstorm's evidence (design §5): the delegable specialists the topic names, run in preview as the board (never the
+  // asker, so nothing only they may see is read), KG search at the board's level, and closed boards' tries; then Claude
+  // proposes idea cards. The cards are made in askIn after the run, scrubbed as the board's level stands then.
+  async function brainstorm(board, topic, chat, seen) {
+    const reader = atLevel(board), view = ont.view(reader), principal = boardPrincipal(board);
+    const named = (s) => routeByIds(ont, view, s).filter((x) => runtime?.spec(x.agent)?.delegable);
+    const routes = runtime ? (named(topic).length ? named(topic) : board.origin ? named(`[${board.origin.id}]`) : []).slice(0, MAX_DELEGATIONS) : [];
+    const runs = routes.flatMap((x) => { try { return [runtime.run(x.agent, { actingUser: principal, scope: x.scope, chain: false, preview: true, trigger: { kind: "board", from: board.id } })]; } catch { return []; } })
+      .map((r) => view.get(r.id)).filter((r) => r && !["REJECTED", "FAILED"].includes(r.state));
+    const search = tools.find((t) => t.name === "search");
+    const found = search ? ((await search.run({ q: topic, limit: 20 }, reader).catch(() => null))?.items || []).map((h) => h.id) : [];
+    const citesOf = (r) => [...new Set([...r.artifacts.flatMap((a) => a.metadata.cites), ...r.sources.map((x) => x.id)])];
+    const notes = [...new Set([...found, ...runs.flatMap(citesOf)])].map((id) => view.get(id)).filter((o) => o && ["KnowledgeNote", "Finding"].includes(o.type) && verifiedLive(o));
+    const preface = [boardPreface(ont, board, chat?.id ?? null),
+      "Specialists asked as this board, in preview (nothing was applied):", ...runs.map((r) => `${r.agent} [${r.id}]: ${r.reasoning.slice(0, 2).join(" ")} Would do: ${r.outputs.filter((o) => o.action).map((o) => `${o.action} at ${o.wouldBe?.level}`).join(", ") || "nothing"}. Cites: ${citesOf(r).slice(0, 12).join(", ")}.`),
+      `Search hits: ${found.join(", ") || "none"}.`, `Verified notes: ${notes.map((n) => `[${n.id}] ${cut(n.text, 200)}`).join(" ") || "none"}.`,
+      `Already tried on closed boards: ${triedOn(view, board).map((t) => `${t.text} (${t.boardId})`).join("; ") || "nothing"}.`].join("\n").slice(0, 16000);
+    const question = `Brainstorm: ${topic}. Put at most ${MAX_IDEAS} idea cards on the board with put_on_board, none already tried: each a short title, a text that cites its evidence in square brackets, what it would take (takes) and who would approve it, by role (approverRole). Ideas are not proposals: turning one into work is a person's action.`;
+    const r = await siteAgent.ask({ question: withholder(ont, view)(question), viewer: reader, preface, record: false, propose: true, scrub: reading(ont, board, seen) });
+    return { r, runs, notes, citesOf };
+  }
+  // No Claude: an idea from each specialist's would-be output, then one from each verified note found
+  const fallbackIdeas = ({ runs, notes, citesOf }) => [
+    ...runs.filter((r) => r.outputs.length).map((r) => {
+      const o = r.outputs.find((x) => x.action), t = o?.wouldBe?.params?.title;
+      return { title: `${r.agent}: ${t || r.reasoning[0] || "what it found"}`, text: `${r.reasoning.slice(0, 2).join(" ")} [${[r.id, ...citesOf(r).slice(0, 5)].join("; ")}]`,
+        takes: o ? `${o.action.replace(/_/g, " ")}, which ${r.agent} would do at ${o.wouldBe?.level}; nothing was applied` : "A look at the asset; it becomes work only when a person raises it",
+        approverRole: approverRole(ont, { action: o?.action ?? "create_work_order" }) };
+    }),
+    ...notes.map((n) => ({ title: n.text, text: `${n.text} [${n.id}]`, takes: "What this verified note says, done at the asset", approverRole: approverRole(ont, { action: "create_work_order" }) }))
+  ].slice(0, MAX_IDEAS);
+
   async function askIn(touched, viewer, boardId, question, { chatId = null, commentId = null } = {}) {
     const board = openBoard(viewer, boardId), q = typeof question === "string" ? question.trim() : "";
     if (!q || q.length > 500) throw fail(400, "a question is 1 to 500 characters");
@@ -153,10 +202,13 @@ export function createBoardAgent({ ont, tel, actions, siteAgent, read = (id, w) 
     if (chat && chat.opts.turns.length >= 40) throw fail(400, "this chat holds 40 turns; archive it and start a new one");
     const k = count(viewer), seen = seenAt(ont, board);
     const reader = atLevel(board), view = ont.view(reader), at = tel.now();
+    const topic = BRAINSTORM.test(q) ? q.replace(BRAINSTORM, "").trim() || q : null;
+    const bs = topic == null ? null : await brainstorm(board, topic, chat, seen);
     // Claude reads the question as the preface shows it: no person's name or id (an @Full Name included); the board stores it with members named
-    const r = await siteAgent.ask({ question: withholder(ont, view)(q), viewer: reader, preface: boardPreface(ont, board, chat?.id ?? null), record: false, propose: true, scrub: reading(ont, board, seen) });
-    const raw = r.model ? r.answer : [r.answer, ...memory(view, board)].join("\n");
-    const props = (r.model ? r.proposals : proposalsFor(q, raw, view)).slice(0, 4);
+    const r = bs ? bs.r : await siteAgent.ask({ question: withholder(ont, view)(q), viewer: reader, preface: boardPreface(ont, board, chat?.id ?? null), record: false, propose: true, scrub: reading(ont, board, seen) });
+    const raw = r.model ? r.answer : bs ? `Brainstorm on "${topic}": ideas from ${bs.runs.length} specialist run${bs.runs.length === 1 ? "" : "s"} asked as this board in preview${bs.runs.length ? ` [${bs.runs.map((x) => x.id).join("; ")}]` : ""} and the verified notes found. Nothing was applied.` : [r.answer, ...memory(view, board)].join("\n");
+    const props = bs ? [] : (r.model ? r.proposals : proposalsFor(q, raw, view)).slice(0, 4);
+    const ideaProps = bs ? (r.model ? r.proposals.filter((p) => p.kind === "idea") : fallbackIdeas(bs)).slice(0, MAX_IDEAS) : [];
     // one assessment a turn, never an RCA (it writes a Draft as a person), read as nobody at the board's level (ruling 33);
     // it is the last await, so everything after it is scrubbed as the board's level stands when the turn lands (review round 7)
     const one = props.find((p) => p.kind === "assessment" && p.ids?.length && p.assess !== "rca" && ASSESS_KINDS.includes(p.assess) && !checkCard(ont, board, { kind: "assessment", ref: { ids: [p.ids[0]] } }));
@@ -175,7 +227,8 @@ export function createBoardAgent({ ont, tel, actions, siteAgent, read = (id, w) 
         const all = p.text == null ? full : w(p.text), t = all.slice(0, 8000), cs = cites(view, w, all);
         return { kind: "answer", ref: { ids: cardIds(view, cs) }, opts: { question: shown, text: t, citations: cs, model, level: board.minClearance, by: viewer.id, at, commentId } };
       }
-      if (!ARTIFACT_KINDS.includes(p.kind) || p.kind === "answer" || (!ids.length && p.kind !== "sheet" && p.kind !== "cad")) return null;
+      // an idea comes only from a brainstorm, below
+      if (!ARTIFACT_KINDS.includes(p.kind) || p.kind === "answer" || p.kind === "idea" || (!ids.length && p.kind !== "sheet" && p.kind !== "cad")) return null;
       if (p.kind === "trend") return { kind: "trend", ref: { ids: ids.slice(0, 4), ...(Object.hasOwn(WINDOWS, p.window) ? { window: p.window } : {}) } };
       if (p.kind === "sheet" || p.kind === "cad") return { kind: p.kind, ref: { ids, sheet: p.sheet } };
       // parts of one asset with a figure light on its figure, since the plant model has no parts (Phase D ruling 7)
@@ -190,7 +243,13 @@ export function createBoardAgent({ ont, tel, actions, siteAgent, read = (id, w) 
       if (p.kind !== "assessment") return { kind: p.kind, ref: { ids } };
       return p === one && ran ? { kind: "assessment", ref: { ids: [ids[0]] }, opts: { result: { ...leaves(ran, w), by: viewer.id, at } } } : null;
     };
-    const cards = props.map(artifact).filter(Boolean);
+    // an idea stands only on evidence the board may see: one left with no cite is dropped
+    const idea = (p) => {
+      const it = w(String(p.text ?? "")).slice(0, 1000), cs = cites(view, w, it);
+      return cs.length ? { kind: "idea", ref: { ids: cardIds(view, cs).filter((id) => view.get(id).type !== "AgentRun") }, opts: { title: cut(w(String(p.title ?? "")), 120) || "Idea", text: it, cites: cs,
+        takes: cut(w(String(p.takes ?? "")), 300) || "Not said", approverRole: cut(w(String(p.approverRole ?? "")), 80) || approverRole(ont, { action: "create_work_order" }) } } : null;
+    };
+    const cards = [...props.map(artifact), ...ideaProps.map(idea)].filter(Boolean);
     // the run can be slow: the board may have been deleted, hidden, closed or re-levelled meanwhile, its chat filled, and
     // what it cites gone; a turn that can't land then isn't the person's doing, so it gives the ask back
     try {
@@ -198,13 +257,13 @@ export function createBoardAgent({ ont, tel, actions, siteAgent, read = (id, w) 
       // an @agent comment deleted during the run takes its turn with it (ruling 29); it is on this board, so the 409 tells nothing.
       // The ask stays spent (review round 9): deleting your own comment mid-run would otherwise make the cap free (ruling 7).
       if (commentId != null && !ont.get(commentId)?.text) throw Object.assign(fail(409, CHANGED), { spent: true });
-      if (still.minClearance !== board.minClearance || changed(ont, board, [r.answer, text, ...props.map((p) => p.text)], touched, seen)) throw fail(409, CHANGED);
+      if (still.minClearance !== board.minClearance || changed(ont, board, [r.answer, text, ...props.map((p) => p.text), ...ideaProps.map((p) => p.text)], touched, seen)) throw fail(409, CHANGED);
       const res = actions.invoke({ action: "update_board", actor: { ...viewer, clearance: still.minClearance }, serverMade: true,
-        params: { boardId, version: still.version, op: { op: "agent_turn", chatId: chatId ?? newestChat(still)?.id ?? null, turn: { question: shown, text, citations, model, commentId }, cards } } });
+        params: { boardId, version: still.version, op: { op: "agent_turn", chatId: chatId ?? newestChat(still)?.id ?? null, turn: { question: shown, text, citations, model, commentId, ...(bs ? { tried: triedOn(view, still) } : {}) }, cards } } });
       if (res.status !== "done") throw fail(/no longer|is closed/.test(res.reason) ? 409 : 400, res.reason);
     } catch (e) { if (!e.spent) uncount(k); throw e; }
-    const after = ont.get(boardId), into = chatId ?? newestChat(after).id;
-    return { chatId: into, made: after.cards.find((c) => c.id === into).opts.turns.at(-1).made, board: ont.view(viewer).get(boardId) };
+    const after = ont.get(boardId), into = chatId ?? newestChat(after).id, turn = after.cards.find((c) => c.id === into).opts.turns.at(-1);
+    return { chatId: into, made: turn.made, tried: turn.tried, board: ont.view(viewer).get(boardId) };
   }
 
   // Nothing is written: the person edits the draft and confirms it with close_board (ruling 8).

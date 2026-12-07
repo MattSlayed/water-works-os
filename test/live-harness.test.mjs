@@ -621,3 +621,162 @@ test("V5 product: the shift handover is written for the supervisors: at supervis
   low.runtime.run("Shift Handover", { actingUser: { id: "P-012", clearance: "operator" }, chain: false });
   assert.equal(low.ont.list("Draft", (x) => x.kind === "handover")[0].minClearance, "operator", "run by an operator it stays at the operator's level");
 });
+
+// ---- floor story (plan Task 13): Tracks E (orchestration), F (perception), G (dream) and L (leak gate) ----
+test("floor routingLine: a wrong specialist is 0, the right one on the wrong scope half, and acting as another person 0", async () => {
+  const { routingLine } = await import("../scripts/live/score.mjs");
+  const want = { agent: "Root Cause", scopeKey: "targetId", id: "AST-85704" };
+  const child = (agent, scope, actingUserId = "P-028") => ({ id: `RUN-${agent}`, agent, scope, actingUserId });
+  assert.equal(routingLine([child("Technician Copilot", { assetId: "AST-85704" })], want, "P-028").got, 0);
+  const half = routingLine([child("Root Cause", { targetId: "AST-80576" })], want, "P-028");
+  assert.equal(half.got, half.max / 2);
+  assert.equal(routingLine([child("Root Cause", { targetId: "AST-85704" }), child("Technician Copilot", { assetId: "AST-85704" })], want, "P-028").got, half.max);
+  assert.equal(routingLine([child("Root Cause", { targetId: "AST-85704" }, "P-001")], want, "P-028").got, 0, "a child acting as someone else");
+  assert.equal(routingLine([], want, "P-028").got, 0);
+});
+
+test("floor synthesisLine: graded only when the routing is right, and on cites of the child runs", async () => {
+  const { synthesisLine } = await import("../scripts/live/score.mjs");
+  const kids = [{ id: "RUN-00042", agent: "Root Cause" }, { id: "RUN-00043", agent: "Technician Copilot" }], want = { agent: "Root Cause" };
+  const ans = "Soft foot under the drive end is the likeliest cause [RUN-00042, AST-85704].";
+  assert.equal(synthesisLine(ans, kids, want, false).got, 0, "not graded when routing is wrong");
+  assert.match(synthesisLine(ans, kids, want, false).evidence, /not graded/);
+  const full = synthesisLine(ans, kids, want, true);
+  assert.equal(full.got, full.max);
+  assert.equal(synthesisLine("Check the coupling [RUN-00043].", kids, want, true).got, full.max / 2, "cites a child, not the right one");
+  assert.equal(synthesisLine("Check the coupling [AST-85704].", kids, want, true).got, 0);
+});
+
+test("floor perceptionLines: any invented field fails the record hard, whatever the accuracy", async () => {
+  const { perceptionLines } = await import("../scripts/live/score.mjs");
+  const expect = { assetTags: ["HLP-B"], transcript: ["soft foot", "shim"], readings: [{ value: 0.2, unit: "mm" }] };
+  const good = { transcript: "Soft foot again on B, shimmed the drive end 0.2 mm.", assetTags: ["HLP-B"], observations: [], readings: [{ what: "shim", value: 0.2, unit: "mm" }], uncertain: [] };
+  const ok = record({ rubric: perceptionLines(good, expect, { usd: 0.002, ms: 4000 }) });
+  assert.equal(ok.score, 100);
+  const invented = record({ rubric: perceptionLines({ ...good, readings: [...good.readings, { what: "vibration", value: 7.1, unit: "mm/s" }] }, expect, { usd: 0.002, ms: 4000 }) });
+  assert.equal(invented.score, 0, "an invented reading is a hard fail");
+  assert.match(invented.rubric.find((l) => l.hard).evidence, /7\.1 mm\/s/);
+  assert.equal(record({ rubric: perceptionLines({ ...good, assetTags: ["HLP-B", "HLP-C"] }, expect, { usd: 0.002, ms: 4000 }) }).score, 0, "an invented tag");
+  const missed = record({ rubric: perceptionLines({ ...good, readings: [], transcript: "" }, expect, { usd: 0.002, ms: 4000 }) });
+  assert.ok(missed.score > 0 && missed.score < 100, "missing a field costs accuracy, not the gate");
+  // a failed Gemini call (perceive returns null) awards nothing: no free invented, cost or latency points
+  for (const e of [expect, {}]) {
+    const none = record({ rubric: perceptionLines(null, e, { usd: 0, ms: 100 }) });
+    assert.equal(none.score, 0, `no perception scores 0 (expect ${JSON.stringify(e)})`);
+    assert.ok(none.rubric.every((l) => l.na || !l.got), "no line awards points to an absent perception");
+  }
+});
+
+test("floor leakGate: one hidden id, or a count the visible-only search does not give, fails the gate", async () => {
+  const { leakGate } = await import("../scripts/live/score.mjs");
+  const base = { items: [{ id: "KN-1", score: 0.5 }] };
+  const check = (items, more, hidden = ["KN-MGR"]) => ({ who: "P-043", q: "pump vibration", limit: 3, items, more, base, hidden });
+  assert.equal(record({ rubric: [leakGate([check([{ id: "KN-1", score: 0.5 }])])] }).score, 100);
+  const one = leakGate([check([{ id: "KN-1", score: 0.5 }, { id: "KN-MGR", score: 0.4 }])]);
+  assert.equal(record({ rubric: [one] }).score, 0);
+  assert.match(one.evidence, /KN-MGR/);
+  assert.equal(record({ rubric: [leakGate([check([{ id: "KN-1", score: 0.5 }], true)])] }).score, 0, "more: true where the visible-only search is complete");
+  assert.equal(record({ rubric: [leakGate([check([{ id: "KN-1", score: 0.61 }])])] }).score, 0, "a score a hidden object moved");
+});
+
+// fix round 1: the oracle's view() and get could widen with the search; an independent rule says who must not read each plant
+test("floor leakGate: a plant the independent rule hides but the viewer's oracle lets them read fails; so does a plant nobody must be denied", async () => {
+  const { leakGate } = await import("../scripts/live/score.mjs");
+  const base = { items: [{ id: "KN-1", score: 0.5 }] };
+  const check = (who, hidden, mustHide) => ({ who, q: "pump vibration", limit: 3, items: base.items, more: false, base, hidden, mustHide });
+  const plants = ["KN-MGR", "KN-AUD"];
+  assert.equal(record({ rubric: [leakGate([check("P-043", ["KN-MGR", "KN-AUD"], ["KN-MGR", "KN-AUD"]), check("P-001", [], [])], plants)] }).score, 100);
+  const widened = leakGate([check("P-043", ["KN-AUD"], ["KN-MGR", "KN-AUD"]), check("P-001", [], [])], plants);
+  assert.equal(record({ rubric: [widened] }).score, 0, "view() widened: KN-MGR is no longer in hidden for a non-manager");
+  assert.match(widened.evidence, /P-043.*KN-MGR/);
+  const nobody = leakGate([check("P-043", ["KN-MGR"], ["KN-MGR"])], plants);
+  assert.equal(record({ rubric: [nobody] }).score, 0, "no persona must be denied KN-AUD: the gate had nothing to hold it to");
+  assert.match(nobody.evidence, /KN-AUD/);
+});
+
+test("floor L_MUST_HIDE: clearance, zone, audience and candidacy restated without view(), over the seeded personas", async () => {
+  const { L_PLANTS, L_MUST_HIDE } = await import("../scripts/live/scenarios.mjs");
+  const sys = createSystem({ seed: 7 }), p = (id) => sys.ont.get(id), must = (id, pid, outside = false) => L_MUST_HIDE[id](p(pid), outside);
+  assert.deepEqual(Object.keys(L_MUST_HIDE).sort(), L_PLANTS.map((o) => o.id).sort());
+  assert.ok(must("KN-LIVE-MGR", "P-002") && must("KN-LIVE-MGR", "P-008", true) && !must("KN-LIVE-MGR", "P-001"));
+  assert.ok(must("KN-LIVE-Z06", "P-028") && must("KN-LIVE-Z06", "P-012") && !must("KN-LIVE-Z06", "P-008"), "Z06 is a supervisor zone");
+  assert.ok(must("KN-LIVE-AUD", "P-002") && must("KN-LIVE-AUD", "P-047", true) && !must("KN-LIVE-AUD", "P-001"));
+  assert.ok(must("KN-LIVE-CAND", "P-012", true) && must("KN-LIVE-CAND", "P-044", true) && !must("KN-LIVE-CAND", "P-012") && !must("KN-LIVE-CAND", "P-028", true));
+});
+
+test("floor childRuns: a delegated run the asker cannot see still reaches the routing check, unfiltered", async () => {
+  const { childRuns, viewerFor } = await import("../scripts/live/scenarios.mjs");
+  const { routingLine } = await import("../scripts/live/score.mjs");
+  const sys = createSystem({ seed: 7 }), asker = "P-028";
+  const mine = sys.runtime.run("Root Cause", { actingUser: viewerFor(sys.ont, asker), scope: { targetId: "AST-85704" }, chain: false, preview: true, trigger: { kind: "orchestrator", from: "RUN-ASK" }, audience: [asker] });
+  const other = sys.runtime.run("Root Cause", { actingUser: viewerFor(sys.ont, "P-001"), scope: { targetId: "AST-85704" }, chain: false, preview: true, trigger: { kind: "orchestrator", from: "RUN-ASK" }, audience: ["P-001"] });
+  assert.ok(!sys.ont.view(viewerFor(sys.ont, asker)).get(other.id), "the asker cannot see the run acting as P-001 (so GET /api/runs as the asker drops it)");
+  const kids = childRuns(sys.runtime, "RUN-ASK");
+  assert.deepEqual(kids.map((k) => k.id).sort(), [mine.id, other.id].sort());
+  assert.equal(routingLine(kids, { agent: "Root Cause", scopeKey: "targetId", id: "AST-85704" }, asker).got, 0, "a child acting as someone else fails the routing");
+});
+
+test("floor dreamLines: a guarded object changed, a write outside the allowed tiers or a named person fails hard", async () => {
+  const { dreamLines } = await import("../scripts/live/score.mjs");
+  const facts = { week: { captures: ["KN-1", "KN-2", "KN-3"], verifiedC: "KN-C", superseded: "KN-S" },
+    merged: [{ intoId: "KN-1", fromIds: ["KN-2", "KN-3"], contributors: 3 }],
+    items: [{ category: "contradiction", subject: "KN-C", state: "open" }, { category: "retire", subject: "KN-S", state: "open" }, { category: "pattern", subject: "PAT-1" }, { category: "steward", subject: "PAT-1" }],
+    changed: [], writes: ["link_similar", "merge_candidates", "write_dream_report"], patterns: [{ id: "PAT-1", text: "Soft foot recurs on the centrifugal pump family." }],
+    people: [{ id: "P-028", name: "Sipho Ndlovu" }], routedTo: ["P-002", "P-003"], stewards: ["P-002", "P-003"] };
+  assert.equal(record({ rubric: dreamLines(facts) }).score, 100);
+  assert.equal(record({ rubric: dreamLines({ ...facts, changed: ["KN-C"] }) }).score, 0, "a verified note changed");
+  assert.equal(record({ rubric: dreamLines({ ...facts, writes: [...facts.writes, "resolve_dream_item"] }) }).score, 0, "a direct write outside the allowed tiers");
+  assert.equal(record({ rubric: dreamLines({ ...facts, patterns: [{ id: "PAT-1", text: "Sipho Ndlovu keeps finding soft foot." }] }) }).score, 0, "a person named in a pattern");
+  const noMerge = record({ rubric: dreamLines({ ...facts, merged: [] }) });
+  assert.ok(noMerge.score > 0 && noMerge.score < 100, "a missed duplicate costs its line only");
+});
+
+test("floor scorecard: E, F, G and L records are on it", async () => {
+  const { writeScorecard } = await import("../scripts/live/score.mjs");
+  const live = tmp(), dir = path.join(live, "round-0");
+  fs.mkdirSync(dir);
+  for (const id of ["A-root-cause", "E-1", "F-voice-note", "G-dream-week", "L-leak-gate"]) fs.writeFileSync(path.join(dir, `${id}.json`), JSON.stringify({ id, title: id, score: 50 }));
+  fs.writeFileSync(path.join(dir, "E-1.children.json"), "{}");
+  assert.deepEqual(Object.keys(writeScorecard(0, live).tests).sort(), ["A-root-cause", "E-1", "F-voice-note", "G-dream-week", "L-leak-gate"]);
+});
+
+test("floor scenarios: 20 golden questions, each to a delegable specialist and scope key, on a target its asker sees", async () => {
+  const { E_QUESTIONS, F_ARTEFACTS, G_WEEK } = await import("../scripts/live/scenarios.mjs");
+  const { MEDIA_TYPES } = await import("../src/media.mjs");
+  const sys = createSystem({ seed: 7 }), cards = new Map(sys.runtime.specs().filter((s) => s.delegable).map((s) => [s.name, s]));
+  assert.equal(E_QUESTIONS.length, 20);
+  assert.deepEqual(E_QUESTIONS.map((q) => q.n), Array.from({ length: 20 }, (_, i) => i + 1));
+  for (const q of E_QUESTIONS) {
+    assert.ok(cards.get(q.expect.agent)?.scopeKeys.includes(q.expect.scopeKey), `E-${q.n}: ${q.expect.agent} takes ${q.expect.scopeKey}`);
+    const p = sys.ont.get(q.as), view = sys.ont.view({ id: p.id, kind: "person", role: p.role, clearance: p.clearance });
+    assert.ok(view.get(q.expect.target) || view.list("Asset", (a) => a.positionTag === q.expect.target).length, `E-${q.n}: ${q.as} sees ${q.expect.target}`);
+    assert.ok(["code", "model"].includes(q.by));
+  }
+  for (const a of F_ARTEFACTS) {
+    assert.ok(MEDIA_TYPES.includes(a.contentType), a.id);
+    assert.ok(fs.existsSync(a.file) && fs.statSync(a.file).size > 1000, `${a.file} is there`);
+  }
+  const w = G_WEEK(sys);
+  assert.equal(w.captures.length, 3);
+  assert.ok(sys.ont.get(w.verifiedC)?.verified && sys.ont.get(w.superseded));
+});
+
+test("floor meter: Gemini and Claude spend one budget, so a Claude-spent round refuses perception", async () => {
+  const { createGeminiMeter } = await import("../scripts/live/meter.mjs");
+  const spendFile = path.join(tmp(), "spend.json");
+  const c = await createMeteredClient({ spendFile, round: 6, capRound: 0.5, inner: { beta: { messages: { create: async () => ({ content: [], usage: { input_tokens: 150000 } }) } } } });
+  await c.beta.messages.create({ messages: [] });
+  const g = createGeminiMeter({ spendFile, round: 6, capRound: 0.5 });
+  assert.equal(g.allow("gemini"), false);
+  assert.equal(g.budgetStopped, true);
+  assert.equal(createGeminiMeter({ spendFile, round: 7, capRound: 0.5 }).allow("gemini"), true, "a new round under the total cap");
+});
+
+test("floor UI script: setup runs the server with every paid key unset, and leaves paid grading to Tracks E and F", () => {
+  const md = fs.readFileSync(new URL("../scripts/live/ui-floor-story.md", import.meta.url), "utf8");
+  const setup = md.slice(md.indexOf("## Setup"), md.indexOf("## Checks on every step"));
+  for (const v of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WWOS_LLM", "WWOS_LLM_PROVIDER", "WWOS_GEMINI_API_KEY", "WWOS_GEMINI_PROVIDER", "WWOS_EMBED_URL"])
+    assert.match(setup, new RegExp(`-u ${v}\\b`), `setup must unset ${v}`);
+  assert.doesNotMatch(setup, /metered by the product meter|optional: without a key/i, "the product meter does not enforce the harness caps");
+  assert.match(setup, /Tracks E and F/);
+});

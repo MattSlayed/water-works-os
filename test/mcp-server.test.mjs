@@ -25,7 +25,7 @@ const call = async (name, args, opts) => {
   return { ...r, result: r.json?.result, data: r.json?.result && JSON.parse(r.json.result.content[0].text) };
 };
 
-test("initialize then list: a technician gets 14 tools (13 KG tools and get_context) and no cypher", async () => {
+test("initialize then list: a technician gets 16 tools (15 KG tools and get_context) and no cypher", async () => {
   const init = await rpc({ id: 1, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "t", version: "0" } } });
   assert.equal(init.status, 200);
   assert.ok(init.headers.get("mcp-session-id"));
@@ -37,7 +37,7 @@ test("initialize then list: a technician gets 14 tools (13 KG tools and get_cont
   assert.equal(note.json, null);
   const list = await rpc({ id: 2, method: "tools/list" });
   const names = list.json.result.tools.map((t) => t.name);
-  assert.equal(names.length, 14);
+  assert.equal(names.length, 16);
   assert.ok(names.includes("get_context"), "the context pack tool sits beside the KG tools");
   assert.ok(!names.includes("cypher"));
   for (const t of list.json.result.tools) assert.ok(t.description && t.inputSchema.type === "object");
@@ -127,7 +127,7 @@ test("2026-07-28: server/discover, results marked complete with ttl and cache sc
   assert.equal(r._meta["io.modelcontextprotocol/serverInfo"].name, "wateros");
   const list = (await modern("tools/list")).json.result;
   assert.equal(list.resultType, "complete");
-  assert.equal(list.tools.length, 14);
+  assert.equal(list.tools.length, 16);
   assert.ok(list.ttlMs > 0);
   assert.equal(list.cacheScope, "private");
   const c = await modern("tools/call", { name: "search", arguments: { q: "HLP-B" } });

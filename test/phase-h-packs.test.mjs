@@ -92,7 +92,7 @@ test("lifecycle: propose needs c-author, release is a manager's and human-only, 
   const no = act(s, "propose_context_pack", { reason: "first pack" }, eng[1]);
   assert.equal(no.status, "refused");
   assert.match(no.reason, /c-author/);
-  assert.equal(act(s, "propose_context_pack", { reason: "first pack" }, { ...eng[0], kind: "agent", id: "Ask" }).status, "refused");
+  assert.equal(act(s, "propose_context_pack", { reason: "first pack" }, { ...eng[0], kind: "agent", id: "Site Agent" }).status, "refused");
   // a technician can't read the pack's sources (they hold every zone)
   assert.equal(s.ont.view(tech).get(v1.id), null);
   s.ont.upsert({ id: "Z05", type: "Zone", hazard: "chemical" });
@@ -107,7 +107,7 @@ test("lifecycle: propose needs c-author, release is a manager's and human-only, 
   assert.equal(servedPack(s.ont, mgr).version, 1);
   assert.ok(!servedPack(s.ont, mgr).files["_config/zones-and-hazards.md"].includes("| Z05 | Filtration | technician | chemical"));
   assert.equal(release(s, v2.id, eng[0]).status, "refused");
-  assert.match(release(s, v2.id, { ...mgr, kind: "agent", id: "Ask" }).reason, /human-only/);
+  assert.match(release(s, v2.id, { ...mgr, kind: "agent", id: "Site Agent" }).reason, /human-only/);
   assert.match(act(s, "release_context_pack", { packId: v2.id }, mgr).reason, /missing params: hash/);
   assert.equal(release(s, v2.id, mgr).status, "done");
   assert.deepEqual([s.ont.get(v2.id).state, s.ont.get(v2.id).releasedBy, s.ont.get(v1.id).state], ["released", mgr.id, "superseded"]);

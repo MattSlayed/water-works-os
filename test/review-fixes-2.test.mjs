@@ -104,9 +104,9 @@ test("#5: a decimal comma reading is read whole", async () => {
   assert.match(r.replies[0].text, /0\.03 mm over/);
 });
 
-test("#6: Ask still answers an asset question that shares a word with a project title", () => {
+test("#6: the Site Agent still answers an asset question that shares a word with a project title", () => {
   const sys = createSystem({ seed: 7 });
-  const r = sys.runtime.run("Ask", { actingUser: { id: "SYSTEM", clearance: "manager" }, mission: "How is the clarifier drive CL-1 doing?" });
+  const r = sys.runtime.run("Site Agent", { actingUser: { id: "SYSTEM", clearance: "manager" }, mission: "How is the clarifier drive CL-1 doing?" });
   assert.match(r.outputs[0].text, /CL-1/);
   assert.doesNotMatch(r.outputs[0].text, /refurbishment/);
 });

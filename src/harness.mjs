@@ -23,7 +23,7 @@ export function specFromManifest(m) {
     reads: [{ source: "telemetry", freshnessMin: 30 }, { source: "objects", freshnessMin: null }, ...(m.reads || []).map((r) => ({ freshnessMin: null, ...r }))],
     tools: m.tools.map((action) => ({ action, level: m.autonomy[action], enabled: true })),
     constraints: [...HARD_IDS], approver: m.approver || { clearanceOf: "action" }, backup: null, escalateAfterMin: null, onTimeout: "hold",
-    exclusions: [], mode: "bounded", promotion: { minCases: 20, minAgreePct: 90, maxBreaches: 0, maxStalePct: 5 },
+    exclusions: [], mode: m.mode || "bounded", promotion: { minCases: 20, minAgreePct: 90, maxBreaches: 0, maxStalePct: 5 },
     state: "live", killedAt: null, killedBy: null
   };
 }
@@ -116,7 +116,7 @@ export function shadowRecord(ont, agent) {
 // young agent is not demoted for one stale reading or one rejection.
 export const MODES = ["shadow", "assisted", "bounded"];
 const WINDOW = 20;
-const staleRuns = (ont, name) => ont.list("AgentRun", (r) => r.agent === name).slice(-WINDOW).filter((r) => (r.refusals || []).some((x) => /^evidence stale/.test(x.reason))).length;
+const staleRuns = (ont, name) => ont.list("AgentRun", (r) => r.agent === name && !r.preview).slice(-WINDOW).filter((r) => (r.refusals || []).some((x) => /^evidence stale/.test(x.reason))).length;
 
 // The first promotion criterion the agent's shadow record misses, or null.
 export function promotionGap(ont, spec) {
@@ -131,6 +131,22 @@ export function promotionGap(ont, spec) {
   if (r.agreePct < c.minAgreePct) return `minAgreePct: ${r.agreePct}% agreement, needs ${c.minAgreePct}%`;
   if ((spec.breaches || 0) > c.maxBreaches) return `maxBreaches: ${spec.breaches} hard-constraint breaches`;
   if ((stale / WINDOW) * 100 > c.maxStalePct) return `maxStalePct: stale evidence in ${stale} of its last ${WINDOW} runs`;
+  return null;
+}
+
+// The plant dream earns autonomy one category at a time (floor story design §8): promotionGap's criteria over what
+// engineers did with that category's DreamReport items (accepted agrees; edited or dismissed differs), the dream's own
+// accepts left out.
+// A contradiction always stays with a person, and so does verifying knowledge (a verify-merge accept verifies the candidate).
+export const DREAM_NEVER = ["contradiction", "verify-merge"];
+export function dreamPromotion(ont, category) {
+  if (DREAM_NEVER.includes(category)) return "never";
+  const spec = specFor(ont, "Plant Dream"), c = spec?.promotion || { minCases: 20, minAgreePct: 90, maxBreaches: 0 };
+  const done = ont.list("DreamReport").flatMap((r) => r.items || []).filter((i) => i.category === category && !i.auto && ["accepted", "edited", "dismissed"].includes(i.state));
+  const agreePct = done.length ? Math.round((done.filter((i) => i.state === "accepted").length / done.length) * 100) : 0;
+  if (done.length < c.minCases) return `minCases: ${done.length} of ${c.minCases} cases seen`;
+  if (agreePct < c.minAgreePct) return `minAgreePct: ${agreePct}% agreement, needs ${c.minAgreePct}%`;
+  if ((spec?.breaches || 0) > c.maxBreaches) return `maxBreaches: ${spec.breaches} hard-constraint breaches`;
   return null;
 }
 

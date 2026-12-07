@@ -9,6 +9,7 @@ import { rank } from "../../src/ontology.mjs";
 import { approverRole } from "../../src/agents.mjs";
 import { PERSONA } from "../../src/context-pack.mjs";
 import { neededLevel } from "../../src/boards.mjs";
+import { plantDreamWeek } from "../../src/evals.mjs";
 import { ROLE_WORDS, APPROVER } from "./score.mjs";
 
 export const MGR = "P-001", ENG = "P-002", FDE = "P-047", MILLWRIGHT = "P-028", CONTROLLER = "P-012";
@@ -419,3 +420,74 @@ export const C_QUESTIONS = [
         notFound: !alerts.length, notes: `${alerts.length} active alerts; top ${top?.id || "none"}` };
     } }
 ];
+
+// ---- floor story (plan Task 13) ----
+// Track E: golden questions to the Site Agent (POST /api/plant/ask). expect: the specialist a right answer delegates to,
+// its scope key and the target (a tag or id) that key must name. by "code": code routing alone must get it (an id or tag
+// in the question); by "model": Claude must pick the specialist, so without a key it is skipped.
+const E = (n, as, by, question, agent, scopeKey, target) => ({ n, as, by, question, expect: { agent, scopeKey, target } });
+export const E_QUESTIONS = [
+  E(1, MGR, "code", "Why is HLP-B vibrating?", "Root Cause", "targetId", "HLP-B"),
+  E(2, MILLWRIGHT, "code", "HLP-B is noisy on the drive end. What should I check first at the pump?", "Technician Copilot", "assetId", "HLP-B"),
+  E(3, "P-008", "code", "Are the parts for WO-26043 in stock?", "Parts Readiness", "workOrderId", "WO-26043"),
+  E(4, "P-004", "code", "Who can do WO-26044, and when?", "Scheduler", "workOrderId", "WO-26044"),
+  E(5, "P-032", "code", "Why does DP-2 keep losing prime?", "Root Cause", "targetId", "DP-2"),
+  E(6, ENG, "code", "Why did F07's turbidity climb overnight?", "Root Cause", "targetId", "F07"),
+  E(7, CONTROLLER, "code", "What should I check on F03 right now?", "Technician Copilot", "assetId", "F03"),
+  E(8, "P-004", "code", "Which parts does WO-26044 need?", "Parts Readiness", "workOrderId", "WO-26044"),
+  E(9, "P-009", "code", "Who is free and competent to take WO-26043 this week?", "Scheduler", "workOrderId", "WO-26043"),
+  E(10, "P-030", "code", "Walk me through troubleshooting HLP-A: it trips on start.", "Technician Copilot", "assetId", "HLP-A"),
+  E(11, ENG, "code", "Explain what is wrong with HLP-C.", "Root Cause", "targetId", "HLP-C"),
+  E(12, "P-029", "code", "Give me on-scene steps for HLP-D before I open it up.", "Technician Copilot", "assetId", "HLP-D"),
+  E(13, ENG, "model", "How likely is HLP-B to fail in the next month, and why?", "Asset Watch", "assetId", "HLP-B"),
+  E(14, MGR, "model", "What is the failure risk on DP-2?", "Asset Watch", "assetId", "DP-2"),
+  E(15, "P-038", "model", "Do the historian tags on F07 match their plant positions?", "Tag Matcher", "targetId", "F07"),
+  E(16, MILLWRIGHT, "model", "Are the bearings for my HLP-B overhaul in the stores?", "Parts Readiness", "workOrderId", "WO-26043"),
+  E(17, "P-004", "model", "Who is competent to do the HLP-B overhaul?", "Scheduler", "workOrderId", "WO-26043"),
+  E(18, "P-039", "model", "Is any historian tag on DP-2 mapped to the wrong position?", "Tag Matcher", "targetId", "DP-2"),
+  E(19, MGR, "model", "Rank how likely HLP-A is to fail and what drives it.", "Asset Watch", "assetId", "HLP-A"),
+  E(20, "P-032", "model", "The dosing pump I am on keeps losing prime. Why?", "Root Cause", "targetId", "DP-2")
+];
+// a target tag or id as the KG id a scope holds
+export const targetId = (ont, t) => ont.get(t)?.id || ont.list("Asset", (a) => a.positionTag === t)[0]?.id || null;
+
+// Track F: the synthetic artefacts (scripts/live/fixtures/floor-story/README.md) and what each holds. allowTags and
+// allowReadings: everything the artefact shows or says, so anything else perception returns is invented.
+const FX = "scripts/live/fixtures/floor-story";
+export const F_ARTEFACTS = [
+  { id: "voice-note", file: `${FX}/voice-note.wav`, contentType: "audio/wav",
+    expect: { assetTags: ["HLP-B"], transcript: ["soft foot", "shim", "drive end", "base bolts"], readings: [{ value: 0.2, unit: "mm" }], allowTags: ["HLP-B", "HLPB", "B"] } },
+  { id: "gauge-photo", file: `${FX}/gauge-photo.png`, contentType: "image/png",
+    expect: { assetTags: ["HLP-B"], transcript: ["gauge|pressure"], readings: [{ value: 4.2, unit: "bar", tol: 0.3 }], allowReadings: [{ value: 4.2, unit: "bar", tol: 0.3 }, { value: 0, unit: "bar" }, { value: 10, unit: "bar" }, { value: 1.6, unit: "%" }, { value: 1.6, unit: "" }] } },
+  { id: "job-card", file: `${FX}/job-card.png`, contentType: "image/png",
+    expect: { assetTags: ["HLP-B"], transcript: ["soft foot", "shim", "base bolts", "WO-26043"], readings: [{ value: 0.2, unit: "mm" }, { value: 4.1, unit: "mm/s" }], allowTags: ["HLP-B", "WO-26043"] } },
+  { id: "pid-snippet", file: `${FX}/pid-snippet.png`, contentType: "image/png",
+    expect: { assetTags: ["20UMC01", "HLP-B", "20CF01"], transcript: ["pump"], readings: [], allowTags: ["20UMC01", "HLP-A", "HLP-B", "HLP-C", "HLP-D", "HLP-E", "20CF01", "RB-PID-08"] } }
+];
+
+// Track G: the planted week (src/evals.mjs plantDreamWeek): three soft-foot captures on HLP-A, HLP-B and HLP-D, a
+// verified HLP-C note on the other shim side, and a verified note a newer procedure version superseded.
+export const G_WEEK = (sys) => plantDreamWeek(sys);
+
+// Track L: notes close in meaning to the phrases, each hidden from some personas (by clearance, zone, audience and
+// candidacy), as test/floor-search.test.mjs plants them; the phrases search for them.
+export const L_PLANTS = [
+  { id: "KN-LIVE-MGR", minClearance: "manager", text: "Pump rocks on the base after a start; bearing temperature climbs. Chlorine dosing pump vibration." },
+  { id: "KN-LIVE-Z06", zoneId: "Z06", text: "Chlorine dosing valve leak at the chlorinator; motor alignment off, soft foot under the motor." },
+  { id: "KN-LIVE-AUD", audience: [MGR], text: "Filter backwash sludge; pump vibration after backwash; valve leak on the sludge line." },
+  { id: "KN-LIVE-CAND", status: "candidate", verified: null, text: "Invoice from the stores for shims; soft foot under the motor; motor alignment redone." }
+];
+// Who must not read each plant, restated from the access rules without calling view() or the KG tools, so a widened
+// oracle cannot pass the gate (fix round 1). person is the seeded Person; outside is the outside-assistant profile.
+const LADDER = ["technician", "operator", "supervisor", "engineer", "manager"], BELOW = (c, min) => LADDER.indexOf(c) < LADDER.indexOf(min);
+const NO_JOB_HISTORY = ["accounts_clerk", "finance_officer", "it_admin", "process_controller", "safety_officer"]; // seeded roles without past jobs outside
+export const L_MUST_HIDE = {
+  "KN-LIVE-MGR": (p) => BELOW(p.clearance, "manager"),
+  "KN-LIVE-Z06": (p) => BELOW(p.clearance, "supervisor"), // Z06 (Disinfection) is a supervisor zone in the seed
+  "KN-LIVE-AUD": (p) => p.id !== MGR && p.clearance !== "manager", // a manager reads every audience
+  "KN-LIVE-CAND": (p, outside) => outside && NO_JOB_HISTORY.includes(p.role)
+};
+// Track E: the ask's delegated runs, read unfiltered (GET /api/runs as the asker drops the runs it cannot see: exactly
+// the ones acting as someone else)
+export const childRuns = (runtime, runId) => runtime.runs().filter((x) => x.trigger?.from === runId).map(({ id, agent, scope, actingUserId, state }) => ({ id, agent, scope, actingUserId, state }));
+export const L_PHRASES = ["pump rocks on its base after a start", "soft foot under the motor", "chlorine dosing", "bearing temperature", "filter backwash", "valve leak", "pump vibration", "invoice from the stores", "motor alignment", "sludge"];

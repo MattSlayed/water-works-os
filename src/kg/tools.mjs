@@ -27,7 +27,7 @@ export const PRIVATE = new Set([...PEOPLE, "Notification", "Migration", "McpBind
 // A chat, message or job with no audience array fails closed: it reads as audience [], a manager with an id only
 // (review 2, M-c). The viewer comes from the view, registered by viewFor; any other view counts as no manager.
 const viewers = new WeakMap();
-const viewFor = (ont, viewer) => { const v = ont.view(viewer); viewers.set(v, viewer); return v; };
+export const viewFor = (ont, viewer) => { const v = ont.view(viewer); viewers.set(v, viewer); return v; };
 const allAudiences = (view) => { const v = viewers.get(view); return v?.id != null && rank(v.clearance) >= rank("manager"); };
 // An outside assistant (a token-authenticated MCP client, Phase H1) reads chats and jobs only when its client's policy and
 // its token's scope both allow them (viewer.outside.private, set by the server)
@@ -51,11 +51,13 @@ const fromJob = (o) => !!(o.workOrderId || o.executionId || o.debriefId || o.par
 // (review round 7: process controllers and the safety officer lost them)
 const NOT_JOB = new Set(["WorkOrder", "Permit", "PermitRequest", "Sample", "HseEvent"]);
 // verified and still standing: a withdrawn note keeps its verified record, but it is no longer plant knowledge (round 8)
-const verifiedNow = (o) => !!o.verified && o.state !== "withdrawn" && o.status !== "deprecated";
+export const verifiedNow = (o) => !!o.verified && o.state !== "withdrawn" && o.status !== "deprecated";
 // a reading on a part: a dimension against the part's band needs a strip-down, so it is a job's, linked or not (round 10)
 const partReading = (o, view) => o.type === "Reading" && view.get(o.targetId)?.type === "Part";
 const pastJob = (o, view) => o.type === "AsFound" || o.type === "Deviation" || partReading(o, view)
   || (!NOT_JOB.has(o.type) && !verifiedNow(o) && (fromJob(o) || (o.type === "KnowledgeNote" && o.status === "candidate")))
+  // a capture's transcript passage goes with its note: plant knowledge only once an engineer verifies it (floor story §3)
+  || (o.type === "Chunk" && !!o.noteId && !verifiedNow(view.get(o.noteId) || {}))
   || (o.type === "Proposal" && o.action === "raise_deviation");
 // a work order copies its job's results onto itself (failure code, root cause, tech notes, hours: odoo-sync): to a viewer
 // without job history it shows only these plain fields, so a field added later stays out by default (review round 3)
@@ -81,13 +83,16 @@ const OPEN_TYPES = new Set(["Site", "Zone", "Region", "RemoteSite", "ProcessUnit
   // round 10: proposals and decisions with their plain fields (PLAIN, no inputs); job-linked ones stay out through pastJob
   "Proposal", "Decision",
   // round 11: boards, but only a project's (a safety or engineering review); an asset's or a job's is where a job is talked through
-  "Board", "BoardComment"]);
+  "Board", "BoardComment",
+  // floor story: a rollup is topics and counts by place, never people or job inputs; a pattern is a recurrence, never who
+  // (one an engineer has not accepted is the dream's working, so job history: openToAll; a DreamReport is not listed at all)
+  "Rollup", "Pattern"]);
 // what a role's own work adds (product owner: by role and the information the work needs): the IT admin's connectors (round 8)
 const ROLE_TYPES = { it_admin: new Set(["Connector"]),
   // round 11: invoice matching is the clerk's and the finance officer's own work (the intake's audience still limits it)
   accounts_clerk: new Set(["DocumentIntake"]), finance_officer: new Set(["DocumentIntake"]) };
 const projectBoard = (o, view) => { const b = o.type === "BoardComment" ? view.get(o.boardId) : o; return b?.origin?.type === "Project"; };
-const openToAll = (o, role, view) => (OPEN_TYPES.has(o.type) || !!ROLE_TYPES[role]?.has(o.type)) && !pastJob(o, view) && (!["Board", "BoardComment"].includes(o.type) || projectBoard(o, view)) && !(["KnowledgeNote", "Finding"].includes(o.type) && !verifiedNow(o));
+const openToAll = (o, role, view) => (OPEN_TYPES.has(o.type) || !!ROLE_TYPES[role]?.has(o.type)) && !pastJob(o, view) && (!["Board", "BoardComment"].includes(o.type) || projectBoard(o, view)) && !(["KnowledgeNote", "Finding"].includes(o.type) && !verifiedNow(o)) && !(o.type === "Pattern" && o.status !== "accepted");
 const noJobs = (view) => { const v = viewers.get(view); return !!v?.outside && !JOB_HISTORY_ROLES.has(v.role); };
 const sees = (view, id) => { const o = typeof id === "string" && view.get(id); return !!o && !PRIVATE.has(o.type) && !(noJobs(view) && !openToAll(o, viewers.get(view)?.role, view)) && (!READABLE.has(o.type) || !shut(view) && (Array.isArray(o.audience) || allAudiences(view))); };
 const kept = (view, items) => items.filter((i) => sees(view, i.id));
@@ -247,7 +252,12 @@ function alarmRun(pts, alarmHi) {
   return { alarmHi, firstAboveAlarmAt: pts.find((p) => p.v > alarmHi)?.t ?? null, minutesAboveAlarm: above, stayedAboveAlarm: above === pts.length, aboveAlarmSince: pts[pts.length - 1].v > alarmHi ? pts[i].t : null };
 }
 
-export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process.env, embed = env.WWOS_EMBED === "1" ? localEmbedder() : null }) {
+// a semantic hit below this similarity is not recall but noise
+// shortcut: one floor for both embedders (hashEmbed's word overlap, EmbeddingGemma's cosine); tune on the real model's scores
+const SEMANTIC_MIN = 0.3;
+
+// index: the semantic index (src/kg/index.mjs); null keeps search lexical
+export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process.env, index = null, embed = env.WWOS_EMBED === "1" ? localEmbedder() : null }) {
   const renamed = new Map((crosswalk.renames || []).filter(([, n]) => n));
   const oldOf = new Map((crosswalk.assets || []).map((a) => [a.canonical, a.old]));
   // a released revision keeps the older revisions' plant objects with the same tags; a tag names the current one
@@ -343,14 +353,26 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
   const tools = [
     {
       name: "search",
-      description: "Find plant objects. q is split into words (common words such as the, of, and are dropped; a word over four letters loses a trailing s, es, ed or ing, so 'chemicals' finds Chemical), each matched case-blind as a substring of an object's id, tag, name, title, KKS, serial, type (for example Chemical, Permit, Project) or kind, or a document passage's text. Objects holding every word are returned; only when none does, objects holding any word, most words first. types keeps only those object types; an empty q with types lists every object of those types you may see. limit defaults to 20 (max 100); more: true means there were more hits than limit, so raise limit or narrow q before treating the list as complete. Returns {items: [{id, type, label, score, cite}], more?}; score is 1 for an exact id or tag, 0.5 when every word hits, less for fewer words.",
-      inputSchema: schema({ q: str, types: { type: "array", items: str }, limit: { type: "integer", minimum: 1, maximum: 100 } }),
-      async run({ q, types, limit = 20 }, viewer) {
+      description: "Find plant objects. q is split into words (common words such as the, of, and are dropped; a word over four letters loses a trailing s, es, ed or ing, so 'chemicals' finds Chemical), each matched case-blind as a substring of an object's id, tag, name, title, KKS, serial, type (for example Chemical, Permit, Project) or kind, or a document passage's text. Objects holding every word are returned; only when none does, objects holding any word, most words first. types keeps only those object types; an empty q with types lists every object of those types you may see. Semantic recall (semantic, default true) also returns knowledge notes, document passages, findings, rollups and documents close in meaning to q though they share few of its words, scored by their similarity to q (0 to 1), among only what you may see; semantic: false keeps word matching alone. limit defaults to 20 (max 100); more: true means there were more hits than limit, so raise limit or narrow q before treating the list as complete. Returns {items: [{id, type, label, score, cite}], more?}; score is 1 for an exact id or tag, 0.5 when every word hits, less for fewer words, or a semantic hit's similarity when higher.",
+      inputSchema: schema({ q: str, types: { type: "array", items: str }, limit: { type: "integer", minimum: 1, maximum: 100 }, semantic: { type: "boolean" } }),
+      async run({ q, types, limit = 20, semantic = true }, viewer) {
         stepUp(viewer, RECORD_ID.test(String(q ?? "")) || [].concat(types ?? []).some((t) => READABLE.has(t)));
         // shortcut: over-fetches 10x and then prunes, so a viewer behind many hidden hits can get fewer than limit; page if that bites
         const hits = await backend.search(q, types, limit * 10);
         // the backend ranks every zone with partial hits included; every-word or any-word is decided here, in the viewer's view
-        const seen = kept(viewFor(ont, viewer), hits), full = seen.filter((h) => h.score >= 0.5), shown = full.length ? full : seen;
+        const view = viewFor(ont, viewer), seen = kept(view, hits), full = seen.filter((h) => h.score >= 0.5), lexical = full.length ? full : seen;
+        // semantic recall scores only what this viewer sees, of the types asked for: filtered first, ranked and counted after.
+        // An embedder that is down leaves the lexical answer (floor story Review Focus 5)
+        const want = [].concat(types ?? []), mine = { get: (id) => (sees(view, id) && (!want.length || want.includes(view.get(id).type)) ? view.get(id) : null) };
+        // limit + 1: one hit past limit is what tells more apart from a complete list
+        const near = index && semantic !== false && String(q ?? "").trim() ? await index.query(mine, q, limit + 1).catch(() => []) : [];
+        const merged = new Map(lexical.map((h) => [h.id, h]));
+        for (const n of near) {
+          const h = merged.get(n.id), o = view.get(n.id);
+          if (n.score >= SEMANTIC_MIN && !(h?.score >= n.score)) merged.set(n.id, { ...(h || { id: n.id, type: o.type, label: labelOf(o) }), score: n.score });
+        }
+        // stable: the lexical hits keep the backend's order among themselves
+        const shown = [...merged.values()].sort((a, b) => b.score - a.score);
         return { items: shown.slice(0, limit).map((h) => ({ ...h, cite: h.id })), ...(shown.length > limit ? { more: true } : {}) };
       }
     },
@@ -527,6 +549,36 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
         const jobs = !viewer?.outside || JOB_HISTORY_ROLES.has(viewer.role);
         const a = assetFor(viewFor(ont, viewer), asset), c = a && assetContext(ont, viewer, a.id, { now: tel.now(), jobs });
         return c ? { found: true, ...c, ...(!jobs && { withheld: `past jobs (as-found readings, who did them, step medians, deviations): not part of a ${String(viewer.role).replace(/_/g, " ")}'s work` }), cite: a.id } : { found: false };
+      }
+    },
+    {
+      name: "patterns",
+      description: "What recurs at the plant, from the overnight review: faults by asset family and step, proposals turned down by agent and reason, assets asked about. Each pattern has its kind, subject, count since a date, status (accepted by an engineer, or proposed) and the ids it rests on (cites). Never about a person: no tool reads one person's habits. assetId (an id or tag) keeps the asset's own patterns and its family's; family, zoneId and agent narrow by subject; since keeps those written at or after it.",
+      inputSchema: schema({ assetId: str, family: str, zoneId: str, agent: str, since: str }),
+      async run({ assetId, family, zoneId, agent, since }, viewer) {
+        const view = viewFor(ont, viewer), a = assetId ? assetFor(view, assetId) : null, z = zoneId ? resolve(view, zoneId) : null;
+        if ((assetId && !a) || (zoneId && !z)) return { items: [] };
+        const zoneOf = (s) => s.zoneId || (s.assetId && view.get(s.assetId)?.zoneId);
+        const items = view.list("Pattern", (p) => { const s = p.subject || {};
+          return (!a || s.assetId === a.id || (!!a.template && s.assetFamily === a.template)) && (!family || s.assetFamily === family) && (!z || zoneOf(s) === z) && (!agent || s.agent === agent) && (!since || String(p.at ?? "") >= since); })
+          .sort((x, y) => (y.count ?? 0) - (x.count ?? 0) || x.id.localeCompare(y.id))
+          .map((p) => ({ id: p.id, type: "Pattern", kind: p.kind, subject: p.subject, count: p.count, since: p.since, at: p.at, status: p.status, text: p.text, cites: p.cites || [], cite: p.id }));
+        return { items: kept(view, items) };
+      }
+    },
+    {
+      name: "rollup",
+      description: "A place today at your clearance: the site, a zone, or one asset (its line in the site's rollup), by asset: the topics captured and the counts of captures, verified notes and open cases, each with the ids it counts (cites). Topics only: never a person or a question's words. id is a site, zone or asset id or tag.",
+      inputSchema: schema({ level: { enum: ["site", "zone", "asset"] }, id: str }, ["level", "id"]),
+      async run({ level, id }, viewer) {
+        // an asset's line comes from the site rollup (src/rollup.mjs builds the one site's, SITE-RB)
+        const view = viewFor(ont, viewer), a = level === "asset" ? assetFor(view, id) : null, pid = level === "asset" ? (a && "SITE-RB") : resolve(view, id);
+        // the strictest level this viewer sees, then the newest
+        const r = pid && view.list("Rollup", (x) => x.place?.kind === (a ? "site" : level) && x.place?.id === pid && sees(view, x.id))
+          .sort((x, y) => rank(y.level) - rank(x.level) || String(y.at).localeCompare(String(x.at)))[0];
+        const items = r ? (r.items || []).filter((i) => !a || i.assetId === a.id) : [];
+        if (!r || (a && !items.length)) return { found: false };
+        return { found: true, type: "Rollup", place: a ? { kind: "asset", id: a.id } : r.place, level: r.level, at: r.at, title: a ? `${a.positionTag || a.id} today` : r.title, items, cite: r.id };
       }
     },
     {

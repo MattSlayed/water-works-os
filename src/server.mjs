@@ -16,6 +16,8 @@ import { rank, CLEARANCES } from "./ontology.mjs";
 import { aboutIds, applyOp, freeSpot, neededLevel } from "./boards.mjs";
 import { assess, ASSESS_KINDS } from "./assess.mjs";
 import { llmEnabled } from "./llm.mjs";
+import { createMediaStore } from "./media.mjs";
+import { perceiveMedia, captureFrom, expireCaptures, CAPTURE_NOTICE } from "./capture.mjs";
 import { dueStudioAgents, screen, planFromText, composeWithClaude, validateStatement, statementFromSentences, replay } from "./studio.mjs";
 import { currentProcedure, isStale, performanceFor, projectStatus, graphFrom, upstreamOf, downstreamOf, processPaths, travelWindow } from "./functions.mjs";
 import { currentPlantModel, plantId } from "./plant.mjs";
@@ -28,11 +30,13 @@ import { sceneGrid } from "./scenes.mjs";
 import { liveStats } from "./geolive.mjs";
 import { handleMcp } from "./mcp-server.mjs";
 import { createKgTools } from "./kg/tools.mjs";
-import { createSiteAgent } from "./site-agent.mjs";
-import { createBoardAgent, ASK_LIMIT } from "./board-agent.mjs";
+import { createSiteAgent, SITE_AGENT_DAILY, SITE_AGENT_CAP_REFUSAL } from "./site-agent.mjs";
+import { createBoardAgent, ASK_LIMIT, saToday } from "./board-agent.mjs";
 import { projectIndicators } from "./project-indicators.mjs";
 import { figureFor } from "./figures.mjs";
 import { nOf, changedAreas } from "./project-snapshot.mjs";
+import { lessonsAt, creditOf } from "./lessons.mjs";
+import { wordDream } from "./dream.mjs";
 import { createMemoryBackend } from "./kg/backend-memory.mjs";
 import { connectMcp } from "./timebase/mcp.mjs";
 import { pulseToken } from "./timebase/pulse.mjs";
@@ -123,7 +127,7 @@ export async function kgToolsFor(sys, env = process.env, { fallback = true, writ
       console.error(`KG backend ${mode} unavailable, using memory: ${why}`);
     }
   }
-  const tools = createKgTools({ backend: backend ?? createMemoryBackend(sys), ont: sys.ont, tel: sys.tel, crosswalk, env });
+  const tools = createKgTools({ backend: backend ?? createMemoryBackend(sys), ont: sys.ont, tel: sys.tel, crosswalk, env, index: sys.index });
   tools.sync = sync; // the graph view reports whether Atlas is in step
   return tools;
 }
@@ -165,13 +169,14 @@ export async function odooFor(sys, env = process.env, { log: log0 = console.log,
 // iap ({ audience, keys, operators }, hosted behind Google IAP): the acting persona must be one the signed-in email may act as.
 // now: the wall clock board presence expires on (a test passes its own).
 // siteAgentClient: a Claude-shaped client for the Site Agent, for tests only (plan phase 4, ruling 20).
+// media: where capture bytes are kept (src/media.mjs; WWOS_MEDIA_DIR, default ./media): the system's, which a test sets.
 // mcpAuth (src/mcp-auth.mjs, WWOS_MCP_ISSUER): /mcp takes OAuth bearer tokens only, bound to personas (Phase H1).
 // mcpOnly: serve /mcp and its discovery documents and nothing else (the carve-out service outside IAP).
 // mcpResources: the MCP resources provider {list(viewer), read(uri, viewer)}; H2's released context pack by default, in
 // every mode (local, IAP, OAuth and the carve-out), with its get_context tool beside the KG tools on /mcp.
 // mcpResource: the outside /mcp URL (WWOS_MCP_RESOURCE) when another service verifies its tokens (the main service behind
 // IAP, with the carve-out outside it): the Agents panel then offers binding. With mcpAuth it is that resource.
-export function createServer(sys, { kgTools = createKgTools({ backend: createMemoryBackend(sys), ont: sys.ont, tel: sys.tel, crosswalk: loadCrosswalk() }), iap, now = Date.now, siteAgentClient = null, mcpAuth = null, mcpOnly = false, mcpResources = contextResources(sys.ont), mcpResource = null } = {}) {
+export function createServer(sys, { kgTools = createKgTools({ backend: createMemoryBackend(sys), ont: sys.ont, tel: sys.tel, crosswalk: loadCrosswalk(), index: sys.index }), iap, now = Date.now, siteAgentClient = null, mcpAuth = null, mcpOnly = false, mcpResources = contextResources(sys.ont), mcpResource = null, media = sys.media || createMediaStore() } = {}) {
   const { ont, tel, actions, runtime, copilot, audit, channels } = sys;
   const mcpTools = [...kgTools, getContextTool(ont)];
   // The panel's "Outside assistants": whether MCP sign-in is set up, my own active binding (ids and dates only: the
@@ -182,9 +187,17 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     bindings: ont.list("McpBinding", (b) => b.personId === v.id && b.state === "active").map((b) => ({ id: b.id, personId: b.personId, role: ont.get(b.personId)?.role ?? null, at: b.at })),
     policies: rank(v.clearance) >= rank("manager") ? ont.list("McpClientPolicy").map((p) => ({ clientId: p.clientId, privateRecords: p.privateRecords === true, at: p.at })) : null
   });
-  const siteAgent = createSiteAgent({ ont, tel, tools: kgTools, client: siteAgentClient, actions });
+  const siteAgent = createSiteAgent({ ont, tel, tools: kgTools, client: siteAgentClient, actions, runtime, spend: sys.spend });
+  // shortcut: the Site Agent's daily cap lives in memory like the board cap, so a restart resets it (a cost guard, not a safety rule)
+  const asks = new Map();
+  const countAsk = (v) => {
+    const d = saToday(), k = `${v.id}|${d}`, n = asks.get(k) || 0;
+    if (n >= SITE_AGENT_DAILY) throw new HttpError(429, SITE_AGENT_CAP_REFUSAL);
+    for (const x of asks.keys()) if (!x.endsWith(`|${d}`)) asks.delete(x);
+    asks.set(k, n + 1);
+  };
   // an assessment artifact reads the board's own trend source, as the assess route does
-  const boardAgent = createBoardAgent({ ont, tel, actions, siteAgent, read: (id, w) => readHistory({ tel, ont, historian: sys.historian }, id, w) });
+  const boardAgent = createBoardAgent({ ont, tel, actions, siteAgent, runtime, tools: kgTools, read: (id, w) => readHistory({ tel, ont, historian: sys.historian }, id, w) });
   const workforce = () => [ont.list("Execution"), ont.list("Procedure"), ont.list("Issue"), ont.list("KnowledgeNote")];
   const clients = new Map(); // response -> viewer
   const muster = { on: false, since: null, checkins: new Set() };
@@ -232,10 +245,13 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     const policy = !!ont.get(policyId(t.clientId))?.privateRecords, scoped = t.scopes.includes("wateros.private");
     return { ...asViewer(b.personId), outside: { clientId: t.clientId, private: policy && scoped, stepUp: policy && !scoped } };
   };
-  const body = (req) => new Promise((resolve, reject) => {
-    let data = "";
-    req.on("data", (c) => { data += c; if (data.length > 1e6) { reject(new HttpError(413, "body too large")); req.destroy(); } });
-    req.on("end", () => { try { resolve(data ? JSON.parse(data) : {}); } catch { reject(new HttpError(400, "malformed JSON")); } });
+  // max: bytes for this call (an upload carries base64 media); kept as Buffers so a multibyte character split across
+  // chunks still decodes
+  const body = (req, max = 1e6) => new Promise((resolve, reject) => {
+    const chunks = [];
+    let n = 0;
+    req.on("data", (c) => { n += c.length; if (n > max) { reject(new HttpError(413, "body too large")); req.destroy(); } else chunks.push(c); });
+    req.on("end", () => { const data = Buffer.concat(chunks).toString("utf8"); try { resolve(data ? JSON.parse(data) : {}); } catch { reject(new HttpError(400, "malformed JSON")); } });
     req.on("error", reject);
   });
   const latest = (s) => ({ id: s.id, name: s.name, unit: s.unit, ...(tel.latest(s.id) || {}), alarmHi: s.alarmHi ?? null, alarmLo: s.alarmLo ?? null });
@@ -267,7 +283,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       train,
       alerts: view.list("Alert", (a) => a.state === "active").sort((a, b) => (b.score || 0) - (a.score || 0)),
       proposals: view.list("Proposal", (p) => p.state === "open").map(mayResolve(v)),
-      runs: runtime.runs().filter((r) => view.get(r.id)).slice(-15).reverse().map((r) => ({ id: r.id, agent: r.agent, status: r.status, plantTime: r.plantTime, outputs: r.outputs.length, refusals: r.refusals.length, reasoning: r.reasoning.slice(0, 2) })),
+      runs: runtime.runs().filter((r) => view.get(r.id)).slice(-15).reverse().map((r) => ({ id: r.id, agent: r.agent, trigger: r.trigger, contextId: r.contextId, status: r.status, plantTime: r.plantTime, outputs: r.outputs.length, refusals: r.refusals.length, reasoning: r.reasoning.slice(0, 2) })),
       people,
       chemicals: view.list("Chemical"),
       workOrders: view.list("WorkOrder", (w) => !["closed", "cancelled"].includes(w.state)),
@@ -397,6 +413,9 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
 
   // A PlantModel's cells describe every zone; the generic routes give its summary only (cells come from /api/plant/models/:id, pruned).
   const shown = (o) => (o && o.type === "PlantModel" ? modelSummary(o) : o);
+  // who may play a capture's raw recording or photo, and read its file name: its contributor, or an engineer or above who
+  // can see the note it belongs to (the verifier) and is cleared for the Media record itself; never an archived one
+  const mayPlay = (v, md) => md?.type === "Media" && md.state === "live" && (md.contributorId === v.id || (rank(v.clearance) >= rank("engineer") && rank(v.clearance) >= rank(md.minClearance) && !!md.noteId && !!ont.view(v).get(md.noteId)));
   // an open proposal says whether this viewer may answer it and, as a role, who approves it (fix wave 2, U1)
   // a resolved one says why (its feedback's reason) and who resolved it, as a role (fix wave 2, U3)
   const whyOf = (p) => { const f = p.state === "open" ? null : ont.links(p.id, { rel: "ON", dir: "in" }).map((l) => ont.get(l.from)).find((x) => x?.type === "Feedback" && (x.comment || x.reasonCode)); return f ? { reasonCode: f.reasonCode || null, reason: f.comment || null } : null; };
@@ -515,7 +534,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       // @agent (ruling 6): the comment stands; then one turn in the board's newest chat, and a refusal only says why
       try {
         const r = await boardAgent.ask(v, boardId, c.text.replace(AT_AGENT_ALL, "$1").trim(), { commentId: c.id });
-        return { ...c, answer: { chatId: r.chatId, made: r.made } };
+        return { ...c, answer: { chatId: r.chatId, made: r.made, tried: r.tried } };
       } catch (e) { return { ...c, askError: e.message }; }
     }],
     // the agent on a board (plan phase 4, rulings 5-8, 21, 30): src/board-agent.mjs does every check, the cap and the write
@@ -527,7 +546,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     ["POST", /^\/api\/boards\/([^/]+)\/ask$/, async (v, m, url, req) => {
       const b = await body(req), chatId = typeof b.chatId === "string" && /^c\d{1,6}$/.test(b.chatId) ? b.chatId : null;
       const r = await boardAgent.ask(v, decodeURIComponent(m[1]), b.question, { chatId });
-      return { ...r.board, chatId: r.chatId, made: r.made, asksLeft: boardAgent.left(v) };
+      return { ...r.board, chatId: r.chatId, made: r.made, tried: r.tried, asksLeft: boardAgent.left(v) };
     }],
     ["POST", /^\/api\/boards\/([^/]+)\/conclusion-draft$/, async (v, m) => ({ ...(await boardAgent.draftConclusion(v, decodeURIComponent(m[1]))), asksLeft: boardAgent.left(v) })],
     ["POST", /^\/api\/boards\/([^/]+)\/comments\/([^/]+)\/(archive|delete)$/, (v, m) => {
@@ -714,7 +733,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       const props = ont.list("Proposal", (p) => p.actorId === s.name && !p.seeded); // seeded history is evidence, not a track record
       const decided = props.filter((p) => p.state !== "open");
       // runs counted as /api/runs lists them, through the viewer's view (fix wave 2, U2)
-      return { ...s, adjustable: Object.hasOwn(SETTINGS, s.name), scope: RUN_SCOPE[s.name] ?? null, runs: runtime.runs().filter((r) => r.agent === s.name && view.get(r.id)).length, proposals: props.length, acceptance: decided.length ? Math.round((decided.filter((p) => p.state === "approved").length / decided.length) * 100) : null };
+      return { ...s, adjustable: Object.hasOwn(SETTINGS, s.name), scope: RUN_SCOPE[s.name] ?? null, runs: runtime.runs().filter((r) => r.agent === s.name && view.get(r.id) && !r.preview).length, proposals: props.length, acceptance: decided.length ? Math.round((decided.filter((p) => p.state === "approved").length / decided.length) * 100) : null };
     }); }],
     // what the floor is telling an agent's adapters: engineer and above, roles only (adaptive fleet)
     ["GET", /^\/api\/agents\/([^/]+)\/adapt$/, (v, m) => {
@@ -762,6 +781,9 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       if (!c.found) throw new HttpError(404, "not found");
       return c;
     }],
+    // the console's start of shift: the rollup tool itself at the caller's view, but not through /mcp, whose every call is an
+    // audited outside-client row; the console re-renders on each SSE event
+    ["GET", /^\/api\/rollup$/, (v, m, url) => kgTools.find((t) => t.name === "rollup").run({ level: url.searchParams.get("level"), id: url.searchParams.get("id") }, v)],
     ["GET", /^\/api\/workorders\/([^/]+)\/brief$/, (v, m) => {
       const view = ont.view(v), id = decodeURIComponent(m[1]), b = jobBrief(view, id, { now: tel.now(), jobs: pastJobs(ont, view, view.get(id)?.assetId) });
       if (!b) throw new HttpError(404, "not found");
@@ -834,13 +856,52 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       return r;
     }],
     ["POST", /^\/api\/decisions\/([^/]+)\/reverse$/, (v, m) => { const r = actions.reverse(decodeURIComponent(m[1]), v); if (r.status === "refused") throw new HttpError(409, r.reason); return r; }],
+    // a capture's media: bytes to the store by hash, a Media record to the KG; the answer carries no bytes and no URL
+    // (floor story design §3). 34e6 fits 25 MB of media as base64 in its JSON.
+    ["POST", /^\/api\/media$/, async (v, m, url, req) => {
+      const b = await body(req, 34e6);
+      let put;
+      try { put = media.put(b); } catch (e) { throw new HttpError(e.status || 400, e.message); }
+      const n = Math.max(0, ...ont.list("Media").map((x) => Number(x.id.slice(4)) || 0)) + 1, id = `MED-${String(n).padStart(5, "0")}`;
+      // the contributor's own until a note takes it in: a file name or a voice is personal data
+      ont.upsert({ id, type: "Media", sha: put.sha, contentType: b.contentType, size: put.size, name: String(b.name || "capture").slice(0, 200), contributorId: v.id, at: tel.now(), minClearance: v.clearance, audience: [v.id], state: "live" });
+      audit.append({ actor: v.id, action: "upload_media", ref: id });
+      return ont.view(v).get(id);
+    }],
     ["POST", /^\/api\/plant\/ask$/, async (v, m, url, req) => {
-      const q = (await body(req)).question;
-      if (typeof q !== "string" || !q.trim() || q.length > 500) throw new HttpError(400, "question must be 1-500 characters");
-      const r = await siteAgent.ask({ question: q.trim(), viewer: v });
-      asked.delete(`${v.id}\n${q.trim()}`); asked.set(`${v.id}\n${q.trim()}`, r);
+      // an ask may carry the asker's own uploads (floor story design §3): each is perceived once and becomes a candidate
+      // note, and with them the words are optional
+      const b = await body(req), q = b.question ?? "", ids = b.mediaIds ?? [];
+      if (!Array.isArray(ids) || ids.length > 10 || ids.some((x) => typeof x !== "string")) throw new HttpError(400, "mediaIds is a list of up to 10 media ids");
+      if (typeof q !== "string" || q.length > 500 || (!q.trim() && !ids.length)) throw new HttpError(400, "question must be 1-500 characters");
+      const mds = [...new Set(ids)].map((id) => {
+        const md = ont.get(id);
+        if (md?.type !== "Media" || md.contributorId !== v.id || md.state !== "live") throw new HttpError(404, `media ${id} not found`);
+        if (md.noteId) throw new HttpError(409, `${md.id} is already shared as ${md.noteId}`);
+        return md;
+      });
+      countAsk(v);
+      // each ask is a Site Agent run, read by the asker (managers see every audience); like an Answer it never keeps the question
+      const run = runtime.open("Site Agent", { actingUser: v, trigger: { kind: "ask" }, audience: [v.id] });
+      if (run.status === "skipped") { runtime.close(run, { status: "skipped" }); throw new HttpError(503, `${run.reasoning[0]} A manager can turn it back on.`); }
+      let r;
+      const captured = [];
+      try {
+        for (const md of mds) {
+          const perception = await perceiveMedia({ media, spend: sys.spend, perceive: sys.perceive }, md);
+          captured.push({ noteId: captureFrom(sys, { media: md, perception, contributor: v, text: q.trim() || null, runId: run.id }), mediaId: md.id });
+        }
+        // with no words, the transcripts are the question (the asker's own), else a plain one
+        const question = q.trim() || captured.map((c) => ont.get(c.noteId)?.transcript).filter(Boolean).join(" ").slice(0, 500) || "I shared a field capture. What should I check first?";
+        r = await siteAgent.ask({ question, viewer: v, runId: run.id });
+      } catch (e) { runtime.close(run, { status: "failed" }); throw e.status ? new HttpError(e.status, e.message) : e; }
+      runtime.close(run, { outputs: [{ kind: "answer", ref: r.answerId, cites: r.citations.map((c) => c.id) }, ...captured.map((c) => ({ kind: "capture", ref: c.noteId }))], answerId: r.answerId });
+      const out = { ...r, runId: run.id, ...(captured.length ? { captured, notice: CAPTURE_NOTICE } : {}) };
+      if (q.trim()) { asked.delete(`${v.id}
+${q.trim()}`); asked.set(`${v.id}
+${q.trim()}`, out); }
       if (asked.size > 500) asked.delete(asked.keys().next().value); // shortcut: the 500 newest asks are kept in memory, lost on restart; keep them per person if that bites
-      return r;
+      return out;
     }],
     // #/ask/<question> opened in a new tab: the asker's own last answer to it, while they can still open the stored Answer (D-5)
     ["GET", /^\/api\/plant\/ask$/, (v, m, url) => { const r = asked.get(`${v.id}\n${(url.searchParams.get("q") || "").trim()}`); if (!r || !ont.view(v).get(r.answerId)) throw new HttpError(404, "not asked"); return r; }],
@@ -876,7 +937,9 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
         id: n.id, text: n.text, status: n.status, sourceTag: n.assetId ? tag(n.assetId) : null, step: n.step ?? null, procedureId: n.procedureId || null, at: n.at,
         author: ont.get(n.authorId)?.name || n.authorLabel || null, group: !n.verified ? "verify" : isStale(n, now) ? "due" : "verified",
         scope: n.scope ? noteScopeText(view.get, n) : null, reach: n.reach ? n.reach.filter((id) => view.get(id)).length : null,
-        scopes: ["asset", "family", "site"].filter((s) => s === "site" || (n.assetId && (s === "asset" || view.get(n.assetId)?.template))).map((s) => [s, noteScopeText(view.get, n, s)])
+        scopes: ["asset", "family", "site"].filter((s) => s === "site" || (n.assetId && (s === "asset" || view.get(n.assetId)?.template))).map((s) => [s, noteScopeText(view.get, n, s)]),
+        // a capture's provenance: its transcript, and each file by name with playback only for whom the raw route serves
+        ...(n.source === "capture" ? { transcript: n.transcript ?? null, media: (n.mediaIds || []).map((id) => ont.get(id)).filter((md) => md?.type === "Media").map((md) => { const raw = mayPlay(v, md); return { id: md.id, name: raw ? md.name : null, contentType: md.contentType, raw }; }) } : {})
       }));
       return { findings: view.list("Finding", (f) => f.state !== "withdrawn"), feedback: view.list("Feedback"), notes, corrections: view.list("Correction"), issues: view.list("Issue", (i) => !["done", "dropped"].includes(i.state)), canVerify: rank(v.clearance) >= rank("engineer") };
     }],
@@ -922,12 +985,13 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     ["GET", /^\/api\/executions$/, (v, m, url) => { const pid = url.searchParams.get("personId"); return ont.view(v).list("Execution", (e) => !pid || e.personId === pid); }],
     ["GET", /^\/api\/issues$/, (v) => ont.view(v).list("Issue")],
     ["GET", /^\/api\/procedures$/, (v) => ont.view(v).list("Procedure").map(({ steps, ...p }) => ({ ...p, steps: steps.length, stale: isStale(p, tel.now()), sourceBehind: !!(ont.get(p.documentId) || {}).sourceBehind, sourceRef: (ont.get(p.documentId) || {}).sourceRef || null }))],
-    ["GET", /^\/api\/procedures\/([^/]+)$/, (v, m) => {
-      const view = ont.view(v), id = decodeURIComponent(m[1]);
+    ["GET", /^\/api\/procedures\/([^/]+)$/, (v, m, url) => {
+      const view = ont.view(v), id = decodeURIComponent(m[1]), assetId = url.searchParams.get("assetId");
       const p = view.get(id);
       if (!p || p.type !== "Procedure") throw new HttpError(404, "not found");
       return {
-        procedure: { ...p, stale: isStale(p, tel.now()) }, document: view.get(p.documentId), versions: view.list("Procedure", (x) => x.template === p.template).map(({ steps, ...x }) => x),
+        // each step's lessons, for the asset asked about when one is (floor story Task 8)
+        procedure: { ...p, stale: isStale(p, tel.now()), steps: p.steps.map((st) => ({ ...st, lessons: lessonsAt(view, { procedureId: id, step: st.step, assetId }).map((n) => ({ id: n.id, text: n.text, credit: creditOf(n, view) })) })) }, document: view.get(p.documentId), versions: view.list("Procedure", (x) => x.template === p.template).map(({ steps, ...x }) => x),
         notes: view.list("KnowledgeNote", (n) => n.procedureId === id).map((n) => ({ ...n, stale: isStale(n, tel.now()) })), issues: view.list("Issue", (i) => i.procedureId === id),
         perf: rank(v.clearance) >= rank("engineer") ? performanceFor({ procedureId: id }, ...workforce()) : null
       };
@@ -994,6 +1058,11 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
   triageSpecs();
   // a scene is processed 3 h after acquisition; Geo Watch runs when one becomes due (Region design §5.4)
   const dueScenes = () => ont.list("Scene", (s) => s.inWindow && Date.parse(s.acquiredAt) + 3 * 3600000 <= Date.parse(tel.now())).length;
+  // the plant dream, after the stewards (floor story design §8); Claude rewords its items afterwards, metered, when a provider is set
+  const dreamNight = () => {
+    runtime.run("Plant Dream", { actingUser: SYSTEM_USER, chain: false, trigger: { kind: "schedule" } });
+    if (llmEnabled()) wordDream({ ont, reportId: `DRM-${tel.now().slice(0, 10)}`, spend: sys.spend }).catch((e) => console.warn(`[dream] ${String(e?.message).slice(0, 200)}`));
+  };
   function tick(minutes) {
     const before = dueScenes(), last = tel.now();
     tel.tick(minutes);
@@ -1003,7 +1072,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     for (const name of dueStudioAgents(ont, tel.now(), last)) runtime.run(name, { actingUser: SYSTEM_USER, trigger: { kind: "schedule" } }); // as their builders
     if (dueScenes() > before) runtime.run("Geo Watch", { actingUser: SYSTEM_USER, trigger: { kind: "event", on: "Scene ingested" } });
     if (tel.now().slice(0, 13) !== hour) { hour = tel.now().slice(0, 13); runtime.run("Project Watch", { actingUser: SYSTEM_USER, trigger: { kind: "schedule" } }); }
-    if (tel.now().slice(0, 10) !== day) { day = tel.now().slice(0, 10); runtime.run("Procedure Steward", { actingUser: SYSTEM_USER, trigger: { kind: "schedule" } }); runtime.run("Agent Steward", { actingUser: SYSTEM_USER, trigger: { kind: "schedule" } }); recommendAll(); triageSpecs(); }
+    if (tel.now().slice(0, 10) !== day) { day = tel.now().slice(0, 10); runtime.run("Procedure Steward", { actingUser: SYSTEM_USER, trigger: { kind: "schedule" } }); runtime.run("Agent Steward", { actingUser: SYSTEM_USER, trigger: { kind: "schedule" } }); dreamNight(); recommendAll(); triageSpecs(); expireCaptures(ont, tel.now(), audit); }
     since += minutes;
     if (since >= 15) {
       since = 0;
@@ -1073,6 +1142,16 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
         clients.set(res, sv);
         req.on("close", () => clients.delete(res));
         return;
+      }
+      // a raw recording or photo: only its contributor, or an engineer or above who can see the note it belongs to (the
+      // verifier) and is cleared for the Media record itself; everyone else, and an archived or missing one, gets the same 404
+      const raw = req.method === "GET" && url.pathname.match(/^\/api\/media\/([^/]+)\/raw$/);
+      if (raw) {
+        const v = capLevel(await viewerOf(req, url), url), md = ont.get(decodeURIComponent(raw[1]));
+        const bytes = mayPlay(v, md) && media.read(md.sha);
+        if (!bytes) throw new HttpError(404, "not found");
+        res.writeHead(200, { "content-type": md.contentType, "content-length": bytes.length, "cache-control": "private, no-store", "x-content-type-options": "nosniff", "content-security-policy": "sandbox" });
+        return res.end(bytes);
       }
       const route = routes.find(([mth, re]) => mth === req.method && re.test(url.pathname));
       if (!route) throw new HttpError(404, "no such route");

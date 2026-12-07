@@ -8,3 +8,6 @@ docs/vendor/timebase/
 # saved state from WWOS_STATE_FILE (docs/CLOUD-RUN.md, Saved state)
 state.json
 state.json.tmp
+
+# capture media, stored by hash (WWOS_MEDIA_DIR, src/media.mjs)
+/media/

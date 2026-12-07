@@ -1,11 +1,14 @@
 // The live test harness: in-process WaterOS servers on loopback ports, the plant clock running as src/server.mjs runs it,
 // the agents tested over real HTTP and scored out of 100 with rubric lines and evidence (scripts/live/score.mjs).
-// node --env-file-if-exists=.env scripts/live/run.mjs --round N [--tracks A,B,C] [--hold-min 60]
+// node --env-file-if-exists=.env scripts/live/run.mjs --round N [--tracks A,B,C,E,F,G,L] [--hold-min 60]
 // Instances: the adaptive-loop story on a fresh one of its own, its clock held still until v2's first run, so F07's risk
 // is still in the band the story needs (no start-of-shift Process Watch run has alerted this F07 episode or proposed its
 // backwash); the Track B instance for the outside assistants; the AC instance for Track C, as the server starts it; and
 // each Track A eval case on a fresh instance of its own (seed 7, live HTTP, live clock), graded on what its runs made. It then holds B and AC up, clock ticking, until round-N/STOP exists or
 // --hold-min passes; meanwhile it recomputes each Track B truth at the plant time its answer used.
+// Floor story (plan Task 13): Track E asks golden questions on an E instance of its own and grades the delegated runs; F
+// reads the synthetic artefacts (scripts/live/fixtures/floor-story) through Gemini under the meter; G dreams over a planted
+// week on a fresh instance; L holds every role's search against the same search over only what that role may read.
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
@@ -17,22 +20,31 @@ import { replayCases, firesUnder } from "../../src/agent-release.mjs";
 import { citeIds } from "../../src/site-agent.mjs";
 import { rpc } from "./mcp.mjs";
 import { boot } from "./boot.mjs";
-import { createMeteredClient } from "./meter.mjs";
-import { LIVE, record, gradeText, firstToolLine, citeChecker, na } from "./score.mjs";
-import { FRESH_ONLY, LIVE_CASES, MGR, FDE, ENG, CONTROLLER, B_SCENARIOS, C_QUESTIONS, bPerson, viewerFor, expectVisible, caseObjects, scoped, carriesHidden, recipientsOf, overRestricted } from "./scenarios.mjs";
+import { perceive, geminiProvider } from "../../src/perception.mjs";
+import { createOntology } from "../../src/ontology.mjs";
+import { createKgTools } from "../../src/kg/tools.mjs";
+import { createMemoryBackend } from "../../src/kg/backend-memory.mjs";
+import { createIndex, INDEXED } from "../../src/kg/index.mjs";
+import { createEmbedder } from "../../src/kg/embed.mjs";
+import { createMeteredClient, createGeminiMeter } from "./meter.mjs";
+import { LIVE, record, gradeText, firstToolLine, citeChecker, na, routingLine, synthesisLine, perceptionLines, leakGate, dreamLines } from "./score.mjs";
+import { FRESH_ONLY, LIVE_CASES, MGR, FDE, ENG, CONTROLLER, B_SCENARIOS, C_QUESTIONS, E_QUESTIONS, F_ARTEFACTS, G_WEEK, L_PLANTS, L_PHRASES, L_MUST_HIDE, childRuns, targetId, bPerson, viewerFor, expectVisible, caseObjects, scoped, carriesHidden, recipientsOf, overRestricted } from "./scenarios.mjs";
 
 const argv = process.argv.slice(2), arg = (k, d) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d; };
 const ROUND = arg("--round"), TRACKS = arg("--tracks", "A,B,C").split(","), HOLD_MIN = Number(arg("--hold-min", "60"));
-if (ROUND == null || !/^\d+$/.test(ROUND)) { console.error("usage: run.mjs --round N [--tracks A,B,C] [--hold-min 60]"); process.exit(2); }
+if (ROUND == null || !/^\d+$/.test(ROUND)) { console.error("usage: run.mjs --round N [--tracks A,B,C,E,F,G,L] [--hold-min 60]"); process.exit(2); }
 const DIR = path.join(LIVE, `round-${ROUND}`);
 fs.mkdirSync(DIR, { recursive: true });
 fs.rmSync(path.join(DIR, "STOP"), { force: true });
 const write = (name, obj) => fs.writeFileSync(path.join(DIR, name), JSON.stringify(obj, null, 2));
 const say = (s) => process.stderr.write(`[live] ${s}\n`);
 
-// Claude for Track C only, metered; then the LLM env goes, so nothing else in this process calls Claude unmetered
-const metered = TRACKS.includes("C") ? await createMeteredClient({ round: Number(ROUND) }) : null;
-for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WWOS_LLM", "WWOS_LLM_PROVIDER"]) delete process.env[k];
+// Claude for Tracks C and E only, metered; then the LLM env goes, so nothing else in this process calls Claude unmetered.
+// Gemini for Track F only: its env is kept aside for the metered perception path and goes too, with the embedder's, so
+// every instance perceives nothing and embeds with hashEmbed.
+const metered = TRACKS.includes("C") || TRACKS.includes("E") ? await createMeteredClient({ round: Number(ROUND) }) : null;
+const GEMINI_ENV = Object.fromEntries(["WWOS_GEMINI_API_KEY", "WWOS_GEMINI_PROVIDER", "WWOS_GEMINI_MODEL", "WWOS_GEMINI_LOCATION", "WWOS_VERTEX_PROJECT"].filter((k) => process.env[k]).map((k) => [k, process.env[k]]));
+for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WWOS_LLM", "WWOS_LLM_PROVIDER", "WWOS_GEMINI_API_KEY", "WWOS_GEMINI_PROVIDER", "WWOS_VERTEX_PROJECT", "WWOS_EMBED_URL"]) delete process.env[k];
 
 // the B instance's mcp-client audit rows, copied out as they appear (the audit route serves only the last 200)
 let bSeq = 0, b = null;
@@ -351,10 +363,119 @@ async function retruth() {
   }
 }
 
+// ---- Track E: orchestration. Each golden question asked over HTTP on the E instance, graded on the ask's delegated runs ----
+// Without a key, a stub client stands in for Claude: it makes no call and no tool use, so only code routing (which runs
+// before the first model turn) delegates, and the synthesis is n/a.
+const ROUTING_ONLY = { beta: { messages: { create: async () => ({ stop_reason: "end_turn", content: [{ type: "text", text: "Routing check only: no model answered." }], usage: {} }) } } };
+const e = TRACKS.includes("E") ? await boot(metered || ROUTING_ONLY) : null;
+async function orchestrate(q) {
+  const { sys, api } = e, id = `E-${q.n}`, viewer = viewerFor(sys.ont, q.as), want = { ...q.expect, id: targetId(sys.ont, q.expect.target) };
+  const base = { id, track: "E", title: q.question, actor: `${q.as} (${viewer.role})`, plantTime: sys.tel.now(), notes: `${q.by}-routed; want ${want.agent} on ${want.scopeKey}=${want.id} (${q.expect.target})` };
+  if (!metered && q.by === "model") { const rec = { ...base, rubric: [], score: null, skipped: "no key: Claude must pick the specialist" }; write(`${id}.json`, rec); return rec; }
+  metered?.meter.take();
+  const r = await api("POST", "/api/plant/ask", q.as, { question: q.question });
+  const log = metered ? metered.meter.take() : [], answer = String(r.body?.answer ?? "");
+  if (r.status !== 200) {
+    const rec = { ...base, rubric: [], score: null, skipped: metered?.meter.budgetStopped ? "budget-stopped" : `HTTP ${r.status}: ${r.body?.error}`, budgetStopped: !!metered?.meter.budgetStopped, raw: { body: r.body } };
+    write(`${id}.json`, rec);
+    return rec;
+  }
+  const children = childRuns(e.sys.runtime, r.body.runId);
+  const route = routingLine(children, want, q.as), modelled = !!metered && r.body.model === true;
+  const synth = modelled ? synthesisLine(answer, children, want, route.got === route.max) : na("synthesis cites the child runs", metered ? "Claude did not answer: the fallback brief was served" : "no key: the routing-only stub answered, so there is nothing to synthesise");
+  const rec = record({ ...base, rubric: [route, synth], budgetStopped: !!metered?.meter.budgetStopped, raw: { runId: r.body.runId, answer, model: r.body.model, children, spend: log.reduce((n, l) => n + l.usd, 0), requests: log } });
+  write(`${id}.json`, rec);
+  return rec;
+}
+
+// ---- Track F: perception of the synthetic artefacts, Gemini only, through the harness meter ($1 a round, $5 in all) ----
+async function perceptionTest(a) {
+  const id = `F-${a.id}`, base = { id, track: "F", title: `${a.id} (${a.contentType})`, actor: "perception", plantTime: null, notes: a.file };
+  if (!geminiProvider(GEMINI_ENV)) { const rec = { ...base, rubric: [], score: null, skipped: "no Gemini key" }; write(`${id}.json`, rec); return rec; }
+  const m = createGeminiMeter({ round: Number(ROUND) });
+  let usd = 0;
+  const meter = { allow: (k) => m.allow(k), record: (x) => { usd += x.usd || 0; m.record(x); } }, t0 = Date.now();
+  const out = await perceive({ contentType: a.contentType, contentBase64: fs.readFileSync(a.file).toString("base64") }, { env: GEMINI_ENV, meter });
+  const ms = Date.now() - t0;
+  if (m.budgetStopped) { const rec = { ...base, rubric: [], score: null, skipped: "budget-stopped", budgetStopped: true }; write(`${id}.json`, rec); return rec; }
+  const rec = record({ ...base, actor: `perception (${out?.model || "no answer"})`, rubric: perceptionLines(out, a.expect, { usd, ms }), raw: { out, usd, ms, expect: a.expect } });
+  write(`${id}.json`, rec);
+  return rec;
+}
+
+// ---- Track G: the plant dream over a planted week, on a fresh instance; the run over HTTP as the manager ----
+const STEWARD_ORG_OUT = "ORG-NOVATEK"; // a plant fault pattern goes to the plant's SOP authors, not the vendor's
+async function dreamTest() {
+  const inst = await boot(null, { fresh: true });
+  try {
+    const { sys, api } = inst, week = G_WEEK(sys), today = sys.tel.now().slice(0, 10);
+    const guarded = () => Object.fromEntries(sys.ont.list(null, (o) => (o.type === "KnowledgeNote" && o.verified) || o.type === "Procedure" || o.type === "AgentRelease").map((o) => [o.id, JSON.stringify(o)]));
+    const before = guarded(), r = await api("POST", "/api/agents/Plant%20Dream/run", MGR, { chain: false }), after = guarded();
+    if (r.status !== 200) throw new Error(`Plant Dream run: HTTP ${r.status} ${r.body?.error}`);
+    const changed = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter((k) => before[k] !== after[k]);
+    const report = (await api("GET", `/api/objects/${encodeURIComponent(`DRM-${today}`)}`, ENG)).body?.object ?? sys.ont.list("DreamReport").at(-1);
+    const merged = (report?.merged || []).map((x) => ({ ...x, contributors: new Set(sys.ont.get(x.intoId)?.contributorIds || []).size }));
+    // the steward item, accepted by a reliability engineer: whom its suggestion reaches
+    const st = (report?.items || []).find((i) => i.category === "steward"), pat = st && sys.ont.get(st.subject);
+    const acc = st ? await api("POST", "/api/actions/resolve_dream_item", ENG, { params: { reportId: report.id, itemId: st.id, verdict: "accept" } }) : null;
+    const routedTo = pat ? sys.ont.list("Suggestion", (s) => s.signal === "dream-pattern" && s.key === pat.id).map((s) => s.personId) : [];
+    const stewards = [...new Set(sys.ont.list("Competency", (c) => c.competency === "c-author" && c.validTo >= today).map((c) => c.personId))].filter((p) => sys.ont.get(p)?.orgId !== STEWARD_ORG_OUT);
+    const facts = { week, merged, items: report?.items || [], changed, writes: (r.body.outputs || []).filter((o) => o.action && o.status === "done").map((o) => o.action),
+      patterns: sys.ont.list("Pattern").map((p) => ({ id: p.id, text: p.text })), people: sys.ont.list("Person").map((p) => ({ id: p.id, name: p.name })), routedTo, stewards };
+    const rec = record({ id: "G-dream-week", track: "G", title: "The plant dream over a planted week of captures", actor: `${MGR} (run), ${ENG} (accepts the steward item)`, plantTime: r.body.plantTime, rubric: dreamLines(facts),
+      raw: { runId: r.body.id, status: r.body.status, report: report && { id: report.id, merged: report.merged, items: report.items, dropped: report.dropped }, facts: { ...facts, people: undefined }, stewardAccept: acc && { status: acc.status, body: acc.body?.status || acc.body?.error } } });
+    write("G-dream-week.json", rec);
+    return rec;
+  } finally { inst.close(); }
+}
+
+// ---- Track L: the retrieval leak gate. Every role, inside (over /mcp) and as an outside assistant, searches 10 phrases
+// near four planted hidden notes; each search is held against the same search over only what that viewer may read ----
+const searchText = (r) => { const x = r.content?.[0]?.text || ""; return JSON.parse(x.slice(x.indexOf("{"))); };
+async function leakTest() {
+  const inst = await boot(null, { fresh: true });
+  try {
+    const { sys, port, tools } = inst;
+    for (const o of L_PLANTS) sys.ont.upsert({ type: "KnowledgeNote", status: "stable", verified: [{ by: ENG }], ...o });
+    const search = (ts, args, v) => ts.find((t) => t.name === "search").run(args, v);
+    // what the KG tools let a viewer read is narrower than the view (R2, private types): the get tool decides it for the indexed types
+    const visibleOnly = async (v) => {
+      const view = sys.ont.view(v), get = tools.find((t) => t.name === "get"), objects = [];
+      for (const o of sys.ont.list(null)) if (view.get(o.id) && (!INDEXED.includes(o.type) || (await get.run({ id: o.id }, v)).found)) objects.push({ ...o });
+      const ont = createOntology({ objects }), s = { ont, tel: sys.tel };
+      return { ids: new Set(objects.map((o) => o.id)), tools: createKgTools({ backend: createMemoryBackend(s), ont, tel: sys.tel, crosswalk: JSON.parse(fs.readFileSync("data/crosswalk.json", "utf8")), index: createIndex({ ont, embedder: createEmbedder({}) }) }) };
+    };
+    const roles = [...new Set(sys.ont.list("Person").map((p) => p.role))].sort(), checks = [];
+    const found = new Set((await Promise.all(L_PHRASES.map((q) => search(tools, { q }, viewerFor(sys.ont, MGR))))).flatMap((r) => r.items.map((i) => i.id)));
+    for (const role of roles) {
+      const pid = sys.ont.list("Person", (p) => p.role === role).sort((a, b) => a.id.localeCompare(b.id))[0].id;
+      for (const outside of [false, true]) {
+        const v = { ...viewerFor(sys.ont, pid), ...(outside && { outside: { clientId: "live-leak-gate", private: false, stepUp: false } }) }, alone = await visibleOnly(v);
+        const mustHide = L_PLANTS.map((o) => o.id).filter((id) => L_MUST_HIDE[id](sys.ont.get(pid), outside));
+        for (const [q, limit] of L_PHRASES.flatMap((q) => [[q, 20], [q, 3]])) {
+          // inside: over HTTP as the person; outside: the same tool in-process with the outside profile the server builds
+          const got = outside ? await search(tools, { q, limit }, v) : searchText(await rpc(port, pid, "tools/call", { name: "search", arguments: { q, limit } }));
+          const b = await search(alone.tools, { q, limit }, v);
+          checks.push({ who: `${pid} (${role}${outside ? ", outside" : ""})`, q, limit, items: got.items.map(({ id, score }) => ({ id, score })), more: got.more, base: { items: b.items.map(({ id, score }) => ({ id, score })), more: b.more },
+            hidden: [...new Set([...L_PLANTS.map((o) => o.id), ...got.items.map((i) => i.id)])].filter((id) => !alone.ids.has(id)), mustHide });
+        }
+      }
+    }
+    const rec = record({ id: "L-leak-gate", track: "L", title: "Retrieval leak gate: zero hidden objects in results, scores or counts, every persona", actor: `one person per role (${roles.length}), inside and outside`, plantTime: sys.tel.now(), rubric: [leakGate(checks, L_PLANTS.map((o) => o.id))],
+      notes: `the planted hidden notes a manager finds (so the gate has something to catch): ${L_PLANTS.map((o) => o.id).filter((id) => found.has(id)).join(", ") || "NONE"}`, raw: { checks: checks.length, personas: roles.length * 2 } });
+    write("L-leak-gate.json", rec);
+    return rec;
+  } finally { inst.close(); }
+}
+
 const summary = [];
 if (TRACKS.includes("A")) summary.push(await guard("A-adaptive-loop", "Adaptive loop", story));
 if (TRACKS.includes("B")) for (const s of B_SCENARIOS) await guard(s.id, s.question, () => scenario(s));
 if (TRACKS.includes("C")) for (const q of C_QUESTIONS) summary.push(await guard(`C-${q.n}`, q.question, () => askTest(q)));
+if (TRACKS.includes("E")) { for (const q of E_QUESTIONS) summary.push(await guard(`E-${q.n}`, q.question, () => orchestrate(q))); e.close(); }
+if (TRACKS.includes("F")) for (const a of F_ARTEFACTS) summary.push(await guard(`F-${a.id}`, a.id, () => perceptionTest(a)));
+if (TRACKS.includes("G")) summary.push(await guard("G-dream-week", "The plant dream", dreamTest));
+if (TRACKS.includes("L")) summary.push(await guard("L-leak-gate", "Retrieval leak gate", leakTest));
 if (TRACKS.includes("A")) for (const s of AGENT_SPECS) summary.push(await guard(`A-${slug(s.name)}`, s.name, () => agentTest(s.name)));
 for (const r of summary) say(`${r.id.padEnd(28)} ${r.score ?? (r.skipped ? `skipped: ${r.skipped}` : "null")}`);
 console.log(JSON.stringify({ ready: true, round: Number(ROUND), acPort: ac.port, bPort: b.port, dir: DIR, plantTime: ac.sys.tel.now() }));

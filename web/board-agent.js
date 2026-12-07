@@ -9,10 +9,21 @@ export const noticeFor = (llm) => (llm ? "Asking sends this board's text to Clau
   : "Claude is off here: answers come from the works' own records, and nothing leaves the site.");
 // What a turn put on the board, over the live cards found (a card since removed isn't named). badge: kind → its label
 // (board.js passes its BADGE, so this module imports nothing from board.js).
-export function madeText(made, cards, badge = {}) {
+// tried: a brainstorm turn's ideas from closed boards, counted after what it put up
+export function madeText(made, cards, badge = {}, tried = []) {
   const live = (made || []).map((id) => cards.find((c) => c.id === id)).filter(Boolean);
-  return live.length ? `Put on the board: ${live.map((c) => `${badge[c.kind] || c.kind} ${c.id}`).join(", ")}` : "";
+  return [live.length ? `Put on the board: ${live.map((c) => `${badge[c.kind] || c.kind} ${c.id}`).join(", ")}` : "", tried?.length ? `${tried.length} tried on earlier boards` : ""].filter(Boolean).join("; ");
 }
+// A brainstorm's idea card (floor story Task 9): the idea, its evidence, what it would take and who would approve it
+export const ideaHtml = (card, esc) => {
+  const o = card.opts || {};
+  return `<div class="bidea"><p><b>${esc(o.title || "Idea")}</b></p><p class="banswer-t">${esc(o.text || "")}</p>
+  <p class="meta"><b>Takes:</b> ${esc(o.takes || "not said")} · <b>Approved by:</b> ${esc(o.approverRole || "not said")}</p>
+  ${o.cites?.length ? `<p class="bh">Citations</p><ul class="bli bcites">${o.cites.map((c) => `<li>${c.label ? `${esc(c.label)} · ` : ""}<a href="#/object/${esc(enc(String(c.id).split(/[@#]/)[0]))}">${esc(c.id)}</a></li>`).join("")}</ul>` : ""}
+  <p class="bprov">An idea, not a proposal: turning it into work is a person's action.</p></div>`;
+};
+// What closed boards already tried, under a brainstorm turn; nothing when none did
+export const triedHtml = (tried, esc) => (tried?.length ? `<p class="bh">Already tried on earlier boards</p><ul class="bli btried">${tried.map((t) => `<li>${esc(t.text)} · <a href="#/board/${esc(enc(t.boardId))}">Open board</a></li>`).join("")}</ul>` : "");
 
 // ---- the chips (2026-11-20 plan, Phase B ruling 8): on the chat card and the Technician Copilot; none calls Claude ----
 export const CHIPS = [{ id: "sop", label: "What is the SOP for this?" }, { id: "steps", label: "Create a list of instructions" },

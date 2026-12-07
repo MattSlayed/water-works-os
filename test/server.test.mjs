@@ -93,14 +93,14 @@ test("copilot open, ask and tag over HTTP", async () => {
 });
 
 test("malformed JSON body is 400", async () => {
-  const res = await fetch(`${base}/api/agents/Ask/run`, { method: "POST", headers: { "x-acting-user": "P-001", "content-type": "application/json" }, body: "{not json" });
+  const res = await fetch(`${base}/api/agents/Site%20Agent/run`, { method: "POST", headers: { "x-acting-user": "P-001", "content-type": "application/json" }, body: "{not json" });
   assert.equal(res.status, 400);
 });
 
 test("compliance, knowledge, evals and audit endpoints respond", async () => {
   assert.equal((await call("/api/compliance")).json.items.length, 5);
   assert.ok(Array.isArray((await call("/api/knowledge")).json.findings));
-  assert.equal((await call("/api/evals/Ask")).json.total, 4);
+  assert.equal((await call("/api/evals/Site%20Agent")).json.total, 4);
   assert.equal((await call("/api/audit")).json.verified, true);
 });
 

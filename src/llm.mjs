@@ -43,8 +43,9 @@ export async function claudeClient(env = process.env) {
 }
 
 // content, when given, is the user turn as content blocks (an image and its instructions, say) instead of context + question.
-export async function askClaude({ system, context, question, content }) {
-  const c = await claudeClient();
+// client: a first-party-shaped client (tests), as the Site Agent takes one; onUsage(usage): for a spend meter.
+export async function askClaude({ system, context, question, content, client = null, env = process.env, onUsage = null }) {
+  const c = client ? { client, model: llmModel(env), provider: "anthropic" } : await claudeClient(env);
   if (!c) return null;
   try {
     const response = await c.client.beta.messages.create({
@@ -55,6 +56,7 @@ export async function askClaude({ system, context, question, content }) {
       system,
       messages: [{ role: "user", content: content || `Context from the works ontology (JSON):\n${JSON.stringify(context)}\n\nQuestion: ${question}` }]
     });
+    onUsage?.(response.usage);
     if (response.stop_reason === "refusal") return null;
     const text = response.content.filter((b) => b.type === "text").map((b) => b.text).join("\n").trim();
     return text || null;

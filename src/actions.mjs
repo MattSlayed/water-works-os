@@ -3,7 +3,7 @@
 import { rank, PEOPLE } from "./ontology.mjs";
 import { currentProcedure, procedureFor, stepLock, isolationOf, bandCheck, partNamesIn, stepRequires, staleAfter, reviewEvent, isStale, stepNamed, verifiedIso, jobIsolation, pointIso, qualifies, grantable } from "./functions.mjs";
 import { packageHash, currentPlantModel, writePlant } from "./plant.mjs";
-import { specFor, specId, promotionGap, MODES, checkWrite, approvalTerms, expectedEffect, shadowId, APPROVER_ROLES, answersFor } from "./harness.mjs";
+import { specFor, specId, promotionGap, dreamPromotion, DREAM_NEVER, MODES, checkWrite, approvalTerms, expectedEffect, shadowId, APPROVER_ROLES, answersFor } from "./harness.mjs";
 import { REASON_CODES, SETTINGS, V1_SKILL, releaseHash, releasedFor, casesFor, replayCases, skillFor, searchSettings, STALE_SUGGESTION, roleLabel } from "./agent-release.mjs";
 import { unnamer } from "./kg/tools.mjs";
 import { digestDoc } from "./digest.mjs";
@@ -13,6 +13,8 @@ import { TEMPLATES } from "./templates.mjs";
 import { applyOp, prefill, neededLevel, procedureLevel, refIds, aboutIds } from "./boards.mjs";
 import { subjectHash, policyId } from "./mcp-auth.mjs";
 import { packSources, renderPack, packHash, REF_VIEWER, draftHash } from "./context-pack.mjs";
+import { transcriptChunk } from "./capture.mjs";
+import { buildRollups } from "./rollup.mjs";
 
 export const LEVELS = ["read", "draft", "notify", "propose", "act"];
 const lv = (l) => LEVELS.indexOf(l);
@@ -54,6 +56,62 @@ const withdrawNote = (ont, id) => {
 const failedIds = (f) => `${f.slice(0, 5).join(", ")}${f.length > 5 ? ` and ${f.length - 5} more` : ""}`;
 // a person's reason inside a sentence: cut, and its own full stop dropped, so the sentence ends with one
 const stopped = (t) => String(t ?? "").slice(0, 300).replace(/[.\s]+$/, "");
+// The plant dream's merge (floor story design §8): into takes every contributor and the strictest level of what it took
+// in; the others are kept, "merged" and linked MERGED_INTO. premerge holds what into had, so unmerge works from the data
+// after a restart; the returned undo is the in-memory reverse.
+const creditOf = (n) => n.contributorIds || [n.contributorId || n.authorId].filter(Boolean);
+// a photo-only capture whose only text is capture_knowledge's placeholder: alike in words, so never merged or compared
+export const awaitingTranscript = (n) => String(n?.text ?? "").startsWith("Needs a transcript (");
+const mergeable = (n) => n?.type === "KnowledgeNote" && n.status === "candidate" && !n.verified && !["withdrawn", "merged"].includes(n.state) && !awaitingTranscript(n);
+const mergeNotes = (ont, into, froms, at) => {
+  const level = [into, ...froms].map((n) => n.minClearance ?? null).reduce((a, c) => (rank(c) > rank(a) ? c : a), null);
+  const undos = [setProps(ont, into.id, { contributorIds: [...new Set([into, ...froms].flatMap(creditOf))], minClearance: level, mergedFrom: [...(into.mergedFrom || []), ...froms.map((n) => n.id)],
+    premerge: into.premerge || { contributorIds: into.contributorIds ?? null, minClearance: into.minClearance ?? null } })];
+  for (const n of froms) { undos.push(setProps(ont, n.id, { state: "merged", mergedInto: into.id, mergedAt: at })); ont.link(n.id, "MERGED_INTO", into.id); }
+  return () => { undos.forEach((u) => u()); froms.forEach((n) => ont.unlink(n.id, "MERGED_INTO", into.id)); };
+};
+// What accepting a DreamReport item does, by its proposal; each only on what the item cites. Returns {objects, revert,
+// undo} or null; undo is the data that puts back what it changed ([{id, ...props}]), kept on an item the dream accepted
+// itself, so a person undoes it after a restart (undo_dream_item; Review Focus 3).
+const citedPattern = (ont, q, it) => {
+  const x = it.cites.includes(q.patternId) ? ont.get(q.patternId) : null;
+  if (x?.type !== "Pattern") throw new Error(`${q.patternId} is not a pattern this item cites`);
+  return x;
+};
+const DREAM_APPLY = {
+  none: () => null,
+  archive: (ont, q, it) => {
+    const n = it.cites.includes(q.noteId) ? ont.get(q.noteId) : null;
+    if (n?.type !== "KnowledgeNote" || n.state === "withdrawn") throw new Error(`${q.noteId} is not a live note this item cites`);
+    // shortcut: the notifications withdrawNote removes are not in undo; they went out when the note was verified
+    const undo = [{ id: n.id, state: n.state ?? null, status: n.status ?? null }, ...ont.list("Finding", (f) => f.fromNoteId === n.id).map((f) => ({ id: f.id, verified: f.verified ?? null, state: f.state ?? null }))];
+    return { objects: [n.id], revert: withdrawNote(ont, n.id), undo };
+  },
+  // a candidate repeating a verified note goes to verify_knowledge_note, an engineer's act (never promoted: DREAM_NEVER)
+  verify: (ont, q, it, ctx) => {
+    const n = it.cites.includes(q.noteId) ? ont.get(q.noteId) : null;
+    if (!mergeable(n)) throw new Error(`${q.noteId} is not an unverified candidate this item cites`);
+    return ACTIONS.verify_knowledge_note.apply(ont, { noteId: n.id, scope: q.scope }, ctx);
+  },
+  accept_pattern: (ont, q, it, ctx) => {
+    const x = citedPattern(ont, q, it);
+    return { objects: [x.id], revert: setProps(ont, x.id, { status: "accepted", acceptedAt: ctx.now() }), undo: [{ id: x.id, status: x.status ?? null, acceptedAt: x.acceptedAt ?? null }] };
+  },
+  // the pattern to the stewards who own the change, through record_suggestion as the dream's (its allowlist): SOP authors
+  // for a fault, every c-author holder otherwise; each holder cleared for the pattern, once
+  suggest: (ont, q, it, ctx) => {
+    const x = citedPattern(ont, q, it), today = ctx.now().slice(0, 10), level = neededLevel(ont, x.id);
+    const to = [...new Set(ont.list("Competency", (c) => c.competency === "c-author" && c.validTo >= today).map((c) => c.personId))]
+      .filter((id) => (x.kind !== "fault" || ont.get(id)?.orgId !== "ORG-NOVATEK") && rank(ont.get(id)?.clearance) >= rank(level)
+        && !ont.list("Suggestion", (s) => s.signal === "dream-pattern" && s.key === x.id && s.personId === id).length);
+    if (!to.length) throw new Error(`no steward left to put ${x.id} to`);
+    const as = { ...ctx, actor: { kind: "agent", id: "Plant Dream", clearance: ctx.actor.clearance } };
+    const done = to.map((personId) => ACTIONS.record_suggestion.apply(ont, { personId, signal: "dream-pattern", key: x.id, title: `${x.text}: review it`, evidence: x.cites, basis: x.text, proposal: { patternId: x.id } }, as));
+    const ids = done.flatMap((d) => d.objects);
+    return { objects: [x.id, ...ids], revert: () => done.forEach((d) => d.revert()), undo: ids.map((id) => ({ id, state: "withdrawn" })) };
+  }
+};
+export const DREAM_CATEGORIES = ["contradiction", "retire", "verify-merge", "pattern", "steward"];
 // a new id never lands on an object already there (an id Odoo holds from an earlier boot, A2 review 2): refuse, never merge
 const create = (ont, obj, linksTo = []) => {
   if (ont.get(obj.id)) throw new Error(`${obj.id} already exists`);
@@ -70,7 +128,7 @@ const syncAbout = (ont, boardId, want = aboutIds(ont.get(boardId))) => {
 };
 
 // Parameters that name an object: the type it must be. Every named object must also be visible to the actor.
-const TARGET_TYPES = { sceneId: ["Scene"], aoiId: ["Region"], detectionId: ["GeoDetection"], chemicalId: ["Chemical"], modelId: ["PlantModel"], channelId: ["Channel"], messageId: ["Message"], documentId: ["Draft"], onBehalfOf: ["Person", "Project"], procedureId: ["Procedure"], executionId: ["Execution"], issueId: ["Issue"], noteId: ["KnowledgeNote"], personId: ["Person"], projectId: ["Project"], workOrderId: ["WorkOrder"], assetId: ["Asset"], partIds: ["Part"], partId: ["Part"], alertId: ["Alert"], permitId: ["Permit"], isolationPointId: ["IsolationPoint"], assigneeId: ["Person"], holderId: ["Person"], intakeId: ["DocumentIntake"], suggestionId: ["Suggestion"], itemId: ["Part", "Chemical"], targetId: null, boardId: ["Board"], originId: null, commentId: ["BoardComment"] };
+const TARGET_TYPES = { sceneId: ["Scene"], aoiId: ["Region"], detectionId: ["GeoDetection"], chemicalId: ["Chemical"], modelId: ["PlantModel"], channelId: ["Channel"], messageId: ["Message"], documentId: ["Draft"], onBehalfOf: ["Person", "Project"], procedureId: ["Procedure"], executionId: ["Execution"], issueId: ["Issue"], noteId: ["KnowledgeNote"], personId: ["Person"], projectId: ["Project"], workOrderId: ["WorkOrder"], assetId: ["Asset"], partIds: ["Part"], partId: ["Part"], alertId: ["Alert"], permitId: ["Permit"], isolationPointId: ["IsolationPoint"], assigneeId: ["Person"], holderId: ["Person"], intakeId: ["DocumentIntake"], suggestionId: ["Suggestion"], itemId: ["Part", "Chemical"], targetId: null, boardId: ["Board"], originId: null, commentId: ["BoardComment"], reportId: ["DreamReport"], intoId: ["KnowledgeNote"] };
 const PATCHABLE = ["title", "priority", "state", "planned", "hours", "closed"];
 const ISSUE_STATES = ["open", "triaged", "in_work", "done", "dropped"];
 const PERMIT_KINDS = ["general", "electrical", "chemical", "confined_space"]; // the CMMS's permit kinds
@@ -97,11 +155,12 @@ const boardQuotes = (ont, hit) => {
 // too, since its id would be left above the board (review round 4), and so does an origin naming one, or a person's data,
 // set before such origins were refused (review round 5). Each touched board takes a new version.
 const unquote = (ont, at, hit, { keep = null, commentId = null } = {}) => {
-  const quotes = (x) => (commentId != null && x.commentId === commentId) || cites(x, hit);
+  // a brainstorm turn quotes the boards its "already tried" list names; an idea card quotes its own cites (floor story Task 9)
+  const quotes = (x) => (commentId != null && x.commentId === commentId) || cites(x, hit) || (x.tried || []).some((t) => hit(t.boardId)) || (x.cites || []).some((c) => hit(String(c?.id)));
   for (const b of ont.list("Board", (o) => o.status !== "deleted" && (keep == null || rank(o.minClearance) < rank(keep)))) {
     const made = new Set([...b.cards, ...b.archived.map((a) => a.item)].flatMap((k) => (k.kind === "chat" ? k.opts.turns.filter(quotes).flatMap((t) => t.made || []) : [])));
     const fix = (k) => {
-      if ((k.kind === "answer" && (made.has(k.id) || quotes(k.opts))) || refIds(k).some(hit)) return null;
+      if ((k.kind === "answer" && (made.has(k.id) || quotes(k.opts))) || (k.kind === "idea" && quotes(k.opts)) || refIds(k).some(hit)) return null;
       const n = k.kind === "chat" && k.opts.turns.some(quotes) ? { ...k, opts: { turns: k.opts.turns.filter((t) => !quotes(t)) } } : k, from = n.opts?.agent?.from;
       return from?.some(hit) ? { ...n, opts: { ...n.opts, agent: { ...n.opts.agent, from: from.filter((id) => !hit(id)) } } } : n;
     };
@@ -365,6 +424,14 @@ export const ACTIONS = {
     const spec = agentSpec(ont, p.agent);
     if (actorId(ctx) === spec.owner || actorId(ctx) === spec.builderId) throw new Error("the builder cannot promote their own agent");
     if (!atLeast(ctx, "engineer") && !(spec.approver === actorId(ctx) && atLeast(ctx, "supervisor"))) throw new Error("promoting needs engineer clearance or the agent's approver");
+    // the plant dream is promoted one DreamReport category at a time, to bounded for that category only (floor story §8)
+    if (p.category != null) {
+      if (spec.name !== "Plant Dream" || p.to !== "bounded") throw new Error("a category is promoted to bounded on the Plant Dream only");
+      const gap = dreamPromotion(ont, String(p.category)), had = spec.promoted || [];
+      if (gap) throw new Error(`not yet: ${gap}`);
+      if (had.includes(p.category)) throw new Error(`${p.category} is already promoted`);
+      return { objects: [spec.id], revert: setProps(ont, spec.id, { promoted: [...had, String(p.category)] }) };
+    }
     const next = MODES[MODES.indexOf(spec.mode) + 1];
     if (!next) throw new Error(`${spec.name} is already ${spec.mode}`);
     if (p.to !== next) throw new Error(`promotion is one step at a time: ${spec.name} is ${spec.mode}, so the next step is ${next}`);
@@ -555,7 +622,8 @@ export const ACTIONS = {
     const holder = ont.list("Competency", (c) => c.personId === p.personId && c.competency === "c-author" && c.validTo >= ctx.now().slice(0, 10)).length > 0;
     const by = ctx.actor.kind === "agent" ? ctx.actor.id : null;
     const steward = holder && ((by === "Procedure Steward" && p.signal === "verified-note" && rank(ont.get(p.personId)?.clearance) >= rank(ont.get(p.key) ? neededLevel(ont, p.key) : "technician")) // never a note above the holder (review 1, C1)
-      || (by === "Agent Steward" && p.signal === "agent-pattern"));
+      || (by === "Agent Steward" && p.signal === "agent-pattern")
+      || (by === "Plant Dream" && p.signal === "dream-pattern" && rank(ont.get(p.personId)?.clearance) >= rank(ont.get(p.key) ? neededLevel(ont, p.key) : "technician"))); // a recurrence to the steward who owns the change (floor story §8)
     if (actorId(ctx) !== p.personId && !steward) throw new Error("a suggestion is only made for the person whose work it reads");
     // once per note and person, whoever the Steward runs for (it may not see another person's suggestions)
     // one that a later decision broke (STALE_SUGGESTION) makes way for a fresh one (fix wave 2, U2)
@@ -996,6 +1064,63 @@ export const ACTIONS = {
     const kn = create(ont, { id: nextId("KN"), type: "KnowledgeNote", text: String(p.text), authorId: actorId(ctx), partId: p.partId || null, assetId: p.assetId || (part && part.assetId) || null, procedureId: p.procedureId || null, step: p.step ?? null, executionId: p.executionId || null, messageId: p.messageId || null, status: "draft", stale_after: staleAfter(ctx.now()), sources: [{ id: "field", resource: p.executionId || p.messageId || p.partId || p.assetId || "field report", title: "Field observation" }], at: ctx.now() }, [["ABOUT", p.partId || p.assetId], ["ON", p.procedureId]]);
     return { objects: [kn.id], revert: () => withdrawNote(ont, kn.id) };
   }),
+  // A field capture (floor story design §3): one or more of the sender's own media and what perception read of them become
+  // one candidate note, never fact until an engineer verifies it. Its asset comes from the asset named, the tags perception
+  // read or the words said, as the sender's view holds them; its step from the words (as a debrief's). No revert: the
+  // sender withdraws it with withdraw_capture, which needs nothing kept in memory.
+  capture_knowledge: { ...def("act", "act", ["mediaIds", "contributorId"], (ont, p, ctx) => {
+    const by = actorId(ctx);
+    if (p.contributorId !== by) throw new Error("a capture is the sender's own");
+    if (!Array.isArray(p.mediaIds) || !p.mediaIds.length || p.mediaIds.length > 10) throw new Error("mediaIds is a list of 1 to 10 media");
+    const media = [...new Set(p.mediaIds.map(String))].map((id) => [id, ont.get(id)]).map(([id, m]) => {
+      if (m?.type !== "Media" || m.contributorId !== by || m.state !== "live") throw new Error(`media ${id} not found`);
+      if (m.noteId) throw new Error(`${m.id} is already shared as ${m.noteId}`);
+      return m;
+    });
+    const seen = p.perception && typeof p.perception === "object" ? p.perception : null;
+    const text = typeof p.text === "string" ? p.text.trim().slice(0, 2000) : "";
+    const transcript = typeof seen?.transcript === "string" && seen.transcript.trim() ? seen.transcript.trim() : null;
+    const view = ont.view({ id: by, clearance: ctx.actor.clearance });
+    const tags = new Set([...(Array.isArray(seen?.assetTags) ? seen.assetTags : []), ...(`${text} ${transcript || ""}`.match(/\b[A-Z]{1,6}-[A-Z0-9]{1,6}\b/gi) || [])].map((t) => String(t).toUpperCase()));
+    const asset = (p.assetId && view.get(p.assetId)) || view.list("Asset", (a) => tags.has(String(a.positionTag).toUpperCase()))[0] || null;
+    const proc = p.procedureId ? ont.get(p.procedureId) : asset?.template ? currentProcedure(ont.list("Procedure"), asset.template) : null;
+    const named = !p.procedureId && proc ? stepNamed(proc, ont.list("Part", (x) => x.assetId === asset.id), `${text}\n${transcript || ""}`) : { partId: null, step: null };
+    const step = p.procedureId ? p.step ?? null : named.step, who = ont.get(by);
+    // the note and its Chunk keep the contributor's level, as the Media does: a capture never widens it (the asset's zone can only narrow)
+    const kn = create(ont, { id: nextId("KN"), type: "KnowledgeNote", text: text || transcript || `Needs a transcript (${media[0].contentType})`, authorId: by, partId: p.partId || named.partId, assetId: asset?.id ?? null,
+      procedureId: step != null ? proc?.id ?? null : null, step, executionId: null, messageId: p.messageId || null, status: "candidate", source: "capture", minClearance: who?.clearance ?? ctx.actor.clearance, mediaIds: media.map((m) => m.id), transcript, needsTranscript: !transcript,
+      perception: seen ? { model: seen.model ?? null, language: seen.language ?? null, uncertain: Array.isArray(seen.uncertain) ? seen.uncertain.map(String) : [] } : null,
+      contributorId: by, contributorRole: who?.role ?? null, capturedAt: ctx.now(), stale_after: staleAfter(ctx.now()), sources: [{ id: "capture", resource: media[0].id, title: "Field capture" }], at: ctx.now() },
+    [["ABOUT", asset?.id], ...media.map((m) => ["FROM", m.id])]);
+    for (const m of media) ont.upsert({ id: m.id, type: "Media", noteId: kn.id, assetId: kn.assetId });
+    const chunk = transcript ? create(ont, transcriptChunk(kn)) : null;
+    return { objects: [kn.id, ...(chunk ? [chunk.id] : [])], noteId: kn.id };
+  }), redact: (p, res) => ({ mediaIds: Array.isArray(p.mediaIds) ? p.mediaIds.map(String).slice(0, 10) : null, contributorId: p.contributorId ?? null, noteId: res?.noteId ?? null }) },
+  // The sender takes a capture back until an engineer verifies it (product owner ruling 2). Archive (the default) keeps the
+  // note, withdrawn, with its transcript, and archives its media; Delete leaves no content, bytes included. Data-driven, so
+  // it works after a restart (the in-memory reverts do not).
+  withdraw_capture: def("act", "human", ["noteId"], (ont, p, ctx) => {
+    const n = ont.get(p.noteId), mode = p.mode ?? "archive";
+    if (!["archive", "delete"].includes(mode)) throw new Error("mode is archive or delete");
+    if (n.source !== "capture") throw new Error(`${n.id} is not a capture`);
+    if (n.contributorId !== actorId(ctx)) throw new Error("only the person who shared a capture withdraws it");
+    if (n.verified) throw new Error(`${n.id} is verified; an engineer retires it now`);
+    if (mode === "archive" && n.state === "withdrawn") throw new Error(`${n.id} is already withdrawn`);
+    const media = (n.mediaIds || []).map((id) => ont.get(id)).filter((m) => m?.type === "Media");
+    for (const c of ont.list("Chunk", (x) => x.noteId === n.id)) ont.remove(c.id);
+    if (mode === "archive") {
+      ont.upsert({ id: n.id, type: n.type, state: "withdrawn", status: "deprecated", withdrawnAt: ctx.now() });
+      for (const m of media) ont.upsert({ id: m.id, type: "Media", state: "archived", archivedAt: ctx.now() });
+      return { objects: [n.id, ...media.map((m) => m.id)] };
+    }
+    for (const m of media) {
+      ont.remove(m.id);
+      if (!ont.list("Media", (x) => x.sha === m.sha).length) ctx.media?.remove(m.sha); // the same file shared twice stays for the other
+    }
+    ont.upsert({ id: n.id, type: n.type, text: "", transcript: null, perception: null }); // blanked first, as delete_comment does
+    ont.remove(n.id);
+    return { objects: [n.id] };
+  }),
   // A Debrief's answers, each a candidate note by the person answering, at the step it names (Phase E ruling 8)
   answer_debrief: def("act", "human", ["documentId", "answers"], (ont, p, ctx) => {
     const d = ont.get(p.documentId), wo = ont.get(d.aboutId ?? ""), by = actorId(ctx);
@@ -1024,6 +1149,105 @@ export const ACTIONS = {
     const undo = setProps(ont, n.id, { verified: [...(again ? n.verified : []), reviewEvent(ont.get(ctx.actor.id), ctx.now())], status: "stable", stale_after: staleAfter(ctx.now()), verifiedBy: ctx.actor.id, verifiedAt: ctx.now(), scope, reach, ...(f ? { promotedTo: f.id } : {}) });
     const told = tellReach(ont, ont.get(n.id), ctx);
     return { objects: [n.id, ...(f ? [f.id] : [])], revert: () => { undo(); if (f) setProps(ont, f.id, { verified: false }); for (const id of told) if (ont.get(id)) ont.remove(id); } };
+  }, "engineer"),
+  // The plant dream (floor story design §8). Tier 1, derived: a similarity link (each pair once, from the lower id) and a
+  // "possibly stale" flag, never on a verified note. Tier 2: merging unverified candidates. "draft" so the dream applies
+  // them while assisted; its proposals to people are DreamReport items, answered by resolve_dream_item.
+  link_similar: def("draft", "act", ["a", "b", "score"], (ont, p, ctx) => {
+    const view = ont.view({ id: actorId(ctx), clearance: ctx.actor.clearance });
+    const [a, b] = [p.a, p.b].map(String).sort().map((id) => { const n = view.get(id); if (n?.type !== "KnowledgeNote") throw new Error(`note ${id} not found`); return n; });
+    const score = Number(p.score);
+    if (a.id === b.id) throw new Error("a note is not similar to itself");
+    if (!(score >= 0 && score <= 1)) throw new Error("score is between 0 and 1");
+    if (ont.links(a.id, { rel: "SIMILAR_TO", dir: "out" }).some((l) => l.to === b.id)) throw new Error("already linked");
+    ont.link(a.id, "SIMILAR_TO", b.id, { score });
+    return { objects: [a.id, b.id], revert: () => ont.unlink(a.id, "SIMILAR_TO", b.id) };
+  }, "engineer"),
+  flag_stale: def("draft", "act", ["noteId", "why"], (ont, p, ctx) => {
+    const n = ont.get(p.noteId);
+    if (n.verified) throw new Error(`${n.id} is verified; the dream proposes its retirement instead`);
+    if (n.possiblyStale) throw new Error(`${n.id} is already flagged`);
+    return { objects: [n.id], revert: setProps(ont, n.id, { possiblyStale: { why: String(p.why).slice(0, 300), at: ctx.now() } }) };
+  }, "engineer"),
+  merge_candidates: def("draft", "act", ["intoId", "fromIds"], (ont, p, ctx) => {
+    if (!Array.isArray(p.fromIds) || !p.fromIds.length || p.fromIds.length > 20) throw new Error("fromIds is a list of 1 to 20 notes");
+    const ids = [p.intoId, ...p.fromIds.map(String)], view = ont.view({ id: actorId(ctx), clearance: ctx.actor.clearance });
+    if (new Set(ids).size !== ids.length) throw new Error("a note merges once");
+    const [into, ...froms] = ids.map((id) => view.get(id) && ont.get(id));
+    const bad = ids.find((id, i) => !mergeable([into, ...froms][i]));
+    if (bad) throw new Error(`${bad} is not an unverified candidate: only candidates merge`);
+    return { objects: ids, revert: mergeNotes(ont, into, froms, ctx.now()) };
+  }, "engineer"),
+  // the inverse, from the data alone, so it works after a restart (Review Focus 3); a person's
+  unmerge: def("act", "human", ["intoId"], (ont, p, ctx) => {
+    const into = ont.get(p.intoId);
+    if (!into.mergedFrom?.length) throw new Error(`${into.id} has nothing merged into it`);
+    const froms = into.mergedFrom.map((id) => ont.get(id)).filter((n) => n?.mergedInto === into.id);
+    for (const n of froms) {
+      ont.unlink(n.id, "MERGED_INTO", into.id);
+      ont.upsert({ id: n.id, type: n.type, mergedInto: null, mergedAt: null, ...(n.state === "merged" ? { state: null } : {}) }); // one withdrawn since stays withdrawn
+    }
+    ont.upsert({ id: into.id, type: into.type, ...into.premerge, mergedFrom: null, premerge: null });
+    return { objects: [into.id, ...froms.map((n) => n.id)] };
+  }, "engineer"),
+  // One report a night (DRM-<plant date>), at most 20 items; a second run that night adds to it and recounts dropped. It writes the night's Patterns (a person's
+  // accept kept) and rebuilds the day's rollups. Each item is levelled at the strictest of what it cites, the report at the
+  // strictest of engineer and its items: it never widens what a reader sees.
+  write_dream_report: def("draft", "act", ["items"], (ont, p, ctx) => {
+    if (!Array.isArray(p.items)) throw new Error("items is a list");
+    const view = ont.view({ id: actorId(ctx), clearance: ctx.actor.clearance }), at = ctx.now(), id = `DRM-${at.slice(0, 10)}`, prev = ont.get(id);
+    if ((prev?.items?.length || 0) + p.items.length > 20) throw new Error(`${id} holds at most 20 items`);
+    const strictest = (ids, base) => ids.map((x) => neededLevel(ont, x)).reduce((a, c) => (rank(c) > rank(a) ? c : a), base);
+    const ids = (v) => (Array.isArray(v) ? v.map(String) : []);
+    const pats = (Array.isArray(p.patterns) ? p.patterns : []).map((x) => {
+      if (!/^PAT-[0-9a-f]{12}$/.test(x?.id) || !["fault", "rejection", "question"].includes(x.kind)) throw new Error("a pattern needs a PAT id and a kind");
+      const cites = ids(x.cites).filter((c) => view.get(c));
+      return ont.upsert({ id: x.id, type: "Pattern", kind: x.kind, subject: Object.fromEntries(Object.entries(x.subject || {}).filter(([k]) => ["assetFamily", "assetId", "agent", "zoneId"].includes(k)).map(([k, v]) => [k, String(v)])),
+        key: String(x.key ?? ""), count: Number.isInteger(x.count) && x.count >= cites.length ? x.count : cites.length, since: String(x.since ?? ""), cites, text: String(x.text ?? "").slice(0, 400), status: ont.get(x.id)?.status ?? "proposed", minClearance: strictest(cites, null), at }).id;
+    });
+    const taken = new Set((prev?.items || []).map((i) => i.id));
+    const items = p.items.map((it) => {
+      const cites = ids(it?.cites);
+      if (!DREAM_CATEGORIES.includes(it?.category)) throw new Error(`an item's category is one of ${DREAM_CATEGORIES.join(", ")}`);
+      if (!cites.length || cites.some((c) => !view.get(c))) throw new Error("an item cites only what its author sees");
+      if (!it.proposal || !Object.hasOwn(DREAM_APPLY, it.proposal.action)) throw new Error(`a proposal is one of ${Object.keys(DREAM_APPLY).join(", ")}`);
+      if (taken.has(String(it.id))) throw new Error(`item ${it.id} is already in ${id}`);
+      taken.add(String(it.id));
+      return { id: String(it.id), category: it.category, subject: String(it.subject), why: String(it.why ?? "").slice(0, 600), cites, proposal: { action: it.proposal.action, params: { ...it.proposal.params } }, key: String(it.key ?? ""), state: "open", minClearance: strictest(cites, null) };
+    });
+    const rolls = buildRollups(ont, { at });
+    const all = [...(prev?.items || []), ...items];
+    ont.upsert({ id, type: "DreamReport", at, written: [...new Set([...(prev?.written || []), ...ids(p.written), ...rolls])],
+      merged: [...(prev?.merged || []), ...(Array.isArray(p.merged) ? p.merged : []).map((m) => ({ intoId: String(m.intoId), fromIds: ids(m.fromIds) }))], items: all,
+      dropped: Number(p.dropped) || 0, minClearance: all.map((i) => i.minClearance).reduce((a, c) => (rank(c) > rank(a) ? c : a), "engineer") });
+    return { objects: [id, ...pats] };
+  }, "engineer"),
+  // An engineer's answer to one item: accept applies its proposal, edit applies it with the engineer's changes (only to
+  // what the item cites), dismiss applies nothing. The dream itself may accept only in a category a person has promoted
+  // on its spec, and never a contradiction.
+  resolve_dream_item: def("draft", "act", ["reportId", "itemId", "verdict"], (ont, p, ctx) => {
+    const r = ont.get(p.reportId), it = (r.items || []).find((i) => i.id === p.itemId);
+    if (!it) throw new Error(`item ${p.itemId} not found`);
+    if (it.state !== "open") throw new Error(`${it.id} is ${it.state}`);
+    if (!["accept", "edit", "dismiss"].includes(p.verdict)) throw new Error("verdict is accept, edit or dismiss");
+    const auto = ctx.actor.kind !== "person";
+    if (auto && (ctx.actor.id !== "Plant Dream" || p.verdict !== "accept" || DREAM_NEVER.includes(it.category) || !(specFor(ont, "Plant Dream")?.promoted || []).includes(it.category))) throw new Error(`${it.category} is not promoted; a person answers it`);
+    const edit = p.verdict === "edit" && p.edit && typeof p.edit === "object" ? Object.fromEntries(Object.entries(p.edit).filter(([k]) => Object.hasOwn(it.proposal.params, k))) : {};
+    const params = { ...it.proposal.params, ...edit };
+    const done = p.verdict === "dismiss" ? null : DREAM_APPLY[it.proposal.action](ont, params, it, ctx);
+    const setItem = (patch) => ont.upsert({ id: r.id, type: "DreamReport", items: ont.get(r.id).items.map((i) => (i.id === it.id ? { ...i, ...patch } : i)) });
+    setItem({ state: { accept: "accepted", edit: "edited", dismiss: "dismissed" }[p.verdict], resolvedAt: ctx.now(), ...(auto ? { auto: true, undo: done?.undo ?? null } : {}), ...(p.verdict === "edit" ? { edited: params } : {}) });
+    return { objects: [r.id, ...(done?.objects || [])], revert: () => { done?.revert?.(); setItem({ state: "open", resolvedAt: null, auto: null, undo: null, edited: null }); } };
+  }, "engineer"),
+  // The undo item of an accept the dream made itself in a promoted category: puts back what it changed from the data kept
+  // on the item, so it works after a restart (Review Focus 3), and the item is open again for a person.
+  undo_dream_item: def("act", "human", ["reportId", "itemId"], (ont, p, ctx) => {
+    const r = ont.get(p.reportId), it = (r.items || []).find((i) => i.id === p.itemId);
+    if (!it) throw new Error(`item ${p.itemId} not found`);
+    if (!it.auto || !Array.isArray(it.undo)) throw new Error(`${it.id} was not applied by the dream; nothing to undo here`);
+    for (const u of it.undo) { const o = ont.get(u.id); if (o) ont.upsert({ ...u, id: o.id, type: o.type }); }
+    ont.upsert({ id: r.id, type: "DreamReport", items: ont.get(r.id).items.map((i) => (i.id === it.id ? { ...i, state: "open", resolvedAt: null, auto: null, undo: null, undoneBy: actorId(ctx), undoneAt: ctx.now() } : i)) });
+    return { objects: [r.id, ...it.undo.map((u) => u.id)] };
   }, "engineer"),
   // Projects: what a chat says is a claim until a supervisor confirms the milestone.
   record_progress_claim: def("act", "act", ["projectId", "messageId", "text"], (ont, p, ctx) => {
@@ -1311,7 +1535,8 @@ export const ACTIONS = {
   }, "manager")
 };
 
-export function createActionService({ ont, audit, clock = wallClock, tel = null, connectors = null }) {
+// media: the capture media store (src/media.mjs), so a deleted capture takes its bytes with it
+export function createActionService({ ont, audit, clock = wallClock, tel = null, connectors = null, media = null }) {
   const now = clock;
   const reverts = new Map();
   const log = (entry) => audit && audit.append(entry);
@@ -1331,6 +1556,7 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
     const view = ont.view({ id: actor.onBehalfOf || actor.id, clearance: actor.clearance });
     for (const [key, types] of Object.entries(TARGET_TYPES)) {
       if (params[key] === undefined || params[key] === null) continue;
+      if (key === "itemId" && /_dream_item$/.test(action)) continue; // a DreamReport item's id, checked inside it, not a stock item
       if (key === "partIds" && (!Array.isArray(params[key]) || !params[key].length)) return `${key} must be a non-empty list`;
       // every other id is one string: a list would be stored as is, skip zoneOf and land in every view (phase 5 review round 1)
       if (key !== "partIds" && typeof params[key] !== "string") return `${key} must be one id`;
@@ -1371,7 +1597,7 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
   }
 
   function apply(action, params, actor, extra = {}) {
-    const res = ACTIONS[action].apply(ont, params, { actor, now, connectors, tel, approvedBy: extra.approvedBy || null, serverMade: extra.serverMade === true });
+    const res = ACTIONS[action].apply(ont, params, { actor, now, connectors, tel, media, approvedBy: extra.approvedBy || null, serverMade: extra.serverMade === true });
     // a grant stands only on a standing reason, after every action and inside every undo (G2 review rounds 4-5). The undo
     // restores no grant itself: an undo that brings someone back runs the gate (regate); this drops what no reason holds,
     // the decision being undone counting as reversed. rev: the person reversing, passed on to the action's revert.
@@ -1398,7 +1624,8 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
   }
 
   // serverMade: set only by the server's own assess route, never from a request; it reaches a person's act alone
-  function invoke({ action, params = {}, actor, autonomy, runId, evidence, risk, alternatives, snapshot, releaseId, serverMade = false }) {
+  // preview: an agent run's would-be write, graded like a real one but never applied, proposed or shadowed (floor story §2)
+  function invoke({ action, params = {}, actor, autonomy, runId, evidence, risk, alternatives, snapshot, releaseId, serverMade = false, preview = false }) {
     const a = ACTIONS[action], no = (reason) => refuse(action, actor, reason, params);
     if (!a) return no(`unknown action ${action}`);
     if (!actor || !actor.id) return no("no actor");
@@ -1425,7 +1652,7 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
       const line = spec && spec.builderId ? catalogueLine(ont, action) : null;
       const cat = line && catalogueAllows(ont, { kind: line.kind, op: line.op, role: (ont.get(spec.builderId) || {}).role });
       if (cat && !cat.ok) return no(cat.reason);
-      if (spec && spec.mode === "shadow") {
+      if (spec && spec.mode === "shadow" && !preview) {
         // a studio agent's shadow actions are its builder's and approver's to see, like its documents
         const shAud = spec.builderId ? [spec.builderId, spec.approver].filter((x) => typeof x === "string") : audienceFor(params);
         const sha = ont.upsert({ id: shadowId(), type: "ShadowAction", agent: actor.id, specVersion: spec.version, runId: runId || null, action, params, at: now(), status: "pending", minClearance: actor.clearance, audience: shAud });
@@ -1443,6 +1670,13 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
       if (chk.level && lv(eff) > lv(chk.level)) eff = chk.level;
       if (cat && lv(eff) > lv(cat.maxLevel)) eff = cat.maxLevel;
       const stamp = { constraintsChecked: chk.checked, evidenceAges: chk.ages };
+      if (preview) {
+        // a preview returns here whatever the level, so a draft- or notify-level action never falls through to apply
+        if (lv(eff) < Math.min(lv(a.needs), lv("propose"))) return no(`autonomy ${eff} is below what ${action} needs`);
+        // a preview lists its caps with its hits: the run shows which constraints shaped the would-be (the run counts no breach)
+        log({ actor: actor.id, actorKind: actor.kind, action, outcome: "previewed", ref: runId || null, ...(hits.length || chk.caps.length ? { constraints: [...hits, ...chk.caps] } : {}) });
+        return { status: "would", wouldBe: { params, level: lv(eff) >= lv(a.needs) ? eff : "propose", caps: chk.caps }, hits: [...hits, ...chk.caps] };
+      }
       if (lv(eff) >= lv(a.needs)) return { ...apply(action, params, actor, { autonomy: eff, runId, ...stamp }), hits };
       if (lv(eff) >= lv("propose")) {
         const prp = ont.upsert({

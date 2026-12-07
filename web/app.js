@@ -6,6 +6,9 @@ import { PACK_PERSONAS, packSummary, packGroups } from "/context-pack.js";
 import { outsideHtml } from "/mcp-connect.js";
 import { chipsHtml, chipFill, resolveBody, acceptCall, adaptHtml, agentChangesHtml, scopePickerHtml, decisionToast, REASONS } from "/adapt.js";
 import { propsHtml, navOf, runCallsHtml, citeHtml, answerHtml, askMemo } from "/render.js";
+import { runTree, runTreeHtml } from "/runs.js";
+import { fileToUpload, capturedHtml } from "/capture.js";
+import { dreamReportHtml, rollupHtml } from "/dream.js";
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 // a citation reads by its label, its id kept for tracing (Phase C review 1)
@@ -130,6 +133,35 @@ const indicatorCards = (p, changed = []) => {
         ${a.status === "none" ? `<p class="meta">No data in the KG for this area</p>` : `<p>${esc(a.summary)}</p>${a.items.length ? `<details><summary>${esc(a.items.length)} items</summary><ul class="list">${a.items.map((i) => `<li><span class="sw ${esc(i.status)}">${esc(STATUS_WORD[i.status] || i.status)}</span> ${esc(i.text)} <span class="cite">${esc(i.cite)}</span></li>`).join("")}</ul></details>` : ""}`}</section>`;
     }).join("")}</div></div>`;
 };
+
+// ---------- Attach and capture (floor story design §3): the files go up first, then the ask names them ----------
+const readDataUrl = (f) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(r.error); r.readAsDataURL(f); });
+async function uploadFiles(input) {
+  const ids = [];
+  for (const f of input.files) ids.push((await api("/api/media", { method: "POST", body: fileToUpload(f.name, f.type, await readDataUrl(f)) })).id);
+  return ids;
+}
+// a capture's Withdraw: Archive (the default) keeps the note withdrawn with its transcript; Delete leaves nothing
+function bindWithdraw(el, done = () => {}) {
+  el.addEventListener("submit", async (e) => {
+    const f = e.target.closest("form[data-withdraw]");
+    if (!f) return;
+    e.preventDefault();
+    const noteId = f.dataset.withdraw, mode = f.querySelector("[data-mode]").value, b = f.querySelector("button");
+    if (mode === "delete" && !confirm(`Delete ${noteId} and its files? This cannot be undone.`)) return;
+    b.disabled = true;
+    try { await api("/api/actions/withdraw_capture", { method: "POST", body: { params: { noteId, mode } } }); f.outerHTML = `<p class="meta">Withdrawn${mode === "delete" ? " and deleted" : "; the note is archived"}.</p>`; done(noteId); }
+    catch (err) { toast(err.message); b.disabled = false; }
+  });
+}
+// the start-of-shift block: last night's dream (engineer and up see it) and the site rollup at the viewer's level
+async function shiftHtml() {
+  // the rollup tool's own lookup (the strictest level this viewer sees, then the newest), over REST: /mcp audits each call
+  const [reports, roll] = await Promise.all([api("/api/objects?type=DreamReport").catch(() => []), api("/api/rollup?level=site&id=SITE-RB").catch(() => null)]);
+  const d = reports.sort((a, b) => String(b.at).localeCompare(String(a.at)))[0], site = roll?.found ? roll : null;
+  const dream = d ? `<p>Last night's dream: ${(d.written || []).length} written · ${(d.merged || []).length} merged · ${(d.items || []).filter((i) => i.state === "open").length} for a person · ${esc(d.dropped || 0)} dropped <a href="#/agents">Review</a></p>` : "";
+  return `${dream}${rollupHtml(site, esc)}`;
+}
 
 // ---------- Ask: the answer, the records it rests on, and when they fall due (ask-evidence design) ----------
 const ASK_SUGGEST = ["What needs me today?", "Why is RES-2 red?", "What lapses in the next two weeks?"];
@@ -283,7 +315,7 @@ const views = {
     const chans = await api("/api/channels").catch(() => []), mine = chans.filter((c) => c.groupName || c.personId === state.user || (c.members || []).includes(state.user));
     view.innerHTML = `<div id="askv"><div class="row"><div><h1>Ask</h1></div></div>
       <nav class="convos" aria-label="Conversations"><a href="#/ask" aria-current="page">Site Agent</a>${mine.map((c) => `<a href="#/chat/${encodeURIComponent(c.id)}">${esc(c.label)}</a>`).join("")}${chans.length > mine.length ? `<a href="#/chat">All chats · ${chans.length}</a>` : ""}</nav>
-      <form id="askf" class="askbar" role="search"><label for="askq" class="sr">Ask about any project, permit or procedure</label><textarea id="askq" rows="1" placeholder="Ask about any project, permit or procedure" autocomplete="off"></textarea><button class="btn primary">Ask</button></form>
+      <form id="askf" class="askbar" role="search"><label for="askq" class="sr">Ask about any project, permit or procedure</label><textarea id="askq" rows="1" placeholder="Ask about any project, permit or procedure" autocomplete="off"></textarea><label class="btn" title="Attach a voice note, photo or PDF">Attach<input type="file" id="askfile" accept="audio/*,image/*,application/pdf" multiple class="sr"></label><span class="meta" id="askfiles"></span><button class="btn primary">Ask</button></form>
       <div class="row askchips"><div class="btns" role="group" aria-label="Suggested questions">${ASK_SUGGEST.map((s) => `<button type="button" class="btn" data-suggest="${esc(s)}">${esc(s)}</button>`).join("")}</div>
         <span class="meta">Answers only use records your role can read. People show as roles and counts.</span></div>
       <p id="askannounce" class="sr" aria-live="polite"></p><div id="askout"></div></div>`;
@@ -291,7 +323,7 @@ const views = {
     let res = null, question = "", picked = 1;
     const draw = () => {
       const key = document.activeElement?.dataset?.key;
-      out.innerHTML = askHtml(question, res, picked, $("#clock").textContent.slice(0, 10), Math.max(400, out.clientWidth - 200));
+      out.innerHTML = capturedHtml(res.captured, res.notice, esc) + askHtml(question || "Field capture", res, picked, $("#clock").textContent.slice(0, 10), Math.max(400, out.clientWidth - 200));
       if (key) out.querySelector(`[data-key="${key}"]`)?.focus();
     };
     out.addEventListener("click", (e) => {
@@ -302,15 +334,24 @@ const views = {
       const s = res.sources.find((x) => x.n === picked);
       $("#askannounce").textContent = s ? `Source ${s.n}: ${s.title}` : "The answer snapshot";
     });
+    const files = $("#askfile");
+    files.addEventListener("change", () => { $("#askfiles").textContent = files.files.length ? `${files.files.length} attached` : ""; });
+    bindWithdraw(out, (id) => { res.captured = res.captured.filter((c) => c.noteId !== id); });
     const run = async (text) => {
       question = text.trim();
-      if (!question) return;
+      const attached = files.files.length;
+      if (!question && !attached) return;
       $("#askq").value = question;
-      history.replaceState(null, "", `#/ask/${encodeURIComponent(question)}`);
+      if (question) history.replaceState(null, "", `#/ask/${encodeURIComponent(question)}`);
       const btns = view.querySelectorAll("#askf button, [data-suggest]");
       btns.forEach((b) => { b.disabled = true; });
       out.innerHTML = `<p class="meta" role="status">Reading the knowledge graph…</p>`;
-      try { res = await api("/api/plant/ask", { method: "POST", body: { question } }); asks.set(state.user, question, res); picked = res.sources.length ? 1 : 0; draw(); }
+      try {
+        // with attachments, each file is uploaded, then the ask names them; the words are optional
+        const mediaIds = attached ? await uploadFiles(files) : [];
+        res = await api("/api/plant/ask", { method: "POST", body: { ...(question ? { question } : {}), ...(mediaIds.length ? { mediaIds } : {}) } });
+        if (question) asks.set(state.user, question, res); files.value = ""; $("#askfiles").textContent = ""; picked = res.sources.length ? 1 : 0; draw();
+      }
       catch (err) { out.innerHTML = ""; toast(err.message); }
       btns.forEach((b) => { b.disabled = false; });
     };
@@ -327,7 +368,7 @@ const views = {
     }
   },
   async console() {
-    const [c, m] = await Promise.all([api("/api/console"), api("/api/map")]);
+    const [c, m, shift] = await Promise.all([api("/api/console"), api("/api/map"), shiftHtml()]);
     const train = c.train.map((s) => `<div class="stage"><h3>${esc(s.name)}</h3>
       ${s.alerts ? `<span class="badge">${pill(s.alerts + " alert" + (s.alerts > 1 ? "s" : ""), "high")}</span>` : ""}
       ${s.values.slice(0, 2).map((v) => `<span class="v ${isAlarm(v) ? "alarm" : ""}">${num(v.value)} ${esc(v.unit)}</span><span class="meta">${esc(v.name)}</span>`).join("") || `<span class="meta">${s.assets.map((a) => esc(a.tag) + " " + esc(a.state)).join(" · ") || "—"}</span>`}</div>`).join("");
@@ -343,10 +384,11 @@ const views = {
             <div class="btns"><button class="btn" data-run="Shift Handover">Draft a new handover</button></div></section>
         </div>
         <div class="grid">
+          <section class="panel" aria-label="Start of shift"><h2>Start of shift</h2>${shift}</section>
           <section class="panel" aria-label="Alerts"><h2>Alerts · ${c.alerts.length} active</h2><ul class="list">${c.alerts.map((a) => `<li><div class="row"><b>${esc(a.title)}</b>${pill(a.priority || a.severity, a.severity)}</div>
             <div class="meta">${a.consequence ? `consequence ${esc(a.consequence.label)} · ${esc(a.consequence.supply)} · ${esc(a.consequence.storageHours)} h storage · ` : ""}${link(a.id)}</div></li>`).join("") || `<li class="empty">No active alerts.</li>`}</ul></section>
           <section class="panel" aria-label="Proposals"><div class="row"><h2>Awaiting a person · ${c.proposals.length}</h2><a href="#/proposals">Review</a></div><ul class="list">${c.proposals.slice(0, 5).map((p) => `<li><b>${esc(p.action)}</b> <span class="meta">${esc(p.actorId)} · ${esc(p.id)}</span></li>`).join("") || `<li class="empty">Nothing waiting.</li>`}</ul></section>
-          <section class="panel" aria-label="Agent activity"><div class="row"><h2>Agent activity</h2><a href="#/agents">Agent Hub</a></div><ul class="list">${c.runs.map((r) => `<li><div class="row"><a href="#/run/${r.id}"><b>${esc(r.agent)}</b></a>${pill(r.status)}</div><div class="meta">${time(r.plantTime)} · ${r.outputs} outputs${r.refusals ? ` · ${r.refusals} refused` : ""}</div>${r.reasoning[0] ? `<div style="font-size:13px">${esc(r.reasoning[0])}</div>` : ""}</li>`).join("")}</ul></section>
+          <section class="panel" aria-label="Agent activity"><div class="row"><h2>Agent activity</h2><a href="#/agents">Agent Hub</a></div><ul class="list">${runTreeHtml(runTree(c.runs), esc)}</ul></section>
           <section class="panel" aria-label="People on site"><h2>People on site by zone</h2><ul class="list">${people || `<li class="empty">Nobody recorded on site.</li>`}</ul></section>
           <section class="panel" aria-label="Chemicals"><h2>Chemicals</h2><ul class="list">${c.chemicals.map((ch) => `<li class="row"><span>${esc(ch.name)}</span><span class="val">${esc(ch.levelPct)}% ${ch.levelPct < ch.reorderPct ? pill("reorder", "medium") : ""}</span></li>`).join("")}</ul></section>
         </div>
@@ -558,7 +600,7 @@ const views = {
         <section class="panel stage3d plant" id="p3d" role="tabpanel" aria-label="3D plant" hidden><div class="disclose badge">${esc(d.model.disclosure)}</div>
         <div class="plantbar" role="group" aria-label="View"><button class="btn" data-pmode="physical">Physical</button><button class="btn" data-pmode="blueprint">Blueprint</button><button class="btn" data-popt="xray">X-ray</button><button class="btn" data-popt="skeletal">Skeletal map</button><button class="btn" id="pclear">Clear</button></div></section>
         <aside class="side"><section class="panel" id="pagent"><h2>Site Agent</h2>
-          <form id="pask" class="btns" style="flex-wrap:nowrap"><label class="sr" for="pq">Ask the Site Agent</label><input id="pq" maxlength="500" placeholder="What is happening with the turbidity alert?" style="flex:1;background:var(--bg2);border:1px solid var(--line);padding:8px"><button class="btn primary">Ask</button></form>
+          <form id="pask" class="btns" style="flex-wrap:nowrap"><label class="sr" for="pq">Ask the Site Agent</label><input id="pq" maxlength="500" placeholder="What is happening with the turbidity alert?" style="flex:1;background:var(--bg2);border:1px solid var(--line);padding:8px"><label class="btn" title="Attach a voice note, photo or PDF">Attach<input type="file" id="pfile" accept="audio/*,image/*,application/pdf" multiple class="sr"></label><button class="btn primary">Ask</button></form>
           <div id="pans" aria-live="polite"></div></section>
         <section class="panel" id="psel" aria-live="polite"></section></aside></div>
       <button class="drawtab" id="drawtab" aria-expanded="false" aria-controls="pdraw">Drawings</button>
@@ -816,18 +858,22 @@ const views = {
     view.querySelectorAll("[data-ptab]").forEach((b) => b.addEventListener("click", () => setTab(b.dataset.ptab)));
 
     // the Site Agent reads live data and documents, briefs, and points at the place: the camera in 3D, the nodes in the graph
+    bindWithdraw($("#pans"));
     $("#pask").addEventListener("submit", async (e) => {
       e.preventDefault();
-      const q = $("#pq").value.trim(), btn = $("#pask button"), out = $("#pans");
-      if (!q) return;
+      const q = $("#pq").value.trim(), btn = $("#pask button"), out = $("#pans"), files = $("#pfile");
+      if (!q && !files.files.length) return;
       btn.disabled = true;
-      out.innerHTML = `<div class="msg me">${esc(q)}</div><div class="msg meta">Reading live data and documents…</div>`;
+      out.innerHTML = `<div class="msg me">${esc(q || `${files.files.length} attached`)}</div><div class="msg meta">Reading live data and documents…</div>`;
       try {
-        const r = await api("/api/plant/ask", { method: "POST", body: { question: q } });
+        const mediaIds = files.files.length ? await uploadFiles(files) : [];
+        const r = await api("/api/plant/ask", { method: "POST", body: { ...(q ? { question: q } : {}), ...(mediaIds.length ? { mediaIds } : {}) } });
+        files.value = "";
         out.lastElementChild.outerHTML = `<div class="msg">${answerHtml(r.answer, r.citations)}${r.citations.length ? `<br><span class="cite">${citeHtml(r.citations.map((c) => `[${c.id}]`).join(" · "), r.citations)}</span>` : ""}<br><span class="cite">${r.model ? "written by Claude from live data and documents" : "from the active alert and its live readings"}${r.focus.length ? "" : "; nothing to show on the map"}</span></div>`;
         if (r.project) out.insertAdjacentHTML("beforeend", indicatorCards(r.project, r.changed));
-        asks.set(state.user, q, r);
-        out.insertAdjacentHTML("beforeend", `<div class="btns"><a class="btn" href="#/ask/${encodeURIComponent(q)}">Open in Ask with its evidence</a></div>`);
+        out.insertAdjacentHTML("beforeend", capturedHtml(r.captured, r.notice, esc));
+        if (q) asks.set(state.user, q, r);
+        if (q) out.insertAdjacentHTML("beforeend", `<div class="btns"><a class="btn" href="#/ask/${encodeURIComponent(q)}">Open in Ask with its evidence</a></div>`);
         if (r.focus.length && state.plant) { state.plant.caption(null); state.plant.highlight(r.focus); state.plant.frame(r.focus, { min: 60, tilt: 0.9 }); }
         if (r.focus.length && tab === "graph") { state.bloom.highlight(r.focus); state.bloom.frame(r.focus); state.bloom.select(r.focus[0]); }
       } catch (err) { out.lastElementChild.remove(); toast(err.message); }
@@ -1137,7 +1183,8 @@ const views = {
       <section class="panel" id="stmts" style="margin-top:14px"><h2>Decision statements</h2><p class="meta">What each agent may do, who answers it, and its off switches. Open one to read it back.</p>
         ${agents.map((a) => `<details class="stmt" data-spec="${esc(a.name)}"><summary><b>${esc(a.name)}</b></summary><div data-specout="${esc(a.name)}"><span class="meta">loading…</span></div></details>`).join("")}</section>
       <section class="panel" id="adapt" style="margin-top:14px" hidden></section>
-      <section class="panel" style="margin-top:14px"><h2>Recent runs</h2><div class="tscroll"><table><thead><tr><th>Run</th><th>Agent</th><th>Trigger</th><th>Status</th><th>Read</th><th>Calls</th><th>Outputs</th></tr></thead><tbody>${runs.slice(0, 40).map((r) => `<tr><td><a href="#/run/${r.id}">${r.id}</a></td><td>${esc(r.agent)}</td><td class="meta">${esc(r.trigger.kind)}</td><td>${pill(r.status)}</td><td class="val">${r.read.length}</td><td class="val">${r.calls.length}</td><td class="val">${r.outputs.length}</td></tr>`).join("")}</tbody></table></div></section>
+      <section class="panel" id="dream" style="margin-top:14px" aria-label="Plant dream" hidden></section>
+      <section class="panel" style="margin-top:14px"><h2>Recent runs</h2><div class="tscroll"><table><thead><tr><th>Run</th><th>Agent</th><th>Trigger</th><th>Status</th><th>Read</th><th>Calls</th><th>Outputs</th></tr></thead><tbody>${runTree(runs.slice(0, 40)).map(({ run: r, depth }) => `<tr><td><a href="#/run/${r.id}">${r.id}</a></td><td style="padding-left:${8 + depth * 18}px">${depth ? "↳ " : ""}${esc(r.agent)}</td><td class="meta">${esc(r.trigger.kind)}</td><td>${pill(r.status)}</td><td class="val">${r.read.length}</td><td class="val">${r.calls.length}</td><td class="val">${r.outputs.length}</td></tr>`).join("")}</tbody></table></div></section>
       <section class="panel" id="ctxpack" style="margin-top:14px" aria-label="Connect an assistant"><h2>Connect an assistant</h2><span class="meta">loading…</span></section>`;
     drawPack($("#ctxpack"));
     // the hash is the router, so an in-page jump scrolls instead of setting #ctxpack (D-6)
@@ -1152,6 +1199,33 @@ const views = {
       adaptBox.innerHTML = got.map(([n, d]) => adaptHtml(n, d)).join("");
     };
     drawAdapt();
+    // last night's plant dream: engineer clearance and up answer its items, undo its merges and its own accepts
+    const dreamBox = $("#dream");
+    let report = null;
+    const drawDream = async () => {
+      if (!canDial) return;
+      report = (await api("/api/objects?type=DreamReport").catch(() => [])).sort((a, b) => String(b.at).localeCompare(String(a.at)))[0] || null;
+      dreamBox.hidden = false;
+      dreamBox.innerHTML = dreamReportHtml(report, esc);
+    };
+    drawDream();
+    const dreamAct = async (b, action, params, done) => { b.disabled = true; try { await api(`/api/actions/${action}`, { method: "POST", body: { params } }); toast(done); await drawDream(); } catch (err) { toast(err.message); b.disabled = false; } };
+    dreamBox.addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-dream], button[data-unmerge], button[data-undo-item]");
+      if (!b) return;
+      if (b.dataset.dream) { const [reportId, itemId, verdict] = b.dataset.dream.split("|"); dreamAct(b, "resolve_dream_item", { reportId, itemId, verdict }, `Item ${verdict === "accept" ? "accepted" : "dismissed"}.`); }
+      else if (b.dataset.unmerge) dreamAct(b, "unmerge", { intoId: b.dataset.unmerge }, "Merge undone: the candidates are separate again.");
+      else { const [reportId, itemId] = b.dataset.undoItem.split("|"); dreamAct(b, "undo_dream_item", { reportId, itemId }, "Undone: the item is open again."); }
+    });
+    dreamBox.addEventListener("submit", (e) => {
+      const f = e.target.closest("form[data-dream-edit]");
+      if (!f) return;
+      e.preventDefault();
+      const [reportId, itemId] = f.dataset.dreamEdit.split("|"), was = report.items.find((i) => i.id === itemId).proposal.params;
+      // an edit keeps each value's type (a number stays a number)
+      const edit = Object.fromEntries([...f.querySelectorAll("[data-edit-key]")].map((i) => [i.dataset.editKey, typeof was[i.dataset.editKey] === "number" ? Number(i.value) : i.value]));
+      dreamAct(f.querySelector("button"), "resolve_dream_item", { reportId, itemId, verdict: "edit", edit }, "Item accepted with your edits.");
+    });
     adaptBox.addEventListener("submit", async (e) => {
       const f = e.target.closest("form[data-propose-release]");
       if (!f) return;
@@ -1219,13 +1293,15 @@ const views = {
   },
 
   async run(id) {
-    const r = await api(`/api/runs/${encodeURIComponent(id)}`);
+    const [r, all] = await Promise.all([api(`/api/runs/${encodeURIComponent(id)}`), api("/api/runs").catch(() => [])]);
+    const kids = all.filter((x) => x.trigger?.from === r.id);
     view.innerHTML = `<h2>Run log · ${esc(r.id)}</h2><h1>${esc(r.agent)} <span class="meta">v${esc(r.releaseVersion ?? r.version)}</span></h1>
       <p class="sub">Trigger ${esc(r.trigger.kind)}${r.trigger.from ? ` from <a href="#/run/${esc(r.trigger.from)}">${esc(r.trigger.from)}</a>` : ""} · acting for ${esc(r.actingUserId)} · plant time ${time(r.plantTime)} · ${pill(r.status)}</p>
       <div class="grid console"><section class="panel"><h2>Reasoning</h2><ol>${r.reasoning.map((x) => `<li>${esc(x)}</li>`).join("") || `<li class="empty">No reasoning notes.</li>`}</ol>
         ${runCallsHtml(r)}</section>
       <section class="panel"><h2>Outputs</h2><ul class="list">${r.outputs.map((o) => `<li>${o.ref ? `${esc(o.action)} → ${link(o.ref)} ${pill(o.status)}${(r.calls.find((c) => c.result?.ref === o.ref)?.result?.objects || []).filter((id) => id !== o.ref).map((id) => ` ${link(id)}`).join("")}` : `<pre>${esc(o.text || JSON.stringify(o))}</pre>`}</li>`).join("") || `<li class="empty">None.</li>`}</ul>
-        <h2>Objects read (${r.read.length})</h2><p class="meta">${r.read.slice(0, 120).map((x) => link(x)).join(" · ")}</p></section></div>`;
+        <h2>Objects read (${r.read.length})</h2><p class="meta">${r.read.slice(0, 120).map((x) => link(x)).join(" · ")}</p>
+        ${kids.length ? `<h2>Delegated runs</h2><ul class="list">${runTreeHtml(runTree(kids), esc)}</ul>` : ""}</section></div>`;
   },
 
   async rca(id) {
@@ -1321,7 +1397,10 @@ const views = {
   async knowledge() {
     const k = await api("/api/knowledge");
     // notes to verify, due again and verified (Phase E ruling 12); an engineer verifies with a scope
-    const noteLi = (n) => `<li><div>${esc(n.text)}</div><div class="meta">${link(n.id)} · ${esc(n.sourceTag || "no asset")}${n.step != null ? `, step ${esc(n.step)}` : ""} · ${pill(n.status === "candidate" ? "candidate" : n.group === "verify" ? "unverified" : n.group === "due" ? "review due" : "verified", n.group === "verified" ? "done" : "medium")}${n.author ? ` · ${esc(n.author)}` : ""}${n.scope ? ` · for ${esc(n.scope)}, ${esc(n.reach)} asset(s)` : ""}</div>
+    // a capture's provenance: its transcript and its files, each playable only for whom the raw route serves (the server says)
+    const play = (md) => (md.raw ? `<a href="/api/media/${encodeURIComponent(md.id)}/raw?as=${encodeURIComponent(state.user)}" target="_blank" rel="noopener">${esc(md.name || md.id)}</a>` : esc(md.name || md.contentType));
+    const provenance = (n) => (n.media ? `<div class="meta">Field capture: ${n.transcript ? `transcript "${esc(n.transcript)}"` : "needs a transcript"} · ${n.media.map(play).join(" · ") || "files withdrawn"}</div>` : "");
+    const noteLi = (n) => `<li><div>${esc(n.text)}</div>${provenance(n)}<div class="meta">${link(n.id)} · ${esc(n.sourceTag || "no asset")}${n.step != null ? `, step ${esc(n.step)}` : ""} · ${pill(n.status === "candidate" ? "candidate" : n.group === "verify" ? "unverified" : n.group === "due" ? "review due" : "verified", n.group === "verified" ? "done" : "medium")}${n.author ? ` · ${esc(n.author)}` : ""}${n.scope ? ` · for ${esc(n.scope)}, ${esc(n.reach)} asset(s)` : ""}</div>
       ${k.canVerify && n.group !== "verified" ? `<div class="btns"><label class="sr" for="sc-${esc(n.id)}">Scope for ${esc(n.id)}</label><select id="sc-${esc(n.id)}" data-scope="${esc(n.id)}">${n.scopes.map(([s, label]) => `<option value="${esc(s)}"${s === (n.scopes.some(([x]) => x === "family") ? "family" : n.scopes[0][0]) ? " selected" : ""}>${esc(label)}</option>`).join("")}</select><button class="btn primary" data-verify="${esc(n.id)}">Verify</button></div>` : ""}</li>`;
     const group = (g, title, empty) => { const ns = k.notes.filter((n) => n.group === g); return `<section class="panel" aria-label="${esc(title)}"><h2>${esc(title)} · ${ns.length}</h2><ul class="list">${ns.map(noteLi).join("") || `<li class="empty">${esc(empty)}</li>`}</ul></section>`; };
     view.innerHTML = `<h2>tribal knowledge as a governed loop</h2><h1>Knowledge Hub</h1>
@@ -1387,11 +1466,12 @@ const views = {
     const ex = !ch.groupName && member ? exs.find((e) => e.state === "running") : null;
     let job = "";
     if (ex) {
-      const pr = (await api(`/api/procedures/${encodeURIComponent(ex.procedureId)}`)).procedure;
+      const pr = (await api(`/api/procedures/${encodeURIComponent(ex.procedureId)}?assetId=${encodeURIComponent(ex.assetId)}`)).procedure;
       const st = pr.steps.find((s) => s.step === ex.steps.find((x) => x.state === "todo").step);
       const r = st.requires.reading;
       job = `<section class="panel" aria-label="Running job"><div class="row"><h2>Job · ${esc(ex.workOrderId)} · ${esc(pr.title)} v${esc(ex.procedureVersion)}</h2>${pill(`${ex.steps.filter((s) => s.state === "done").length}/${ex.steps.length} done`, "running")}</div>
         <p><b>Step ${esc(st.step)}.</b> ${esc(st.text)}${st.requires.permit ? ` ${pill("permit and isolation", "medium")}` : ""}</p>
+        ${(st.lessons || []).map((l) => `<p class="meta">Lesson for this step: ${esc(l.text)} · shared by ${esc(l.credit)} ${link(l.id)}</p>`).join("")}
         <form id="step" class="btns" data-step="${esc(st.step)}">${r ? `<label class="field" style="margin:0">${esc(r.measure)} (${esc(r.unit)})<input id="stepval" inputmode="decimal" required></label>` : ""}<button class="btn primary">Done</button></form>
         <ol class="steps">${ex.steps.map((s) => `<li class="${esc(s.state)}">${esc((pr.steps.find((x) => x.step === s.step) || {}).text)}${s.minutes != null ? ` <span class="meta">${esc(s.minutes)} min${s.value != null ? ` · ${esc(s.value)}` : ""}</span>` : ""}</li>`).join("")}</ol></section>`;
     }

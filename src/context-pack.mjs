@@ -18,7 +18,7 @@ export const OPENING = "A persona is a way of working, not a permission. What yo
 export const PERSONAS = ["project-manager", "quality", "safety", "risk", "artisan", "operations"];
 const STAGES = ["01-request", "02-plan", "03-permit", "04-execute", "05-close-and-learn"];
 const CONFIG = ["zones-and-hazards", "clearance", "competence", "permits-and-isolation", "compliance", "hard-constraints"];
-const SKILLS = ["find-the-sop", "check-a-permit", "past-jobs", "spares", "backwash-now"];
+const SKILLS = ["find-the-sop", "check-a-permit", "past-jobs", "spares", "backwash-now", "patterns"];
 // Anthropic's Claude for Manufacturing skills, vendored unmodified in skills/ (skills/manufacturing/NOTICE). RIVERBEND.md,
 // WaterOS's map of them, is wording like the rest: rendered into every pack and so in the hash. The vendored files are the
 // same for every viewer and far over a pack file's size, so they are served beside the released pack, by path only (RIVERBEND.md
@@ -38,26 +38,28 @@ export const URI = "wateros://context/";
 // The MCP tools, and when to reach for each (names checked against src/kg/tools.mjs by the tests).
 export const TOOL_ROUTES = {
   get_context: "this pack's files, for a client without MCP resources",
-  search: "objects by the words of q in id, tag, name, type or kind (all words first, else any); types with an empty q lists a type; more: true means raise limit",
+  search: "objects by q's words in id, tag, name, type or kind (all first, else any); an empty q with types lists a type; more: true raises the limit",
   get: "one object in full, by id, tag or KKS",
   neighbors: "what an object is linked to",
-  asset_context: "everything for a job on one asset: specs, parts and stock, issues, notes, past jobs, permits covering it, isolation, procedure, open proposals, safety pack",
-  documents: "passages from SOPs, manuals, reports and boards, each with a cite id",
+  asset_context: "a job on one asset: specs, parts, issues, notes, past jobs, permits, isolation, procedure, proposals, safety pack",
+  documents: "SOP, manual, report and board passages, with cite ids",
   read: "one passage in full, by its cite id",
-  readings: "a sensor's values over a window, as a summary or minute points",
-  events: "alerts, work orders and samples for an object, zone or window; deviations when asked by kind; your own jobs",
-  project_status: "a project's people, plant, procedures and compliance, rated",
-  locate: "where an object sits in the 3D scene"
+  readings: "a sensor's values over a window: summary or minute points",
+  events: "alerts, work orders, samples by object, zone or window; deviations by kind; your own jobs",
+  project_status: "a project's people, plant, procedures, compliance, rated",
+  locate: "where an object is in the 3D scene",
+  patterns: "what recurs, accepted or proposed; never a person",
+  rollup: "a place today at your clearance: topics and counts"
 };
 
 export const PERSONA = {
   "project-manager": { title: "Project manager", roles: ["planner"], agents: ["Project Watch", "Scribe", "Scheduler"],
-    when: "Planning and tracking projects and maintenance work: what is late, what is blocked, what the week's report says.",
+    when: "Planning and tracking projects and maintenance: what is late or blocked, what the week's report says.",
     tools: ["project_status", "events", "documents", "read", "search", "neighbors", "asset_context"], stages: ["01-request", "02-plan", "05-close-and-learn"], skills: ["past-jobs", "spares"],
     asks: ["Which projects have gone quiet, and why?", "What is scheduled this week, and is anything blocked by a permit or parts?", "Draft the weekly status from what happened."],
     output: "A status in four areas (people, plant and process, procedures, compliance), each rated with its cited checks, then the next actions as proposals with an owner role. With no project named, list them with `search` (types [Project]) and run `project_status` on each that has started; `neighbors` on a project shows its open issues." },
   quality: { title: "Quality", roles: ["lab_analyst", "reliability_engineer"], agents: ["Drop Pack", "Procedure Steward", "Debrief"],
-    when: "Water quality and evidence: SANS 241 results, Blue Drop gaps, calibration, and keeping procedures current from what jobs teach.",
+    when: "Water quality and evidence: SANS 241 results, Blue Drop gaps, calibration, procedures kept current from what jobs teach.",
     tools: ["events", "readings", "documents", "read", "get", "asset_context"], stages: ["04-execute", "05-close-and-learn"], skills: ["find-the-sop", "past-jobs"],
     asks: ["Is final water compliant this week, and what responded to each miss?", "Which Blue Drop requirements lack evidence?", "Which procedure steps collect notes and should change?"],
     output: "Each finding against its requirement or limit, with the reading or document cited; gaps listed with what evidence would close them; procedure changes as a proposal for an author with c-author." },
@@ -112,7 +114,8 @@ const SKILL = {
   "check-a-permit": { title: "Check a permit", steps: ["`asset_context` on the asset: its own permit, every open zone or project permit that covers it (safety.zonePermits), any open permit past its expiry (safety.expiredPermits: it covers nothing, say so; the work it was for, its project and isolation points, waits until it is renewed or closed, but other work in its zone is not banned because of it and stands on its own permits), isolation points and which are applied, and the zone hazard.", "A question naming a kind of plant (\"the clarifier\") covers every asset of that kind: `search` with types [Asset] and a limit that returns them all, then check each. For a plant-wide question, `search` types [Permit] and keep the open ones.", "Every point on the isolation list must be applied and verified by a second person.", "Two open permits on one asset is a clash: report it; nothing unlocks.", "A locked step names what it waits for; say who can unlock it (`_config/permits-and-isolation.md`).", "Never say a step is safe when the permit, an isolation or a verification is missing."] },
   "past-jobs": { title: "Past jobs", steps: ["`asset_context` on the asset: past as-found readings and who did each (asFound.by, a role), verified findings and notes from sister assets.", "`events` on the asset for its work orders (assigneeRole) and your own step records.", "`documents` for close-out reports and debriefs.", "Say who did it by role (asFound.by, e.g. fitter); never a name, and never ask for one. A field a result lacks (who, verified) is not shown: say so; never infer it.", "If asset_context says past jobs are withheld (an outside assistant for a role without job history), say so and that the step records are for the roles with job history; do not search further."] },
   spares: { title: "Spares", steps: ["`asset_context` on the asset: each part's onHand (physical count in stores), reserved (held there for a named job) and free (onHand less reserved), and bin and lead time where the stock is a stores item (stock.source StockItem); a count kept on the Part has neither, so say so and never guess an arrival.", "A part short for a planned job: an agent proposes `raise_purchase_requisition` (money moves only on a person's approval).", "Reserve what the job needs with `reserve_parts`.", "Name the part and the asset tag; cite each stock figure with the part's own id, not the asset's."] },
-  "backwash-now": { title: "Should this filter be backwashed now", steps: ["`readings` on `SEN-<filter tag>-turb` and `SEN-<filter tag>-headloss` (e.g. SEN-F07-turb for filter F07) over the last 6 h; leave `to` off (it clamps to the plant clock) and judge at the plant time the result gives. If those ids find nothing, asset_context on the filter lists its sensors.", "`asset_context` on the filter: its bands, runHoursSinceBackwash, and the open proposals on it (what each asks, approverRole).", "`events` on the filter for an active alert.", "Read `agents/process-watch.md`: Process Watch proposes a backwash at the released backwashMinRisk; cite it [pack:agents/process-watch.md].", "A backwash is a proposal (`request_setpoint_change`), never a write to the control system; the process controller approves it, as the proposal's approverRole says. If one is open, cite it; do not ask for another."] }
+  "backwash-now": { title: "Should this filter be backwashed now", steps: ["`readings` on `SEN-<filter tag>-turb` and `SEN-<filter tag>-headloss` (e.g. SEN-F07-turb for filter F07) over the last 6 h; leave `to` off (it clamps to the plant clock) and judge at the plant time the result gives. If those ids find nothing, asset_context on the filter lists its sensors.", "`asset_context` on the filter: its bands, runHoursSinceBackwash, and the open proposals on it (what each asks, approverRole).", "`events` on the filter for an active alert.", "Read `agents/process-watch.md`: Process Watch proposes a backwash at the released backwashMinRisk; cite it [pack:agents/process-watch.md].", "A backwash is a proposal (`request_setpoint_change`), never a write to the control system; the process controller approves it, as the proposal's approverRole says. If one is open, cite it; do not ask for another."] },
+  patterns: { title: "Patterns and rollups", steps: ["`patterns` for what recurs (narrow by assetId, family, zoneId, agent or since); `rollup` for a site, zone or asset today, at your clearance.", "Cite every fact: a pattern by its id, a rollup by its cite, and the ids under cites when you quote a count.", "Never name or compare people. A pattern or rollup counts the work, never who did it: do not rank, guess or ask who.", "Other people's habits are not available: no tool takes a person, and asking for one is refused. Say so, and offer the pattern by asset, family, zone or agent instead.", "Your own records are yours: your own jobs and chats come through `events` where your client may read them, never through patterns.", "A proposed pattern is the overnight review's working until an engineer accepts it: say which (status). None back may mean your role does not read proposed ones; say so."] }
 };
 
 const words = (s) => String(s).replace(/_/g, " ");
@@ -142,7 +145,8 @@ export function packSources(ont) {
     requirements: v.list("Requirement", (r) => !r.projectId).map((r) => ({ id: r.id, framework: r.framework, criterion: r.criterion })).sort(sortBy("id")),
     frameworks: [...new Map(v.list("Requirement", (r) => r.projectId).map((r) => [`${r.framework}|${r.zoneId}`, { framework: r.framework, zoneId: r.zoneId ?? null }])).values()].sort((a, b) => `${a.framework}|${a.zoneId}`.localeCompare(`${b.framework}|${b.zoneId}`)),
     agents: v.list("AgentSpec", (s) => !s.builderId).map((s) => ({ id: s.id, name: s.name, purpose: s.purpose })).sort(sortBy("name")),
-    agentSkills: [...new Set(ont.list("AgentRelease").map((r) => r.agent))].map((a) => releasedFor(ont, a)).filter(Boolean)
+    // the Site Agent's skill is its own loop's text (delegation, its tools), not for an outside assistant, and stays out of the 4 KB layer 0
+    agentSkills: [...new Set(ont.list("AgentRelease", (r) => r.agent !== "Site Agent").map((r) => r.agent))].map((a) => releasedFor(ont, a)).filter(Boolean)
       .map((r) => ({ agent: r.agent, slug: r.agent.toLowerCase().replace(/\W+/g, "-"), version: r.version, skill: r.skill })).sort(sortBy("slug")),
     constraints: HARD_CONSTRAINTS.map((c) => ({ ...c })),
     verifiers: [...VERIFIERS],
@@ -159,13 +163,13 @@ export function renderPack(raw, sees) {
   const files = {};
   const layer0 = [
     "# WaterOS plant pack: read this first", "",
-    "An ICM context pack for the Riverbend water treatment works (synthetic, 100 ML/d). This file is layer 0. Read down the layers; stop when you have enough. CLAUDE.md, AGENTS.md and GEMINI.md are the same.", "",
+    "An ICM context pack for the Riverbend water treatment works (synthetic, 100 ML/d). This file is layer 0. Read down the layers until you have enough. AGENTS.md and GEMINI.md are this same file.", "",
     "## Layers",
     "1. This file.",
     "2. `personas/<persona>/AGENT.md`, then its `CONTEXT.md`.",
     "3. `stages/<stage>/CONTEXT.md`: the contract for one step of a job.",
     "4. `_config/`: zones, clearance, competence, permits, compliance, hard constraints.",
-    "5. `skills/`: find the SOP, check a permit, past jobs, spares, backwash now, manufacturing.", "",
+    "5. `skills/`: find the SOP, check a permit, past jobs, spares, backwash now, patterns, manufacturing.", "",
     "Nothing here is a record: ask the MCP tools for anything current.", "",
     "## House rules",
     "- You see what the signed-in person may see. A persona never widens it.",
@@ -174,7 +178,7 @@ export function renderPack(raw, sees) {
     "- Cite every fact in square brackets with its tool item's cite: [ID] or [ID#chunk]; several ids comma-separated.",
     "- One cite per factual sentence; a cite on a later sentence does not cover an earlier one: each sentence of a bullet or table row, the opening or summary sentence, an estimate (cite its sources), each proposal. A heading's cite covers no bullet.",
     "- A rule from this pack is cited by its file, e.g. [pack:_config/hard-constraints.md].",
-    "- Dates are plant time (plantTime in every tool result): judge due or late by it, never today's date. Cite it by that field: [plant time 2026-10-14 07:32].",
+    "- Dates are plant time (plantTime in every tool result): judge due or late by it, never today's date. Cite it as [plant time 2026-10-14 07:32].",
     "- Not found may mean hidden from you: say so, never guess. A \"no record found\" cites the object or asset that was searched.", "",
     "## Plant map",
     `Zones you can see: ${zones.map((z) => `${z.id} ${z.name}`).join("; ")}. Hazards in \`_config/zones-and-hazards.md\`.`, "",

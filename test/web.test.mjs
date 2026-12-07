@@ -768,3 +768,161 @@ test("U4: a run's tool calls and an object page's nested properties wrap at phon
   const at = css.indexOf("@media (max-width: 720px) {\n  .shell"), phone = css.slice(at, css.indexOf("\n}", at));
   assert.match(phone, /\.kv dd \.kv \{ grid-template-columns: minmax\(0, 1fr\); \}/, "a nested list, in a list of objects too, stacks its keys over its values");
 });
+
+test("runTree nests children under their parent by trigger.from", async () => {
+  const { runTree, runTreeHtml } = await import("../web/runs.js");
+  const runs = [
+    { id: "RUN-4", agent: "Tag Matcher", trigger: { kind: "manual" }, status: "completed", outputs: 1 },
+    { id: "RUN-3", agent: "Technician Copilot", trigger: { kind: "orchestrator", from: "RUN-1" }, status: "completed", outputs: 1 },
+    { id: "RUN-2", agent: "Root Cause", trigger: { kind: "orchestrator", from: "RUN-1" }, status: "completed", outputs: 1 },
+    { id: "RUN-1", agent: "Site Agent", trigger: { kind: "ask" }, status: "completed", outputs: 1 },
+    { id: "RUN-0", agent: "Scheduler", trigger: { kind: "orchestrator", from: "RUN-GONE" }, status: "completed", outputs: 0 }
+  ];
+  assert.deepEqual(runTree(runs).map((x) => [x.run.id, x.depth]), [["RUN-4", 0], ["RUN-1", 0], ["RUN-3", 1], ["RUN-2", 1], ["RUN-0", 0]]);
+  const esc = (v) => String(v).replace(/</g, "&lt;");
+  const html = runTreeHtml(runTree([{ ...runs[3], agent: "<b>" }, runs[2]]), esc);
+  assert.match(html, /href="#\/run\/RUN-1"/);
+  assert.match(html, /&lt;b>/);
+  assert.match(html, /<li data-depth="1"[^>]*><div class="row">↳ <a href="#\/run\/RUN-2"/);
+});
+
+test("the console payload carries trigger.from", async () => {
+  const sys = createSystem({ seed: 7 });
+  const s2 = createServer(sys, { siteAgentClient: { beta: { messages: { create: async () => ({ stop_reason: "end_turn", content: [{ type: "text", text: "ok" }] }) } } } });
+  await new Promise((r) => s2.listen(0, r));
+  try {
+    const b2 = `http://127.0.0.1:${s2.address().port}`, h = { "content-type": "application/json", "x-acting-user": "P-028" };
+    const a = await (await fetch(`${b2}/api/plant/ask`, { method: "POST", headers: h, body: JSON.stringify({ question: "why is HLP-B vibrating?" }) })).json();
+    const c = await (await fetch(`${b2}/api/console`, { headers: h })).json();
+    const kid = c.runs.find((r) => r.trigger?.from === a.runId);
+    assert.ok(kid, JSON.stringify(c.runs.map((r) => [r.id, r.trigger])));
+    assert.equal(kid.contextId, a.runId);
+    const js = await (await fetch(`${b2}/app.js`)).text();
+    assert.ok(js.includes('from "/runs.js"') && js.includes("runTreeHtml(") && js.includes("Delegated runs"), "the console, run log and agents use the tree");
+  } finally { s2.close(); }
+});
+
+// ---------- the floor story on screen (Task 12) ----------
+
+test("fileToUpload strips a data URL and a type's parameters, so the media route reads it", async () => {
+  const { fileToUpload } = await import("../web/capture.js");
+  assert.deepEqual(fileToUpload("note.webm", "audio/webm;codecs=opus", "data:audio/webm;codecs=opus;base64,UklGRg=="), { contentType: "audio/webm", contentBase64: "UklGRg==", name: "note.webm" });
+  assert.deepEqual(fileToUpload("p.jpg", "image/jpeg", "/9j/"), { contentType: "image/jpeg", contentBase64: "/9j/", name: "p.jpg" });
+});
+
+test("capturedHtml shows the notice and a Withdraw with Archive as the default", async () => {
+  const { capturedHtml } = await import("../web/capture.js");
+  const notice = "Shared as candidate knowledge for an engineer to verify. You can withdraw it until it is verified.";
+  const h = capturedHtml([{ noteId: "KN-0009", mediaId: "MED-00001" }, { noteId: "KN-<x>", mediaId: "MED-00002" }], notice, escT);
+  assert.ok(h.includes(notice));
+  assert.match(h, /href="#\/object\/KN-0009"/);
+  assert.match(h, /data-withdraw="KN-0009"/);
+  assert.ok(h.includes("KN-&lt;x&gt;") && !h.includes("KN-<x>"), "escaped");
+  assert.match(h, /<option value="archive" selected>Archive[^<]*<\/option><option value="delete">Delete/);
+  assert.match(h, />Withdraw</);
+  assert.equal(capturedHtml([], notice, escT), "");
+});
+
+test("dreamReportHtml lists merged items with undo, and contradiction items with no auto action", async () => {
+  const { dreamReportHtml } = await import("../web/dream.js");
+  const report = { id: "DRM-2026-11-22", at: "2026-11-22T02:00:00Z", written: ["ROL-supervisor-Z07-2026-11-22", "PAT-0123456789ab"], merged: [{ intoId: "KN-0010", fromIds: ["KN-0011", "KN-0012"] }], dropped: 3,
+    items: [
+      { id: "i1", category: "contradiction", subject: "HLP-C shim side", why: "drive side vs non-drive side", cites: ["KN-0020", "KN-0021"], proposal: { action: "archive", params: { noteId: "KN-0021" } }, state: "open" },
+      { id: "i2", category: "retire", subject: "<b>old note</b>", why: "superseded by v3", cites: ["KN-0030"], proposal: { action: "archive", params: { noteId: "KN-0030" } }, state: "accepted", auto: true, undo: [{ id: "KN-0030" }] },
+      { id: "i3", category: "pattern", subject: "soft foot on HLP", why: "3 in a week", cites: ["KN-0011"], proposal: { action: "none", params: {} }, state: "dismissed" }
+    ] };
+  const h = dreamReportHtml(report, escT);
+  assert.match(h, /KN-0011.*KN-0012.*KN-0010/s, "a merge names what went into what");
+  assert.match(h, /data-unmerge="KN-0010"/, "a merge can be undone");
+  assert.match(h, /3 dropped/);
+  assert.match(h, /2 written/);
+  const items = h.split("<li data-item=").slice(1);
+  const contra = items.find((x) => x.startsWith('"i1"'));
+  assert.match(contra, /data-dream="DRM-2026-11-22\|i1\|accept"/);
+  assert.match(contra, /data-dream="DRM-2026-11-22\|i1\|dismiss"/);
+  assert.match(contra, /data-dream-edit="DRM-2026-11-22\|i1"/);
+  assert.ok(!/data-undo-item|applied by the dream/.test(contra), "the dream never applies a contradiction");
+  assert.match(contra, /a person decides/);
+  const retire = items.find((x) => x.startsWith('"i2"'));
+  assert.match(retire, /applied by the dream/);
+  assert.match(retire, /data-undo-item="DRM-2026-11-22\|i2"/);
+  assert.ok(!/data-dream=/.test(retire), "an answered item has no buttons");
+  assert.ok(h.includes("&lt;b&gt;old note") && !h.includes("<b>old note"));
+  assert.match(dreamReportHtml(null, escT), /No dream report yet/);
+});
+
+test("rollupHtml shows topics and counts, never a P- id", async () => {
+  const { rollupHtml } = await import("../web/dream.js");
+  const r = { id: "ROL-supervisor-SITE-RB-2026-11-22", title: "Riverbend today", level: "supervisor", at: "2026-11-22T02:00:00Z",
+    items: [{ assetId: "AST-85704", topics: ["soft foot shim", "coupling guard <off>"], captures: 3, verified: 1, cases: 2, cites: ["KN-0011", "P-028"] },
+      { assetId: "AST-30819", topics: [], captures: 0, verified: 0, cases: 1, cites: ["ISS-H02"] }] };
+  const h = rollupHtml(r, escT);
+  assert.ok(h.includes("Riverbend today"));
+  assert.ok(h.includes("soft foot shim") && h.includes("coupling guard &lt;off&gt;"));
+  assert.match(h, /3 captures/);
+  assert.match(h, /1 verified/);
+  assert.match(h, /2 cases/);
+  assert.match(h, /href="#\/object\/AST-85704"/);
+  assert.ok(!/P-\d{3}/.test(h), "no person id");
+  assert.match(rollupHtml(null, escT), /No rollup/);
+});
+
+test("the served app.js has a file input in #askf and still exactly 7 data-nav items", async () => {
+  const js = await (await fetch(base + "/app.js")).text(), html = await (await fetch(base + "/")).text();
+  const askf = js.slice(js.indexOf('<form id="askf"'), js.indexOf("</form>", js.indexOf('<form id="askf"')));
+  assert.match(askf, /type="file"[^>]*accept="audio\/\*,image\/\*,application\/pdf"[^>]*multiple/);
+  const pask = js.slice(js.indexOf('<form id="pask"'), js.indexOf("</form>", js.indexOf('<form id="pask"')));
+  assert.match(pask, /type="file"[^>]*accept="audio\/\*,image\/\*,application\/pdf"[^>]*multiple/);
+  assert.equal([...html.matchAll(/data-nav="(\w+)"/g)].length, 7);
+  for (const s of ['from "/capture.js"', 'from "/dream.js"', "/api/media", "mediaIds", "capturedHtml(", "dreamReportHtml(", "rollupHtml(", 'id="dream"', "withdraw_capture", "resolve_dream_item", "unmerge"]) assert.ok(js.includes(s), s);
+  for (const p of ["/capture.js", "/dream.js"]) assert.equal((await fetch(base + p)).status, 200, p);
+});
+
+test("the Knowledge Hub shows a capture's transcript and file name, and the raw link only to its contributor or a verifier", async () => {
+  const fs = await import("node:fs"), os = await import("node:os"), path = await import("node:path");
+  const { createMediaStore } = await import("../src/media.mjs");
+  const perceive = async () => ({ transcript: "soft foot again on HLP-B, shim drive side", language: "en-ZA", assetTags: ["HLP-B"], uncertain: [], model: "fake" });
+  const sys = createSystem({ seed: 7, media: createMediaStore({ dir: fs.mkdtempSync(path.join(os.tmpdir(), "wwos-web-")) }), perceive });
+  const s2 = createServer(sys);
+  await new Promise((r) => s2.listen(0, r));
+  try {
+    const b2 = `http://127.0.0.1:${s2.address().port}`;
+    const call = async (p, who, body) => (await fetch(b2 + p, { method: body ? "POST" : "GET", headers: { "content-type": "application/json", "x-acting-user": who }, body: body ? JSON.stringify(body) : undefined })).json();
+    const m = await call("/api/media", "P-028", { contentType: "audio/wav", contentBase64: Buffer.from("RIFF voice").toString("base64"), name: "hlp-b-voice.wav" });
+    const a = await call("/api/plant/ask", "P-028", { mediaIds: [m.id] });
+    const noteId = a.captured[0].noteId;
+    const noteFor = async (who) => (await call("/api/knowledge", who)).notes.find((n) => n.id === noteId);
+    for (const who of ["P-028", "P-002"]) {
+      const n = await noteFor(who);
+      assert.equal(n.transcript, "soft foot again on HLP-B, shim drive side", who);
+      assert.deepEqual(n.media, [{ id: m.id, name: "hlp-b-voice.wav", contentType: "audio/wav", raw: true }], who);
+    }
+    const op = await noteFor("P-012");
+    assert.ok(op, "an operator sees the candidate");
+    assert.deepEqual(op.media, [{ id: m.id, name: null, contentType: "audio/wav", raw: false }], "no file name, no playback");
+    const js = await (await fetch(`${b2}/app.js`)).text();
+    assert.ok(js.includes("/raw?as="), "the playback link carries the acting person");
+  } finally { s2.close(); }
+});
+
+test("the console's site rollup comes from a REST read that writes no audit row, not from /mcp", async () => {
+  const { buildRollups } = await import("../src/rollup.mjs");
+  const sys = createSystem({ seed: 7 });
+  buildRollups(sys.ont, { at: sys.tel.now() });
+  const s2 = createServer(sys);
+  await new Promise((r) => s2.listen(0, r));
+  try {
+    const b2 = `http://127.0.0.1:${s2.address().port}`;
+    const before = sys.audit.all().length;
+    const get = async (who) => (await fetch(`${b2}/api/rollup?level=site&id=SITE-RB`, { headers: { "x-acting-user": who } })).json();
+    const r1 = await get("P-012"), r2 = await get("P-012"); // two console renders
+    assert.equal(r1.found, true);
+    assert.equal(r1.level, "operator", "the strictest level the viewer sees, as the rollup tool picks");
+    assert.deepEqual(r2, r1);
+    assert.equal(sys.audit.all().length, before, "a console refresh adds no audit row");
+    assert.equal((await get("P-001")).level, "manager");
+    const js = await (await fetch(`${b2}/app.js`)).text();
+    const shift = js.slice(js.indexOf("async function shiftHtml"), js.indexOf("// ---------- Ask:"));
+    assert.ok(shift.includes("/api/rollup?level=site&id=SITE-RB") && !shift.includes("kg("), "the shift block never goes through /mcp");
+  } finally { s2.close(); }
+});

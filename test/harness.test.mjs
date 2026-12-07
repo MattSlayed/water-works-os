@@ -13,12 +13,13 @@ const setMode = (s, name, mode) => s.ont.upsert({ id: specId(name), type: "Agent
 
 const sys = createSystem();
 
-test("decision statement: every agent has an AgentSpec, bounded, live, owned by P-002", () => {
+const ASSISTED = ["Site Agent", "Plant Dream"]; // they start assisted (floor story design §1, §8)
+test("decision statement: every agent has an AgentSpec, bounded (or assisted when exempt), live, owned by P-002", () => {
   assert.equal((sys.ont.get("P-002") || {}).type, "Person");
   for (const m of AGENT_SPECS) {
     const s = specFor(sys.ont, m.name);
     assert.ok(s, m.name);
-    assert.deepEqual([s.type, s.mode, s.state, s.owner], ["AgentSpec", "bounded", "live", "P-002"], m.name);
+    assert.deepEqual([s.type, s.mode, s.state, s.owner], ["AgentSpec", ASSISTED.includes(m.name) ? "assisted" : "bounded", "live", "P-002"], m.name);
     assert.deepEqual(Object.fromEntries(s.tools.map((t) => [t.action, t.level])), m.autonomy, m.name);
     assert.ok(s.tools.every((t) => t.enabled === true), m.name);
   }

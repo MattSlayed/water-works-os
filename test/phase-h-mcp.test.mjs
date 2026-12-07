@@ -141,7 +141,7 @@ test("outside profile: no people and no cypher in tools/list (even for a manager
   const list = await mcp("tools/list");
   const names = list.json.result.tools.map((t) => t.name);
   assert.ok(!names.includes("people") && !names.includes("cypher"), names.join());
-  assert.equal(names.length, 13);
+  assert.equal(names.length, 15);
   assert.ok(names.includes("get_context"), "packs hold no records, so outside clients keep get_context");
   const hidden = await mcp("tools/call", { name: "people", arguments: {} });
   assert.equal(hidden.json.error.code, -32602, "a dropped tool answers like an unknown one");

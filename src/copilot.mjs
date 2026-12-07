@@ -5,7 +5,8 @@ import { runningJobOf } from "./actions.mjs";
 import { assetInsight, assetContext } from "./agents.mjs";
 import { askClaude } from "./llm.mjs";
 import { forClaude } from "./kg/tools.mjs";
-import { bandCheck, isStale } from "./functions.mjs";
+import { bandCheck, isStale, currentProcedure } from "./functions.mjs";
+import { lessonsAt, markShown } from "./lessons.mjs";
 
 const SYSTEM = `You are the Technician Copilot at a water treatment works. You talk to an artisan standing at the asset.
 Answer in short, plain sentences. Use only the context provided; cite record ids in brackets, for example [FND-001].
@@ -101,6 +102,15 @@ export function createCopilot({ ont, tel, actions, runtime, llm = askClaude }) {
     return { answer: `${measure} ${value} ${unit} is ${by} ${unit} ${side} the limit (band ${lo}–${hi} ${unit}). Do not reuse it as it is. I have ${did} the reading and proposed a deviation for the engineer${dev.proposal ? ` (${dev.proposal.id})` : ""}.`, ...cite };
   }
 
+  // the verified notes at the session's step that reach this asset, as "Lesson:" lines; each listing counts on the note
+  function lessonLines(s) {
+    if (s.step == null) return [];
+    const view = ont.view(s.user), proc = currentProcedure(view.list("Procedure"), view.get(s.assetId)?.template);
+    const ls = proc ? lessonsAt(view, { procedureId: proc.id, step: Number(s.step), assetId: s.assetId }) : [];
+    ls.forEach((n) => markShown(ont, n.id));
+    return ls;
+  }
+
   function nextChecks(s) {
     const ins = assetInsight(ctxFor(s.user), s.assetId, s.partId);
     s.insight = ins;
@@ -151,8 +161,9 @@ export function createCopilot({ ont, tel, actions, runtime, llm = askClaude }) {
     }
     if (/before|history|happened|last time|previous/.test(ql)) {
       const ins = (s.insight = assetInsight(ctxFor(s.user), s.assetId, s.partId));
-      const lines = [...ins.findings.map((f) => `${f.id} (${f.at}, ${f.authorRole}) on ${ont.get(f.assetId) ? ont.get(f.assetId).positionTag : f.assetId}: ${f.text}`), ...ins.notes.map((n) => `${n.id} (${n.at.slice(0, 10)}, field note${n.verified ? ", verified" : ""}${isStale(n, tel.now()) ? ", past its review date" : ""}${n.assetId !== s.assetId ? `, from ${ont.get(n.assetId)?.positionTag || n.assetId}` : ""}): ${n.text}`), ...ins.history.map((w) => `${w.id} ${w.title} (${w.state}${w.closed ? `, closed ${w.closed}` : ""})`)];
-      res = { answer: lines.length ? lines.join("\n") : "No earlier work or findings on record for this asset or its siblings.", citations: [...ins.findings.map((f) => ({ id: f.id, label: "Finding" })), ...ins.notes.map((n) => ({ id: n.id, label: "Field note" })), ...ins.history.map((w) => ({ id: w.id, label: "Work order" }))], lookHere: ins.findings.map((f) => f.partId).filter((p) => p && ont.get(p) && ont.get(p).assetId === s.assetId) };
+      const lessons = lessonLines(s);
+      const lines = [...lessons.map((n) => `Lesson: ${n.text} [${n.id}]`), ...ins.findings.map((f) => `${f.id} (${f.at}, ${f.authorRole}) on ${ont.get(f.assetId) ? ont.get(f.assetId).positionTag : f.assetId}: ${f.text}`), ...ins.notes.map((n) => `${n.id} (${n.at.slice(0, 10)}, field note${n.verified ? ", verified" : ""}${isStale(n, tel.now()) ? ", past its review date" : ""}${n.assetId !== s.assetId ? `, from ${ont.get(n.assetId)?.positionTag || n.assetId}` : ""}): ${n.text}`), ...ins.history.map((w) => `${w.id} ${w.title} (${w.state}${w.closed ? `, closed ${w.closed}` : ""})`)];
+      res = { answer: lines.length ? lines.join("\n") : "No earlier work or findings on record for this asset or its siblings.", citations: [...lessons.map((n) => ({ id: n.id, label: "Lesson" })), ...ins.findings.map((f) => ({ id: f.id, label: "Finding" })), ...ins.notes.map((n) => ({ id: n.id, label: "Field note" })), ...ins.history.map((w) => ({ id: w.id, label: "Work order" }))], lookHere: ins.findings.map((f) => f.partId).filter((p) => p && ont.get(p) && ont.get(p).assetId === s.assetId) };
     } else if (/stock|spare|part number|parts/.test(ql)) {
       const asked = named.length ? named : parts;
       res = { answer: asked.map(partLine).join("\n"), citations: asked.map((p) => ({ id: p.id, label: p.name })), lookHere: [] };
@@ -163,15 +174,15 @@ export function createCopilot({ ont, tel, actions, runtime, llm = askClaude }) {
       // torques, fits, clearances, masses and lifting from the OEM chapters, cited by chunk (Phase C ruling 11)
       res = { answer: `From the OEM manual:\n${oem.map((h) => `${h.text} [${h.cite}]`).join("\n")}`, citations: [...new Map(oem.map((h) => [h.cite, { id: h.cite, label: h.label }])).values()], lookHere: [] };
     } else {
-      const { ins, checks, withheld, general } = nextChecks(s);
+      const { ins, checks, withheld, general } = nextChecks(s), lessons = lessonLines(s);
       const why = ins.alerts.map((a) => a.title).join("; ") || "no active alert";
       const onRecord = focus ? ins.findings.filter((f) => f.partId === focus.id).map((f) => ` ${f.id}: ${f.text}`).join("") : "";
       const head = focus ? `${partLine(focus)}${focus.din ? `, DIN ${focus.din}` : ""}${focus.material ? `, ${focus.material}` : ""}${focus.band ? `, ${focus.band.measure} band ${focus.band.lo}–${focus.band.hi} ${focus.band.unit}` : ""}.${onRecord}`
         : named.length ? `Which one: ${named.map((p) => p.name).join(" or ")}? Why we are here: ${why}.` : `Why we are here: ${why}.`;
       res = {
-        answer: `${head} ${general ? "Nothing specific to this part I can show yet. General checks:" : "Next checks:"}${checks.length ? `\n${checks.map((c, i) => `${i + 1}. ${c.text}`).join("\n")}` : " none I can show yet."}${withheld ? `\n${withheld}` : ""}`,
+        answer: `${head} ${general ? "Nothing specific to this part I can show yet. General checks:" : "Next checks:"}${checks.length ? `\n${checks.map((c, i) => `${i + 1}. ${c.text}`).join("\n")}` : " none I can show yet."}${withheld ? `\n${withheld}` : ""}${lessons.map((n) => `\nLesson: ${n.text} [${n.id}]`).join("")}`,
         checks, withheld,
-        citations: [...(ins.procedure[0] ? [{ id: ins.procedure[0].documentId, label: "SOP" }] : []), ...(ins.manual ? [{ id: ins.manual.id, label: "OEM manual" }] : []), ...ins.findings.map((f) => ({ id: f.id, label: "Similar finding" })), ...ins.alerts.map((a) => ({ id: a.id, label: "Alert" }))],
+        citations: [...lessons.map((n) => ({ id: n.id, label: "Lesson" })), ...(ins.procedure[0] ? [{ id: ins.procedure[0].documentId, label: "SOP" }] : []), ...(ins.manual ? [{ id: ins.manual.id, label: "OEM manual" }] : []), ...ins.findings.map((f) => ({ id: f.id, label: "Similar finding" })), ...ins.alerts.map((a) => ({ id: a.id, label: "Alert" }))],
         lookHere: general ? [s.partId] : [...new Set(checks.flatMap((c) => c.parts))].slice(0, 6)
       };
     }
