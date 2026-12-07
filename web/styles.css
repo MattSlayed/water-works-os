@@ -11,7 +11,7 @@
 }
 /* The console is a dark operations surface by design; light theme only on request. */
 @media all {
-  :root[data-theme="light"] { --bg: #f8fafc; --bg2: #f1f5f9; --panel: #ffffff; --raise: #f1f5f9; --line: #e2e8f0; --ink: #1e3a5f; --text: #334155; --muted: #64748b; --dim: #64748b; --teal: #2563eb; --teal-d: #2563eb; --amber: #b45309; --red: #b91c1c; --green: #15803d; }
+  :root[data-theme="light"] { --bg: #f8fafc; --bg2: #f1f5f9; --panel: #ffffff; --raise: #f1f5f9; --line: #e2e8f0; --ink: #1e3a5f; --text: #334155; --muted: #5e6b80; --dim: #64748b; --teal: #2563eb; --teal-d: #2563eb; --amber: #b45309; --red: #b91c1c; --green: #15803d; }
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
@@ -29,11 +29,21 @@ button, select, input, textarea { font: inherit; color: inherit; }
 .brand small { font: 400 11px var(--mono); color: var(--muted); }
 .mark { color: var(--teal); }
 .cmd { flex: 1; max-width: 640px; }
+.cmd { position: relative; }
+/* search rows (Phase D ruling 11): the name first, the id and type muted; one full-width target with a fill on hover and focus */
+.srow { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; width: 100%; padding: 7px 8px; background: none; border: 0; text-align: left; cursor: pointer; color: var(--text); }
+.srow:hover, .srow:focus-visible, .srow[aria-selected="true"] { background: var(--raise); }
+.srow-name { color: var(--ink); font-weight: 600; }
+.srow-id { font: 12px var(--mono); color: var(--muted); white-space: nowrap; }
+.list.badd-res li { padding: 0; }
+.cmd-opts { position: absolute; top: calc(100% + 4px); left: 0; min-width: max(100%, min(520px, 90vw)); z-index: 40; list-style: none; margin: 0; padding: 4px 0; background: var(--panel); border: 1px solid var(--teal); box-shadow: 0 12px 32px rgba(0,0,0,.45); }
+.cmd-opts .srow[aria-selected="true"] { outline: 2px solid var(--amber); outline-offset: -2px; }
 .cmd input { width: 100%; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 7px 12px; }
 .status { display: flex; align-items: center; gap: 10px; margin-left: auto; }
 .clock { font: 600 13px var(--mono); color: var(--teal); }
 .chip { font: 600 10px var(--mono); padding: 2px 7px; border-radius: 99px; border: 1px solid var(--line); color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
 .chip.on { color: var(--violet); border-color: var(--violet); }
+.btn.chip[aria-pressed="true"] { background: var(--teal-d); border-color: var(--teal); color: #fff; }
 select { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 6px 8px; max-width: 280px; }
 
 .rail { grid-area: rail; border-right: 1px solid var(--line); padding: 12px 8px; display: flex; flex-direction: column; gap: 2px; background: var(--panel); }
@@ -83,14 +93,15 @@ details.stmt label input { margin-right: 4px; }
 .btn.decide { min-width: 84px; }
 .btn:disabled { opacity: .5; cursor: not-allowed; }
 table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.tscroll { overflow-x: auto; } /* a wide table scrolls in its own box, never widening main#view on a phone (U4) */
 th { text-align: left; font: 600 11px var(--cond); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); padding: 6px 8px; border-bottom: 1px solid var(--line); }
 td { padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
 pre { white-space: pre-wrap; font: 12px/1.5 var(--mono); background: var(--bg2); padding: 10px; border-radius: var(--r); margin: 0; max-height: 380px; overflow: auto; }
 
 .map svg { width: 100%; height: auto; display: block; }
 .map .zone rect { stroke: var(--line); stroke-width: 1; fill: rgba(20,184,166,.05); }
-.map .zone.chlorine rect, .map .zone.chemical rect { fill: rgba(245,158,11,.08); }
-.map .zone.electrical rect, .map .zone.confined-space rect { fill: rgba(167,139,250,.08); }
+.map .zone[data-hazard="chlorine"] rect, .map .zone[data-hazard="chemical"] rect { fill: rgba(245,158,11,.08); }
+.map .zone[data-hazard="electrical"] rect, .map .zone[data-hazard="confined-space"] rect { fill: rgba(167,139,250,.08); }
 .map .zone text { fill: var(--muted); font: 600 7px var(--cond); text-transform: uppercase; letter-spacing: .05em; }
 .map .asset { cursor: pointer; }
 .map .asset circle { fill: var(--green); }
@@ -125,13 +136,27 @@ pre { white-space: pre-wrap; font: 12px/1.5 var(--mono); background: var(--bg2);
 .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
 .field input, .field textarea, .field select { background: var(--bg2); border: 1px solid var(--line); border-radius: var(--r); padding: 6px 8px; }
 .kv { display: grid; grid-template-columns: 130px 1fr; gap: 4px 10px; font-size: 13px; }
-.kv dt { color: var(--muted); } .kv dd { margin: 0; font-family: var(--mono); font-size: 12px; }
+.kv dt { color: var(--muted); } .kv dd { margin: 0; font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; min-width: 0; }
+.kv dd.ml { white-space: pre-wrap; } .kv dd > .kv { grid-template-columns: minmax(70px, auto) 1fr; }
+.calls { overflow-wrap: anywhere; } /* a tool call's JSON has no spaces to break at (U4) */
 .spark { width: 100%; height: 34px; }
 .spark path { fill: none; stroke: var(--teal); stroke-width: 1.5; }
 .spark.alarm path { stroke: var(--red); }
 .dial select { font-size: 12px; padding: 3px 6px; }
 .toast { position: fixed; right: 18px; bottom: 18px; background: var(--raise); border: 1px solid var(--teal); padding: 10px 14px; border-radius: var(--r); opacity: 0; transform: translateY(10px); transition: .25s var(--ease); pointer-events: none; max-width: 420px; }
 .toast.show { opacity: 1; transform: none; }
+.toast.link.show { pointer-events: auto; } .toast a { color: var(--ink); text-decoration: underline; }
+/* the bell (Phase D): in the top bar's status group, its panel under it */
+.status { position: relative; }
+.offbadge { background: none; cursor: pointer; color: var(--amber); border-color: var(--amber); }
+.offbadge[hidden] { display: none; }
+.bell { position: relative; background: none; border: 1px solid var(--line); border-radius: var(--r); color: var(--muted); padding: 5px 7px; cursor: pointer; display: inline-flex; }
+.bell:hover, .bell[aria-expanded="true"] { color: var(--ink); border-color: var(--teal); }
+.bell b { position: absolute; top: -6px; right: -7px; min-width: 16px; padding: 0 4px; border-radius: 99px; background: var(--amber); color: #0a172a; font: 700 10px/16px var(--mono); }
+.bell b:empty { display: none; }
+.bellpop { position: absolute; top: calc(100% + 10px); right: 0; z-index: 40; width: min(420px, 92vw); max-height: 70vh; overflow: auto; background: var(--panel); border: 1px solid var(--teal); padding: 12px 14px; box-shadow: 0 12px 32px rgba(0,0,0,.45); }
+.bellpop h2 { font: 600 11px var(--cond); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 6px; }
+.bellpop h2 ~ h2 { margin-top: 14px; }
 .empty { color: var(--dim); font-style: italic; }
 
 @media (max-width: 1100px) {
@@ -148,7 +173,9 @@ pre { white-space: pre-wrap; font: 12px/1.5 var(--mono); background: var(--bg2);
   .console { grid-template-columns: minmax(0, 1fr); }
   .top { flex-wrap: wrap; padding: 8px 16px; gap: 8px; }
   .cmd { order: 3; flex-basis: 100%; }
-  .rail { flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); }
+  .rail { flex-direction: row; flex-wrap: wrap; border-right: 0; border-bottom: 1px solid var(--line); } /* wraps: no menu item off-screen (U4) */
+  .subnav { flex-wrap: wrap; }
+  .kv dd .kv { grid-template-columns: minmax(0, 1fr); } /* nested properties stack, so deep nesting never runs off a phone (U4) */
   .rail a { white-space: nowrap; }
   main { padding: 12px 16px 40px; }
   .brand small { display: none; }
@@ -300,7 +327,9 @@ main:focus { outline: none; }
 
 /* Ask: the answer, the records it rests on, and when they fall due. A source is one number everywhere it appears. */
 .askbar { display: flex; gap: 8px; max-width: 900px; margin: 4px 0 10px; }
-.askbar input { flex: 1; min-width: 0; min-height: 44px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 8px 12px; }
+.askbar input, .askbar textarea { flex: 1; min-width: 0; min-height: 44px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 8px 12px; }
+/* the question wraps and grows instead of scrolling sideways on a phone (D-5) */
+.askbar textarea { field-sizing: content; max-height: 9em; resize: none; font: inherit; color: inherit; }
 .askchips { flex-wrap: wrap; justify-content: flex-start; gap: 6px 16px; margin-bottom: 14px; }
 .askchips .btns { margin: 0; }
 .askgrid { display: grid; grid-template-columns: minmax(300px, 460px) minmax(0, 1fr); gap: 14px; align-items: stretch; }
@@ -321,7 +350,8 @@ button.srcn:hover { border-color: var(--teal); }
 .anote { margin: auto 0 0; padding: 8px 10px; background: var(--raise); font-size: 13px; }
 .agraph { overflow-x: auto; }
 .agraph h2, .atime h2 { margin: 0; }
-.agwrap { display: grid; grid-template-columns: minmax(0, 1fr) 184px minmax(0, 1fr); align-items: center; min-width: 620px; padding: 14px 0 4px; }
+.agwrap { display: grid; grid-template-columns: minmax(0, 1fr) 184px minmax(0, 1fr); align-items: center; padding: 14px 0 4px; }
+@media (max-width: 700px) { .agwrap { min-width: 620px; } } /* fits its panel at 1280; only a phone scrolls it sideways (D-5) */
 .agcol { display: flex; flex-direction: column; gap: 10px; padding: 4px 0; }
 .agcol.left { border-right: 2px solid var(--line); } .agcol.right { border-left: 2px solid var(--line); }
 .agrow { display: flex; align-items: center; }
@@ -364,3 +394,214 @@ button.srcn:hover { border-color: var(--teal); }
 .convos a { padding: 4px 10px; border: 1px solid var(--line); font-size: 13px; color: var(--muted); }
 .convos a[aria-current="page"] { color: var(--ink); border-color: var(--teal); }
 .sect { margin: 18px 0 8px; }
+
+/* P&ID drawer on the plant page: a tab on the right edge pulls the sheets out over the 3D view */
+.drawtab { position: fixed; right: 0; top: 40%; z-index: 31; writing-mode: vertical-rl; padding: 14px 8px; background: var(--raise); color: var(--ink); border: 1px solid var(--line); border-right: 0; font: 600 12px var(--mono); letter-spacing: .08em; cursor: pointer; }
+.drawtab:hover { color: var(--amber); }
+.drawtab[aria-expanded="true"] { right: min(760px, 92vw); }
+.drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(760px, 92vw); z-index: 30; display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; background: var(--panel); border-left: 1px solid var(--line); box-shadow: -12px 0 30px rgba(0,0,0,.35); animation: drawin .25s var(--ease) both; }
+.drawer[hidden] { display: none; }
+.drawer .sheet { flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--line); background: #0b2545; }
+.drawer .sheet svg { display: block; }
+@keyframes drawin { from { transform: translateX(40px); opacity: 0; } }
+.drawsel-panel:empty { display: none; }
+.drawsel-panel { border: 1px solid var(--line); padding: 8px 10px; background: var(--raise); }
+.drawsel-panel h3 { margin: 0 0 2px; font: 600 14px var(--mono); color: var(--ink); }
+.drawsel-panel .btns { margin: 6px 0 4px; }
+
+/* Board page (#/board/:id): a dotted surface of cards, panned and zoomed; the layer is the only transformed element */
+.bboard { display: flex; flex-direction: column; gap: 8px; height: calc(100vh - 150px); min-height: 480px; }
+.board-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.board-top h1 { margin: 0; font-size: 20px; }
+.board-closed { margin: 0; padding: 6px 10px; border: 1px solid var(--amber); color: var(--amber); background: var(--raise); }
+.board-main { flex: 1; min-height: 0; display: flex; border: 1px solid var(--line); }
+.board-rail { display: flex; flex-direction: column; gap: 4px; padding: 6px; border-right: 1px solid var(--line); background: var(--panel); }
+.board-rail [aria-pressed="true"], .bboard [aria-expanded="true"] { border-color: var(--teal); color: var(--teal); }
+.board-vp { position: relative; flex: 1; overflow: hidden; background-color: var(--bg2); background-image: radial-gradient(var(--line) 1.2px, transparent 1.2px); background-size: 24px 24px; touch-action: none; cursor: default; }
+.board-vp.panning { cursor: grab; }
+.board-layer { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; }
+.bcard { position: absolute; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 4px 14px rgba(0,0,0,.25); }
+.bcard:focus-visible, .bcard:focus-within { outline: 2px solid var(--teal); outline-offset: 2px; }
+.bcard-h { display: flex; align-items: center; gap: 8px; padding: 4px 6px 4px 8px; border-bottom: 1px solid var(--line); background: var(--raise); cursor: move; user-select: none; }
+.bboard.closed .bcard-h { cursor: default; }
+.bboard.closed .bx, .bboard.closed .bcard-rz { display: none; }
+.bbadge { font: 600 10px var(--mono); text-transform: uppercase; letter-spacing: .05em; color: var(--teal); border: 1px solid var(--line); padding: 1px 5px; }
+.blabel { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 12px var(--mono); color: var(--ink); }
+.bx { background: none; border: 0; color: var(--muted); cursor: pointer; font-size: 14px; min-width: 28px; min-height: 28px; }
+.bx:hover { color: var(--red); }
+.bcard-b { flex: 1; min-height: 0; overflow: auto; padding: 8px 10px; position: relative; }
+.bcard-b textarea { width: 100%; height: 100%; resize: none; background: var(--bg2); color: var(--text); border: 1px solid var(--line); padding: 6px; font: inherit; }
+.bcard-b p { margin: 0 0 4px; }
+.brec-name { font-weight: 600; color: var(--ink); }
+.bcard-rz { position: absolute; right: 0; bottom: 0; width: 14px; height: 14px; cursor: nwse-resize; background: linear-gradient(135deg, transparent 50%, var(--muted) 50%); }
+.board-hist, .board-cmt { width: 300px; overflow: auto; padding: 10px 12px; border-left: 1px solid var(--line); background: var(--panel); }
+.board-hist[hidden], .board-cmt[hidden] { display: none; }
+.board-hist h2, .board-cmt h2 { margin-top: 0; }
+.board-dlg { background: var(--panel); color: var(--text); border: 1px solid var(--line); min-width: min(420px, 90vw); }
+.board-dlg::backdrop { background: rgba(0,0,0,.45); }
+.board-dlg h3 { margin-top: 0; color: var(--ink); }
+.board-dlg textarea, .board-dlg input, .board-dlg select { width: 100%; }
+.bcard-b.bsheet { padding: 0; background: #0b2545; }
+.bcard-b.bsheet svg { display: block; width: 100%; height: auto; }
+.bcard-b.bsheet:has(> svg.cad) { overflow: hidden; } .bcard-b.bsheet svg.cad { height: 100%; } /* a tall drawing fits its card */
+.bcard-b.live3d { padding: 0; overflow: hidden; }
+.btrend { margin-bottom: 8px; font-size: 12px; } .btrend .spark { display: block; width: 100%; height: 36px; }
+.bmenu { position: relative; margin-left: auto; }
+.bmenu summary { list-style: none; display: inline-flex; align-items: center; }
+.bmenu summary::-webkit-details-marker { display: none; }
+.bmenu-pop { position: absolute; right: 0; top: calc(100% + 4px); z-index: 5; width: 300px; display: flex; flex-direction: column; gap: 10px; padding: 12px; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 8px 24px rgba(0,0,0,.35); }
+.bmenu-pop form[hidden], .bmenu-pop button[hidden] { display: none; }
+.bmenu-pop .field { display: flex; flex-direction: column; gap: 4px; margin: 0 0 4px; }
+.bpanel-boards li { display: flex; gap: 8px; align-items: center; }
+
+/* The board surface reads as a white engineering drawing (P&ID): white paper, black linework, a light grid.
+   Only the surface and its dialogs switch; the top bar stays on the app's own theme. Colours meet 4.5:1 on white. */
+.board-main, .board-dlg { --bg2: #ffffff; --panel: #ffffff; --raise: #f3f4f6; --line: #cbd2db; --ink: #0f172a; --text: #1f2937; --muted: #4b5563; --dim: #4b5563; --teal: #1d4ed8; --teal-d: #1d4ed8; --amber: #b45309; --red: #b91c1c; --green: #15803d; color: var(--text); }
+.board-dlg :is(input, textarea, select) { border-color: #6b7280; } /* 4.8:1 on white: the field's only edge */
+:is(.board-main, .board-dlg) .btn.primary { color: #ffffff; } /* white on #1d4ed8 is 6.7:1 (the chat's Ask, the comments' Post) */
+:is(.board-main, .board-dlg) .btn:not(.primary) { background: #ffffff; color: #1f2937; border-color: #9aa3af; }
+.board-main .btn[aria-pressed="true"] { color: #1d4ed8; border-color: #1d4ed8; }
+.board-vp { background-color: #ffffff; background-image: radial-gradient(#cfd5dd 1.1px, transparent 1.1px); }
+.board-main .bcard { border: 1px solid #1f2937; box-shadow: 0 1px 2px rgba(15,23,42,.10), 0 4px 12px rgba(15,23,42,.08); }
+.board-main .bcard-h { background: #f3f4f6; border-bottom-color: #1f2937; }
+.board-main .bbadge { color: #1f2937; border-color: #1f2937; }
+.board-main .bcard:focus-visible, .board-main .bcard:focus-within { outline-color: #1d4ed8; }
+.board-main :focus-visible { outline-color: #1d4ed8; }
+.board-main .bcard-b.bsheet, .board-main .bsheet svg { background: #ffffff; }
+.board-main .bcard-b textarea { border-color: #6b7280; }
+.board-main .bsheet svg :is(path, rect, circle) { stroke: #111827; }
+.board-main .bsheet svg text { fill: #111827; }
+.board-main .bsheet svg :is(.cl, .lt) { fill: #4b5563; }
+.board-main .bsheet svg .eq rect { fill: #ffffff; }
+.board-main .bsheet svg marker path { fill: #111827 !important; }
+.board-main .bsheet svg .up > :is(rect, path) { stroke: #b45309; stroke-width: 2.6; }
+.board-main .bsheet svg .up text { fill: #b45309; }
+.board-main .bsheet svg .dn > :is(rect, path) { stroke: #0e7490; stroke-width: 2.6; }
+.board-main .bsheet svg .dn text { fill: #0e7490; }
+.board-main .bsheet svg .sel > :is(rect, path) { stroke: #1d4ed8; stroke-width: 3; }
+.board-main .bsheet svg .sel text { fill: #1d4ed8; font-weight: 700; text-decoration: underline; } /* not colour alone */
+/* phase 2b: provenance under every data card; the trend window switch; the spec datasheet. On white: text 4.5:1, lines 3:1. */
+.bprov { margin: 2px 0 0; font-size: 11px; color: #4b5563; }
+.bcard-src { padding: 2px 16px 4px 10px; border-top: 1px solid var(--line); }
+.bwin { display: flex; gap: 4px; margin-bottom: 6px; }
+.board-main .bwin .btn { min-height: 26px; padding: 0 8px; font-size: 12px; }
+.board-main .bwin .btn[aria-pressed="true"] { background: #1d4ed8; border-color: #1d4ed8; color: #ffffff; } /* filled, not hue alone */
+.bspec { width: 100%; border-collapse: collapse; font-size: 12px; margin-bottom: 4px; }
+.bspec :is(th, td) { text-align: left; vertical-align: top; padding: 4px 4px 4px 0; border-bottom: 1px solid #6b7280; }
+.bspec th { font-weight: 600; color: #0f172a; }
+.bspec .meta { font-size: 11px; color: #4b5563; }
+.bst { font-weight: 600; }
+.bst.in { color: #15803d; }
+.bst.out { color: #b91c1c; }
+/* the 3D card's Physical / Blueprint switch, in its header */
+.bview { display: inline-flex; gap: 2px; }
+.board-main .bview .btn { min-height: 24px; padding: 0 6px; font-size: 11px; cursor: pointer; }
+.board-main .bview .btn[aria-pressed="true"] { background: #1d4ed8; border-color: #1d4ed8; color: #ffffff; }
+.board-main .bview .btn:disabled { cursor: default; }
+/* assessments (plan 2b.6): the Assess menu under a card's header, and the assessment card's verdict, numbers and inputs */
+.board-main .bask-b { min-height: 24px; padding: 0 6px; font-size: 11px; cursor: pointer; }
+.bask { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px 8px; border-bottom: 1px solid #1f2937; background: #ffffff; }
+.bask[hidden], .board-dlg .field[hidden] { display: none; }
+.board-main .bask .btn { min-height: 26px; padding: 0 8px; font-size: 12px; }
+.bverdict { font-weight: 700; font-size: 14px; color: #0f172a; line-height: 1.35; }
+.bnums { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; margin: 4px 0 6px; font-size: 12px; }
+.bnums dt { color: #4b5563; }
+.bnums dd { margin: 0; color: #1f2937; }
+.bh { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: #374151; margin-top: 6px !important; }
+.bli { margin: 0 0 4px; padding-left: 16px; font-size: 12px; color: #1f2937; }
+/* Phase B: the chips above a chat (and in the Copilot), and the procedure card's steps; flags are words, not colour alone */
+.bchips { flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
+.board-main .bchips .btn { min-height: 26px; padding: 0 8px; font-size: 12px; }
+.bproc { margin: 0 0 4px; padding-left: 18px; font-size: 12px; }
+.bproc li { margin-bottom: 6px; }
+.bproc p { margin: 0; }
+.bflag { font: 600 10px var(--mono); border: 1px solid currentColor; padding: 0 4px; }
+.board-main .bcard-b .linkbtn { color: #1d4ed8; text-decoration: underline; } /* 6.7:1 on white, and underlined */
+.board-main .bcard-b .linkbtn:disabled { color: #4b5563; text-decoration: none; cursor: default; }
+.bmark { margin: 6px 0 0; font-weight: 700; color: #1d4ed8; } /* says "Evidence:" in words, not by colour alone */
+/* phase 3: a 3D card's still from this session, under Show live, framed and captioned in words; the figure card's page */
+.b3d-still { display: block; margin-top: 6px; max-width: 100%; max-height: calc(100% - 64px); object-fit: contain; border: 1px solid #1f2937; }
+.bcard-b.bfigb { padding: 0; overflow: hidden; }
+.bfig { display: block; width: 100%; height: 100%; border: 0; }
+/* phase 3: arrows between cards, under the cards; #374151 on white is 10:1, and focus also thickens the line */
+.board-arrows { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; z-index: -1; pointer-events: none; }
+.barrow { cursor: pointer; outline: none; }
+.barrow .bhit { stroke: transparent; stroke-width: 14; pointer-events: stroke; }
+.barrow .bline { stroke: #374151; stroke-width: 2; }
+#barrowhd path { fill: #374151; }
+.barrow .blbl { font: 600 12px var(--font); fill: #1f2937; stroke: #ffffff; stroke-width: 5px; stroke-linejoin: round; paint-order: stroke; text-anchor: middle; dominant-baseline: middle; pointer-events: visiblePainted; }
+.barrow:is(:hover, :focus-visible) .bline { stroke: #1d4ed8; stroke-width: 4; }
+.barrow:focus-visible .bhit { stroke: rgba(29, 78, 216, 0.18); }
+.board-vp.picking .bcard { cursor: crosshair; }
+.board-main .bcard.bpicked { outline: 3px dashed #1d4ed8; outline-offset: 3px; } /* dashed, and the status line names it */
+.board-pick { margin: 0; padding: 6px 10px; border: 1px solid var(--teal); color: var(--ink); background: var(--raise); }
+.board-pick:empty { display: none; }
+/* phase 3: the comments panel and its @mention listbox; the picked option is filled, not hue alone */
+.board-cmt textarea { width: 100%; resize: vertical; background: #ffffff; color: #1f2937; border: 1px solid #6b7280; padding: 6px; font: inherit; }
+.board-cmt textarea:disabled { background: #f3f4f6; }
+.board-main .brefused { color: #b45309; }
+.board-main .bfig-pick:empty { display: none; }
+.board-cmt .bcm-reply { margin-left: 18px; padding-left: 10px; border-left: 2px solid #cbd2db; }
+.board-cmt .bcm-hit { background: #fef3c7; outline: 2px solid #b45309; outline-offset: -2px; }
+.board-cmt .bcm-text { margin: 2px 0; white-space: pre-wrap; overflow-wrap: anywhere; color: #1f2937; }
+.board-cmt .bcm-text b, .board-hist .bcm-text b { color: #1d4ed8; } /* bold first; the colour is extra */
+.board-hist .bcm-text { margin: 2px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.board-main :is(.board-cmt, .board-hist) .linkbtn { color: #1d4ed8; text-decoration: underline; }
+.bcm-opts { list-style: none; margin: 2px 0 0; padding: 0; border: 1px solid #6b7280; background: #ffffff; max-height: 220px; overflow: auto; }
+.bcm-opts [role="option"] { padding: 6px 8px; cursor: pointer; color: #1f2937; }
+.bcm-opts [role="option"][aria-selected="true"] { background: #1d4ed8; color: #ffffff; outline: 2px solid #0f172a; outline-offset: -2px; }
+.bcm-opts [role="option"][aria-selected="true"] .meta { color: #ffffff; }
+.board-main .bcm-b { min-height: 24px; padding: 0 6px; font-size: 11px; cursor: pointer; white-space: nowrap; }
+.board-cmt .linkbtn[hidden] { display: none; } /* .linkbtn is inline-flex, which would beat [hidden] */
+/* phase 3: presence avatars (initials in text; the presenter has a 2px outline and the word "presenting"), following, boardroom */
+.bppl { display: inline-flex; align-items: center; gap: 4px; }
+.bav { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 50%; border: 1px solid var(--muted); background: var(--raise); color: var(--ink); font: 700 11px var(--mono); }
+.bav.pres { outline: 2px solid var(--ink); outline-offset: 2px; }
+.bav.more { width: auto; min-width: 30px; padding: 0 6px; border-radius: 15px; }
+.bav-pres { font: 600 12px var(--font); color: var(--ink); margin: 0 6px 0 2px; }
+.board-follow { display: flex; align-items: center; gap: 10px; margin: 0; padding: 4px 6px 4px 10px; border: 1px solid var(--teal); color: var(--ink); background: var(--raise); }
+.board-follow[hidden] { display: none; }
+.board-top .btn[aria-pressed="true"] { border-color: var(--teal); color: var(--teal); } /* and its label says so */
+.board-layer.glide { transition: transform .2s var(--ease); } /* off with reduced motion (the global rule) */
+.board-main .bcard.presented { outline: 3px solid #1d4ed8; outline-offset: 3px; } /* and the header label says "Presenter" */
+.bpres-l { font: 700 10px var(--mono); text-transform: uppercase; letter-spacing: .05em; color: #ffffff; background: #1d4ed8; padding: 1px 5px; }
+.bboard.boardroom { position: fixed; inset: 0; z-index: 40; height: auto; padding: 10px 14px; box-sizing: border-box; background: var(--bg); font-size: 125%; }
+.bboard.boardroom .btn { font-size: 16px; min-height: 44px; }
+.bboard.boardroom .board-top h1 { font-size: 25px; }
+.bboard.boardroom .bav { width: 38px; height: 38px; font-size: 14px; }
+.bboard.boardroom .bav-pres { font-size: 15px; }
+.toast { z-index: 50; } /* above the boardroom */
+/* phase 3: Undo and Redo stay focusable when there is nothing to take (aria-disabled), and look it */
+.board-top .btn[aria-disabled="true"] { opacity: .6; cursor: not-allowed; }
+/* phase 4.9: the agent's cards. Reply text #1f2937 (14.7:1) and source lines #4b5563 (7.6:1) on white; a cite is underlined,
+   not colour alone; the line above a card's body says the agent made it, in words. */
+.bagent { padding: 2px 10px; border-bottom: 1px solid #6b7280; background: #ffffff; }
+.bq { color: #0f172a; overflow-wrap: anywhere; }
+.banswer-t { white-space: pre-wrap; overflow-wrap: anywhere; color: #1f2937; font-size: 13px; line-height: 1.4; }
+.bcite { text-decoration: underline; text-decoration-color: #374151; text-underline-offset: 2px; }
+.bcites li, .bmade li { margin: 2px 0; overflow-wrap: anywhere; }
+.board-main .bcites .btn, .board-main .bmade .btn { min-height: 24px; padding: 0 6px; font-size: 11px; }
+.board-main .bcard-b a { color: #1d4ed8; text-decoration: underline; }
+.bcard-b.bchatb { display: flex; flex-direction: column; overflow: hidden; padding: 0; }
+.bchat { flex: 1; min-height: 0; overflow: auto; padding: 8px 10px; }
+.bturn { padding-bottom: 8px; margin-bottom: 8px; border-bottom: 1px solid #6b7280; }
+.bturn:last-child { border-bottom: 0; margin-bottom: 0; }
+/* phase 4.10: the ask form at the foot of each chat card; the count and the notice are #4b5563 on white (7.6:1) */
+.bask-foot { flex: none; padding: 6px 10px 8px; border-top: 1px solid #1f2937; background: #ffffff; }
+.bask-form .field { font-size: 12px; color: #1f2937; }
+.board-main .bcard-b .bask-form textarea { height: auto; min-height: 44px; }
+.bask-form .btns { margin-top: 4px; }
+.bask-st:empty { display: none; }
+
+/* Phase D: the board's right-click menu, on the white P&ID surface. Disabled items are #6b7280 on white (4.8:1). */
+.board-vp:focus-visible { outline-offset: -2px; }
+.bctx { position: fixed; z-index: 45; min-width: 180px; display: flex; flex-direction: column; padding: 4px; background: #ffffff; border: 1px solid #1f2937; box-shadow: 0 1px 2px rgba(15,23,42,.10), 0 4px 12px rgba(15,23,42,.12); }
+.bctx[hidden] { display: none; }
+.bctx button { text-align: left; background: none; border: 0; padding: 6px 12px; min-height: 36px; font: 600 13px var(--font); color: #0f172a; cursor: pointer; }
+.bctx button:is(:hover, :focus) { background: #f3f4f6; }
+.bctx button:focus-visible { outline: 2px solid #1d4ed8; outline-offset: -2px; }
+.bctx button[aria-disabled="true"] { color: #6b7280; cursor: default; }
+/* fix wave 3, V4: an id link in a meta line wraps at its separators, never mid-id (D-7); adjacent cites read apart (D-5) */
+.meta a { white-space: nowrap; }
+.citesep { color: var(--muted); }
+.srcn + .srcn { margin-left: 6px; }

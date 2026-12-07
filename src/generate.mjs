@@ -64,8 +64,9 @@ const T = {
       "high bearing temperature": ["Over-greasing or wrong grease", "DE bearing wear", "Misalignment loading the bearing"]
     },
     steps: [
-      ["Confirm the permit to work and the isolation are in place", false, ["Coupling guard"], "LOTO"],
+      // running readings first, then stop and isolate: a machine under LOTO cannot run (fix wave 3, V1)
       ["Record DE and NDE vibration and bearing temperature with the machine running", false, ["Bearing housing", "Drive-end bearing"], null],
+      ["Stop the pump, then confirm the permit to work and the isolation are in place", false, ["Coupling guard"], "LOTO"],
       ["Check for soft foot at each motor foot with a feeler gauge (limit 0.05 mm)", true, ["Baseplate", "Motor"], "Rotating parts"],
       ["Remove the coupling guard and inspect the coupling elements", true, ["Coupling guard", "Coupling"], "Rotating parts"],
       ["Check shaft alignment with the laser tool (limit 0.05 mm offset)", true, ["Coupling", "Shaft"], null],
@@ -170,6 +171,8 @@ const ASSETS = [
   ["GEN-1", null, "Z10", "30XKA10", null, false, "Standby generator"]
 ];
 
+// the names a person goes by on the floor, as HR records them (known-as); the unnamer keeps them from Claude too (Phase E review 5)
+const KNOWN_AS = { Pieter: ["Piet"], Refilwe: ["Refi"], Johan: ["Johnny"], Marelize: ["Mari"] };
 const FIRST = ["Thandi", "Sipho", "Lerato", "Johan", "Aisha", "Pieter", "Nomsa", "Kagiso", "Ruan", "Zanele", "Bongani", "Marelize", "Tshepo", "Ayanda", "Werner", "Palesa", "Musa", "Chantel", "Lwazi", "Refilwe", "Dineo", "Gift", "Yusuf", "Precious", "Andile", "Megan", "Themba", "Karabo", "Hendrik", "Naledi"];
 const LAST = ["Dlamini", "Nkosi", "Botha", "Mokoena", "Naidoo", "van Wyk", "Khumalo", "Pillay", "Molefe", "Smit", "Zulu", "Jacobs", "Mahlangu", "Pretorius", "Ndlovu", "Ismail", "Sithole", "Venter", "Mthembu", "Coetzee"];
 
@@ -219,6 +222,7 @@ export function generateWorks(seed = 7) {
     if (i > 0 && stage !== "sludge") link(`PU-${STAGES[i - 1][0]}`, "FEEDS", id);
   });
   link("PU-clar", "FEEDS", "PU-sludge");
+  link("PU-pumping", "FEEDS", "BLK-RB"); // the high-lift pumps discharge into the bulk line: without it "bulk line" leads nowhere (eval P1)
 
   // Positions, assets, parts, sensors, documents, procedure steps
   let stockNo = 4100;
@@ -329,7 +333,10 @@ export function generateWorks(seed = 7) {
   for (const [id, name, levelPct, reorderPct, zoneId, daysAtUse] of [
     ["CHEM-COAG", "Coagulant (polyaluminium chloride)", 34, 30, "Z09", 6], ["CHEM-LIME", "Hydrated lime", 61, 25, "Z09", 14],
     ["CHEM-POLY", "Polymer flocculant aid", 22, 25, "Z09", 3], ["CHEM-CL2", "Chlorine (1-tonne drums)", 45, 30, "Z06", 9]
-  ]) add({ id, type: "Chemical", name, levelPct, reorderPct, zoneId, daysAtUse }, "SYNTH-HIST");
+  ]) {
+    add({ id, type: "Chemical", name, levelPct, reorderPct, zoneId, daysAtUse }, "SYNTH-HIST");
+    link(zoneId, "CONTAINS", id); // so the store reaches its stock through neighbors (live round 1, C-3)
+  }
 
   // People and competencies
   let pn = 1;
@@ -339,7 +346,8 @@ export function generateWorks(seed = 7) {
       const id = `P-${String(pn++).padStart(3, "0")}`;
       const name = `${pick(FIRST)} ${pick(LAST)}`;
       const shift = shifts ? "ABCD"[i % 4] : "DAY";
-      const p = add({ id, type: "Person", name, role, clearance, trade: trade || null, shift, employer: role === "contractor" ? "Synthetic Contractor (Pty) Ltd" : "Riverbend Works" }, "SYNTH-HR");
+      const known = KNOWN_AS[name.split(" ")[0]]; // no draw, so the seed's ids and names stay as they were
+      const p = add({ id, type: "Person", name, role, clearance, trade: trade || null, shift, employer: role === "contractor" ? "Synthetic Contractor (Pty) Ltd" : "Riverbend Works", ...(known ? { aliases: known } : {}) }, "SYNTH-HR");
       people.push(p);
     }
   }
@@ -380,9 +388,10 @@ export function generateWorks(seed = 7) {
     add({ id, type: "Shift", crew, start, end, minClass: 4 }, "SYNTH-HR");
   }
 
-  // Presence: night crew D still on site at the clock, plus day maintenance staff arriving
+  // Presence: night crew D still on site at the clock, plus day maintenance staff arriving; checked in before the plant
+  // clock starts (2026-10-14T06:00Z), so Permit Guard, which ignores a presence not yet begun, sees them (fix wave 1, T4)
   let prn = 1;
-  const presence = (personId, zoneId) => add({ id: `PRS-${String(prn++).padStart(3, "0")}`, type: "Presence", personId, zoneId, since: "2026-10-14T18:05:00Z", source: pick(["badge", "rtls", "check-in"]) }, "SYNTH-ACCESS");
+  const presence = (personId, zoneId) => add({ id: `PRS-${String(prn++).padStart(3, "0")}`, type: "Presence", personId, zoneId, since: "2026-10-14T05:50:00Z", source: pick(["badge", "rtls", "check-in"]) }, "SYNTH-ACCESS");
   const zonesForRole = { process_controller: ["Z12", "Z05", "Z04", "Z06"], shift_supervisor: ["Z12"], millwright: ["Z07", "Z01"], fitter: ["Z05", "Z03"], electrician: ["Z10"], instrument_technician: ["Z06", "Z11"], lab_analyst: ["Z11"] };
   for (const p of people) {
     if (p.shift === "D" || (p.shift === "DAY" && zonesForRole[p.role])) presence(p.id, pick(zonesForRole[p.role] || ["Z12"]));
@@ -411,7 +420,7 @@ export function generateWorks(seed = 7) {
   const hlpB = assets.find((a) => a.positionTag === "HLP-B");
   const histWo = wo({ kind: "CM", assetId: hlpA.id, title: "High DE vibration on HLP-A", state: "closed", priority: "P2", assigneeId: millwrights[0].id, planned: "2025-08-04", closed: "2025-08-06", hours: 9 });
   wo({ kind: "CM", assetId: hlpB.id, title: "HLP-B: replaced mechanical seal", state: "closed", priority: "P2", assigneeId: millwrights[2].id, planned: "2026-03-02", closed: "2026-03-03", hours: 6 });
-  wo({ kind: "PM", assetId: hlpB.id, title: "HLP-B: 6-monthly vibration survey", state: "open", priority: "P3", assigneeId: millwrights[0].id, planned: "2026-10-20", hours: 2 });
+  wo({ kind: "PM", assetId: hlpB.id, title: "HLP-B: 6-monthly inspection and overhaul", state: "open", priority: "P3", assigneeId: millwrights[0].id, planned: "2026-10-20", hours: 2 });
   const dp2 = assets.find((a) => a.positionTag === "DP-2");
   wo({ kind: "CM", assetId: dp2.id, title: "DP-2 losing prime intermittently", state: "in_progress", priority: "P2", assigneeId: people.find((p) => p.role === "fitter").id, planned: "2026-10-14", hours: 3 });
 
@@ -425,7 +434,7 @@ export function generateWorks(seed = 7) {
 
   // Permits: RWP-C isolated under an open permit; nothing on HLP-B
   const rwpc = assets.find((a) => a.positionTag === "RWP-C");
-  add({ id: "PTW-0412", type: "Permit", kind: "general", state: "open", assetId: rwpc.id, zoneId: "Z01", holderId: millwrights[3].id, opened: "2026-10-14T07:30:00Z", isolations: [{ point: "MCC-1 feeder 7", state: "applied", appliedBy: millwrights[3].id, verifiedBy: people.find((p) => p.role === "shift_supervisor").id }] }, "APP");
+  add({ id: "PTW-0412", type: "Permit", kind: "general", state: "open", assetId: rwpc.id, zoneId: "Z01", holderId: millwrights[3].id, opened: "2026-10-14T07:30:00Z", isolations: [{ point: "MCC-1 feeder 7", state: "applied", appliedBy: millwrights[3].id, verifiedBy: people.find((p) => p.role === "shift_supervisor").id, verified: true }] }, "APP");
   link("PTW-0412", "COVERS", rwpc.id);
 
   // Lab samples (SANS 241): one turbidity non-compliance without a response
@@ -496,7 +505,7 @@ export function generateWorks(seed = 7) {
   msg("MSG-H04", "CHN-GRP-CL4", "PAR-002", "2026-10-08T17:00:00Z", "Issue: gearbox oil seal leaking on removal", { parsed: { kind: "issue", confidence: 0.9 }, outcome: "recorded" });
   msg("MSG-H05", "CHN-GRP-CL4", "PAR-001", "2026-10-10T16:40:00Z", "Parts delivered today, fitting next week.", progress);
   msg("MSG-H11", `CHN-${millwrights[0].id}`, millwrights[0].id, "2026-10-13T15:30:00Z", "HLP-B DE bearing sounds worn, housing warm to touch.", { parsed: { kind: "observation", confidence: 0.7 }, outcome: "recorded" });
-  msg("MSG-H12", `CHN-${millwrights[0].id}`, "WORKS", "2026-10-13T15:31:00Z", "Logged against HLP-B. Asset Watch has it on alert and the 6-monthly survey is assigned to you.", { inReplyTo: "MSG-H11" });
+  msg("MSG-H12", `CHN-${millwrights[0].id}`, "WORKS", "2026-10-13T15:31:00Z", "Logged against HLP-B. Asset Watch has it on alert and the 6-monthly overhaul is assigned to you.", { inReplyTo: "MSG-H11" });
   [["PCL-H01", "M1", "MSG-H01"], ["PCL-H02", null, "MSG-H02"], ["PCL-H03", "M2", "MSG-H03"], ["PCL-H05", null, "MSG-H05"]].forEach(([id, milestoneId, messageId]) => {
     const m = byId(messageId);
     add({ id, type: "ProgressClaim", projectId: "PRJ-CL4", milestoneId, messageId, by: m.from, at: m.at, text: m.text, evidence: m.media, confirmed: milestoneId === "M1" }, "CHANNEL-STUB");
@@ -531,7 +540,7 @@ export function generateWorks(seed = 7) {
   const partOf = (tag, name) => objects.find((o) => o.type === "Part" && o.id.startsWith(`PRT-${tag}-`) && o.name === name);
   const astOf = (tag) => assets.find((a) => a.positionTag === tag);
   const fitter = people.find((p) => p.role === "fitter");
-  const issue = (id, o) => { add({ id, type: "Issue", partId: null, workOrderId: null, projectId: null, procedureId: null, step: null, evidence: [], assigneeId: null, ...o }, "APP"); if (o.assetId) link(id, "ON", o.assetId); };
+  const issue = (id, o) => { add({ id, type: "Issue", partId: null, workOrderId: null, projectId: null, procedureId: null, step: null, evidence: [], assigneeId: null, ...o }, "APP"); if (o.assetId) link(id, "ON", o.assetId); if (o.projectId) link(id, "IN", o.projectId); }; // IN: as raise_issue links an issue to its project (fix wave 2, U0)
   issue("ISS-H01", { title: "Shaft sleeve scored, no spare sleeve in stores", state: "open", raisedBy: millwrights[2].id, assetId: astOf("HLP-C").id, partId: partOf("HLP-C", "Shaft sleeve").id, procedureId: "PRC-CENTRIFUGAL_PUMP-v3", step: 8, at: "2026-09-22T10:00:00Z" });
   issue("ISS-H02", { title: "SOP step 6 does not say to rig the lifting beam first", state: "triaged", raisedBy: millwrights[1].id, assetId: astOf("RWP-B").id, procedureId: "PRC-CENTRIFUGAL_PUMP-v3", step: 6, at: "2026-08-14T09:00:00Z" });
   issue("ISS-H03", { title: "Gearbox oil seal leaking on removal", state: "in_work", raisedBy: "PAR-002", assetId: cl4.id, projectId: "PRJ-CL4", assigneeId: "P-004", at: "2026-10-08T17:00:00Z" });
@@ -563,6 +572,9 @@ export function generateWorks(seed = 7) {
     add({ id: `CHN-${id}`, type: "Channel", kind: "whatsapp", address: `+27 60 000 ${1000 + people.length + i}`, personId: id, members: [id], audience: [id], noticePosted: true }, "CHANNEL-STUB");
     link(`CHN-${id}`, "CHANNEL_OF", id);
   });
+  // NOVATEK's forward-deployed engineer: not a plant employee, so no channel, shift or line manager (P-046 is the Odoo emulator's retired millwright)
+  add({ id: "P-047", type: "Person", name: "Sandile Mahlaba", role: "forward_deployed_engineer", clearance: "engineer", trade: null, shift: null, employer: "NOVATEK LLC", orgId: "ORG-NOVATEK", supervisorId: null }, "SYNTH-HR");
+  comp("P-047", "c-author", 1, "2028-12-31");
   // IT's connector catalogue (agents design §7): per connector and operation, the roles that may use it, the most an
   // agent may do with it, and whether one IT administrator must sign it off per role first
   const ALL = ["*"], line = (op, action, roles, maxLevel, itSignOff = false) => ({ op, action, roles, maxLevel, itSignOff, signedOff: {} });
@@ -599,6 +611,20 @@ export function generateWorks(seed = 7) {
     add({ id, type: "Proposal", action: "start_sampling_round", params: { detectionId: `GEO-H${i + 1}` }, actorId: "Geo Watch", actorKind: "agent", runId: null, assetId: null, evidence: [], risk: null, state: "approved",
       created: new Date(created).toISOString(), resolvedBy: cSup.id, resolvedAt: new Date(created + wait * 60000).toISOString(), zoneId: null, audience: null }, "APP");
   });
+  // two plant weeks of Process Watch backwash proposals on the rapid gravity filters (adaptive agent fleet demo): six held as
+  // not needed yet, four fired. Fixed values; "seeded" keeps them out of demotion. Recorded with no Decision (resolve would link one).
+  const pcs = people.filter((p) => p.role === "process_controller");
+  [[0.35, 0], [0.36, 1], [0.37, 2], [0.45, 3], [0.38, 4], [0.52, 5], [0.40, 6], [0.61, 7], [0.41, 8], [0.70, 9]].forEach(([risk, k], i) => {
+    const n = String(i + 1).padStart(2, "0"), id = `PRP-PW-H${n}`, tag = `F0${(i % 8) + 1}`, hold = risk < 0.42;
+    const created = `2026-10-${String(1 + i + (i > 6 ? 2 : 0)).padStart(2, "0")}T09:00:00Z`, resolvedAt = `${created.slice(0, 11)}09:20:00Z`;
+    const by = hold ? (i === 4 ? sups[1] : pcs[k % pcs.length]).id : pcs[(k + 3) % pcs.length].id;
+    add({ id, type: "Proposal", action: "request_setpoint_change", params: { targetId: `POS-${tag}`, setpoint: "initiate backwash", value: "now", assetId: `AST-FLT-${tag}` }, actorId: "Process Watch", actorKind: "agent", runId: null, assetId: `AST-FLT-${tag}`,
+      evidence: [`SEN-${tag}-turb`], risk: null, snapshot: { filter: tag, risk, hoursToLimit: hold ? 9 : 4 }, releaseId: "AGR-process-watch-v1", seeded: true, state: hold ? "rejected" : "approved", created, resolvedBy: by, resolvedAt, zoneId: "Z05", audience: null }, "APP");
+    if (!hold) return;
+    add({ id: `FBK-PW-H${n}`, type: "Feedback", targetId: id, runId: null, verdict: "reject", comment: "Not needed yet: headloss still low", authorId: by, at: resolvedAt, reasonCode: "not-needed-yet" }, "APP");
+    link(`FBK-PW-H${n}`, "ON", id);
+    add({ id: `LEV-PW-H${n}`, type: "LearnedEval", agent: "Process Watch", case: { action: "request_setpoint_change", params: { targetId: `POS-${tag}`, setpoint: "initiate backwash", value: "now", assetId: `AST-FLT-${tag}` } }, expect: "not request_setpoint_change", reason: "Not needed yet: headloss still low", reasonCode: "not-needed-yet", snapshot: { filter: tag, risk, hoursToLimit: 9 }, releaseId: "AGR-process-watch-v1", from: id, at: resolvedAt }, "APP");
+  });
   // the supplier queries waiting on the clerk; the bank-change one is the invoice in the accounts inbox (connectors)
   [["new bank details on a resent invoice", "2026-09-26T10:00:00Z"], ["credit note missing for returned bearings", "2026-09-29T09:00:00Z"], ["statement does not reconcile for September", "2026-10-02T11:30:00Z"], ["VAT number missing on invoice", "2026-10-06T14:00:00Z"]].forEach(([what, at], i) =>
     add({ id: `ISS-A${String(i + 1).padStart(2, "0")}`, type: "Issue", title: `Supplier query: ${what}`, state: "open", raisedBy: "P-043", assetId: null, partId: null, workOrderId: null, projectId: null, procedureId: null, step: null, evidence: [], assigneeId: "P-043", audience: ["P-043", "P-044"], at }, "APP"));
@@ -620,7 +646,7 @@ export function generateWorks(seed = 7) {
       sourceRefs: [{ kind: "m365.files", id: "ATT-ENG-01", title: "owner spec rev B", at: "2026-03-02", authorId: null }], confirmedBy: "P-001", confirmedAt: "2026-03-05T09:00:00Z", reason: "Owner specification revision B",
       history: [{ version: 1, lo: 100, hi: 140, target: null, sourceRefs: [sop("dosing_pump")], ...fromSop }] }, "SYNTH-DOCS");
   }
-  [["ORG-OWNER", "Riverbend Water Board", "owner"], ["ORG-SYNCON", "Synthetic Contractor (Pty) Ltd", "contractor"], ["ORG-DOSATEC", "Dosatec", "oem"]]
+  [["ORG-OWNER", "Riverbend Water Board", "owner"], ["ORG-SYNCON", "Synthetic Contractor (Pty) Ltd", "contractor"], ["ORG-DOSATEC", "Dosatec", "oem"], ["ORG-NOVATEK", "NOVATEK LLC", "vendor"]]
     .forEach(([id, name, kind]) => add({ id, type: "Organisation", name, kind }, "SYNTH-ERP"));
   const dp1 = astOf("DP-1"), dp2a = astOf("DP-2");
   add({ id: "PRJ-H2025-DOSE", type: "Project", title: "Coagulant dosing upgrade", kind: "contract", state: "closed", start: "2025-04-01", end: "2025-07-31", ownerId: "P-004",

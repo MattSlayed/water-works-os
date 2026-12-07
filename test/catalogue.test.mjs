@@ -11,9 +11,9 @@ const as = (s, id) => ({ kind: "person", id, clearance: s.ont.get(id).clearance 
 const act = (s, by, action, params) => s.actions.invoke({ action, params, actor: as(s, by) });
 const FILES = { kind: "m365.files", op: "write", role: "accounts_clerk", level: "act" };
 
-test("45 people; the first 42 are unchanged; the IT administrator is flagged", () => {
+test("46 people (the NOVATEK engineer last); the first 42 are unchanged; the IT administrator is flagged", () => {
   const s = createSystem(), people = s.ont.list("Person");
-  assert.equal(people.length, 45);
+  assert.equal(people.length, 46);
   assert.deepEqual(people.slice(0, 42).map(({ id, name, role, clearance }) => [id, name, role, clearance]), PEOPLE_42);
   assert.deepEqual(["P-043", "P-044", "P-045"].map((id) => [s.ont.get(id).name, s.ont.get(id).role, s.ont.get(id).clearance]),
     [["Lerato Khumalo", "accounts_clerk", "operator"], ["Thandi Mokoena", "finance_officer", "supervisor"], ["Ayanda Mthembu", "it_admin", "operator"]]);

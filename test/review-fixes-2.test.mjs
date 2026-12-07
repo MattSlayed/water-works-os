@@ -7,9 +7,9 @@ const as = (sys, id) => ({ kind: "person", id, clearance: sys.ont.get(id).cleara
 const setup = () => {
   const sys = createSystem({ seed: 7 });
   const hlpb = sys.ont.list("Asset", (a) => a.positionTag === "HLP-B")[0];
-  const survey = sys.ont.list("WorkOrder", (w) => w.title === "HLP-B: 6-monthly vibration survey")[0];
+  const survey = sys.ont.list("WorkOrder", (w) => w.title === "HLP-B: 6-monthly inspection and overhaul")[0];
   const act = (action, params, who = "P-028") => sys.actions.invoke({ action, params, actor: as(sys, who) });
-  const permit = () => { const p = act("open_permit", { assetId: hlpb.id, kind: "general", holderId: "P-028" }, "P-009"); act("record_isolation", { permitId: p.decision.objects[0], point: "x" }, "P-009"); };
+  const permit = () => { const p = act("open_permit", { assetId: hlpb.id, kind: "general", holderId: "P-028" }, "P-009"); act("record_isolation", { permitId: p.decision.objects[0], point: "x" }, "P-009"); act("verify_isolation", { permitId: p.decision.objects[0], point: "x" }, "P-008"); };
   const say = (text, ch = "CHN-P-028", from = "P-028") => sys.channels.inbound(ch, from, { text });
   const finishJob = async () => { permit(); await say("start"); for (let n = 1; n <= 11; n++) await say({ 7: "done 110.02", 8: "done 64.98", 10: "done 0.5" }[n] || "done"); };
   return { sys, hlpb, survey, act, permit, say, finishJob };
@@ -22,7 +22,7 @@ test("#1: a procedure edit derives locks, readings and parts from each step's te
   assert.equal(t.act("propose_procedure_version", { procedureId: "PRC-CENTRIFUGAL_PUMP-v3", steps: [{ text: "Walk down the pump and look for leaks" }, ...texts, { text: "Hand back the permit to work and sign off" }], reason: "r" }, "P-002").status, "done");
   const v4 = t.sys.ont.get("PRC-CENTRIFUGAL_PUMP-v4");
   const by = (txt) => v4.steps.find((s) => s.text.startsWith(txt));
-  assert.equal(by("Confirm the permit to work").requires.permit, true);
+  assert.equal(by("Stop the pump, then confirm the permit to work").requires.permit, true);
   assert.equal(by("Record DE and NDE vibration").requires.permit, false);
   assert.equal(by("Measure the DE bearing housing bore").requires.reading.partName, "Bearing housing");
   assert.equal(by("Inspect the shaft sleeve").requires.reading.partName, "Shaft sleeve");
@@ -56,7 +56,7 @@ test("#2: 'no' to the note question still brings the job card; 'ok …' is the n
   await c.finishJob();
   const st = await c.say("start");
   assert.equal(c.sys.ont.list("KnowledgeNote", (n) => n.text === "start").length, 0);
-  assert.match(st.replies[0].text, /No open job/);
+  assert.match(st.replies[0].text, /You are on .*\(EXE-PRJ-1\)/); // no open work order left; P-028's project job is still on (fix wave 3, V1)
   assert.equal(c.sys.ont.list("Draft", (d) => d.kind === "job-card").length, 1);
 });
 
@@ -135,7 +135,10 @@ test("#21: a run that read someone's private records is visible only to that aud
 test("#22: only the person who acted, or a supervisor, reverses a decision", () => {
   const t = setup();
   const d = t.act("start_execution", { workOrderId: t.survey.id, personId: "P-028" }).decision.id;
-  assert.match(t.sys.actions.reverse(d, as(t.sys, "P-029")).reason, /person who did it or a supervisor/);
+  // a job's decision is seen as the job is (fix wave 1, T1): another technician does not even see it
+  assert.match(t.sys.actions.reverse(d, as(t.sys, "P-029")).reason, /decision not found/);
+  const issue = t.act("raise_issue", { title: "guard loose", assetId: t.hlpb.id }).decision.id;
+  assert.match(t.sys.actions.reverse(issue, as(t.sys, "P-029")).reason, /person who did it or a supervisor/);
   assert.equal(t.sys.actions.reverse(d, as(t.sys, "P-009")).status, "done");
 });
 

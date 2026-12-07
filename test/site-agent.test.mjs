@@ -3,12 +3,12 @@ import assert from "node:assert/strict";
 import { createSystem } from "../src/system.mjs";
 import { createServer } from "../src/server.mjs";
 import { readFileSync } from "node:fs";
-import { createSiteAgent, plantFocus } from "../src/site-agent.mjs";
+import { createSiteAgent, plantFocus, citationsIn } from "../src/site-agent.mjs";
 import { MODEL } from "../src/llm.mjs";
 import { createKgTools } from "../src/kg/tools.mjs";
 import { createMemoryBackend } from "../src/kg/backend-memory.mjs";
 
-for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WWOS_LLM"]) delete process.env[k]; // the alert brief, never a live call
+for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WWOS_LLM", "WWOS_LLM_PROVIDER"]) delete process.env[k]; // the alert brief, never a live call
 
 const sys = createSystem({ seed: 7 });
 const as = (id) => ({ id, clearance: sys.ont.get(id).clearance });
@@ -206,6 +206,41 @@ test("site agent: every answer is written back as an Answer citing its sources, 
   assert.ok(!JSON.stringify(a).includes("P-001") && !JSON.stringify(a).includes("reservoir 2 status"), "never the asker or the question");
   assert.deepEqual(s.ont.links(a.id, { rel: "CITES", dir: "out" }).map((l) => l.to).sort(), [...new Set(r.citations.map((c) => c.id.split(/[@#]/)[0]))].sort());
   assert.deepEqual(r.sources.map((x) => [x.n, x.id]), r.citations.map((c, k) => [k + 1, c.id]));
-  assert.deepEqual(r.sources.map((x) => [x.id.split("@")[0], x.status]), [["PRJ-RES2", "red"], ["PTW-PRJ-2", "red"], ["SEN-RAW-turb", "none"]]);
+  assert.deepEqual(r.sources.map((x) => [x.id.split("@")[0], x.status]), [["PRJ-RES2", "red"], ["PTW-PRJ-2", "red"], ["SEN-RAW-turb", "green"]]); // inside its alarm band (fix wave 3, V4, D-5)
   assert.equal(s.ont.view({ id: "P-028", clearance: "technician" }).get(a.id), null);
+});
+
+test("site agent on a board: the preface goes before the question, nothing is recorded, and the prompt knows boards", async () => {
+  const calls = [], client = { beta: { messages: { create: async (req) => { calls.push(req); return { stop_reason: "end_turn", content: [{ type: "text", text: "Check intake [SEN-RAW-turb]." }] }; } } } };
+  const n0 = [sys.ont.list("Answer").length, sys.ont.list("ProjectSnapshot").length];
+  const r = await createSiteAgent({ ont: sys.ont, tel: sys.tel, tools: [], client }).ask({ question: "What next?", viewer: { id: null, clearance: "technician" }, preface: "Board ZEBRA-PREFACE", record: false });
+  assert.equal(calls[0].messages[0].content, "Board ZEBRA-PREFACE\n\nQuestion: What next?");
+  assert.match(calls[0].system, /a conclusion is what the people on that board decided/);
+  assert.deepEqual([r.citations.map((c) => c.id), r.answerId, r.sources], [["SEN-RAW-turb"], undefined, undefined]);
+  const off = await createSiteAgent({ ont: sys.ont, tel: sys.tel, tools: [] }).ask({ question: "turbidity?", viewer: { id: null, clearance: "technician" }, record: false });
+  assert.equal(off.model, false);
+  assert.deepEqual([sys.ont.list("Answer").length, sys.ont.list("ProjectSnapshot").length], n0);
+});
+
+test("on a board the Site Agent may put cards with its reply; the tool says only how many it noted", async () => {
+  const calls = [], replies = [
+    { stop_reason: "tool_use", content: [{ type: "tool_use", id: "p1", name: "put_on_board", input: { cards: [
+      { kind: "trend", ids: ["SEN-RAW-turb"], window: "7d", extra: 1 }, { kind: "record", ids: ["NOPE-1"] }, { kind: "doc", text: "x" }, { kind: "spec", ids: ["AST-85704"] }, { kind: "figure", ids: ["AST-85704"] }] } }] },
+    { stop_reason: "end_turn", content: [{ type: "text", text: "A week of turbidity is on the board [SEN-RAW-turb]." }] }];
+  const fake = (rs) => ({ beta: { messages: { create: async (req) => { calls.push(structuredClone(req)); return rs[Math.min(calls.length - 1, rs.length - 1)]; } } } });
+  const viewer = { id: null, clearance: "technician" };
+  const r = await createSiteAgent({ ont: sys.ont, tel: sys.tel, tools: [], client: fake(replies) }).ask({ question: "Chart turbidity", viewer, preface: "Board X", record: false, propose: true });
+  assert.ok(calls[0].tools.some((t) => t.name === "put_on_board"));
+  assert.match(calls[0].system, /you may also call put_on_board/);
+  assert.equal(calls[1].messages.at(-1).content[0].content, "Noted 4 cards; the board checks each at its level and places them after your reply.");
+  assert.deepEqual(r.proposals, [{ kind: "trend", ids: ["SEN-RAW-turb"], window: "7d" }, { kind: "record", ids: ["NOPE-1"] }, { kind: "doc", text: "x" }, { kind: "spec", ids: ["AST-85704"] }]);
+  calls.length = 0;
+  const plain = await createSiteAgent({ ont: sys.ont, tel: sys.tel, tools: [], client: fake([replies[1]]) }).ask({ question: "q", viewer, record: false });
+  assert.ok(!calls[0].tools.some((t) => t.name === "put_on_board") && !/put_on_board/.test(calls[0].system));
+  assert.equal(plain.proposals, undefined);
+});
+
+test("site agent: citationsIn keeps visible, non-person cites, labelled", () => {
+  const view = sys.ont.view(tech);
+  assert.deepEqual(citationsIn(view, "[SEN-RAW-turb] [NOPE] [P-008] [SEN-RAW-turb]").map((c) => c.id), ["SEN-RAW-turb"]);
 });

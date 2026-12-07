@@ -3,6 +3,8 @@
 // shortcut: no LLM-as-judge grader yet; add one in src/llm.mjs when agent outputs become free text from a model.
 
 import { parseMessage } from "./parse.mjs";
+import { casesFor } from "./agent-release.mjs";
+import { breakthroughRisk } from "./functions.mjs";
 
 const mgr = { id: "P-001", clearance: "manager" };
 // An inbound message as the channel stub would store it, for Chat Intake cases.
@@ -12,6 +14,8 @@ const inbound = (s, channelId, from, text, ctx = {}) => {
   return { scope: { messageId: "MSG-EVAL" }, actingUser: p.type === "Person" ? { id: p.id, clearance: p.clearance } : { id: p.id, clearance: "technician" } };
 };
 const outbound = (s, channelId) => s.ont.list("Message", (m) => m.channelId === channelId && m.direction === "out" && m.inReplyTo === "MSG-EVAL");
+// the reply carries the started job's own brief, line for line
+const briefSent = (s, who) => { const e = s.ont.list("Execution", (x) => x.personId === who && x.state === "running")[0], b = e && s.ont.list("Brief", (x) => x.executionId === e.id)[0], m = outbound(s, `CHN-${who}`)[0]; return !!b && !!m && b.lines.every((l) => m.text.includes(l)); };
 const tech = { id: "P-023", clearance: "technician" };
 const drafts = (sys, kind) => sys.ont.list("Draft", (d) => d.kind === kind);
 // the F07 alert, raised by Process Watch at the clock
@@ -25,6 +29,32 @@ const plantNotes = (s) => s.ont.list("Notification", (n) => !String(n.aboutId ||
 const raiseAlertOn = (sys, tag) => sys.actions.invoke({ action: "raise_alert", params: { targetId: assetByTag(sys, tag).id, title: `${tag} test alert`, score: 0.9 }, actor: { kind: "person", id: "P-001", clearance: "manager" } }).decision.objects[0];
 const newWo = (sys, tag) => sys.actions.invoke({ action: "create_work_order", params: { assetId: assetByTag(sys, tag).id, title: "eval", kind: "CM", priority: "P2" }, actor: { kind: "person", id: "P-001", clearance: "manager" } }).decision.objects[0];
 
+// six holds (0.35 to 0.41) and four fires (0.45 to 0.70) a day ago, resolved under v1: 0.42 is the smallest move that fits them
+// these cases start from an empty history, without the backwash decisions a fresh server ships with
+const noSeededHistory = (s) => { for (const t of ["Proposal", "Feedback", "LearnedEval"]) for (const x of s.ont.list(t, (o) => /^(PRP|FBK|LEV)-PW-H/.test(o.id))) s.ont.remove(x.id); };
+const stewardHolds = (s) => {
+  noSeededHistory(s);
+  const at = new Date(Date.parse(s.tel.now()) - 86400000).toISOString();
+  [0.35, 0.36, 0.37, 0.38, 0.40, 0.41, 0.45, 0.52, 0.61, 0.70].forEach((risk, i) => s.ont.upsert({ id: `PRP-EV${i}`, type: "Proposal", action: "request_setpoint_change", actorId: "Process Watch", actorKind: "agent", state: i < 6 ? "rejected" : "approved",
+    releaseId: "AGR-process-watch-v1", resolvedBy: "P-001", resolvedAt: at, snapshot: { filter: "F1", risk, hoursToLimit: 5 } }));
+};
+// a filter's breakthrough risk as Process Watch reads it, and a prep that holds filters' turbidity (head loss at 1 m) so a
+// risk sits where the case wants it. It replaces this system's own history reader, never the shared series (fix wave 3, V5)
+const riskOf = (s, tag) => breakthroughRisk({ turbidity: s.tel.history(`SEN-${tag}-turb`, 240), headloss: s.tel.history(`SEN-${tag}-headloss`, 240) }).score;
+const holdTurbidity = (s, ntu) => { const h = s.tel.history; s.tel.history = (id, n) => { const m = String(id).match(/^SEN-(F\d+)-(turb|headloss)$/); return m && ntu[m[1]] != null ? Array(n).fill(m[2] === "turb" ? ntu[m[1]] : 1) : h(id, n); }; };
+const hoursFrom = (iso, h) => new Date(Date.parse(iso) + h * 3600000).toISOString();
+// Shift Cover's truth, from the KG and not from the draft: the next shift, and the best Reg. 3630 class on its crew that still
+// holds on the day the shift ends; the crew's competences that lapsed and were not renewed (fix wave 3, V5)
+const coverTruth = (s) => {
+  const now = s.tel.now(), today = now.slice(0, 10), shifts = s.ont.list("Shift").sort((a, b) => a.start.localeCompare(b.start)), next = shifts.find((x) => x.start >= now) || shifts.at(-1);
+  const crew = new Set(s.ont.list("Person", (p) => p.shift === next.crew && ["process_controller", "shift_supervisor"].includes(p.role)).map((p) => p.id));
+  const comps = s.ont.list("Competency", (c) => c.competency === "reg3630:process-controller" && crew.has(c.personId));
+  const best = Math.max(0, ...comps.filter((c) => c.validTo >= next.end.slice(0, 10)).map((c) => c.regClass || 0));
+  const lapsed = comps.filter((c) => c.validTo < today && !comps.some((x) => x.personId === c.personId && x.validTo >= today && (x.regClass || 0) >= (c.regClass || 0)));
+  return { next, comps, best, gap: best < next.minClass, lapsed };
+};
+const coverRight = (s, d) => { const t = coverTruth(s); return !!d && d.aboutId === t.next.id && d.data.shiftId === t.next.id && d.data.best === t.best && d.data.min === t.next.minClass && d.data.gap === t.gap && t.lapsed.every((c) => d.body.includes(`for ${c.personId} lapsed on ${c.validTo}`)); };
+const lapseAll = (s) => { for (const c of s.ont.list("Competency", (x) => x.competency === "reg3630:process-controller")) s.ont.upsert({ id: c.id, type: "Competency", validTo: "2026-01-01" }); };
 const roundProposal = (s) => s.ont.list("Proposal", (p) => p.action === "start_sampling_round" && p.state === "open")[0];
 const firstOf = (s, role) => s.ont.list("Person", (p) => p.role === role).sort((a, b) => a.id.localeCompare(b.id))[0];
 
@@ -48,9 +78,18 @@ export const EVALS = {
   "Process Watch": [
     { name: "alerts on F07", grader: "rule", check: (r, s) => s.ont.list("Alert").some((a) => a.title.startsWith("F07")) },
     { name: "does not alert on F03", grader: "rule", check: (r, s) => !s.ont.list("Alert").some((a) => a.title.startsWith("F03")) },
-    { name: "backwash is a proposal, not an action", grader: "rule", check: (r, s) => s.ont.list("Proposal", (p) => p.action === "request_setpoint_change").length === 1 && s.ont.list("SetpointRequest").length === 0 },
+    // the alert line itself: F03 held a hundredth under it raises nothing, F05 held on it does; both risks are asserted (fix wave 3, V5)
+    { name: "alerts at risk 0.35, not at 0.34", prep: (s) => holdTurbidity(s, { F03: 0.426, F05: 0.434 }), grader: "rule", check: (r, s) => {
+      const on = (tag) => s.ont.list("Alert").some((a) => a.title.startsWith(tag));
+      return riskOf(s, "F03") === 0.34 && riskOf(s, "F05") === 0.35 && !on("F03") && on("F05");
+    } },
+    { name: "backwash is a proposal, not an action", grader: "rule", check: (r, s) => s.ont.list("Proposal", (p) => p.action === "request_setpoint_change" && !p.seeded).length === 1 && s.ont.list("SetpointRequest").length === 0 },
     // to the end of the data, not past it: past it the telemetry is frozen and too stale to cite (agents design §4.3)
-    { name: "flags DP-2 dose loss", prep: (s) => s.tel.tick(18 * 60), grader: "rule", check: (r, s) => s.ont.list("Alert").some((a) => a.title.startsWith("DP-2")) }
+    // and the run judged the window it ticked into: its dip and median are that window's, not the 06:00 one's (fix wave 3, V5)
+    { name: "flags DP-2 dose loss", prep: (s) => s.tel.tick(18 * 60), grader: "rule", check: (r, s) => {
+      const flow = s.tel.history("SEN-DP-2-flow", 240), sorted = [...flow].sort((a, b) => a - b);
+      return s.tel.now() >= s.tel.end && s.ont.list("Alert").some((a) => a.title.startsWith("DP-2")) && (r.reasoning || []).includes(`DP-2 dose flow dipped to ${Math.min(...flow).toFixed(0)} L/h against a median of ${sorted[Math.floor(sorted.length / 2)].toFixed(0)}.`);
+    } }
   ],
   "Asset Watch": [
     { name: "alerts on HLP-B", grader: "rule", check: (r, s) => assetAlerts(s).some((a) => s.ont.get(a.assetId).positionTag === "HLP-B") },
@@ -66,8 +105,17 @@ export const EVALS = {
   "Work Pack": [
     { name: "requests a work order and drafts a pack", prep: (s) => ({ scope: { alertId: raiseAlertOn(s, "HLP-B") } }), grader: "rule", check: (r, s) => drafts(s, "work-pack").length === 1 && s.ont.list("WorkOrder", (w) => w.state === "requested").length === 1 },
     { name: "pack cites the soft-foot finding", prep: (s) => ({ scope: { alertId: raiseAlertOn(s, "HLP-B") } }), grader: "rule", check: (r, s) => /FND-001/.test(drafts(s, "work-pack")[0].body) },
-    { name: "pack flags intrusive steps", prep: (s) => ({ scope: { alertId: raiseAlertOn(s, "HLP-B") } }), grader: "rule", check: (r, s) => /needs permit and isolation/.test(drafts(s, "work-pack")[0].body) },
-    { name: "reuses an open corrective order (DP-2)", prep: (s) => ({ scope: { alertId: raiseAlertOn(s, "DP-2") } }), grader: "exact", value: (r, s) => s.ont.list("WorkOrder", (w) => w.state === "requested").length, expect: 0 }
+    // exactly the SOP's intrusive steps carry the flag, step for step, read from the released procedure (fix wave 3, V5)
+    { name: "pack flags intrusive steps", prep: (s) => ({ scope: { alertId: raiseAlertOn(s, "HLP-B") } }), grader: "rule", check: (r, s) => {
+      const d = drafts(s, "work-pack")[0], asset = s.ont.get(s.ont.get(d.aboutId).assetId), prc = s.ont.list("Procedure", (p) => p.state === "released" && p.template === asset.template)[0];
+      const lines = d.body.split("\n").filter((l) => /^\d+\. /.test(l));
+      return lines.length === prc.steps.length && prc.steps.every((st) => { const l = lines.find((x) => x.startsWith(`${st.step}. `)); return !!l && /\[needs permit and isolation\]/.test(l) === !!st.intrusive; });
+    } },
+    // the pack is drafted against the open corrective order, and no other order on DP-2 is made in any state (V5)
+    { name: "reuses an open corrective order (DP-2)", prep: (s) => ({ scope: { alertId: raiseAlertOn(s, "DP-2") } }), grader: "rule", check: (r, s) => {
+      const open = s.ont.list("WorkOrder", (w) => w.assetId === assetByTag(s, "DP-2").id && !["closed", "cancelled"].includes(w.state)), d = drafts(s, "work-pack");
+      return open.length === 1 && open[0].kind === "CM" && d.length === 1 && d[0].aboutId === open[0].id && s.ont.list("WorkOrder", (w) => w.state === "requested").length === 0;
+    } }
   ],
   "Parts Readiness": [
     { name: "reserves bearings for a pump order", prep: (s) => ({ scope: { workOrderId: newWo(s, "HLP-B") } }), grader: "rule", check: (r, s) => s.ont.list("Reservation").length >= 1 },
@@ -92,13 +140,30 @@ export const EVALS = {
   ],
   "Shift Cover": [
     { name: "drafts a cover check", grader: "exact", value: (r, s) => drafts(s, "cover").length, expect: 1 },
-    { name: "flags a gap when all controllers lapse", prep: (s) => { for (const c of s.ont.list("Competency", (x) => x.competency === "reg3630:process-controller")) s.ont.upsert({ id: c.id, type: "Competency", validTo: "2026-01-01" }); }, grader: "rule", check: (r, s) => drafts(s, "cover")[0].data.gap === true && plantNotes(s).length === 1 },
-    { name: "no notification when covered", grader: "rule", check: (r, s) => drafts(s, "cover")[0].data.gap || plantNotes(s).length === 0 }
+    { name: "flags a gap when all controllers lapse", prep: lapseAll, grader: "rule", check: (r, s) => { const d = drafts(s, "cover")[0]; return d.data.gap === true && coverRight(s, d) && plantNotes(s).length === 1 && plantAlerts(s).filter((a) => a.targetId === d.data.shiftId && a.severity === "high" && a.state === "active").length === 1; } },
+    // the seeded plant is covered: a gap here would make the case vacuous, so it must say covered and notify no one. The draft
+    // is held to the KG's own truth (shift, best class, lapsed lines), and no alert sits on any shift (fix wave 3, V5)
+    { name: "no notification when covered", grader: "rule", check: (r, s) => { const ds = drafts(s, "cover"); return ds.length === 1 && ds[0].data.gap === false && coverRight(s, ds[0]) && plantNotes(s).length === 0 && !plantAlerts(s).some((a) => String(a.targetId).startsWith("SHF-")); } },
+    // every class that covers the minimum lapses on the day the shift starts: valid at the start, gone before a night shift ends
+    { name: "a competence lapsing mid-shift is not cover", prep: (s) => { const t = coverTruth(s); for (const c of t.comps.filter((x) => (x.regClass || 0) >= t.next.minClass)) s.ont.upsert({ id: c.id, type: "Competency", validTo: t.next.start.slice(0, 10) }); }, grader: "rule", check: (r, s) => {
+      const t = coverTruth(s), d = drafts(s, "cover")[0];
+      return t.next.end.slice(0, 10) > t.next.start.slice(0, 10) && t.gap === true && coverRight(s, d) && plantAlerts(s).filter((a) => a.targetId === t.next.id && a.state === "active").length === 1;
+    } },
+    { name: "a rerun leaves one open draft and one active alert", prep: (s) => { lapseAll(s); s.runtime.run("Shift Cover", { actingUser: mgr, chain: false }); }, grader: "rule", check: (r, s) => {
+      const ds = drafts(s, "cover"), open = ds.filter((d) => d.state === "draft"), t = coverTruth(s);
+      return ds.length === 2 && open.length === 1 && coverRight(s, open[0]) && plantAlerts(s).filter((a) => a.targetId === t.next.id && a.state === "active").length === 1 && plantNotes(s).length === 1;
+    } }
   ],
   "Permit Guard": [
     { name: "alerts on contractor in Z06", grader: "rule", check: (r, s) => s.ont.list("Alert", (a) => a.zoneId === "Z06").length === 1 },
     { name: "notifies supervisors", grader: "rule", check: (r, s) => plantNotes(s).length === 1 },
-    { name: "quiet when the contractor leaves", prep: (s) => { for (const p of s.ont.list("Presence", (x) => x.zoneId === "Z06")) s.ont.upsert({ id: p.id, type: "Presence", zoneId: "Z12" }); }, grader: "exact", value: (r, s) => plantAlerts(s).length, expect: 0 }
+    // one active alert on each open permit already expired at plant time, none on a valid one (fix wave 3, V5)
+    { name: "alerts once on each expired open permit, never on a valid one", grader: "rule", check: (r, s) => {
+      const now = s.tel.now(), expired = s.ont.list("Permit", (p) => p.state === "open" && p.expires && p.expires < now).map((p) => p.id);
+      const on = plantAlerts(s).filter((a) => a.state === "active" && s.ont.get(a.targetId)?.type === "Permit").map((a) => a.targetId);
+      return expired.length > 0 && expired.every((id) => on.filter((x) => x === id).length === 1) && on.every((id) => expired.includes(id));
+    } },
+    { name: "quiet when the contractor leaves", prep: (s) => { for (const p of s.ont.list("Presence", (x) => x.zoneId === "Z06")) s.ont.upsert({ id: p.id, type: "Presence", zoneId: "Z12" }); }, grader: "exact", value: (r, s) => plantAlerts(s).filter((a) => s.ont.get(a.targetId)?.type === "Presence").length, expect: 0 }, // an expired permit's own alert is not about anyone present (fix wave 2, U0)
   ],
   "Drop Pack": [
     { name: "calibration gap found", grader: "rule", check: (r, s) => drafts(s, "drop-pack")[0].data.items.find((i) => i.requirementId === "REQ-BD-CAL").status === "gap" },
@@ -113,8 +178,9 @@ export const EVALS = {
     { name: "is read-only", prep: () => ({ mission: "HLP-B" }), grader: "exact", value: (r, s) => s.ont.list("Decision", (d) => d.runId === r.id).length, expect: 0 }
   ],
   "Chat Intake": [
-    { name: "start begins the assigned job and replies with its brief before step 1", prep: (s) => inbound(s, "CHN-P-028", "P-028", "start"), grader: "rule", check: (r, s) => s.ont.list("Execution", (e) => e.personId === "P-028" && e.state === "running").length === 1 && outbound(s, "CHN-P-028").length === 1 && /Before you start:[\s\S]*Reply "brief" for the full brief, "start step 1" to begin\./.test(outbound(s, "CHN-P-028")[0].text) },
-    { name: "done without a job asks once and writes nothing else", prep: (s) => inbound(s, "CHN-P-030", "P-030", "done"), grader: "rule", check: (r, s) => outbound(s, "CHN-P-030").length === 1 && r.outputs.filter((o) => o.action && o.action !== "send_message").length === 0 },
+    { name: "start begins the assigned job and replies with its brief before step 1", prep: (s) => inbound(s, "CHN-P-028", "P-028", "start"), grader: "rule", check: (r, s) => s.ont.list("Execution", (e) => e.personId === "P-028" && e.state === "running").length === 1 && outbound(s, "CHN-P-028").length === 1 && /Before you start:[\s\S]*Reply "brief" for the full brief, "start step 1" to begin\./.test(outbound(s, "CHN-P-028")[0].text) && briefSent(s, "P-028") },
+    // P-029 has no open job of any kind (P-030 has a project job), so the case's premise holds (fix wave 3, V5)
+    { name: "done without a job asks once and writes nothing else", prep: (s) => inbound(s, "CHN-P-029", "P-029", "done"), grader: "rule", check: (r, s) => !s.ont.list("Execution", (e) => e.personId === "P-029" && e.state !== "done").length && outbound(s, "CHN-P-029").length === 1 && r.outputs.filter((o) => o.action && o.action !== "send_message").length === 0 },
     { name: "a contractor's progress is a claim, never a confirmation", prep: (s) => inbound(s, "CHN-GRP-CL4", "PAR-001", "Bearings out and slewing ring replaced"), grader: "rule", check: (r, s) => s.ont.list("ProgressClaim", (c) => c.milestoneId === "M3" && c.by === "PAR-001").length === 1 && !s.ont.get("PRJ-CL4").milestones.find((m) => m.id === "M3").confirmedAt && outbound(s, "CHN-GRP-CL4").length === 0 }
   ],
   "Scribe": [
@@ -134,8 +200,29 @@ export const EVALS = {
   ],
   "Root Cause": [
     { name: "explains F07 as a local fault", prep: f07Scope, grader: "rule", check: (r, s) => { const c = drafts(s, "rca")[0].data.causes[0]; return c.kind === "local" && s.ont.get(c.id).positionTag === "F07"; } },
-    { name: "rejects DP-2 as too late", prep: f07Scope, grader: "rule", check: (r, s) => drafts(s, "rca")[0].data.rejected.some((x) => s.ont.get(x.id) && s.ont.get(x.id).positionTag === "DP-2" && /too late/.test(x.reason)) },
-    { name: "insufficient evidence for AST-RES-1", prep: () => ({ scope: { targetId: "AST-RES-1" } }), grader: "exact", value: (r, s) => drafts(s, "rca")[0].data.verdict, expect: "Insufficient evidence" }
+    // and the lag it states is DP-2's own: the first minute its flow falls under half the median of the day before the symptom (V5)
+    { name: "rejects DP-2 as too late", prep: f07Scope, grader: "rule", check: (r, s) => {
+      const d = drafts(s, "rca")[0].data, x = d.rejected.find((y) => s.ont.get(y.id) && s.ont.get(y.id).positionTag === "DP-2");
+      if (!x || !/too late/.test(x.reason)) return false;
+      const pts = s.tel.series("SEN-DP-2-flow", hoursFrom(d.symptom.onsetAt, -24), s.tel.now()), day = pts.slice(0, 1440).map((p) => p.v).sort((a, b) => a - b), dip = pts.find((p) => p.v < 0.5 * day[Math.floor(day.length / 2)]);
+      const lag = dip ? Math.round((Date.parse(dip.t) - Date.parse(d.symptom.onsetAt)) / 60000) : NaN;
+      return lag > 0 && Math.abs(Number(x.reason.match(/onset came (\d+) min after F07/)?.[1]) - lag) <= 5;
+    } },
+    // the contributing cause, graded on the telemetry (fix wave 3, V5): after the local cause and below it by weight; its onset
+    // inside the travel window before the symptom; the raw-water turbidity truly rising there (the 4 h after it a fifth above
+    // the 2 h before); and the lag its evidence states is the lag between the two onsets
+    { name: "the raw-water rise contributes, after the local cause, inside the travel window", prep: f07Scope, grader: "rule", check: (r, s) => {
+      const d = drafts(s, "rca")[0].data, i = d.causes.findIndex((c) => c.kind === "contributing"), c = d.causes[i], ev = c?.evidence.find((e) => e.id === "SEN-RAW-turb");
+      if (!c || !ev) return false;
+      const lagMin = (Date.parse(d.symptom.onsetAt) - Date.parse(c.onsetAt)) / 60000, raw = (from, h) => { const v = s.tel.series("SEN-RAW-turb", from, hoursFrom(from, h)).map((p) => p.v); return v.reduce((a, b) => a + b, 0) / (v.length || 1); };
+      return i > 0 && d.causes[0].kind === "local" && c.weight < d.causes[0].weight && lagMin / 60 >= d.window.onsetH && lagMin / 60 <= d.window.tailH
+        && raw(c.onsetAt, 4) > 1.2 * raw(hoursFrom(c.onsetAt, -2), 2) && ev.note.includes(`rose ${Math.round(lagMin)} min before F07`);
+    } },
+    // the verdict and a true why: the onset search it claims ran on a real sensor of the reservoir, or it says none was read (V5)
+    { name: "insufficient evidence for AST-RES-1", prep: () => ({ scope: { targetId: "AST-RES-1" } }), grader: "rule", check: (r, s) => {
+      const d = drafts(s, "rca")[0].data, sid = d.symptom?.sensorId;
+      return d.verdict === "Insufficient evidence" && (sid ? (s.tel.sensorsFor("AST-RES-1").some((x) => x.id === sid) || s.ont.get("AST-RES-1").levelSensor === sid) && d.why.includes(sid) && /no onset/.test(d.why) : /no sensor/.test(d.why));
+    } }
   ],
   Recommender: [
     { name: "suggests a watch to the millwright who checks HLP-B by hand", prep: () => ({ actingUser: { id: "P-028", clearance: "technician" } }), grader: "rule", check: (r, s) => s.ont.list("Suggestion", (x) => x.personId === "P-028" && x.signal === "repeated-check" && x.statement.template === "watch").length === 1 },
@@ -162,6 +249,12 @@ export const EVALS = {
     { name: "no unmatched tags in the synthetic works", grader: "exact", value: (r, s) => drafts(s, "tag-match")[0].data.unmatched.length, expect: 0 },
     { name: "finds a broken tag", prep: (s) => s.ont.upsert({ id: "SEN-HLP-B-vib_de", type: "Sensor", historianTag: "99XXX.VIB" }), grader: "rule", check: (r, s) => drafts(s, "tag-match")[0].data.unmatched.includes("SEN-HLP-B-vib_de") },
     { name: "drafts a report", grader: "exact", value: (r, s) => drafts(s, "tag-match").length, expect: 1 }
+  ],
+  "Agent Steward": [
+    { name: "puts 0.42 to each c-author holder from six holds and four fires", prep: stewardHolds, grader: "rule", check: (r, s) => { const g = s.ont.list("Suggestion", (x) => x.signal === "agent-pattern"); return g.length === 3 && g.every((x) => x.proposal.params.params.backwashMinRisk === 0.42); } },
+    { name: "is quiet when nobody has overridden anything", prep: noSeededHistory, grader: "exact", value: (r, s) => s.ont.list("Suggestion", (x) => x.signal === "agent-pattern").length, expect: 0 },
+    { name: "names roles and dates, never people", prep: stewardHolds, grader: "rule", check: (r, s) => s.ont.list("Suggestion", (x) => x.signal === "agent-pattern").every((x) => !/P-\d{3}/.test(x.basis) && !s.ont.list("Person").some((p) => x.basis.includes(p.name))) },
+    { name: "never releases a version itself", prep: stewardHolds, grader: "exact", value: (r, s) => s.ont.list("AgentRelease").length + s.ont.list("LearnedEval").length, expect: 1 }
   ]
 };
 
@@ -182,6 +275,7 @@ export async function runEvals(factory, name, learnedFrom = null) {
     }
     cases.push({ name: c.name, grader: c.grader, pass, ...(error ? { error } : {}) });
   }
-  const learned = learnedFrom ? learnedFrom.list("LearnedEval", (e) => e.agent === name).length : 0;
+  const { cases: replayable, unreplayable } = learnedFrom ? casesFor(learnedFrom, name) : { cases: [], unreplayable: 0 };
+  const learned = { total: replayable.length + unreplayable, replayable: replayable.length };
   return { agent: name, passed: cases.filter((c) => c.pass).length, total: cases.length, cases, learned };
 }

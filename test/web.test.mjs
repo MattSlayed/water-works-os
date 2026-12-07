@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { createSystem } from "../src/system.mjs";
 import { createServer } from "../src/server.mjs";
 
+for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WWOS_LLM", "WWOS_LLM_PROVIDER"]) delete process.env[k];
+
 let srv, base;
 before(async () => { srv = createServer(createSystem({ seed: 7 })); await new Promise((r) => srv.listen(0, r)); base = `http://127.0.0.1:${srv.address().port}`; });
 after(() => srv.close());
@@ -40,7 +42,7 @@ test("static files cannot escape the web folder", async () => {
 
 test("every view the app routes to exists in app.js", async () => {
   const js = await (await fetch(base + "/app.js")).text();
-  for (const v of ["console", "map", "assets", "asset", "work", "agents", "run", "proposals", "knowledge", "compliance", "ontology", "search", "object", "audit", "chat", "issues", "projects", "project", "procedures", "procedure", "mywork", "ask"]) assert.ok(js.includes(`async ${v}(`), v);
+  for (const v of ["console", "map", "assets", "asset", "work", "agents", "run", "proposals", "knowledge", "compliance", "ontology", "search", "object", "audit", "chat", "issues", "projects", "project", "procedures", "procedure", "mywork", "ask", "board"]) assert.ok(js.includes(`async ${v}(`), v);
 });
 
 test("three.js 0.160.0 is vendored: served locally, no CDN in the import map, addon imports resolve", async () => {
@@ -147,11 +149,622 @@ test("browser walk (plan 3b): the document's review buttons fit beside it, and c
 
 test("moving from one asset to another never keeps the last asset's Copilot session", async () => {
   const js = await (await fetch(base + "/app.js")).text();
-  assert.match(js, /async asset\(id\) \{\s*state\.copilot = null;/);
+  assert.match(js, /async asset\(arg\) \{\s*state\.copilot = null;/); // Phase D: the arg may carry a part
 });
 
 test("a Copilot answer reaches the figure, and an offered reading gets a button", async () => {
   const js = await (await fetch(base + "/app.js")).text();
   assert.match(js, /r\.lookHere[\s\S]{0,200}lightFigure/);
   assert.match(js, /r\.confirm/);
+});
+
+test("the board page script is served", async () => {
+  const r = await fetch(base + "/board.js");
+  assert.equal(r.status, 200); assert.match(r.headers.get("content-type"), /javascript/);
+  assert.match(await r.text(), /export function mountBoard\(/);
+});
+test("board surface math: zoom keeps the point under the pointer, clamps to 0.25–2, Fit frames every card", async () => {
+  const { zoomAt, fitView } = await import("../web/board.js");
+  const z = zoomAt({ k: 1, tx: 0, ty: 0 }, 2, 100, 50);
+  assert.deepEqual(z, { k: 2, tx: -100, ty: -50 });
+  assert.equal(zoomAt({ k: 1, tx: 0, ty: 0 }, 9, 0, 0).k, 2);
+  assert.equal(zoomAt({ k: 1, tx: 0, ty: 0 }, 0.01, 0, 0).k, 0.25);
+  const f = fitView([{ x: 0, y: 0, w: 400, h: 200 }, { x: 600, y: 300, w: 400, h: 200 }], 1080, 580);
+  assert.deepEqual([f.k, f.tx, f.ty], [1, 40, 40]);
+  assert.deepEqual(fitView([], 800, 600), { k: 1, tx: 0, ty: 0 });
+});
+test("a sheet card selects the tags whose 3D id is in its ref", async () => {
+  const { tagsFor } = await import("../web/board.js");
+  assert.deepEqual(tagsFor({ "14UGE04": "PM-RB-A:STR-14UGE04", "HLP-B": "POS-HLP-B", "HLP-A": "POS-HLP-A" }, ["POS-HLP-B"]), ["HLP-B"]);
+  assert.deepEqual(tagsFor({}, ["POS-HLP-B"]), []);
+});
+test("Open on canvas is offered from the drawer, the 3D panel and record pages", async () => {
+  const js = await (await fetch(base + "/app.js")).text();
+  assert.ok((js.match(/data-canvas=/g) || []).length >= 3);
+  assert.match(js, /Boards about this/);
+  assert.match(js, /\/api\/boards\?about=/);
+});
+test("the board menu raises only to levels above the board and up to the viewer", async () => {
+  const { raiseLevels } = await import("../web/board.js");
+  assert.deepEqual(raiseLevels("technician", "manager"), ["operator", "supervisor", "engineer", "manager"]);
+  assert.deepEqual(raiseLevels("supervisor", "supervisor"), []);
+  assert.deepEqual(raiseLevels("engineer", "technician"), []);
+});
+test("a trend card says where its values came from and over what window", async () => {
+  const { provenance } = await import("../web/board.js");
+  assert.equal(provenance({ source: "historian" }, "24h"), "Timebase Historian · synthetic tags · 24 h");
+  assert.equal(provenance({ source: "wateros" }, "4h"), "WaterOS store · synthetic · 4 h");
+  assert.equal(provenance({ source: "wateros", fallback: "timeout" }, "7d"), "WaterOS store · synthetic · 7 d (Historian unavailable: timeout)");
+});
+test("a window held at the replay end says so, on the trend card and on an assessment's input", async () => {
+  const { provenance, inputLine } = await import("../web/board.js");
+  const to = "2026-10-15T00:00:00.000Z";
+  assert.equal(provenance({ source: "wateros", held: true, to }, "24h"), "WaterOS store · synthetic · 24 h to 2026-10-15 00:00 (replay end)");
+  assert.equal(inputLine({ id: "SEN-1", window: "4h", source: "historian", held: true, to }), "SEN-1 · Timebase Historian · synthetic tags · 4 h to 2026-10-15 00:00 (replay end)");
+  assert.equal(provenance({ source: "wateros", to }, "4h"), "WaterOS store · synthetic · 4 h", "a window at the clock names no end");
+});
+test("a clock tick re-reads a trend card: not while held at the replay end, at most once a minute from the Historian", async () => {
+  const { trendDue } = await import("../web/board.js");
+  const end = "2026-10-15T00:00:00.000Z";
+  assert.equal(trendDue(undefined, end, 0), true, "never read yet");
+  assert.equal(trendDue({ source: "wateros", at: 0 }, end, 10000), true);
+  assert.equal(trendDue({ source: "historian", at: 0 }, end, 59999), false);
+  assert.equal(trendDue({ source: "historian", at: 0 }, end, 60000), true);
+  assert.equal(trendDue({ source: "wateros", held: true, to: end, at: 0 }, "2026-10-15T05:00:00.000Z", 1e9), false, "held, the anchor has not moved");
+  assert.equal(trendDue({ source: "wateros", held: true, to: end, at: 0 }, "2026-10-14T06:00:00.000Z", 1), true, "the clock went back behind the anchor");
+});
+test("a Historian fallback reply is re-read at most once a minute; a Position record offers Assess via its asset", async () => {
+  const { trendDue, canAssess } = await import("../web/board.js");
+  const fb = { at: 0, source: "wateros", fallback: "timeout", held: false };
+  assert.equal(trendDue(fb, "2026-10-14T06:00", 30000), false);
+  assert.equal(trendDue(fb, "2026-10-14T06:00", 60000), true);
+  assert.equal(trendDue({ at: 0, source: "wateros", held: false }, "2026-10-14T06:00", 1), true);
+  const pos = (asset) => ({ object: { id: "POS-HLP-B", type: "Position" }, links: asset ? [{ rel: "INSTALLED_AT", dir: "in", other: { id: "AST-85704", type: "Asset" } }] : [] });
+  assert.deepEqual([canAssess(pos(true)), canAssess(pos(false))], [true, false]);
+  assert.equal(canAssess({ object: { id: "PM-RB-A:MCH-HLP-B", type: "MachinePlacement", positionId: "POS-HLP-B" }, links: [] }), true);
+  assert.equal(canAssess({ object: { id: "WO-26043", type: "WorkOrder" }, links: [] }), false);
+});
+test("a spec card's band state is bandCheck's, and out of band says so in words", async () => {
+  const { bandState } = await import("../web/board.js");
+  const { bandCheck } = await import("../src/functions.mjs");
+  const s = { lo: 110, hi: 110.035, unit: "mm", measure: "DE bore diameter" };
+  for (const v of [109.9, 110, 110.02, 110.035, 110.05]) {
+    const c = bandCheck({ band: s }, v), st = bandState(s, v);
+    assert.equal(st.state, c.inBand ? "in" : "out", String(v));
+    assert.equal(st.text, c.inBand ? "within band" : `outside band: ${c.by} mm ${c.side}`, String(v));
+  }
+  assert.equal(bandState(s, null).state, "none");
+});
+test("the add dialogs offer only what the card can hold", async () => {
+  const { canPick } = await import("../web/board.js");
+  assert.ok(canPick("spec", { type: "Asset" }) && !canPick("spec", { type: "Position" }) && !canPick("spec", { type: "Asset", audience: ["P-1"] }));
+  assert.ok(canPick("record", { type: "WorkOrder" }) && !canPick("record", { type: "Board" }));
+  for (const type of ["Person", "Competency", "Presence", "Participant", "Feedback", "BoardComment"]) assert.ok(!canPick("record", { type }), type);
+});
+test("+ 3D offers plant items only", async () => {
+  const { canPick } = await import("../web/board.js");
+  for (const type of ["Asset", "Position", "MachinePlacement", "Structure"]) assert.ok(canPick("model3d", { type }), type);
+  for (const type of ["Person", "WorkOrder", "Sensor"]) assert.ok(!canPick("model3d", { type }), type);
+  assert.ok(!canPick("model3d", { type: "Asset", audience: ["P-1"] }));
+});
+// phase 2b.6: assessment cards and Show on board
+test("Assess offers only the kinds that fit: an asset, a filter, a sensor; a position resolves to its installed asset", async () => {
+  const { assessKinds, subjectId } = await import("../web/board.js");
+  assert.deepEqual(assessKinds({ type: "Asset", assetClass: "Horizontal split-case pump" }), ["rca", "failure_risk", "band_check", "consequence"]);
+  assert.deepEqual(assessKinds({ type: "Asset", assetClass: "Rapid gravity filter" }), ["rca", "band_check", "breakthrough_risk", "consequence"]);
+  assert.deepEqual(assessKinds({ type: "Sensor" }), ["anomaly"]);
+  for (const type of ["Structure", "WorkOrder", "Position"]) assert.deepEqual(assessKinds({ type }), [], type);
+  assert.equal(subjectId({ object: { id: "AST-1", type: "Asset" }, links: [] }), "AST-1");
+  assert.equal(subjectId({ object: { id: "POS-HLP-B", type: "Position" }, links: [{ rel: "HAS_GEOMETRY", dir: "out", other: { id: "GEO-1", type: "Geometry" } }, { rel: "INSTALLED_AT", dir: "in", other: { id: "AST-85704", type: "Asset" } }] }), "AST-85704");
+  assert.equal(subjectId({ object: { id: "PM-RB-A:STR-14UGE04", type: "Structure" }, links: [] }), null);
+});
+test("an assessment card shows its verdict, numbers, inputs with source and window, what it lacked, the RCA draft and who ran it", async () => {
+  const { assessHtml, inputLine } = await import("../web/board.js");
+  const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  const r = { kind: "rca", subjectId: "AST-85704", verdict: "<img src=x> wear: wear cause, weight 0.6", numbers: { causes: 2, topWeight: 0.6123, drivers: ["vib high", "temp"] },
+    inputs: [{ id: "SEN-HLP-B-vib_de", window: "24h", source: "historian" }], evidence: { tags: ["HLP-B"], sensors: ["SEN-HLP-B-vib_de"] },
+    lacking: ["a bearing temperature on <HLP-B>"], draftId: "DRF-1\"x", by: "P-001", at: "2026-11-19T10:00:00Z" };
+  const h = assessHtml(r, esc);
+  assert.ok(!h.includes("<img") && h.includes("&lt;img src=x&gt; wear"), "escaped");
+  assert.match(h, /class="bverdict"/);
+  assert.match(h, /top weight<\/dt><dd>0\.612<\/dd>/);
+  assert.match(h, /drivers<\/dt><dd>vib high; temp<\/dd>/);
+  assert.ok(h.includes("SEN-HLP-B-vib_de · Timebase Historian · synthetic tags · 24 h"));
+  assert.ok(h.includes("a bearing temperature on &lt;HLP-B&gt;"));
+  assert.ok(h.includes('href="#/object/DRF-1%22x"'));
+  assert.ok(h.includes("by P-001 · 2026-11-19 10:00"));
+  assert.ok(!assessHtml({ ...r, lacking: undefined, draftId: undefined }, esc).includes("Lacking"));
+  assert.equal(inputLine({ id: "RDG-1", window: "latest", source: "field", at: "2026-11-19T07:05:00Z" }), "RDG-1 · field record · synthetic · latest · 2026-11-19 07:05");
+  assert.equal(inputLine({ id: "SEN-1", window: "4h", source: "wateros", fallback: "timeout" }), "SEN-1 · WaterOS store · synthetic · 4 h (Historian unavailable: timeout)");
+  assert.equal(inputLine({ id: "SPC-1", window: null, source: "spec" }), "SPC-1 · spec band · synthetic");
+});
+test("Show on board offers each cited sensor's trend and the asset's spec when they are not on the board", async () => {
+  const { missingEvidence } = await import("../web/board.js");
+  const r = { kind: "failure_risk", subjectId: "AST-85704", evidence: { tags: ["HLP-B"], sensors: ["SEN-a", "SEN-b"] } };
+  const cards = [{ kind: "trend", ref: { ids: ["SEN-a"] } }, { kind: "record", ref: { ids: ["AST-85704"] } }];
+  assert.deepEqual(missingEvidence(r, cards).map((m) => [m.kind, m.ref.ids[0]]), [["trend", "SEN-b"], ["spec", "AST-85704"]]);
+  assert.deepEqual(missingEvidence(r, [...cards, { kind: "trend", ref: { ids: ["SEN-b"] } }, { kind: "spec", ref: { ids: ["AST-85704"] } }]), []);
+  assert.deepEqual(missingEvidence({ kind: "anomaly", subjectId: "SEN-a", evidence: { tags: [], sensors: ["SEN-a"] } }, []).map((m) => m.kind), ["trend"], "a sensor subject has no spec");
+});
+test("a new card lands in a free spot, not on top of another card", async () => {
+  const { freeSpot } = await import("../web/board.js");
+  const cards = [{ x: 0, y: 0, w: 660, h: 440 }, { x: 700, y: 0, w: 340, h: 200 }];
+  const at = freeSpot(cards, { x: 100, y: 100, w: 660, h: 440 });
+  assert.ok(!cards.some((c) => at.x < c.x + c.w && c.x < at.x + 660 && at.y < c.y + c.h && c.y < at.y + 440), JSON.stringify(at));
+  assert.deepEqual(freeSpot([], { x: 5, y: 6, w: 10, h: 10 }), { x: 5, y: 6 });
+});
+// review fixes 2b: provenance on every card (spec §6.10), wheel over a scrolling card, spec refreshes
+test("every card kind names its source, and synthetic data says so", async () => {
+  const { cardSource } = await import("../web/board.js");
+  const { disclosureFor } = await import("../src/server.mjs");
+  const cases = {
+    record: [cardSource("record"), /WaterOS record/],
+    model3d: [cardSource("model3d", { disclosure: disclosureFor("B") }), /plant model rev B/],
+    "model3d before the plant loads": [cardSource("model3d"), /plant model/],
+    sheet: [cardSource("sheet", { number: "RB-PID-08", rev: "C" }), /RB-PID-08 rev C/],
+    cad: [cardSource("cad", { number: "RB-GA-01", rev: "A" }), /RB-GA-01 rev A/],
+    spec: [cardSource("spec", { sources: ["KSB datasheet (2026-01-02)"] }), /KSB datasheet \(2026-01-02\).*bands.*readings: WaterOS field records/],
+    "spec, no source": [cardSource("spec", { sources: [] }), /none on record/],
+    trend: [cardSource("trend", { t: { source: "historian" }, win: "4h" }), /Timebase Historian/],
+  };
+  for (const [k, [text, src]] of Object.entries(cases)) { assert.match(text, src, k); assert.match(text, /synthetic/i, k); }
+  assert.match(cardSource("spec", { sources: [] }), /bands[^·]*synthetic · readings[^·]*· synthetic/, "bands and readings each say synthetic");
+});
+test("the live 3D view can give a still, and a figure card names its source", async () => {
+  assert.match(await (await fetch(base + "/plant.js")).text(), /still\(maxWidth = 640\)/);
+  const { cardSource, canPick } = await import("../web/board.js");
+  assert.equal(cardSource("figure"), "Anatomy figure · template drawing, not the OEM's · synthetic");
+  assert.equal(canPick("figure", { type: "Asset" }), true);
+  assert.equal(canPick("figure", { type: "WorkOrder" }), false);
+});
+test("the wheel scrolls a card that can scroll that way, and zooms the board otherwise", async () => {
+  const { canScroll } = await import("../web/board.js");
+  const n = (top, left = 0) => ({ scrollTop: top, clientHeight: 100, scrollHeight: 300, scrollLeft: left, clientWidth: 100, scrollWidth: 100 });
+  assert.ok(canScroll(n(0), 0, 10) && !canScroll(n(0), 0, -10));
+  assert.ok(canScroll(n(200), 0, -10) && !canScroll(n(200), 0, 10));
+  assert.ok(!canScroll({ ...n(0), scrollHeight: 100 }, 0, 10), "nothing to scroll");
+  assert.ok(canScroll({ ...n(0), scrollWidth: 400 }, 10, 0) && !canScroll({ ...n(0), scrollWidth: 400 }, -10, 0));
+});
+test("a spec or reading change refreshes only the spec card of its asset", async () => {
+  const { specHit } = await import("../web/board.js");
+  const spec = { kind: "spec", ref: { ids: ["AST-1"] } };
+  assert.ok(specHit({ type: "Reading", assetId: "AST-1" }, spec));
+  assert.ok(!specHit({ type: "Reading", assetId: "AST-2" }, spec));
+  assert.ok(specHit({ type: "Spec" }, spec), "no asset on the event: refresh to be safe");
+  assert.ok(!specHit({ type: "WorkOrder", assetId: "AST-1" }, spec));
+  assert.ok(!specHit({ type: "Reading", assetId: "AST-1" }, { kind: "record", ref: { ids: ["AST-1"] } }));
+});
+// phase 3.7: arrows between cards
+test("an arrow runs edge to edge between two cards", async () => {
+  const { arrowLine } = await import("../web/board.js");
+  const l = arrowLine({ x: 0, y: 0, w: 100, h: 100 }, { x: 300, y: 0, w: 100, h: 100 });
+  assert.deepEqual([l.x1, l.y1, l.x2, l.y2, l.mx], [100, 50, 300, 50, 200]);
+  const d = arrowLine({ x: 0, y: 0, w: 100, h: 100 }, { x: 0, y: 400, w: 100, h: 100 });
+  assert.deepEqual([d.y1, d.y2], [100, 400]);
+  const g = arrowLine({ x: 0, y: 0, w: 100, h: 100 }, { x: 400, y: 200, w: 100, h: 100 }); // shallow diagonal: leaves by the side edge
+  assert.deepEqual([g.x1, g.y1, g.x2, g.y2, g.mx, g.my], [100, 75, 400, 225, 250, 150]);
+  const s = arrowLine({ x: 0, y: 0, w: 100, h: 100 }, { x: 0, y: 0, w: 100, h: 100 });
+  assert.ok([s.x1, s.y1, s.x2, s.y2].every(Number.isFinite), "same centre: no NaN");
+});
+test("an arrow names both ends and its label, for its aria-label and History", async () => {
+  const { arrowName } = await import("../web/board.js");
+  assert.equal(arrowName({ label: "feeds" }, "Sheet RB-PID-08", "Trend · SEN-1"), "Arrow from Sheet RB-PID-08 to Trend · SEN-1: feeds");
+  assert.equal(arrowName({ label: null }, "A", "B"), "Arrow from A to B");
+});
+// phase 3.8: comments, @mentions, my notifications
+const escT = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+test("mention helpers find, insert and keep the people picked", async () => {
+  const { mentionAt, insertMention, mentionsIn } = await import("../web/board-comments.js");
+  assert.deepEqual(mentionAt("see @nom", 8), { q: "nom", start: 4 });
+  assert.equal(mentionAt("mail a@b", 8), null);
+  assert.equal(mentionAt("@nom\nx", 6), null);
+  assert.deepEqual(mentionAt("@", 1), { q: "", start: 0 });
+  assert.equal(mentionAt("see @nom now", 12), null, "the caret has left the word");
+  assert.equal(mentionAt(`@${"x".repeat(31)}`, 32), null, "a word of at most 30 characters");
+  assert.deepEqual(insertMention("see @nom", 4, 8, "Nomsa Dlamini"), { text: "see @Nomsa Dlamini ", caret: 19 });
+  assert.deepEqual(insertMention("a @we b", 2, 5, "Werner Jacobs"), { text: "a @Werner Jacobs  b", caret: 17 });
+  const picked = new Map([["Nomsa Dlamini", "P-028"], ["Werner Jacobs", "P-008"]]);
+  assert.deepEqual(mentionsIn("ask @Nomsa Dlamini today", picked), ["P-028"]);
+  assert.deepEqual(mentionsIn("Nomsa Dlamini, no @", picked), [], "a name without its @ is not a mention");
+});
+test("a comment renders escaped, with its mentions in bold and where it is", async () => {
+  const { commentHtml, whereOf } = await import("../web/board-comments.js");
+  const board = { cards: [{ id: "c1", kind: "note" }], archived: [{ item: { id: "c2", kind: "note" } }, { item: { id: "a1", from: "c1", to: "c2" } }] };
+  const lbl = (c) => `Card ${c.id}`;
+  assert.equal(whereOf({ cardId: null }, board, lbl), "on the board");
+  assert.equal(whereOf({ cardId: "c1" }, board, lbl), "on Card c1");
+  assert.equal(whereOf({ cardId: "c2" }, board, lbl), "on an archived card");
+  assert.equal(whereOf({ cardId: "c9" }, board, lbl), "on a removed card");
+  const c = { id: "BCM-1", authorId: "P-008", authorName: "<img src=x onerror=alert(1)>", text: "hi @Nomsa Dlamini <script>x</script>", mentions: ["P-028"], at: "2026-11-19T08:30:00Z" };
+  const html = commentHtml(c, { esc: escT, names: new Map([["P-028", "Nomsa Dlamini"]]), where: "on Card c1", removable: true });
+  assert.ok(!html.includes("<img") && !html.includes("<script>"), html);
+  assert.match(html, /&lt;img src=x/);
+  assert.match(html, /<b>@Nomsa Dlamini<\/b> &lt;script&gt;/);
+  assert.match(html, /on Card c1/);
+  assert.match(html, /data-rmcm="BCM-1"/);
+  assert.doesNotMatch(commentHtml(c, { esc: escT, names: new Map(), where: "", removable: false }), /data-rmcm|<b>@/, "no Remove; an unknown mention is plain text");
+});
+test("my notifications list escaped, linking a board, an asset or a procedure to its page (Phase C) and anything else to its record", async () => {
+  const { notificationsHtml } = await import("../web/board-comments.js");
+  const html = notificationsHtml([
+    { id: "NTF-2", message: 'Werner mentioned you on the board "<b>x</b>"', aboutId: "BRD-1", aboutType: "Board", at: "2026-11-19T09:00:00Z" },
+    { id: "NTF-1", message: "Pump due", aboutId: "AST 1", aboutType: "Asset", at: "2026-11-18T09:00:00Z" },
+    { id: "NTF-3", message: "Due", aboutId: "WO 1", aboutType: "WorkOrder", at: "2026-11-18T08:00:00Z" },
+    { id: "NTF-0", message: "Plain", aboutId: null, aboutType: null, at: "2026-11-17T09:00:00Z" }], escT);
+  assert.match(html, /href="#\/board\/BRD-1"/);
+  assert.match(html, /href="#\/asset\/AST%201"/);
+  assert.match(html, /href="#\/object\/WO%201"/);
+  assert.match(html, /&lt;b&gt;x&lt;\/b&gt;/);
+  assert.ok(!html.includes("<b>x"), html);
+  assert.match(html, /Plain/);
+  assert.match(notificationsHtml([], escT), /No notifications/);
+});
+test("My work lists notifications", async () => {
+  const js = await (await fetch(base + "/app.js")).text();
+  assert.match(js, /\/api\/me\/notifications/); assert.match(js, /Notifications/);
+  const r = await fetch(base + "/board-comments.js");
+  assert.equal(r.status, 200); assert.match(r.headers.get("content-type"), /javascript/);
+});
+test("a presenter's view frames the same board area on any screen", async () => {
+  const { viewCentre, fromCentre } = await import("../web/board.js");
+  const c = viewCentre({ k: 0.5, tx: 100, ty: 40 }, 1200, 800);
+  assert.deepEqual(c, { cx: 1000, cy: 720, k: 0.5 });
+  assert.deepEqual(viewCentre(fromCentre(c, 1920, 1080), 1920, 1080), c);
+  assert.deepEqual(fromCentre(c, 1920, 1080), { k: 0.5, tx: 460, ty: 180 }, "the centre lands mid-screen on a larger one");
+});
+test("presence avatars: initials as text, names escaped, the presenter marked in words, then +N", async () => {
+  const { avatarsHtml } = await import("../web/board.js");
+  const people = [{ id: "P-008", name: "Werner Jacobs" }, { id: "P-001", name: "Precious Sithole" }, { id: "P-9", name: "<img src=x onerror=alert(1)>" }];
+  const html = avatarsHtml(people, "P-001", escT);
+  assert.ok(!html.includes("<img"), html);
+  assert.match(html, /aria-label="&lt;img src=x onerror=alert\(1\)&gt;"/);
+  assert.match(html, /aria-label="Precious Sithole"[^>]*>PS<\/span><span class="bav-pres">presenting<\/span>/, "the presenter goes first, named presenting in text");
+  assert.ok(html.indexOf("PS") < html.indexOf("WJ"), "presenter first");
+  assert.match(html, /title="Werner Jacobs"/);
+  const many = Array.from({ length: 9 }, (_, i) => ({ id: `P-${i}`, name: `Person ${i}` }));
+  const h2 = avatarsHtml(many, null, escT);
+  assert.equal((h2.match(/class="bav"/g) || []).length, 6, "six circles");
+  assert.match(h2, />\+3</);
+  assert.match(h2, /aria-label="3 more: Person 6, Person 7, Person 8"/);
+  assert.doesNotMatch(h2, /presenting/);
+  assert.equal(avatarsHtml([], null, escT), "");
+});
+test("undo inverts my own ops; deletes and level raises are not undoable", async () => {
+  const { inverseOp, redoOf, createUndo } = await import("../web/undo.js");
+  const card = { id: "c1", kind: "note", ref: { ids: [] }, x: 0, y: 0, w: 260, h: 180, opts: { text: "old" } };
+  const before = { title: "T", cards: [card], arrows: [], cardSeq: 1, arrowSeq: 0 }, after = { ...before, cardSeq: 2, arrowSeq: 1 };
+  assert.deepEqual(inverseOp(before, { op: "move_card", id: "c1", x: 9, y: 9, w: 260, h: 180 }, after), { op: "move_card", id: "c1", x: 0, y: 0, w: 260, h: 180 });
+  assert.deepEqual(inverseOp(before, { op: "note_text", id: "c1", text: "new" }, after), { op: "note_text", id: "c1", text: "old" });
+  assert.deepEqual(inverseOp(before, { op: "add_card", card: {} }, after), { op: "archive_card", id: "c2" });
+  assert.deepEqual(redoOf({ op: "add_card", card: {} }, after), { op: "restore_card", id: "c2" });
+  assert.deepEqual(inverseOp(before, { op: "add_arrow", from: "c1", to: "c2" }, after), { op: "archive_arrow", id: "a1" });
+  assert.deepEqual(inverseOp(before, { op: "set_title", title: "U" }, after), { op: "set_title", title: "T" });
+  for (const o of ["delete_card", "delete_arrow", "set_level"]) assert.equal(inverseOp(before, { op: o, id: "c1" }, after), null, o);
+  const u = createUndo(2);
+  u.push({ undo: 1, redo: 2 }); u.push({ undo: 3, redo: 4 }); u.push({ undo: 5, redo: 6 });
+  assert.deepEqual([u.undo().undo, u.undo().undo, u.undo()], [5, 3, null]);
+  assert.equal(u.redo().redo, 4); u.push({ undo: 7, redo: 8 }); assert.equal(u.canRedo(), false);
+});
+test("undo: every undoable op has its inverse, redo of an add is a restore, and a refused step is dropped", async () => {
+  const { inverseOp, redoOf, createUndo } = await import("../web/undo.js");
+  const cards = [{ id: "c1", kind: "note", x: 0, y: 0, w: 260, h: 180, opts: {} }, { id: "c3", kind: "model3d", x: 0, y: 0, w: 660, h: 440, opts: {} }, { id: "c4", kind: "trend", ref: { ids: ["S1"] }, x: 0, y: 0, w: 340, h: 200 }];
+  const before = { title: "T", cards, arrows: [], cardSeq: 4, arrowSeq: 2 }, after = { ...before, cardSeq: 4, arrowSeq: 3 };
+  assert.deepEqual(inverseOp(before, { op: "note_text", id: "c1", text: "x" }, after), { op: "note_text", id: "c1", text: "" }, "no text yet is empty");
+  assert.deepEqual(inverseOp(before, { op: "archive_card", id: "c1", reason: "r" }, after), { op: "restore_card", id: "c1" });
+  assert.deepEqual(inverseOp(before, { op: "restore_card", id: "c9" }, after), { op: "archive_card", id: "c9" });
+  assert.deepEqual(inverseOp(before, { op: "set_card_view", id: "c3", view: "blueprint" }, after), { op: "set_card_view", id: "c3", view: "physical" });
+  assert.deepEqual(inverseOp(before, { op: "set_card_window", id: "c4", window: "7d" }, after), { op: "set_card_window", id: "c4", window: "24h" });
+  assert.deepEqual(inverseOp(before, { op: "archive_arrow", id: "a2" }, after), { op: "restore_arrow", id: "a2" });
+  assert.deepEqual(inverseOp(before, { op: "restore_arrow", id: "a2" }, after), { op: "archive_arrow", id: "a2" });
+  assert.deepEqual(redoOf({ op: "add_arrow", from: "c1", to: "c3" }, after), { op: "restore_arrow", id: "a3" });
+  const mv = { op: "move_card", id: "c1", x: 5, y: 5, w: 260, h: 180 };
+  assert.equal(redoOf(mv, after), mv, "anything else redoes as itself");
+  assert.equal(inverseOp(before, { op: "move_card", id: "c9", x: 0, y: 0, w: 1, h: 1 }, after), null, "a card I never held has no inverse");
+  for (const o of ["close", "reopen", "comment_on_board", "assess", undefined]) assert.equal(inverseOp(before, { op: o }, after), null, String(o));
+  const u = createUndo();
+  for (let i = 0; i < 60; i++) u.push({ undo: i, redo: i });
+  let n = 0; while (u.undo()) n++;
+  assert.equal(n, 50, "50 steps deep");
+  const s = u.redo(); u.drop(s);
+  assert.equal(u.canUndo(), false, "a refused redo is gone from both stacks");
+  assert.equal(u.redo().undo, 11);
+  u.clear(); assert.deepEqual([u.canUndo(), u.canRedo()], [false, false]);
+});
+// phase 4.9: chat and answer cards, the agent's source line, Add to board
+test("an answer card escapes its text, marks its citations, and offers Add to board only for what is not yet a card", async () => {
+  const { answerHtml, citeAdd, cardSource } = await import("../web/board.js");
+  const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  const card = { id: "c7", kind: "answer", ref: { ids: ["SEN-HLP-B-vib_de"] }, opts: { question: "Why <b>?", text: "DE <script>x</script> [SEN-HLP-B-vib_de] [BRD-00001#conclusion] [withheld]",
+    citations: [{ id: "SEN-HLP-B-vib_de", label: "DE vibration" }, { id: "BRD-00001#conclusion", label: "HLP-B" }], model: null, level: "technician", by: "P-028", at: "2026-10-14T06:00:00.000Z" } };
+  const h = answerHtml(card, { esc, nameOf: () => "Nomsa Dlamini", cards: [card] });
+  assert.ok(!h.includes("<script>") && !h.includes("<b>?") && h.includes("Asked by Nomsa Dlamini"));
+  assert.match(h, /data-addcite="SEN-HLP-B-vib_de"/);
+  assert.match(h, /href="#\/board\/BRD-00001"/);
+  assert.ok(!/data-addcite="BRD-/.test(h));
+  assert.match(h, /<span class="bcite" title="SEN-HLP-B-vib_de">\[[^\]]+\]<\/span>/);
+  assert.ok(!/<span class="bcite"[^>]*>\[withheld\]/.test(h), "only cited ids are marked as cites");
+  assert.ok(h.includes('href="#/object/SEN-HLP-B-vib_de"'));
+  assert.deepEqual([citeAdd("SEN-RAW-turb@2026-10-14T05:00Z..2026-10-14T06:00Z", []), citeAdd("BCM-00002", []), citeAdd("SEN-HLP-B-vib_de", [{ kind: "trend", ref: { ids: ["SEN-HLP-B-vib_de"] } }])], ["SEN-RAW-turb", null, null]);
+  // a stored answer or snapshot's level rises with a board it quotes, so a cite of one is never added as a card
+  assert.deepEqual([citeAdd("ANS-7", []), citeAdd("PSN-PRJ-CL4-2", [])], [null, null]);
+  assert.equal(cardSource("answer", { model: null, level: "technician" }), "Site Agent · deterministic brief (Claude off) · answered at technician");
+  assert.equal(cardSource("answer", { model: "claude-opus-5-5", level: "supervisor" }), "Site Agent · Claude claude-opus-5-5 · answered at supervisor");
+  // a model-made cite id or label can't break out of its attribute or link anywhere but an object page
+  const odd = answerHtml({ ...card, opts: { ...card.opts, question: null, citations: [{ id: 'X"><img src=x>', label: "<i>l</i>" }, { id: "BCM-00002", label: "c" }] } }, { esc, nameOf: String, cards: [] });
+  assert.ok(!odd.includes("<img") && !odd.includes("<i>l"), odd);
+  assert.ok(odd.includes('href="#/object/X%22%3E%3Cimg%20src%3Dx%3E"'), odd);
+  assert.ok(!/href="[^"]*BCM-/.test(odd), "a comment cite links nowhere");
+});
+test("a chat card shows its turns escaped, what each put on the board, and every agent card says where it came from", async () => {
+  const { chatHtml, agentSource } = await import("../web/board.js");
+  const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  const turn = { question: "Chart <i>it</i>", text: "Turbidity <img> [SEN-RAW-turb]", citations: [{ id: "SEN-RAW-turb", label: "Raw-water turbidity" }], model: null, level: "technician", by: "P-028", at: "2026-10-14T06:00:00.000Z", commentId: null, made: ["c8", "c9", "c10"] };
+  const chat = { id: "c7", kind: "chat", ref: { ids: [] }, opts: { turns: [turn] } };
+  const trend = { id: "c8", kind: "trend", ref: { ids: ["SEN-RAW-turb"], window: "7d" }, opts: { agent: { model: null, from: ["SEN-RAW-turb"], chatId: "c7" } } };
+  const h = chatHtml(chat, { esc, nameOf: () => "Nomsa Dlamini", cards: [chat, trend], archived: ["c9"] });
+  assert.ok(!h.includes("<img>") && !h.includes("<i>it") && h.includes("Nomsa Dlamini asked:"));
+  assert.match(h, /role="log"/);
+  assert.match(h, /data-goto="c8"/);
+  assert.ok(h.includes("c9 (archived)") && h.includes("c10 (removed)") && h.includes("06:00 · Site Agent · deterministic brief (Claude off) · answered at technician"));
+  assert.ok(!/data-addcite="SEN-RAW-turb"/.test(h));   // the trend it made already shows it
+  assert.match(chatHtml({ ...chat, opts: { turns: [] } }, { esc, nameOf: String, cards: [], archived: [] }), /Ask the Site Agent about this board below\./);
+  assert.deepEqual([agentSource(trend.opts.agent), agentSource({ model: "claude-opus-5-5", from: [] }), agentSource(undefined)],
+    ["Site Agent · deterministic brief (Claude off) · from SEN-RAW-turb", "Site Agent · Claude claude-opus-5-5 · from the board", ""]);
+});
+// phase 4.10: the chat card's ask form, @agent, the conclusion draft, names in History, Open on canvas
+test("the chat card's form says how many asks are left, what leaves the site, and what a turn put on the board; History names people", async () => {
+  const { asksLeftText, noticeFor, madeText } = await import("../web/board-agent.js");
+  assert.equal(asksLeftText({ left: 28, limit: 30 }), "28 of 30 asks left today");
+  assert.equal(asksLeftText({ left: 0, limit: 30 }), "No asks left today; more tomorrow.");
+  assert.equal(noticeFor(true), "Asking sends this board's text to Claude, outside South Africa (POPIA s72).");
+  assert.equal(noticeFor(false), "Claude is off here: answers come from the works' own records, and nothing leaves the site.");
+  assert.deepEqual([madeText([], []), madeText(["c8", "c9"], [{ id: "c8", kind: "trend" }, { id: "c9", kind: "answer" }])], ["", "Put on the board: trend c8, answer c9"]);
+  assert.equal(madeText(["c8", "c12"], [{ id: "c8", kind: "trend" }]), "Put on the board: trend c8", "only the live cards found");
+  assert.equal(madeText(["c8"], [{ id: "c8", kind: "model3d" }], { model3d: "3D" }), "Put on the board: 3D c8", "board.js passes its badges");
+  assert.doesNotMatch(await (await fetch(base + "/board-agent.js")).text(), /from "\.\/board\.js"/, "no import cycle with board.js");
+  const { archivedMeta } = await import("../web/board.js");
+  assert.equal(archivedMeta({ by: "P-028", at: "2026-10-14T06:00:00.000Z", reason: "done" }, (id) => ({ "P-028": "Nomsa Dlamini" })[id] ?? id), "archived by Nomsa Dlamini · 2026-10-14 06:00 · done");
+  assert.equal(archivedMeta({ by: "P-9", at: "2026-10-14T06:00:00.000Z" }, (id) => id), "archived by P-9 · 2026-10-14 06:00");
+  const js = await (await fetch(base + "/board.js")).text();
+  assert.match(js, /data-b="chat"/);
+  assert.match(js, /Draft with the agent/);
+  const cm = await (await fetch(base + "/board-comments.js")).text();
+  assert.match(cm, /Type @agent to ask the Site Agent\./);
+  const app = await (await fetch(base + "/app.js")).text();
+  assert.match(app, /async rca\(id\)[\s\S]*?data-canvas/);
+  assert.match(app, /async project\(id\)[\s\S]*?data-canvas/);
+  assert.equal((await fetch(base + "/board-agent.js")).status, 200);
+});
+
+test("on a board, a primary button (Ask, Post) is white on blue, and a click on the empty surface leaves the text field", async () => {
+  const css = await (await fetch(base + "/styles.css")).text();
+  assert.match(css, /:is\(\.board-main, \.board-dlg\) \.btn\.primary \{ color: #ffffff; \}/); // #0f172a on #1d4ed8 was 2.7:1
+  const js = await (await fetch(base + "/board.js")).text();
+  assert.match(js, /if \(bg && typing\(document\.activeElement\)\) document\.activeElement\.blur\(\);/); // else Ctrl+Z after + Chat undoes typing, not the add
+});
+test("a reply marks a cite written in any case or form, alone or in a bracket of several", async () => {
+  const { answerHtml } = await import("../web/board.js");
+  const html = answerHtml({ opts: { text: "see [brd-12@C7, SEN-X] and [BRD-12#c7;SEN-X] and [withheld]", citations: [{ id: "BRD-12#c7" }, { id: "SEN-X" }] } }, { esc: (s) => String(s ?? ""), nameOf: () => "x", cards: [] });
+  assert.match(html, /<span class="bcite" title="brd-12@C7, SEN-X">\[brd-12@C7; SEN-X\]<\/span>/);
+  assert.match(html, /<span class="bcite" title="BRD-12#c7;SEN-X">\[BRD-12#c7; SEN-X\]<\/span>/);
+  assert.ok(!/<span class="bcite"[^>]*>\[withheld\]/.test(html));
+});
+
+// Live run 2026-11-21 (D2): a search row's id (.srow-id, --muted) on its hovered or selected background (--raise) and on
+// the dropdown's own (--panel) reads at WCAG AA (4.5:1) in both themes; the light theme measured 4.34:1
+test("search-row id text meets 4.5:1 on its row backgrounds in the dark and light themes", async () => {
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL("../web/styles.css", import.meta.url), "utf8");
+  const tokens = (sel) => Object.fromEntries([...css.slice(css.indexOf(sel)).match(/\{([^}]*)\}/)[1].matchAll(/--([\w-]+):\s*(#[0-9a-f]{6})/gi)].map((m) => [m[1], m[2]]));
+  const lum = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)).reduce((s, c, i) => s + c * [0.2126, 0.7152, 0.0722][i], 0);
+  const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+  assert.ok(Math.abs(ratio("#64748b", "#f1f5f9") - 4.34) < 0.01, "the helper reproduces the live-run measurement");
+  assert.match(css, /\.srow-id \{[^}]*color: var\(--muted\)/);
+  const dark = tokens(":root {"), light = { ...dark, ...tokens(':root[data-theme="light"]') };
+  for (const [name, t] of [["dark", dark], ["light", light]]) for (const bg of ["raise", "panel"]) {
+    assert.ok(ratio(t.muted, t[bg]) >= 4.5, `${name}: --muted ${t.muted} on --${bg} ${t[bg]} is ${ratio(t.muted, t[bg]).toFixed(2)}:1`);
+  }
+});
+
+// ---- Task 8: the adapters' view and its chips (web/adapt.js is pure) ----
+test("reason chips show on a Process Watch backwash proposal only, and a chip fills the code and an empty reason", async () => {
+  const { chipsHtml, chipFill } = await import("../web/adapt.js");
+  const pw = { id: "PRP-1", actorId: "Process Watch", action: "request_setpoint_change" };
+  const html = chipsHtml(pw);
+  for (const c of ["already-requested", "not-needed-yet", "sensor-wrong", "other"]) assert.ok(html.includes(`data-chip="${c}"`), c);
+  assert.equal(chipsHtml({ ...pw, actorId: "Scribe" }), "");
+  assert.equal(chipsHtml({ ...pw, action: "close_issue" }), "");
+  assert.equal((html.match(/aria-pressed="false"/g) || []).length, 4, "F8: each chip starts unpressed");
+  assert.deepEqual(chipFill("sensor-wrong", ""), { reasonCode: "sensor-wrong", reason: "sensor looks wrong" });
+  assert.deepEqual(chipFill("sensor-wrong", "turbidity meter drifting"), { reasonCode: "sensor-wrong", reason: "turbidity meter drifting" });
+});
+
+test("reject chip posts reasonCode, and reject still needs a reason", async () => {
+  const { resolveBody } = await import("../web/adapt.js");
+  assert.deepEqual(resolveBody({ verdict: "reject", reason: "backwash already requested", reasonCode: "already-requested" }), { ok: true, body: { verdict: "reject", reason: "backwash already requested", reasonCode: "already-requested" } });
+  assert.deepEqual(resolveBody({ verdict: "approve", reason: "", reasonCode: "" }).body, { verdict: "approve", reason: "" }, "no code, none sent");
+  assert.equal(resolveBody({ verdict: "reject", reason: "", reasonCode: "other" }).ok, false);
+});
+
+test("accept of an agent-pattern suggestion calls propose_agent_release with fromSuggestion; a CMMS one still proposes a procedure version", async () => {
+  const { acceptCall } = await import("../web/adapt.js");
+  const a = acceptCall({ id: "SUG-9", proposal: { action: "propose_agent_release", params: { agent: "Process Watch", params: { backwashMinRisk: 0.42 }, reason: "r" } } });
+  assert.deepEqual(a, { action: "propose_agent_release", params: { agent: "Process Watch", params: { backwashMinRisk: 0.42 }, reason: "r", fromSuggestion: "SUG-9" } });
+  const legacy = { procedureId: "PROC-1", steps: [], reason: "r" };
+  assert.deepEqual(acceptCall({ id: "SUG-1", proposal: legacy }), { action: "propose_procedure_version", params: legacy });
+  assert.deepEqual(acceptCall({ id: "SUG-1", proposal: { action: "delete_everything", params: {} } }), { error: "This suggestion asks for an action the app does not know (delete_everything)." });
+  assert.equal(acceptCall({ id: "SUG-2" }), null, "no proposal: only accept");
+});
+
+test("the adapt panel shows the setting, 'too few cases' under 10 per version, and a release button with the shown hash", async () => {
+  const { adaptHtml, agentChangesHtml } = await import("../web/adapt.js");
+  const draft = { id: "AGR-process-watch-v2", version: 2, params: { backwashMinRisk: 0.42 }, reason: "r", proposedRole: "forward_deployed_engineer", tests: { passed: 10, total: 10 }, hash: "abc" };
+  const payload = { settings: { backwashMinRisk: { default: 0.35, min: 0.35, max: 0.6, unit: "breakthrough risk", label: "Propose a backwash at or above" } }, released: { version: 1, params: { backwashMinRisk: 0.35 } },
+    drafts: [draft], history: [], reasons: [{ code: "not-needed-yet", label: "not needed yet", count: 3, last: "2026-11-01" }],
+    perVersion: [{ releaseId: "AGR-process-watch-v1", version: 1, proposals: 4, approved: 3, edited: 0, rejected: 1, seeded: 4 }, { releaseId: "AGR-process-watch-v2", version: 2, proposals: 12, approved: 12, edited: 0, rejected: 0, seeded: 0 }],
+    handover: [], suggestion: null, mayPropose: true, mayRelease: true };
+  const html = adaptHtml("Process Watch", payload);
+  assert.match(html, /What the floor is telling us/);
+  assert.equal((html.match(/too few cases/g) || []).length, 1, "only v1 has fewer than 10");
+  assert.match(html, /not needed yet/);
+  assert.ok(!/data-propose-release/.test(html) && /Draft v2 waiting for release/.test(html), "no second proposal while a draft is open (F5)");
+  const open = adaptHtml("Process Watch", { ...payload, drafts: [] });
+  assert.match(open, /data-propose-release="Process Watch"/);
+  assert.match(open, /Override reason \(needed if past decisions fail\)<textarea data-override-reason maxlength="500"/, "F3"); // wraps at 390px (fix wave 3, V4)
+  assert.ok(!/data-propose-release/.test(adaptHtml("Process Watch", { ...payload, drafts: [], mayPropose: false })));
+  const rel = agentChangesHtml([{ agent: "Process Watch", ...payload }]);
+  assert.match(rel, /Agent changes/);
+  assert.match(rel, /data-release-id="AGR-process-watch-v2" data-release-hash="abc"/);
+  assert.match(rel, /10 of 10/);
+  const withSkill = agentChangesHtml([{ agent: "Process Watch", ...payload, released: { ...payload.released, skill: "# PW\n- old <line>" }, drafts: [{ ...draft, skill: "# PW\n- new <line>", tests: { passed: 10, total: 10, seeded: 10 } }] }]);
+  assert.match(withSkill, /<pre[^>]*># PW\n- new &lt;line&gt;<\/pre>/, "F1: the skill text the manager releases, escaped, line breaks kept");
+  assert.match(withSkill, /# PW\n- old &lt;line&gt;/, "F1: the released text to compare");
+  assert.match(withSkill, /10 of 10 past decisions pass \(10 seeded history\)/, "F6");
+  assert.equal(agentChangesHtml([{ agent: "Process Watch", ...payload, drafts: [] }]), "", "nothing to release, no section");
+});
+
+test("a chip replaces the text when it is another chip's label, and keeps free text", async () => {
+  const { chipFill } = await import("../web/adapt.js");
+  assert.deepEqual(chipFill("sensor-wrong", "not needed yet"), { reasonCode: "sensor-wrong", reason: "sensor looks wrong" });
+  assert.deepEqual(chipFill("other", "  backwash already requested "), { reasonCode: "other", reason: "other" });
+  assert.deepEqual(chipFill("other", "my own words").reason, "my own words");
+});
+
+test("the adapt panel says no version is released when none is", async () => {
+  const { adaptHtml } = await import("../web/adapt.js");
+  const html = adaptHtml("Process Watch", { settings: { backwashMinRisk: { default: 0.35, min: 0.35, max: 0.6, unit: "breakthrough risk", label: "L" } }, released: null, drafts: [], history: [], reasons: [], perVersion: [], handover: [], suggestion: null, mayPropose: false, mayRelease: false });
+  assert.match(html, /No version released/);
+  assert.ok(!/vnone/.test(html));
+});
+
+
+// ---------- fix wave 2, U3: approvals, object pages and the plant assistant (D-2, D-5, D-6, D-7, D-8) ----------
+test("U3: object properties hide nulls, show objects as key/value lists, link ids and wrap long values", async () => {
+  const { propsHtml } = await import("../web/render.js");
+  const html = propsHtml({ id: "DEC-00081", type: "Decision", audience: null, zoneId: null, runId: "RUN-00352", objects: ["DRF-00080", "ALT-00042"], params: { kind: "handover", body: "line one\nline <two>" }, empty: "", prov: { source: "APP" } });
+  assert.ok(!/null/.test(html), "no literal nulls");
+  assert.ok(!/[{}"]/.test(html.replace(/="[^"]*"/g, "")), "no JSON");
+  assert.ok(!/>prov</.test(html) && !/>empty</.test(html));
+  assert.match(html, /<a href="#\/run\/RUN-00352">RUN-00352<\/a>/, "a run id links to its run page");
+  assert.match(html, /<a href="#\/object\/DRF-00080">DRF-00080<\/a>, <a href="#\/object\/ALT-00042">ALT-00042<\/a>/);
+  assert.match(html, /<dl class="kv"><dt>kind<\/dt><dd>handover<\/dd><dt>body<\/dt><dd class="ml">line one\nline &lt;two&gt;<\/dd><\/dl>/, "nested object as its own list, text kept with its line breaks");
+  assert.match(html, /<dt>type<\/dt><dd>Decision<\/dd>/);
+  const css = await (await fetch(base + "/styles.css")).text();
+  assert.match(css, /\.kv dd \{[^}]*overflow-wrap: anywhere/, "long values wrap");
+});
+
+test("U3: #/object/<id> lights the menu item for its type", async () => {
+  const { navOf } = await import("../web/render.js");
+  assert.deepEqual(["Proposal", "WorkOrder", "Decision", "Asset", "Sensor", "Project", "AgentRun", "LearnedEval", "Answer", "Document", "Whatever"].map(navOf),
+    ["work", "work", "work", "plant", "plant", "projects", "agents", "agents", "ask", "records", "records"]);
+  const js = await (await fetch(base + "/app.js")).text();
+  assert.ok(js.includes("lightNav(navOf(ob.type)"), "the object page relights the menu once it knows the type");
+});
+
+test("U3: the run log cuts args and results before escaping, with an ellipsis, and shows constraint hits and refusals", async () => {
+  const { clip, runCallsHtml } = await import("../web/render.js");
+  assert.equal(clip("abc", 5), "abc");
+  assert.equal(clip("a".repeat(10), 4), "aaaa…");
+  const html = runCallsHtml({ calls: [{ tool: "get", args: { q: "&".repeat(300) }, result: { ok: true } }], refusals: [{ action: "raise_alert", reason: "no <tag>" }], constraintHits: ["chlorine-propose"] });
+  assert.ok(!/&(?!amp;|lt;|gt;|quot;|#39;)/.test(html), "no entity cut in half");
+  assert.match(html, /…/);
+  assert.match(html, /Constraint hits<\/h2><ul><li>chlorine-propose<\/li><\/ul>/);
+  assert.match(html, /raise_alert: no &lt;tag&gt;/);
+  assert.match(runCallsHtml({ calls: [], refusals: [], constraintHits: [] }), /Constraint hits<\/h2><p class="meta">None\.<\/p>/);
+  const js = await (await fetch(base + "/app.js")).text();
+  assert.ok(js.includes("runCallsHtml(r)"), "the run page uses it");
+});
+
+test("U3: the Site Agent's answer on the Plant page turns cites into links, windowed ids included, no raw brackets", async () => {
+  const { citeHtml } = await import("../web/render.js");
+  const cites = [{ id: "SEN-F07-headloss@2026-10-13T20:28:00.000Z..2026-10-14T06:00:00.000Z" }, { id: "PTW-1" }, { id: "DOC-3#c2" }];
+  const html = citeHtml("Headloss rose [SEN-F07-headloss@2026-10-13T20:28:00.000Z..2026-10-14T06:00:00.000Z]. Permit open [PTW-1, DOC-3#c2] [NOPE].", cites);
+  assert.ok(!/\[|\]/.test(html), html);
+  assert.match(html, /<a href="#\/object\/SEN-F07-headloss" class="cite"[^>]*>SEN-F07-headloss<\/a>/);
+  assert.match(html, /<a href="#\/object\/PTW-1" class="cite"[^>]*>PTW-1<\/a><span class="citesep">, <\/span><a href="#\/object\/DOC-3%23c2" class="cite"[^>]*>DOC-3#c2<\/a>/, "a chunk keeps its own id");
+  assert.ok(!/NOPE/.test(html), "a cite the viewer cannot see is dropped, as on the Ask page");
+  assert.match(citeHtml("a <b> & c", []), /a &lt;b&gt; &amp; c/);
+  const js = await (await fetch(base + "/app.js")).text();
+  assert.ok(js.includes("answerHtml(r.answer, r.citations)"), "the plant panel renders through it (answerHtml wraps citeHtml, fix wave 3, V4, D-5)");
+});
+
+test("U3: going back to, or reloading, #/ask/<question> shows the stored answer and never asks Claude again", async () => {
+  const { askMemo } = await import("../web/render.js");
+  const box = new Map(), storage = { getItem: (k) => box.get(k) ?? null, setItem: (k, v) => box.set(k, v) };
+  const m = askMemo(storage);
+  m.set("P-028", "Why is RES-2 red?", { answer: "x", sources: [] });
+  assert.deepEqual(askMemo(storage).get("P-028", "Why is RES-2 red?"), { answer: "x", sources: [] }, "a reload reads it back");
+  assert.equal(askMemo(storage).get("P-012", "Why is RES-2 red?"), null, "another person's answer is not theirs");
+  const broken = askMemo({ getItem: () => { throw new Error("blocked"); }, setItem: () => { throw new Error("blocked"); } });
+  broken.set("P-1", "q", { a: 1 });
+  assert.deepEqual(broken.get("P-1", "q"), { a: 1 }, "blocked storage still holds it for this page");
+  const js = await (await fetch(base + "/app.js")).text(), ask = js.slice(js.indexOf("  async ask(q)"), js.indexOf("  async console()"));
+  assert.ok(ask.includes("asks.get(state.user, q)") && ask.includes("state.askNow === q"), "a route visit shows the memo, and asks only when the top bar just asked it");
+  assert.ok(js.includes("state.askNow = q; location.hash = `#/ask/${encodeURIComponent(q)}`"), "the top bar marks a fresh question");
+  assert.ok(!/state\.lastAsk/.test(js), "the one-shot handover is gone: the memo replaces it");
+});
+
+test("U3: approvals: a pressed reason chip shows, the Resolved table says why and by which role, and a decision's toast says what happened", async () => {
+  const css = await (await fetch(base + "/styles.css")).text();
+  assert.match(css, /\.btn\.chip\[aria-pressed="true"\] \{[^}]*background: var\(--teal-d\)/, "filled, not hue alone");
+  const { decisionToast } = await import("../web/adapt.js");
+  assert.equal(decisionToast({ id: "PRP-00025", verdict: "reject", reasonCode: "not-needed-yet", reason: "not needed yet", proposal: { actorId: "Process Watch", actorKind: "agent" } }), "Rejected PRP-00025 (not needed yet). Process Watch will learn from this.");
+  assert.equal(decisionToast({ id: "PRP-1", verdict: "approve", proposal: { actorId: "Geo Watch", actorKind: "agent" } }), "Approved PRP-1.");
+  assert.equal(decisionToast({ id: "PRP-2", verdict: "edit", reason: "lower", proposal: { actorId: "Geo Watch", actorKind: "agent" } }), "Edited and approved PRP-2. Geo Watch will learn from this.");
+  assert.equal(decisionToast({ id: "PRP-3", verdict: "reject", reason: "no", proposal: { actorId: "P-002", actorKind: "person" } }), "Rejected PRP-3.");
+  const js = await (await fetch(base + "/app.js")).text();
+  assert.ok(js.includes("<th>Why</th>") && js.includes("p.resolvedRole"), "Resolved shows the reason and the role");
+  assert.ok(!js.includes("toast(`${id}: ${b.dataset.verdict}`)"), "the terse toast is gone");
+  assert.ok(js.includes('"time unknown"'), "an evidence age the server could not date says so");
+});
+
+test("U3: the context pack offers 'propose' only to who may; the MCP status is a pill; the badge is not polled on clock ticks; no favicon 404", async () => {
+  const { packSummary } = await import("../web/context-pack.js");
+  assert.equal(packSummary({ version: 2, state: "released", behind: true, mayPropose: true }), "v2, released, behind the knowledge graph: propose a new version");
+  assert.equal(packSummary({ version: 2, state: "released", behind: true, mayPropose: false }), "v2, released, behind the knowledge graph: a pack author can propose a new version");
+  const { outsideHtml } = await import("../web/mcp-connect.js");
+  assert.match(outsideHtml({ oauth: false }), /<span class="pill watch">not connected<\/span>/);
+  assert.match(outsideHtml({ oauth: true, resource: "x", signedIn: true, bindings: [], policies: null }), /<span class="pill watch">not bound<\/span>/);
+  assert.match(outsideHtml({ oauth: true, resource: "x", signedIn: true, bindings: [{ id: "MCB-1", personId: "P-1", role: "r", at: "2026-11-20" }], policies: null }), /<span class="pill done">bound<\/span>/);
+  const js = await (await fetch(base + "/app.js")).text(), onmsg = js.slice(js.indexOf("es.onmessage"));
+  assert.ok(onmsg.includes('propsDirty ||= ["Proposal", "AgentRelease"].includes(e.type)') && onmsg.includes("if (propsDirty)"), "the badge re-reads proposals only after a proposal changed");
+  const html = await (await fetch(base + "/")).text();
+  assert.match(html, /<link rel="icon" href="data:,">/);
+});
+
+// ---------- fix wave 2, U4: phone width, 390px (D-1, D-3, D-6, D-7, D-8) ----------
+// a table outside a horizontal scroll box widens main#view at phone width; this counts those
+const bareTables = (html) => html.split("<table").length - html.split('<div class="tscroll"><table').length;
+
+test("U4: no table widens main#view at phone width: every table in the app sits in a horizontal scroll box", async () => {
+  const { adaptHtml } = await import("../web/adapt.js");
+  const html = adaptHtml("Process Watch", { settings: { backwashMinRisk: { default: 0.35, min: 0.35, max: 0.6, unit: "breakthrough risk", label: "L" } }, released: null, drafts: [], history: [], reasons: [],
+    perVersion: [{ releaseId: "AGR-process-watch-v1", version: 1, proposals: 4, approved: 3, edited: 0, rejected: 1, seeded: 4 }], handover: [], suggestion: null, mayPropose: false, mayRelease: false });
+  assert.match(html, /<table/);
+  assert.equal(bareTables(html), 0, "the adapt panel's per-version table");
+  assert.equal(bareTables("<section><table></table></section>"), 1, "the check sees a bare table");
+  for (const f of ["/app.js", "/adapt.js"]) assert.equal(bareTables(await (await fetch(base + f)).text()), 0, `${f}: Approvals, the Agent Hub, Recent runs and the rest`);
+  const css = await (await fetch(base + "/styles.css")).text();
+  assert.match(css, /\.tscroll \{[^}]*overflow-x: auto/);
+});
+
+test("U4: at phone width the 7-item menu and the section tabs wrap, so no item is off-screen; a picked pack file scrolls into view", async () => {
+  const css = await (await fetch(base + "/styles.css")).text();
+  const phone = css.slice(css.indexOf("@media (max-width: 720px) {\n  .shell"), css.indexOf("\n}", css.indexOf("@media (max-width: 720px) {\n  .shell")));
+  const rule = (sel) => (phone.match(new RegExp(`\n  ${sel.replace(".", "\.")} \{([^}]*)\}`)) || [])[1] || "";
+  for (const sel of [".rail", ".subnav"]) {
+    assert.match(rule(sel), /flex-wrap: wrap/, `${sel} wraps`);
+    assert.ok(!/overflow-x/.test(rule(sel)), `${sel} does not hide items behind a sideways scroll`);
+  }
+  const js = await (await fetch(base + "/app.js")).text();
+  assert.ok(js.includes('show(b.dataset.ctxfile); $("#ctxtext", host).parentElement.scrollIntoView({ block: "nearest" });'), "picking a file brings its text into view");
+});
+
+test("U4: a run's tool calls and an object page's nested properties wrap at phone width instead of widening main#view", async () => {
+  const { runCallsHtml } = await import("../web/render.js");
+  assert.match(runCallsHtml({ calls: [{ tool: "get", args: {}, result: {} }], refusals: [], constraintHits: [] }), /<ol class="calls">/);
+  const css = await (await fetch(base + "/styles.css")).text();
+  assert.match(css, /\.calls \{[^}]*overflow-wrap: anywhere/, "unspaced JSON breaks anywhere");
+  const at = css.indexOf("@media (max-width: 720px) {\n  .shell"), phone = css.slice(at, css.indexOf("\n}", at));
+  assert.match(phone, /\.kv dd \.kv \{ grid-template-columns: minmax\(0, 1fr\); \}/, "a nested list, in a list of objects too, stacks its keys over its values");
 });

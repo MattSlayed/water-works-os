@@ -1,8 +1,10 @@
+import { runningJobOf } from "./actions.mjs";
 // Technician Copilot (PRD FR-AVZ-005..011): on-scene insight and guided troubleshooting at an asset or part.
 // Deterministic answers from the ontology; when Claude is configured, the answer text is written by the model from the
 // same insight, and the structured checks, citations and look-here stay deterministic.
-import { assetInsight } from "./agents.mjs";
+import { assetInsight, assetContext } from "./agents.mjs";
 import { askClaude } from "./llm.mjs";
+import { forClaude } from "./kg/tools.mjs";
 import { bandCheck, isStale } from "./functions.mjs";
 
 const SYSTEM = `You are the Technician Copilot at a water treatment works. You talk to an artisan standing at the asset.
@@ -11,6 +13,21 @@ Never tell the artisan to do an intrusive step unless the context shows an open 
 "parts" lists this asset's parts and stock. "recorded" lists what this session has recorded: never say those were not recorded.`;
 
 let n = 0;
+const STOP = new Set(["what", "which", "when", "where", "the", "for", "and", "with", "this", "that", "how", "does", "from", "into", "have", "should", "are", "much", "many", "can", "you", "our", "its", "his", "her", "use"]);
+// The sentences of the OEM chapters of the asset's make and model that best match the question's words (a word in the
+// chapter's heading counts too), at most three, each with its chunk cite and the chapter title (Phase C ruling 11).
+// shortcut: lexical scoring, like the documents tool; upgrade with it when the documents are real
+function manualHits(view, asset, q) {
+  const words = [...new Set((String(q).toLowerCase().match(/[a-z][a-z·-]{2,}/g) || []).filter((w) => !STOP.has(w)).map((w) => w.replace(/s$/, "")))];
+  if (!words.length || !asset?.template) return [];
+  const docs = view.list("Document", (d) => d.kind === "OEM" && d.template === asset.template && (!d.assetId || d.assetId === asset.id)).sort((a, b) => String(a.title).localeCompare(String(b.title)));
+  const hits = docs.flatMap((d) => view.list("Chunk", (c) => c.documentId === d.id).sort((a, b) => a.order - b.order).flatMap((c) =>
+    c.text.split(/\n|(?<=\.)\s+(?=[A-Z])/).map((t) => t.trim()).filter(Boolean).map((text) => ({ text, cite: c.id, label: d.title, chunk: c,
+      score: words.filter((w) => text.toLowerCase().includes(w)).length + words.filter((w) => c.heading.toLowerCase().includes(w)).length }))));
+  const top = Math.max(0, ...hits.map((h) => h.score));
+  return top ? hits.filter((h) => h.score === top).slice(0, 3) : [];
+}
+const MANUAL_Q = /torque|tighten|\bfits?\b|interference|clearance|\bmass|weigh|heavy|\blift|n·?m\b|\bbolts?\b|\bnuts?\b/;
 
 export function createCopilot({ ont, tel, actions, runtime, llm = askClaude }) {
   const sessions = new Map();
@@ -24,7 +41,8 @@ export function createCopilot({ ont, tel, actions, runtime, llm = askClaude }) {
       list: (t, p) => v.list(t, p),
       sensorsFor: (id) => tel.sensorsFor(id).filter((s) => v.get(s.id)),
       latest: (id) => (v.get(id) ? tel.latest(id) : null),
-      history: (id, k) => (v.get(id) ? tel.history(id, k) : [])
+      history: (id, k) => (v.get(id) ? tel.history(id, k) : []),
+      now: tel.now() // a permit past its expiry is not the asset's permit (fix wave 2, U0)
     };
   };
   const agentActor = (user) => ({ kind: "agent", id: "Technician Copilot", clearance: user.clearance, onBehalfOf: user.id });
@@ -38,7 +56,10 @@ export function createCopilot({ ont, tel, actions, runtime, llm = askClaude }) {
     if (!insight) throw new Error("asset not found");
     if (runtime) runtime.run("Technician Copilot", { actingUser: user, scope: { assetId, partId }, chain: false, trigger: { kind: "copilot-open" } });
     const id = `COP-${String(++n).padStart(5, "0")}`;
-    const s = { id, assetId, partId: partId || null, workOrderId: workOrderId || null, step: step || null, user, insight, transcript: [], recorded: [], pendingReading: null };
+    // opened on the asset (no work order) while the artisan's own job runs there: the session works under that job, so a
+    // reading or tag keeps its job link (review round 10: unlinked part readings slipped past the job-history rules)
+    const mine = workOrderId ? null : runningJobOf(ont, user.id);
+    const s = { id, assetId, partId: partId || null, workOrderId: workOrderId || (mine?.assetId === assetId ? mine.workOrderId : null), step: step || null, user, insight, transcript: [], recorded: [], pendingReading: null };
     sessions.set(id, s);
     return { id, insight, ask: (q) => ask(id, q), tag: (a) => tag({ sessionId: id, ...a }) };
   }
@@ -60,7 +81,8 @@ export function createCopilot({ ont, tel, actions, runtime, llm = askClaude }) {
     if (whole.length) return whole;
     return parts.filter((p) => { const last = plain(p.name).split(/\s+/).pop(); return last.length >= 4 && word(last).test(text); });
   }
-  const partLine = (p) => `${p.name}: ${p.erpNo}, ${p.stock ?? 0} in stores${p.reserved ? `, ${p.reserved} reserved` : ""}`;
+  // a part's stock is already net of its reservations: say free and reserved, never "0 in stores, 1 reserved" (fix wave 1, T3, B-7)
+  const partLine = (p) => `${p.name}: ${p.erpNo}, ${p.stock ?? 0} free in stores${p.reserved ? `, ${p.reserved} more reserved for a job` : ""}`;
 
   // A number is a likely reading only near its part's band: "Is 4.5 the alarm limit?" is no 110 mm bore.
   const likelyReading = (q, band) => (q.match(/\d+\.\d+/g) || []).map(Number).find((v) => v >= band.lo / 2 && v <= band.hi * 2);
@@ -94,7 +116,7 @@ export function createCopilot({ ont, tel, actions, runtime, llm = askClaude }) {
     const general = !own.length && !!s.partId;
     const shown = general ? inOrder(ins.allSteps.slice()).filter(visible) : own;
     const checks = shown.map((st) => ({ step: st.step, text: st.text, intrusive: st.intrusive, hazard: st.hazard, stepId: st.id, parts: partsByName(ins, st.partNames) }));
-    const withheld = hidden ? `${hidden} intrusive step(s) withheld: open a permit to work and record the isolation on ${ins.asset.positionTag} first.` : null;
+    const withheld = hidden ? `${hidden} intrusive step(s) withheld: ${ins.permit && !ins.isolated && /waiting/.test(ins.isolation || "") ? `the isolation on ${ins.asset.positionTag} waits for a second person's verification.` : `open a permit to work and record the isolation on ${ins.asset.positionTag} first.`}` : null;
     return { ins, checks, withheld, general };
   }
 
@@ -105,11 +127,14 @@ export function createCopilot({ ont, tel, actions, runtime, llm = askClaude }) {
     const ql = q.toLowerCase();
     let res;
     const finish = (r) => { const out = { checks: undefined, withheld: null, ...r }; s.transcript.push({ q, a: out.answer, at: new Date().toISOString() }); return out; };
+    // the asset can leave the asker's view mid-session (a level raised): say so rather than read through a null (review 1, M5)
+    if (!ctxFor(s.user).get(s.assetId)) return finish({ answer: `${s.assetId} is no longer visible to you.`, citations: [], lookHere: [] });
     const pending = s.pendingReading;
     s.pendingReading = null;
     if (pending && /^\s*(yes|y|ok|okay|confirm|record( it)?)( please)?[.!]?\s*$/i.test(q)) return finish(recordReading(s, pending));
 
     const parts = ctxFor(s.user).list("Part", (p) => p.assetId === s.assetId);
+    const oem = manualHits(ont.view(s.user), ont.get(s.assetId), q);
     const named = partsNamed(q, parts), focus = named.length === 1 ? named[0] : null;
     if (focus && focus.id !== s.partId) {
       // the session follows the part, as it does when the part is picked in the tree
@@ -126,14 +151,17 @@ export function createCopilot({ ont, tel, actions, runtime, llm = askClaude }) {
     }
     if (/before|history|happened|last time|previous/.test(ql)) {
       const ins = (s.insight = assetInsight(ctxFor(s.user), s.assetId, s.partId));
-      const lines = [...ins.findings.map((f) => `${f.id} (${f.at}, ${f.authorRole}) on ${ont.get(f.assetId) ? ont.get(f.assetId).positionTag : f.assetId}: ${f.text}`), ...ins.notes.map((n) => `${n.id} (${n.at.slice(0, 10)}, field note${n.verified ? ", verified" : ""}${isStale(n, tel.now()) ? ", past its review date" : ""}): ${n.text}`), ...ins.history.map((w) => `${w.id} ${w.title} (${w.state}${w.closed ? `, closed ${w.closed}` : ""})`)];
+      const lines = [...ins.findings.map((f) => `${f.id} (${f.at}, ${f.authorRole}) on ${ont.get(f.assetId) ? ont.get(f.assetId).positionTag : f.assetId}: ${f.text}`), ...ins.notes.map((n) => `${n.id} (${n.at.slice(0, 10)}, field note${n.verified ? ", verified" : ""}${isStale(n, tel.now()) ? ", past its review date" : ""}${n.assetId !== s.assetId ? `, from ${ont.get(n.assetId)?.positionTag || n.assetId}` : ""}): ${n.text}`), ...ins.history.map((w) => `${w.id} ${w.title} (${w.state}${w.closed ? `, closed ${w.closed}` : ""})`)];
       res = { answer: lines.length ? lines.join("\n") : "No earlier work or findings on record for this asset or its siblings.", citations: [...ins.findings.map((f) => ({ id: f.id, label: "Finding" })), ...ins.notes.map((n) => ({ id: n.id, label: "Field note" })), ...ins.history.map((w) => ({ id: w.id, label: "Work order" }))], lookHere: ins.findings.map((f) => f.partId).filter((p) => p && ont.get(p) && ont.get(p).assetId === s.assetId) };
     } else if (/stock|spare|part number|parts/.test(ql)) {
       const asked = named.length ? named : parts;
       res = { answer: asked.map(partLine).join("\n"), citations: asked.map((p) => ({ id: p.id, label: p.name })), lookHere: [] };
     } else if (/safe|hazard|permit|isolat/.test(ql)) {
       const ins = s.insight;
-      res = { answer: `Zone ${ins.zone ? ins.zone.name : "?"}, hazard: ${ins.hazards || "none recorded"}. Permit: ${ins.permit ? `${ins.permit.id} (${ins.permit.state})` : "none open"}. Isolation: ${ins.isolated ? "applied" : "not recorded"}.`, citations: ins.permit ? [{ id: ins.permit.id, label: "Permit" }] : [], lookHere: [] };
+      res = { answer: `Zone ${ins.zone ? ins.zone.name : "?"}, hazard: ${ins.hazards || "none recorded"}. Permit: ${ins.permit ? `${ins.permit.id} (${ins.permit.state})` : "none open"}. Isolation: ${ins.isolation || (ins.isolated ? "applied" : "not recorded")}.`, citations: ins.permit ? [{ id: ins.permit.id, label: "Permit" }] : [], lookHere: [] };
+    } else if (MANUAL_Q.test(ql) && oem.length) {
+      // torques, fits, clearances, masses and lifting from the OEM chapters, cited by chunk (Phase C ruling 11)
+      res = { answer: `From the OEM manual:\n${oem.map((h) => `${h.text} [${h.cite}]`).join("\n")}`, citations: [...new Map(oem.map((h) => [h.cite, { id: h.cite, label: h.label }])).values()], lookHere: [] };
     } else {
       const { ins, checks, withheld, general } = nextChecks(s);
       const why = ins.alerts.map((a) => a.title).join("; ") || "no active alert";
@@ -150,8 +178,12 @@ export function createCopilot({ ont, tel, actions, runtime, llm = askClaude }) {
     if (named.length) res.lookHere = named.map((p) => p.id);
     if (focus) res.focus = focus.id;
     res = { checks: undefined, withheld: null, ...res };
-    const context = { parts: parts.map(({ id, name, din, group, material, erpNo, stock, reserved, band }) => ({ id, name, din, group, material, erpNo, stock, reserved, band })), recorded: s.recorded };
-    const model = await llm({ system: SYSTEM, context: { ...context, asset: s.insight.asset, part: s.insight.part, alerts: s.insight.alerts, sensors: s.insight.sensors, findings: s.insight.findings, permit: s.insight.permit, isolated: s.insight.isolated, draftAnswer: res.answer, checks: res.checks }, question: q });
+    // the procedure, the specs and the stock come from the same builder as the board agent's asset_context (G11)
+    const ac = assetContext(ont, s.user, s.assetId, { now: tel.now() }), held = new Map((ac ? ac.parts : []).map((p) => [p.id, p.stock])); // ac is null once the asset leaves the asker's view
+    const context = { parts: parts.map(({ id, name, din, group, material, erpNo, band }) => ({ id, name, din, group, material, erpNo, stock: held.get(id), band })), recorded: s.recorded };
+    // Claude reads it all through the withholder and the unnamer: a note's or finding's words may name a person (review 1, C2)
+    const claude = forClaude(ont, ont.view(s.user));
+    const model = await llm({ system: SYSTEM, context: claude({ ...context, procedure: ac ? ac.procedure : null, specs: ac ? ac.specs : [], asset: s.insight.asset, part: s.insight.part, alerts: s.insight.alerts, sensors: s.insight.sensors, findings: (s.insight.findings || []).map(({ authorId, verifiedBy, ...f }) => f), permit: s.insight.permit, isolated: s.insight.isolated, draftAnswer: res.answer, checks: res.checks, manual: [...new Map(oem.map((h) => [h.cite, { cite: h.cite, heading: h.chunk.heading, text: h.chunk.text }])).values()] }), question: claude(q) });
     if (model) res = { ...res, answer: model, model: true };
     return finish(res);
   }

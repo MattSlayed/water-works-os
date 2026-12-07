@@ -7,13 +7,14 @@ const as = (sys, id) => ({ kind: "person", id, clearance: sys.ont.get(id).cleara
 const setup = () => {
   const sys = createSystem({ seed: 7 });
   const hlpb = sys.ont.list("Asset", (a) => a.positionTag === "HLP-B")[0];
-  const wo = sys.ont.list("WorkOrder", (w) => w.title === "HLP-B: 6-monthly vibration survey")[0];
+  const wo = sys.ont.list("WorkOrder", (w) => w.title === "HLP-B: 6-monthly inspection and overhaul")[0];
   const act = (action, params, who = "P-028") => sys.actions.invoke({ action, params, actor: as(sys, who) });
   return { sys, hlpb, wo, act };
 };
 const permitOn = ({ sys, hlpb, act }) => {
   const p = act("open_permit", { assetId: hlpb.id, kind: "general", holderId: "P-028" }, "P-009");
   act("record_isolation", { permitId: p.decision.objects[0], point: "MCC-2 feeder 4" }, "P-009");
+  act("verify_isolation", { permitId: p.decision.objects[0], point: "MCC-2 feeder 4" }, "P-008"); // a second supervisor (Phase G2)
 };
 const start = (t) => {
   const r = t.act("start_execution", { workOrderId: t.wo.id, personId: "P-028" });
@@ -34,19 +35,20 @@ test("start pins the released version and moves the work order to in_progress", 
   assert.equal(t.act("start_execution", { workOrderId: t.wo.id, personId: "P-028" }).status, "refused");
 });
 
-test("step 1 is locked without a permit; P-009 opens permit and isolation; step 1 completes", () => {
+test("step 1 (running readings) needs no permit; step 2 is locked without one; P-009 opens permit and isolation; step 2 completes", () => {
   const t = setup();
   const ex = start(t);
-  const locked = t.act("complete_step", { executionId: ex.id, step: 1 });
+  assert.equal(t.act("complete_step", { executionId: ex.id, step: 1 }).status, "done"); // fix wave 3, V1: readings before the isolation
+  const locked = t.act("complete_step", { executionId: ex.id, step: 2 });
   assert.equal(locked.status, "refused");
   assert.match(locked.reason, /permit/);
   permitOn(t);
   t.sys.tel.tick(12);
-  const ok = t.act("complete_step", { executionId: ex.id, step: 1 });
+  const ok = t.act("complete_step", { executionId: ex.id, step: 2 });
   assert.equal(ok.status, "done", ok.reason);
-  const s1 = t.sys.ont.get(ex.id).steps[0];
-  assert.equal(s1.state, "done");
-  assert.equal(s1.minutes, 12);
+  const s2 = t.sys.ont.get(ex.id).steps[1];
+  assert.equal(s2.state, "done");
+  assert.equal(s2.minutes, 12);
 });
 
 test("out-of-order and someone else's steps are refused", () => {

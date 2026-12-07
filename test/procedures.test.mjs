@@ -12,8 +12,8 @@ test("every SOP template has a released v3 procedure with locks and readings", (
   assert.equal(p.state, "released");
   assert.equal(p.version, 3);
   assert.equal(p.steps.length, 11);
-  assert.equal(p.steps[0].requires.permit, true);
-  assert.equal(p.steps[1].requires.permit, false);
+  assert.equal(p.steps[0].requires.permit, false); // the running readings come first (fix wave 3, V1)
+  assert.equal(p.steps[1].requires.permit, true);
   assert.equal(p.steps[6].requires.reading.partName, "Bearing housing");
   assert.equal(p.steps[6].requires.reading.unit, "mm");
   assert.equal(p.steps[5].expectedMinutes, 45);
@@ -47,7 +47,7 @@ test("people seed: supervisors, consent flag, author competence and the HLP-B su
   assert.equal(sys.ont.get("P-030").autoSubmit, true);
   assert.equal(sys.ont.get("P-028").autoSubmit, false);
   assert.ok(sys.ont.list("Competency", (c) => c.personId === "P-002" && c.competency === "c-author").length);
-  const survey = sys.ont.list("WorkOrder", (w) => w.title === "HLP-B: 6-monthly vibration survey")[0];
+  const survey = sys.ont.list("WorkOrder", (w) => w.title === "HLP-B: 6-monthly inspection and overhaul")[0];
   assert.equal(survey.assigneeId, "P-028");
 });
 

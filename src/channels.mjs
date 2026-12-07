@@ -2,25 +2,28 @@
 // Copilot answers questions; replies go out through the send_message action like any other write.
 // shortcut: a stub transport (POST /api/channels/:id/inbound); a WhatsApp Business adapter calls inbound() the same way.
 import { parseMessage } from "./parse.mjs";
+import { runningJobOf } from "./actions.mjs";
 
 let seq = 0;
+export const channelIds = { get: () => seq, reserve: (n) => { seq = Math.max(seq, n); } }; // see actionIds
 
 export function createChannels({ ont, tel, actions, runtime, copilot, audit }) {
   const listeners = [];
   const emit = (e) => listeners.forEach((fn) => fn(e));
   const sessions = new Map(); // sender|asset|part -> Copilot session id
 
-  async function inbound(channelId, senderId, { text, media } = {}) {
+  async function inbound(channelId, senderId, { text, media, signedIn } = {}) {
     const ch = ont.get(channelId);
     if (!ch || ch.type !== "Channel") throw new Error("channel not found");
     if (!(ch.members || []).includes(senderId)) throw new Error("not a member of this channel");
     const sender = ont.get(senderId);
     // a contractor's number acts at the lowest clearance, and only as itself
     const user = sender.type === "Person" ? { id: sender.id, kind: "person", clearance: sender.clearance } : { id: sender.id, kind: "person", clearance: "technician", participant: true };
+    if (signedIn) user.signedIn = signedIn; // behind IAP: the email the webhook verified, so what the sender submits is audited with it
     const thread = ont.list("Message", (m) => m.channelId === ch.id);
     const last = thread[thread.length - 1];
     const awaiting = last && last.direction === "out" && last.awaiting ? last.awaiting : null;
-    const execution = sender.type === "Person" ? ont.list("Execution", (e) => e.personId === sender.id && e.state === "running")[0] || null : null;
+    const execution = sender.type === "Person" ? runningJobOf(ont, sender.id) : null;
     const parsed = parseMessage({ text }, { group: !!ch.groupName, awaiting, execution });
     const id = `MSG-I${String(++seq).padStart(5, "0")}`;
     if (parsed.kind === "offtopic" || (ch.groupName && !["progress", "issue"].includes(parsed.kind))) {
@@ -36,6 +39,7 @@ export function createChannels({ ont, tel, actions, runtime, copilot, audit }) {
     ont.link(id, "IN", ch.id);
     const before = new Set(ont.list("Message", (m) => m.channelId === ch.id && m.direction === "out").map((m) => m.id));
     const run = runtime.run("Chat Intake", { actingUser: user, scope: { messageId: id }, audience: ch.audience || null, trigger: { kind: "message", messageId: id } });
+    if (execution) runtime.debriefClosed([execution.workOrderId], user); // the job's last step closed it (Phase E ruling 8)
     const reply = (by, params) => actions.invoke({ action: "send_message", params: { channelId: ch.id, inReplyTo: id, ...params }, actor: { kind: "agent", id: by, clearance: user.clearance, onBehalfOf: user.id }, autonomy: "act" });
 
     for (const q of run.outputs.filter((o) => o.kind === "question")) {

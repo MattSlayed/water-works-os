@@ -35,11 +35,12 @@ test("performanceFor a person: their own jobs, issues and notes; nothing for som
 test("an out-of-band reading on a job counts against first-time-right", () => {
   const sys = createSystem({ seed: 7 });
   const hlpb = sys.ont.list("Asset", (a) => a.positionTag === "HLP-B")[0];
-  const wo = sys.ont.list("WorkOrder", (w) => w.title === "HLP-B: 6-monthly vibration survey")[0];
+  const wo = sys.ont.list("WorkOrder", (w) => w.title === "HLP-B: 6-monthly inspection and overhaul")[0];
   const act = (action, params, who = "P-028") => sys.actions.invoke({ action, params, actor: as(sys, who) });
   const pt = act("open_permit", { assetId: hlpb.id, kind: "general", holderId: "P-028" }, "P-009").decision.objects[0];
   act("record_isolation", { permitId: pt, point: "x" }, "P-009");
-  const ex = act("start_execution", { workOrderId: wo.id, personId: "P-028" }).decision.objects[0];
+  act("verify_isolation", { permitId: pt, point: "x" }, "P-008"); // a second supervisor (Phase G2)
+  const ex =act("start_execution", { workOrderId: wo.id, personId: "P-028" }).decision.objects[0];
   const values = { 7: 110.065, 8: 64.98, 10: 0.5 };
   for (let n = 1; n <= 11; n++) act("complete_step", { executionId: ex, step: n, value: values[n] });
   assert.equal(sys.ont.get(ex).steps[6].inBand, false);
@@ -83,6 +84,7 @@ test("J8 end to end: the note brings the job card, and yes submits it under the 
   const hlpb = sys.ont.list("Asset", (a) => a.positionTag === "HLP-B")[0];
   const pt = sys.actions.invoke({ action: "open_permit", params: { assetId: hlpb.id, kind: "general", holderId: "P-028" }, actor: as(sys, "P-009") }).decision.objects[0];
   sys.actions.invoke({ action: "record_isolation", params: { permitId: pt, point: "x" }, actor: as(sys, "P-009") });
+  sys.actions.invoke({ action: "verify_isolation", params: { permitId: pt, point: "x" }, actor: as(sys, "P-008") }); // a second supervisor (Phase G2)
   const say = (text) => sys.channels.inbound("CHN-P-028", "P-028", { text });
   await say("start");
   for (let n = 1; n <= 11; n++) await say({ 7: "done 110.02", 8: "done 64.98", 10: "done 0.5" }[n] || "done");

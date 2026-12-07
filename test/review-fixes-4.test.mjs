@@ -129,6 +129,6 @@ test("final: an assisted agent's answered proposals are its record, so it can ea
   const s = createSystem();
   s.runtime.run("Process Watch", { actingUser: SYS, chain: false });
   const p = s.ont.list("Proposal", (x) => x.actorId === "Process Watch" && x.state === "open")[0];
-  s.actions.resolve(p.id, { verdict: "approve", by: as(s, "P-004") });
+  s.actions.resolve(p.id, { verdict: "approve", by: as(s, "P-008") }); // a shift supervisor answers for the controllers (fix wave 2, U1)
   assert.deepEqual(shadowRecord(s.ont, "Process Watch"), { cases: 1, agreed: 1, differed: 0, missed: 0, agreePct: 100 });
 });

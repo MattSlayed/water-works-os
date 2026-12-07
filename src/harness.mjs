@@ -2,6 +2,7 @@
 // evidence freshness, the hard constraints it inherits, and the rules for promoting and demoting it.
 import { ACTIONS, catalogueAllows, catalogueLine } from "./actions.mjs";
 import { rank } from "./ontology.mjs";
+import { releasedFor } from "./agent-release.mjs";
 
 export const HARD_CONSTRAINTS = [
   { id: "no-control-write", text: "It never writes to the control system." },
@@ -9,7 +10,7 @@ export const HARD_CONSTRAINTS = [
   { id: "permit-holder", text: "It only proposes changes to an asset under an open permit, unless the person behind it holds the permit or is a supervisor or above." },
   { id: "reg3630-cover", text: "It keeps to the Reg. 3630 shift-cover rules." },
   { id: "money-propose", text: "It only proposes anything that moves money." },
-  { id: "human-only-releases", text: "It never confirms a geo detection, releases a plant model or releases a procedure." }
+  { id: "human-only-releases", text: "It never confirms a geo detection, releases a plant model, releases a procedure, releases a context pack or releases an agent version." }
 ];
 const HARD_IDS = HARD_CONSTRAINTS.map((c) => c.id);
 
@@ -36,7 +37,7 @@ export function specFor(ont, name) {
 const words = (action) => action.replace(/_/g, " ");
 const whoAnswers = (spec, action, ont) => {
   const a = spec.approver || {};
-  if (a.clearanceOf) return `any ${(ACTIONS[action] || {}).minClearance || "technician"} or above`;
+  if (a.clearanceOf) return APPROVER_ROLES[action] ? `a ${APPROVER_ROLES[action]}, a shift supervisor or the works manager` : `any ${(ACTIONS[action] || {}).minClearance || "technician"} or above`;
   const p = ont.get(a.id || a);
   return p ? `${p.name} (${p.id})` : String(a.id || a);
 };
@@ -105,7 +106,7 @@ export function matchShadow(ont, nowIso) {
 export function shadowRecord(ont, agent) {
   const answered = { approved: "agreed", edited: "differed", rejected: "differed" };
   const done = [...ont.list("ShadowAction", (x) => x.agent === agent && ["agreed", "differed", "missed"].includes(x.status)),
-    ...ont.list("Proposal", (p) => p.actorId === agent && answered[p.state]).map((p) => ({ status: answered[p.state] }))];
+    ...ont.list("Proposal", (p) => p.actorId === agent && !p.seeded && answered[p.state]).map((p) => ({ status: answered[p.state] }))];
   const n = (s) => done.filter((x) => x.status === s).length;
   const cases = done.length, agreed = n("agreed");
   return { cases, agreed, differed: n("differed"), missed: n("missed"), agreePct: cases ? Math.round((agreed / cases) * 100) : 0 };
@@ -138,7 +139,10 @@ export function demoteIfNeeded(ont, spec, run) {
   if ((run.constraintHits || []).length) return `hit a hard constraint: ${[...new Set(run.constraintHits)].join(", ")}`;
   const stale = staleRuns(ont, spec.name);
   if ((stale / WINDOW) * 100 > spec.promotion.maxStalePct) return `stale evidence in ${stale} of its last ${WINDOW} runs`;
-  const props = new Set(ont.list("Proposal", (p) => p.actorId === spec.name).slice(-WINDOW).map((p) => p.id));
+  // a new release starts a fresh window; proposals from before releases existed belong to v1; seeded history never counts
+  const rel = releasedFor(ont, spec.name);
+  const mine = (p) => p.actorId === spec.name && !p.seeded && (p.releaseId ? p.releaseId === rel?.id : !rel || rel.version === 1);
+  const props = new Set(ont.list("Proposal", mine).slice(-WINDOW).map((p) => p.id));
   const overrides = ont.list("Feedback", (f) => props.has(f.targetId) && ["reject", "edit"].includes(f.verdict)).length;
   if ((overrides / WINDOW) * 100 > 20) return `people overrode ${overrides} of its last ${WINDOW} proposals`;
   return null;
@@ -148,7 +152,9 @@ export function demoteIfNeeded(ont, spec, run) {
 // Only id-like evidence is a citation; free text such as "competence ok for P-028" is a note, not a source.
 const ID_LIKE = /^[A-Z][A-Z0-9]*(-[A-Za-z0-9_.]+)+$/;
 const minutesBetween = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 60000);
-export const objectTime = (o) => o.at || o.updatedAt || (o.prov && o.prov.extracted_at) || null;
+// the object's own plant-time field first; prov.extracted_at is the wall clock for app-made objects (fix wave 1, T4)
+// a scene by its acquisition; a stamp after plant now (the generator's) dates nothing, so its age is unknown (fix wave 2, U3)
+export const objectTime = (o) => o.at || o.acquiredAt || o.updatedAt || o.startedAt || o.created || (o.prov && o.prov.extracted_at) || null;
 // The asset an action is about: named directly, or through what it targets.
 const assetOf = (ont, p) => {
   if (p.assetId) return p.assetId;
@@ -166,7 +172,7 @@ export function checkWrite({ ont, tel, actor, action, params, evidence, spec, no
   for (const id of [].concat(evidence || []).filter((x) => typeof x === "string" && ID_LIKE.test(x))) {
     const l = tel && tel.latest(id), o = l ? null : ont.get(id);
     if (!l && !o) return { ...out, refuse: `evidence missing: ${id}` };
-    const at = l ? l.at : objectTime(o), ageMin = at ? minutesBetween(at, now) : null;
+    const at = l ? l.at : objectTime(o), ageMin = at && Date.parse(at) <= Date.parse(now) ? minutesBetween(at, now) : null;
     out.ages.push({ id, ageMin });
     if (l && limit != null && ageMin > limit) return { ...out, refuse: `evidence stale: ${id} ${ageMin} min` };
   }
@@ -180,8 +186,9 @@ export function checkWrite({ ont, tel, actor, action, params, evidence, spec, no
   if (a.money) cap("money-propose");
   out.checked.push("permit-holder");
   const assetId = assetOf(ont, params);
-  const permit = assetId && ont.list("Permit", (p) => p.assetId === assetId && p.state === "open")[0];
-  if (permit && permit.holderId !== (actor.onBehalfOf || actor.id) && rank(actor.clearance) < rank("supervisor")) cap("permit-holder");
+  // every open permit on the asset, never the first silently: with two open (a clash), the cap holds unless the actor holds both (G2 review round 3)
+  const permits = assetId ? ont.list("Permit", (p) => p.assetId === assetId && p.state === "open") : [];
+  if (permits.some((p) => p.holderId !== (actor.onBehalfOf || actor.id)) && rank(actor.clearance) < rank("supervisor")) cap("permit-holder");
   return out;
 }
 
@@ -202,6 +209,11 @@ const EFFECTS = {
   post_invoice_match: "Posts the invoice against the PO shown in the ERP, which queues it for payment."
 };
 export const expectedEffect = (action) => EFFECTS[action] || `Applies ${words(action)} with the parameters shown.`;
+// the role that approves a proposal of these actions when it names no approver: the one its effect is for (fix wave 1, T3)
+export const APPROVER_ROLES = { request_setpoint_change: "process controller", propose_dose_change: "process controller" };
+// who answers for the process controller (fix wave 2, U1): a process controller, the shift supervisor who leads the
+// controllers on shift (a registered class 5 controller) or the works manager; clearance alone (an accounts clerk) never
+export const answersFor = (role, personRole) => personRole === role || (role === "process controller" && ["shift supervisor", "works manager"].includes(personRole));
 
 export function approvalTerms(spec, nowIso) {
   const s = spec || {}, win = s.escalateAfterMin || null;

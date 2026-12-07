@@ -28,7 +28,8 @@ const atlas = {
     const q = args.cypher, p = args.parameters || {};
     if (/\[r:feeds\]/.test(q)) return table(["src", "dst", "kind", "lineId", "split", "mode", "recycle", "len", "pumped"],
       createMemoryBackend(sys).flowEdges().map((e) => [e.from, e.to, e.kind, e.lineId, e.split, e.mode, e.recycle, e.length, e.pumped]));
-    if (/CONTAINS \$q/.test(q)) return table(["id", "type", "label"], [[CLB, [T("Structure")], "16UHC01"], ["POS-CHL-A", [T("Position")], "CHL-A"], ["PM-RB-A:LIN-RB-L-301", [T("Line")], "RB-L-301"]]);
+    // search returns the matched fields of every node; WaterOS ranks them
+    if (/n\.name AS name/.test(q)) return table(["id", "type", "label", "name", "kind", "title"], [[CLB, [T("Structure")], "16UHC01", "Chlorine house", "chlorine_house", null], ["POS-CHL-A", [T("Position")], "CHL-A", "Chlorinator A", null, null], ["PM-RB-A:LIN-RB-L-301", [T("Line")], "RB-L-301", "Chlorine solution line", null, null], ["Z05", [T("Zone")], "Z05", "Filters", null, null]]);
     if (/properties\(n\)/.test(q)) return table(["id", "type", "label", "props"], p.id === CLB
       ? [[CLB, [T("Structure")], "16UHC01", { [T("wosId")]: CLB, [T("zone")]: "Z06", [T("kind")]: "chlorine_house", "@entity:Label": "16UHC01" }]] : []);
     if (/UNION/.test(q)) return table(["rel", "dir", "id"], [[T("hasZone"), "out", "Z05"], [T("hasZone"), "out", "Z06"], ["contains", "out", "PM-RB-A:STR-15UFB02"]]);

@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Water Works OS</title>
+  <link rel="icon" href="data:,">
   
   
   <link rel="stylesheet" href="/styles.css">
@@ -22,11 +23,15 @@
       <a class="brand" href="#/console">NOVA<span class="mark">TEK</span> Water Works OS <small>Riverbend WTW · synthetic</small></a>
       <form class="cmd" id="cmd" role="search">
         <label for="cmd-input" class="sr">Search or ask</label>
-        <input id="cmd-input" placeholder="Search a tag, ask a question, or run an agent  (Ctrl+K)" autocomplete="off">
+        <input id="cmd-input" placeholder="Search a tag, ask a question, or run an agent  (Ctrl+K)" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="cmd-opts">
+        <ul id="cmd-opts" class="cmd-opts" role="listbox" aria-label="Suggestions" hidden></ul>
       </form>
       <div class="status">
         <span class="clock" id="clock" title="Plant clock">—</span>
         <span class="chip" id="llm-chip">—</span>
+        <button class="chip offbadge" id="netbadge" type="button" aria-live="polite" hidden>Offline</button>
+        <button class="bell" id="bell" type="button" aria-expanded="false" aria-controls="bellpop" aria-label="Notifications"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20a2 2 0 0 0 4 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg><b id="bell-n"></b></button>
+        <div class="bellpop" id="bellpop" role="region" aria-label="Notifications" hidden></div>
         <label for="role" class="sr">Acting as</label>
         <select id="role" aria-label="Acting as"></select>
       </div>

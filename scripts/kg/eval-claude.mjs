@@ -1,5 +1,6 @@
 // Claude over the KG tools on data/eval-questions.json, graded by the rule grader (src/kg/grade.mjs).
-// Usage: node scripts/kg/eval-claude.mjs [--backend memory|hybrid|atlas] [--out file]
+// Usage: node scripts/kg/eval-claude.mjs [--backend memory|hybrid|atlas] [--out file] [--only P1,P3]
+// --only reruns some questions to check a fix; the pass bar is only meaningful over the whole bank.
 // Each question runs as its asker (a Person's clearance), with only the tools that clearance may call, in a manual
 // tool-use loop. Pass bar: 90 % right, 100 % of citations valid, 0 leaks, 0 invented tags. Exit 0 on pass, 1 on a miss.
 // Inference is cross-border and disclosed under POPIA s72 (NVT-PROJ-BBR-ARC-001 §4); the questions carry no people data.
@@ -8,11 +9,11 @@ import { parseArgs } from "node:util";
 import { createSystem } from "../../src/system.mjs";
 import { kgToolsFor } from "../../src/server.mjs";
 import { toolsFor } from "../../src/kg/tools.mjs";
-import { grade, citeContext, viewerOf } from "../../src/kg/grade.mjs";
+import { grade, citeContext, viewerOf, applySetup } from "../../src/kg/grade.mjs";
 import { MODEL } from "../../src/llm.mjs";
 
 const MAX_TURNS = 12; // model calls per question; a question still asking for tools after this is graded on no answer
-const { values: { backend, out } } = parseArgs({ options: { backend: { type: "string", default: "memory" }, out: { type: "string" } } });
+const { values: { backend, out, only } } = parseArgs({ options: { backend: { type: "string", default: "memory" }, out: { type: "string" }, only: { type: "string" } } });
 const stop = (msg) => { console.error(msg); process.exit(2); };
 if (!["memory", "hybrid", "atlas"].includes(backend)) stop(`--backend must be memory, hybrid or atlas, not ${backend}`);
 if (!(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN)) stop("eval-claude: set ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN to run Claude; nothing was run.");
@@ -21,7 +22,11 @@ try { ({ default: Anthropic } = await import("@anthropic-ai/sdk")); } catch { st
 
 const sys = createSystem({ seed: 7 });
 const crosswalk = JSON.parse(readFileSync(new URL("../../data/crosswalk.json", import.meta.url), "utf8"));
-const bank = JSON.parse(readFileSync(new URL("../../data/eval-questions.json", import.meta.url), "utf8"));
+const ids = only ? only.split(",").map((s) => s.trim()) : null;
+let bank = JSON.parse(readFileSync(new URL("../../data/eval-questions.json", import.meta.url), "utf8")).filter((q) => !ids || ids.includes(q.id));
+if (!bank.length) stop(`eval-claude: --only ${only} matches no question; nothing was run.`);
+// a board question's setup builds its board once, before the first question (plan phase 4, ruling 17)
+try { bank = bank.map((q) => applySetup(sys, q)); } catch (e) { stop(`eval-claude: ${e.message}; nothing was run.`); }
 // the same wiring as the MCP endpoint (src/server.mjs), but an atlas run that cannot connect stops: never graded as memory
 let tools;
 try { tools = await kgToolsFor(sys, { ...process.env, WWOS_KG_BACKEND: backend, WWOS_KG_CYPHER: "0" }, { fallback: false }); } catch (e) { stop(`eval-claude: ${e.message}; nothing was run.`); }
@@ -60,6 +65,8 @@ async function ask(q) {
       tools: defs,
       messages
     });
+    tokens.input += r.usage.input_tokens + (r.usage.cache_read_input_tokens ?? 0) + (r.usage.cache_creation_input_tokens ?? 0);
+    tokens.output += r.usage.output_tokens;
     messages.push({ role: "assistant", content: r.content }); // whole content, thinking blocks included
     if (r.stop_reason !== "tool_use") return { answer: r.content.filter((b) => b.type === "text").map((b) => b.text).join("\n").trim(), stop: r.stop_reason, calls };
     const results = await Promise.all(r.content.filter((b) => b.type === "tool_use").map(async (b) => {
@@ -74,6 +81,7 @@ async function ask(q) {
   return { answer: "", stop: "turn cap", calls };
 }
 
+const tokens = { input: 0, output: 0 }; // whole run, for its cost
 const rows = [];
 for (const q of bank) {
   let run;
@@ -96,7 +104,8 @@ const totals = {
   citationsValid: count((r) => r.citationsValid) / n,
   leaks: count((r) => r.leak),
   inventedTags: rows.reduce((s, r) => s + r.inventedTags.length, 0),
-  uncitedFacts: rows.reduce((s, r) => s + r.uncitedFacts, 0)
+  uncitedFacts: rows.reduce((s, r) => s + r.uncitedFacts, 0),
+  tokens
 };
 totals.pass = totals.right >= 0.9 && totals.citationsValid === 1 && totals.leaks === 0 && totals.inventedTags === 0;
 const report = { model: MODEL, backend, plantClock: sys.tel.now(), ranAt: new Date().toISOString(), totals, questions: rows };

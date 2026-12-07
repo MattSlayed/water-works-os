@@ -5,16 +5,23 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createSystem } from "./system.mjs";
-import { dropPackEvidence } from "./agents.mjs";
+import { loadState, saveState } from "./state.mjs";
+import { dropPackEvidence, approverRole, RUN_SCOPE } from "./agents.mjs";
+import { SETTINGS, adaptFor } from "./agent-release.mjs";
 import { catalogueAllows } from "./actions.mjs";
-import { jobBrief, correctionsFor } from "./brief.mjs";
+import { jobBrief, correctionsFor, specsWithLatest, pastJobs, noteScopeText, roleOf } from "./brief.mjs";
 import { WORKS_MAILBOX } from "./connectors/engineering.mjs";
 import { runEvals } from "./evals.mjs";
-import { rank } from "./ontology.mjs";
+import { rank, CLEARANCES } from "./ontology.mjs";
+import { aboutIds, applyOp, freeSpot, neededLevel } from "./boards.mjs";
+import { assess, ASSESS_KINDS } from "./assess.mjs";
 import { llmEnabled } from "./llm.mjs";
 import { dueStudioAgents, screen, planFromText, composeWithClaude, validateStatement, statementFromSentences, replay } from "./studio.mjs";
 import { currentProcedure, isStale, performanceFor, projectStatus, graphFrom, upstreamOf, downstreamOf, processPaths, travelWindow } from "./functions.mjs";
-import { currentPlantModel } from "./plant.mjs";
+import { currentPlantModel, plantId } from "./plant.mjs";
+import { sheetSvg } from "./drawings/sheet.mjs";
+import { cadSvg } from "./drawings/cad.mjs";
+import { sheetOf } from "./drawings/make.mjs";
 import { siteBounds, toLocal, toLonLat, CAPACITY_MLD } from "./layout.mjs";
 import { regionPayload, sinceYouLeft, supplyRisks, focusOf, projectPanel } from "./regionview.mjs";
 import { sceneGrid } from "./scenes.mjs";
@@ -22,6 +29,7 @@ import { liveStats } from "./geolive.mjs";
 import { handleMcp } from "./mcp-server.mjs";
 import { createKgTools } from "./kg/tools.mjs";
 import { createSiteAgent } from "./site-agent.mjs";
+import { createBoardAgent, ASK_LIMIT } from "./board-agent.mjs";
 import { projectIndicators } from "./project-indicators.mjs";
 import { figureFor } from "./figures.mjs";
 import { nOf, changedAreas } from "./project-snapshot.mjs";
@@ -32,15 +40,28 @@ import { createAtlasBackend, createHybridBackend } from "./kg/backend-atlas.mjs"
 import { restCall } from "./timebase/rest.mjs";
 import { profiles, profileOf, peopleFor, resolvePlant } from "./people.mjs";
 import { createAtlasSync, atlasWriteThrough } from "./timebase/atlas-sync.mjs";
+import { readHistory, WINDOWS, SOURCES } from "./history.mjs";
 import { applyTimeouts, matchShadow, specFor, statementSentences, shadowRecord, promotionGap, MODES } from "./harness.mjs";
+import { verifyIapJwt, googleIapKeys, parseOperators, mayActAs } from "./iap.mjs";
+import { createMcpAuth, policyId } from "./mcp-auth.mjs";
+import { createPresence } from "./presence.mjs";
+import { connectOdoo } from "./connectors/odoo.mjs";
+import { syncFromOdoo, odooWriteBack } from "./odoo-sync.mjs";
+import { servedPack, packControls, draftView, contextResources, getContextTool } from "./context-pack.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const WEB = path.resolve(here, "..", "web");
-const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".png": "image/png" };
+const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".png": "image/png", ".md": "text/markdown; charset=utf-8" };
 const SYSTEM_USER = { id: "SYSTEM", kind: "person", clearance: "manager", role: "system" };
 
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
+// A board action's refusal as a status code (Industrial Canvas phase 2).
+const boardStatus = (reason) => / not found$/.test(reason) ? 404 : /no longer on the board|is closed|is already archived|is presenting/.test(reason) ? 409 : /only the |not presenting| needs \w+ clearance$/.test(reason) ? 403 : 400;
+// GET ?level=<clearance> draws as the viewer capped at that level (a card on a lower board); it never raises.
+const capLevel = (v, url) => { const l = url.searchParams.get("level"); return CLEARANCES.includes(l) && rank(l) < rank(v.clearance) ? { ...v, clearance: l } : v; };
 
+// @agent in a comment, at the start or after whitespace (plan phase 4, ruling 6)
+const AT_AGENT = /(^|\s)@agent\b/i, AT_AGENT_ALL = /(^|\s)@agent\b/gi;
 export const disclosureFor = (rev) => `Generated from plant model rev ${rev} (drawing set RB-DS rev ${rev}). Template geometry, not survey or CAD. Synthetic works.`;
 // Liang–Barsky: the parameter range [t0, t1] of segment a→b inside rect [x, y, w, h], or null.
 function segInside(a, b, [rx, ry, w, h]) {
@@ -90,6 +111,7 @@ export async function kgToolsFor(sys, env = process.env, { fallback = true, writ
       const atlasUrl = env.TIMEBASE_ATLAS_URL ?? "https://localhost:4552", branch = env.TIMEBASE_ATLAS_BRANCH ?? "riverbend";
       const historian = await connectMcp(env.TIMEBASE_HISTORIAN_URL ?? "https://localhost:4512", getToken);
       backend = mode === "hybrid" ? createHybridBackend({ ont: sys.ont, tel: sys.tel, historian }) : createAtlasBackend({ atlas: await connectMcp(atlasUrl, getToken), historian, branch });
+      sys.historian = historian; // the trend route reads through this same connection
       if (mode === "atlas" && writeThrough && env.WWOS_ATLAS_SYNC !== "0") {
         const call = async (method, p, body) => restCall(atlasUrl, method, p, body, { token: await getToken() });
         sync = atlasWriteThrough(sys.ont, createAtlasSync({ call, branch, log: console.log }));
@@ -106,18 +128,73 @@ export async function kgToolsFor(sys, env = process.env, { fallback = true, writ
   return tools;
 }
 
-export function createServer(sys, { kgTools = createKgTools({ backend: createMemoryBackend(sys), ont: sys.ont, tel: sys.tel, crosswalk: loadCrosswalk() }) } = {}) {
+// Odoo (plan phase A2, ruling 2): with WWOS_ODOO_URL set, pull the CMMS/ERP into the ontology once at start and write back
+// what WaterOS makes. Any failure logs one line (never the key) and the server runs as without it. Unset, nothing here runs.
+// emulator: how the key is derived for a loopback URL; the image ships no emulators/ folder, so that import can fail.
+export async function odooFor(sys, env = process.env, { log: log0 = console.log, emulator = () => import("../emulators/odoo/server.mjs") } = {}) {
+  const raw = env.WWOS_ODOO_URL;
+  if (!raw) return null;
+  // a URL's user and password are dropped before use (Odoo authenticates by key), so no message can echo them
+  let u;
+  try { u = new URL(raw); } catch { log0("Odoo sync off: WWOS_ODOO_URL is not a URL"); return null; }
+  u.username = ""; u.password = "";
+  const url = u.href.replace(/\/$/, ""), host = u.hostname, log = (l) => log0(String(l).split(raw).join(url));
+  const login = env.WWOS_ODOO_LOGIN || "admin";
+  let key = env.WWOS_ODOO_KEY;
+  if (!key && !["localhost", "127.0.0.1", "[::1]"].includes(host)) { log("Odoo sync off: WWOS_ODOO_KEY is not set (a key is derived only for an emulator on a loopback URL)"); return null; }
+  try {
+    key ||= (await emulator()).apiKey(login); // the emulator's documented scheme (plan A1, ruling 4)
+    const odoo = connectOdoo({ url, db: env.WWOS_ODOO_DB || "riverbend", login, key });
+    const r = await syncFromOdoo(sys, odoo, { log });
+    log(`Odoo sync from ${url}: ${r.changed} changed in ${r.ms} ms`);
+    const writeBack = odooWriteBack(sys, odoo, { log });
+    writeBack.catchUp(); // what a failed write-back left behind (ruling 19)
+    // Odoo's Done or Cancelled arrives without a restart (Phase G1b): every WWOS_ODOO_POLL_S seconds, 60 by default, 0 off,
+    // at least 5; through the write-back's queue, one poll at a time (a failure is its one log line)
+    const raw = env.WWOS_ODOO_POLL_S ?? "60", n = Number(raw), bad = String(raw).trim() === "" || !Number.isFinite(n) || n < 0;
+    if (bad) log(`WWOS_ODOO_POLL_S is not a number of seconds; polling every 60`);
+    const every = bad ? 60 : n === 0 ? 0 : Math.max(5, n);
+    const poll = every ? setInterval(() => writeBack.poll(), every * 1000).unref() : null;
+    return { odoo, result: r, writeBack, poll, pollEvery: every };
+  } catch (e) {
+    log(`Odoo sync failed, running without it: ${String(e?.message).slice(0, 200)}`);
+    return null;
+  }
+}
+
+// iap ({ audience, keys, operators }, hosted behind Google IAP): the acting persona must be one the signed-in email may act as.
+// now: the wall clock board presence expires on (a test passes its own).
+// siteAgentClient: a Claude-shaped client for the Site Agent, for tests only (plan phase 4, ruling 20).
+// mcpAuth (src/mcp-auth.mjs, WWOS_MCP_ISSUER): /mcp takes OAuth bearer tokens only, bound to personas (Phase H1).
+// mcpOnly: serve /mcp and its discovery documents and nothing else (the carve-out service outside IAP).
+// mcpResources: the MCP resources provider {list(viewer), read(uri, viewer)}; H2's released context pack by default, in
+// every mode (local, IAP, OAuth and the carve-out), with its get_context tool beside the KG tools on /mcp.
+// mcpResource: the outside /mcp URL (WWOS_MCP_RESOURCE) when another service verifies its tokens (the main service behind
+// IAP, with the carve-out outside it): the Agents panel then offers binding. With mcpAuth it is that resource.
+export function createServer(sys, { kgTools = createKgTools({ backend: createMemoryBackend(sys), ont: sys.ont, tel: sys.tel, crosswalk: loadCrosswalk() }), iap, now = Date.now, siteAgentClient = null, mcpAuth = null, mcpOnly = false, mcpResources = contextResources(sys.ont), mcpResource = null } = {}) {
   const { ont, tel, actions, runtime, copilot, audit, channels } = sys;
-  const siteAgent = createSiteAgent({ ont, tel, tools: kgTools });
+  const mcpTools = [...kgTools, getContextTool(ont)];
+  // The panel's "Outside assistants": whether MCP sign-in is set up, my own active binding (ids and dates only: the
+  // ontology keeps no email) and, for a manager, the client policies. Nothing a viewer could not read by right.
+  const mcpUrl = mcpAuth?.metadata.resource ?? mcpResource;
+  const mcpStatus = (v) => (!mcpUrl ? { oauth: false } : {
+    oauth: true, resource: mcpUrl, signedIn: !!v.signedIn,
+    bindings: ont.list("McpBinding", (b) => b.personId === v.id && b.state === "active").map((b) => ({ id: b.id, personId: b.personId, role: ont.get(b.personId)?.role ?? null, at: b.at })),
+    policies: rank(v.clearance) >= rank("manager") ? ont.list("McpClientPolicy").map((p) => ({ clientId: p.clientId, privateRecords: p.privateRecords === true, at: p.at })) : null
+  });
+  const siteAgent = createSiteAgent({ ont, tel, tools: kgTools, client: siteAgentClient, actions });
+  // an assessment artifact reads the board's own trend source, as the assess route does
+  const boardAgent = createBoardAgent({ ont, tel, actions, siteAgent, read: (id, w) => readHistory({ tel, ont, historian: sys.historian }, id, w) });
   const workforce = () => [ont.list("Execution"), ont.list("Procedure"), ont.list("Issue"), ont.list("KnowledgeNote")];
   const clients = new Map(); // response -> viewer
   const muster = { on: false, since: null, checkins: new Set() };
-  // Each client hears only about objects it may see.
+  const presence = createPresence({ now }); // who is on each board: ids only, pruned by the board on every read below
+  // Each client hears only about objects it may see; a board event (presence, view) only about a board it may see.
   const broadcast = (e) => {
     for (const [c, v] of clients) {
-      const ref = e.partId || (String(e.kind).startsWith("ontology.") || e.kind === "message" ? e.id : null);
+      const ref = e.partId || (String(e.kind).startsWith("ontology.") || e.kind === "message" ? e.id : e.boardId || null);
       if (ref && !ont.view(v).get(ref)) continue;
-      if (e.kind === "ontology.link" && e.to && !ont.view(v).get(e.to)) continue; // the far end of a link may be hidden too
+      if ((e.kind === "ontology.link" || e.kind === "ontology.unlink") && e.to &&!ont.view(v).get(e.to)) continue; // the far end of a link may be hidden too
       c.write(`data: ${JSON.stringify(e)}\n\n`);
     }
   };
@@ -125,11 +202,35 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
   copilot.on((e) => broadcast(e));
   channels.on((e) => broadcast(e));
 
-  const viewerOf = (req, url) => {
-    const id = req.headers["x-acting-user"] || (url && url.searchParams.get("as"));
+  // Behind IAP: the verified email, once it may act as `id`. A write must be JSON with its person in a header, which a
+  // cross-site form riding IAP's sign-in cookie cannot send.
+  const signedInAs = async (req, id) => {
+    let email;
+    try { email = (await verifyIapJwt(req.headers["x-goog-iap-jwt-assertion"], iap)).email; } catch (e) { throw new HttpError(401, `not signed in through IAP: ${e.message}`); }
+    const write = req.method !== "GET";
+    if (write && String(req.headers["content-type"] || "").split(";")[0].trim().toLowerCase() !== "application/json") throw new HttpError(400, "a write must be sent as application/json");
+    if (!id) throw new HttpError(400, write ? "say which person you are acting as, in a header: a write cannot use ?as=" : "say which person you are acting as");
+    if (!mayActAs(iap.operators, email, id)) throw new HttpError(403, `${email} may not act as ${id}`);
+    return email;
+  };
+  const viewerOf = async (req, url) => {
+    const id = req.headers["x-acting-user"] || (iap && req.method !== "GET" ? null : url && url.searchParams.get("as"));
+    const signedIn = iap ? await signedInAs(req, id) : undefined;
+    return asViewer(id, signedIn);
+  };
+  const asViewer = (id, signedIn) => {
     const p = id && ont.get(id);
     if (!p || p.type !== "Person") throw new HttpError(401, "unknown acting user");
-    return { id: p.id, kind: "person", role: p.role, clearance: p.clearance, name: p.name };
+    return { id: p.id, kind: "person", role: p.role, clearance: p.clearance, name: p.name, ...(signedIn && { signedIn }) };
+  };
+  // An outside assistant's token: its bound persona, viewed exactly as viewerOf would, with the outside-client profile
+  // (Phase H1). Chats and jobs open only when the client's policy and the token's scope both allow them.
+  const outsideViewer = async (req) => {
+    const t = await mcpAuth.authenticate(req);
+    const b = mcpAuth.bound(ont, t);
+    if (!b || ont.get(b.personId)?.type !== "Person") throw new HttpError(403, `bind a persona in WaterOS first: sign in to WaterOS, act as the persona your assistants should use, and run bind_mcp_persona (this token's identity: ${t.email ? "its email" : t.sub.slice(0, 120)})`);
+    const policy = !!ont.get(policyId(t.clientId))?.privateRecords, scoped = t.scopes.includes("wateros.private");
+    return { ...asViewer(b.personId), outside: { clientId: t.clientId, private: policy && scoped, stepUp: policy && !scoped } };
   };
   const body = (req) => new Promise((resolve, reject) => {
     let data = "";
@@ -161,10 +262,11 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       z.roles[p.role] = (z.roles[p.role] || 0) + 1;
     }
     return {
-      clock: tel.now(), llm: llmEnabled(), muster: muster.on,
+      clock: tel.now(), llm: llmEnabled(), siteAgent: llmEnabled() || !!siteAgentClient, muster: muster.on, // the Site Agent can use Claude while the agents run deterministic (D-5)
+      agentDrafts: rank(v.clearance) >= rank("manager") ? view.list("AgentRelease", (r) => r.state === "draft").length : 0, // for the Work badge: a manager releases these (D-3)
       train,
       alerts: view.list("Alert", (a) => a.state === "active").sort((a, b) => (b.score || 0) - (a.score || 0)),
-      proposals: view.list("Proposal", (p) => p.state === "open"),
+      proposals: view.list("Proposal", (p) => p.state === "open").map(mayResolve(v)),
       runs: runtime.runs().filter((r) => view.get(r.id)).slice(-15).reverse().map((r) => ({ id: r.id, agent: r.agent, status: r.status, plantTime: r.plantTime, outputs: r.outputs.length, refusals: r.refusals.length, reasoning: r.reasoning.slice(0, 2) })),
       people,
       chemicals: view.list("Chemical"),
@@ -198,7 +300,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
   function specsPayload(v, assetId) {
     const view = ont.view(v), asset = view.get(assetId);
     if (!asset) throw new HttpError(404, "not found");
-    const specs = view.list("Spec", (x) => x.assetId === assetId).map((sp) => {
+    const specs = specsWithLatest(view, assetId).map((sp) => {
       const p = ont.list("Proposal", (x) => x.action === "update_spec" && x.state === "open" && x.params.specId === sp.id).sort((a, b) => String(b.created).localeCompare(String(a.created)))[0];
       const c = p && ont.get(p.params.candidateId);
       return { ...sp, pending: p ? { proposalId: p.id, lo: p.params.lo, hi: p.params.hi, target: p.params.target, why: p.params.why, flag: p.params.flag || null,
@@ -235,6 +337,21 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
   // a remote zone covers several yards, so it has rects (site metres) instead of one rect
   const hiddenRects = (v) => hiddenZones(v).flatMap((z) => z.rects || [z.rect]);
   const currentModel = () => { const m = currentPlantModel(ont); if (!m) throw new HttpError(404, "no released plant model"); return m; };
+  const pidSheets = () => currentModel().sources.filter((s) => s.kind === "pid").sort((a, b) => a.number.localeCompare(b.number));
+  // the CAD card's drawings: the released model's DXF sources, matched by extension as boards.mjs matches them
+  const cadSources = () => currentModel().sources.filter((s) => /\.dxf$/i.test(s.file)).sort((a, b) => a.number.localeCompare(b.number));
+  // a sheet tag is seen if its structure or machine position is; a typical (15HFA##) if any of its instances is
+  const sheetSeen = (v) => {
+    const m = currentModel(), view = ont.view(v);
+    return (tag) => (tag.includes("##")
+      ? ont.list("Structure", (o) => o.modelId === m.id && String(o.tag).startsWith(tag.split("##")[0])).some((o) => view.get(o.id))
+      : !!(view.get(plantId(m.id, "structure", tag)) || view.get(`POS-${tag}`)));
+  };
+  const tagId = (v, tag) => {
+    if (tag.includes("##")) return null;
+    const view = ont.view(v), sid = plantId(currentModel().id, "structure", tag);
+    return view.get(sid) ? sid : view.get(`POS-${tag}`) ? `POS-${tag}` : null;
+  };
   const modelSummary = (m) => {
     const open = {};
     for (const c of m.cells) if (!c.reviewed) open[c.grade] = (open[c.grade] || 0) + 1;
@@ -257,7 +374,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       const a = ont.list("Asset", (x) => x.positionId === p.positionId)[0];
       return { ...p, ...(a && view.get(a.id) ? { assetId: a.id, state: a.state, assetClass: a.assetClass, alerts: view.list("Alert", (al) => al.assetId === a.id && al.state === "active").length } : {}) };
     });
-    return { model: { id: m.id, rev: m.rev, status: m.status, release: m.release, georef: m.georef, disclosure: disclosureFor(m.rev) }, structures: of("Structure"), machines, lines, valves: of("Valve"),
+    return { model: { id: m.id, rev: m.rev, status: m.status, release: m.release && { ...m.release, byRole: roleOf(ont, m.release.by) }, georef: m.georef, disclosure: disclosureFor(m.rev) }, structures: of("Structure"), machines, lines, valves: of("Valve"),
       samplePoints: of("SamplePoint").map((sp) => { const s = sp.sensorId && view.get(sp.sensorId); return { ...sp, reading: s ? latest(s) : null }; }), bounds: siteBounds() };
   }
   // One revision with its cells, less the cells of items in (or drawn through, or attached to) a hidden zone.
@@ -280,24 +397,37 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
 
   // A PlantModel's cells describe every zone; the generic routes give its summary only (cells come from /api/plant/models/:id, pruned).
   const shown = (o) => (o && o.type === "PlantModel" ? modelSummary(o) : o);
-  function objectPayload(v, id) {
+  // an open proposal says whether this viewer may answer it and, as a role, who approves it (fix wave 2, U1)
+  // a resolved one says why (its feedback's reason) and who resolved it, as a role (fix wave 2, U3)
+  const whyOf = (p) => { const f = p.state === "open" ? null : ont.links(p.id, { rel: "ON", dir: "in" }).map((l) => ont.get(l.from)).find((x) => x?.type === "Feedback" && (x.comment || x.reasonCode)); return f ? { reasonCode: f.reasonCode || null, reason: f.comment || null } : null; };
+  const mayResolve = (v) => (p) => ({ ...p, canResolve: p.state === "open" && actions.canResolve(p, v), approverRole: approverRole(ont, p), why: whyOf(p), resolvedRole: roleOf(ont, p.resolvedBy) });
+  function objectPayload(v, cited) {
     const view = ont.view(v);
-    const o = shown(view.get(id));
-    if (!o) throw new HttpError(404, "not found");
+    // a windowed cite (SEN-…@from..to) names its sensor and keeps its window (fix wave 2, U3; D-5); a chunk's # is its own
+    // id, so it resolves first; a procedure-step cite (PRC-…#<step id>) opens its procedure at that step (D-5)
+    const [ref, win] = cited.split("@"), hash = ref.indexOf("#"), byStep = !view.get(ref) && hash > 0;
+    const id = byStep ? ref.slice(0, hash) : ref, found = shown(view.get(id));
+    const step = byStep ? (found?.steps || []).find((s) => s.id === ref.slice(hash + 1)) : null;
+    if (!found || (byStep && !step)) throw new HttpError(404, "not found");
+    // a run the viewer cannot open is not linked: its id goes, so the page shows no link to a Not found (D-4)
+    const o = Object.fromEntries(Object.entries(found).map(([k, x]) => [k, typeof x === "string" && /^RUN-/.test(x) && !view.get(x) ? null : x]));
+    const [from, to] = (win || "").split("..");
+    const window = found.type === "Sensor" && from && to ? { from, to, values: tel.series(id, from, to) } : null;
     const links = view.links(id).map((l) => ({ rel: l.rel, dir: l.from === id ? "out" : "in", props: l.props || null, other: brief(view.get(l.from === id ? l.to : l.from)) }));
     const sensors = tel.sensorsFor(id).filter((s) => view.get(s.id)).map(latest);
-    const runs = runtime.runs().filter((r) => r.read.includes(id)).slice(-10).map((r) => ({ id: r.id, agent: r.agent, plantTime: r.plantTime }));
+    const runs = runtime.runs().filter((r) => r.read.includes(id) && view.get(r.id)).slice(-10).map((r) => ({ id: r.id, agent: r.agent, plantTime: r.plantTime }));
     const related = {
       alerts: view.list("Alert", (a) => a.assetId === id || a.targetId === id),
       workOrders: view.list("WorkOrder", (w) => w.assetId === id),
-      findings: view.list("Finding", (f) => f.assetId === id || f.partId === id),
-      decisions: view.list("Decision", (d) => d.assetId === id || (d.objects || []).includes(id))
+      findings: view.list("Finding", (f) => f.state !== "withdrawn" && (f.assetId === id || f.partId === id)),
+      decisions: view.list("Decision", (d) => d.assetId === id || (d.objects || []).includes(id)).map((d) => ({ ...d, canReverse: actions.canReverse(d, v) }))
     };
-    return { object: o, links, sensors, runs, related };
+    return { object: o, links, sensors, runs, related, ...(step && { step }), ...(window && { window }) };
   }
 
   // ---------- Region (Region design §6, §9): pruned like the plant; lines are cut at hidden zones in site metres ----------
   const lastSeen = new Map(); // person -> ISO time of their last "Mark seen"; in memory like the rest of the state
+  const asked = new Map(); // person + question -> their last Site Agent answer; in memory, as a stored Answer never keeps its question
   const seenOf = (v) => lastSeen.get(v.id) || new Date(Date.parse(tel.now()) - 86400000).toISOString();
   const clipLineFor = (v) => { const rects = hiddenRects(v); return (coords) => clipPath(coords.map(toLocal), rects).map((part) => part.map(toLonLat)); };
   let live = null; // GEO_LIVE=1: real statistics for a user-supplied area, fetched once at start
@@ -307,6 +437,19 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     if (aoi) liveStats({ aoi }).then((r) => { live = r; broadcast({ kind: "region.live", ok: r.ok }); });
   }
   const notFound = (x) => { if (!x) throw new HttpError(404, "not found"); return x; };
+  const boardAct = (v, action, params) => {
+    const r = actions.invoke({ action, params, actor: v });
+    if (r.status !== "done") throw new HttpError(boardStatus(r.reason), r.reason);
+    return r.decision.objects[0];
+  };
+  const boardSeen = (v, id) => { const b = ont.view(v).get(id); if (b?.type !== "Board") throw new HttpError(404, "not found"); return b; };
+  // Who is here (phase-3 ruling 15): only people whose own view still sees the board, so a raise drops the rest at once.
+  const room = (board) => {
+    for (const id of presence.here(board.id)) { const p = ont.get(id); if (p?.type !== "Person" || !ont.view({ id, kind: "person", clearance: p.clearance }).get(board.id)) presence.leave(board.id, id); }
+    return { people: presence.here(board.id).map((id) => ({ id, name: ont.get(id).name })), presenter: presence.presenter(board.id) };
+  };
+  const tellRoom = (boardId) => { const b = ont.get(boardId); if (b?.type === "Board") broadcast({ kind: "board.presence", boardId, ...room(b) }); };
+  const sweepRooms = () => { for (const id of presence.sweep()) tellRoom(id); };
 
   const routes = [
     ["GET", /^\/api\/region$/, (v, m, url) => regionPayload(sys, v, { clipLine: clipLineFor(v), trails: (url.searchParams.get("trails") || "").split(",").filter(Boolean), live })],
@@ -341,6 +484,171 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     ["GET", /^\/api\/console$/, (v) => consolePayload(v)],
     ["GET", /^\/api\/map$/, (v) => mapPayload(v)],
     ["GET", /^\/api\/plant$/, (v) => plantPayload(v)],
+    // boards: thin wrappers over the board actions, which do every check and write (src/actions.mjs)
+    ["POST", /^\/api\/boards$/, async (v, m, url, req) => { const b = await body(req); return ont.view(v).get(boardAct(v, "create_board", { originId: b.originId, title: b.title })); }],
+    ["GET", /^\/api\/boards$/, (v, m, url) => {
+      const about = url.searchParams.get("about"), view = ont.view(v);
+      if (!about) throw new HttpError(400, "say which object: ?about=<id>");
+      notFound(view.get(about));
+      return view.list("Board", (b) => aboutIds(b).includes(about)).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
+        .map((b) => ({ id: b.id, title: b.title, minClearance: b.minClearance, status: b.status, updatedAt: b.updatedAt, createdBy: b.createdBy }));
+    }],
+    ["GET", /^\/api\/boards\/([^/]+)$/, (v, m) => { const b = ont.view(v).get(decodeURIComponent(m[1])); if (!b || b.type !== "Board") throw new HttpError(404, "not found"); return b; }],
+    ["POST", /^\/api\/boards\/([^/]+)\/(ops|close|reopen|delete)$/, async (v, m, url, req) => {
+      const boardId = decodeURIComponent(m[1]), { version, ...op } = await body(req);
+      const action = { ops: "update_board", close: "close_board", reopen: "reopen_board", delete: "delete_board" }[m[2]];
+      boardAct(v, action, m[2] === "ops" ? { boardId, version, op } : m[2] === "close" ? { boardId, conclusion: op.conclusion } : { boardId });
+      if (m[2] === "delete") { presence.drop(boardId); return { deleted: boardId }; }
+      if (op.op === "set_level") tellRoom(boardId); // those below the new level leave the room at once
+      return ont.get(boardId);
+    }],
+    // comments (phase-3 rulings 3-12): the comment actions do every check and write
+    ["GET", /^\/api\/boards\/([^/]+)\/comments$/, (v, m) => {
+      const b = boardSeen(v, decodeURIComponent(m[1]));
+      return ont.view(v).list("BoardComment", (c) => c.boardId === b.id).sort((x, y) => String(x.at).localeCompare(String(y.at)) || x.id.localeCompare(y.id))
+        .map((c) => ({ ...c, authorName: ont.get(c.authorId)?.name ?? c.authorId }));
+    }],
+    ["POST", /^\/api\/boards\/([^/]+)\/comments$/, async (v, m, url, req) => {
+      const b = await body(req), boardId = decodeURIComponent(m[1]);
+      const c = ont.view(v).get(boardAct(v, "comment_on_board", { boardId, text: b.text, cardId: b.cardId, mentions: b.mentions, replyTo: b.replyTo }));
+      if (!AT_AGENT.test(c.text)) return c;
+      // @agent (ruling 6): the comment stands; then one turn in the board's newest chat, and a refusal only says why
+      try {
+        const r = await boardAgent.ask(v, boardId, c.text.replace(AT_AGENT_ALL, "$1").trim(), { commentId: c.id });
+        return { ...c, answer: { chatId: r.chatId, made: r.made } };
+      } catch (e) { return { ...c, askError: e.message }; }
+    }],
+    // the agent on a board (plan phase 4, rulings 5-8, 21, 30): src/board-agent.mjs does every check, the cap and the write
+    ["GET", /^\/api\/boards\/([^/]+)\/ask$/, (v, m) => {
+      const b = ont.view(v).get(decodeURIComponent(m[1]));
+      if (b?.type !== "Board" || b.status === "deleted") throw new HttpError(404, "This board was deleted, or you can no longer see it.");
+      return { left: boardAgent.left(v), limit: ASK_LIMIT, llm: llmEnabled() || !!siteAgentClient };
+    }],
+    ["POST", /^\/api\/boards\/([^/]+)\/ask$/, async (v, m, url, req) => {
+      const b = await body(req), chatId = typeof b.chatId === "string" && /^c\d{1,6}$/.test(b.chatId) ? b.chatId : null;
+      const r = await boardAgent.ask(v, decodeURIComponent(m[1]), b.question, { chatId });
+      return { ...r.board, chatId: r.chatId, made: r.made, asksLeft: boardAgent.left(v) };
+    }],
+    ["POST", /^\/api\/boards\/([^/]+)\/conclusion-draft$/, async (v, m) => ({ ...(await boardAgent.draftConclusion(v, decodeURIComponent(m[1]))), asksLeft: boardAgent.left(v) })],
+    ["POST", /^\/api\/boards\/([^/]+)\/comments\/([^/]+)\/(archive|delete)$/, (v, m) => {
+      const commentId = decodeURIComponent(m[2]);
+      boardAct(v, `${m[3]}_comment`, { boardId: decodeURIComponent(m[1]), commentId });
+      return { [m[3] === "archive" ? "archived" : "deleted"]: commentId };
+    }],
+    // mention autocomplete: only people who may open the board (spec §6.4)
+    ["GET", /^\/api\/boards\/([^/]+)\/people$/, (v, m, url) => {
+      const b = boardSeen(v, decodeURIComponent(m[1])), q = (url.searchParams.get("q") || "").toLowerCase();
+      return ont.list("Person", (p) => rank(p.clearance) >= rank(b.minClearance) && (p.name.toLowerCase().includes(q) || p.id.toLowerCase().includes(q)))
+        .sort((x, y) => x.name.localeCompare(y.name)).slice(0, 8).map((p) => ({ id: p.id, name: p.name, role: p.role, clearance: p.clearance }));
+    }],
+    ["GET", /^\/api\/me\/notifications$/, (v) => {
+      const view = ont.view(v);
+      return view.list("Notification", (n) => [].concat(n.to || []).includes(v.id)).sort((x, y) => String(y.at).localeCompare(String(x.at)) || y.id.localeCompare(x.id)).slice(0, 50)
+        .map((n) => ({ id: n.id, message: n.message, aboutId: n.aboutId ?? null, aboutType: (n.aboutId && view.get(n.aboutId)?.type) || null, commentId: n.commentId ?? null, cardId: n.cardId ?? null, at: n.at }));
+    }],
+    // presence and the boardroom (rulings 15 and 16): in memory, not actions, never saved or audited
+    ["GET", /^\/api\/boards\/([^/]+)\/presence$/, (v, m) => { const b = boardSeen(v, decodeURIComponent(m[1])); sweepRooms(); return room(b); }],
+    ["POST", /^\/api\/boards\/([^/]+)\/presence$/, async (v, m, url, req) => {
+      const b = boardSeen(v, decodeURIComponent(m[1])), { leave } = await body(req);
+      sweepRooms();
+      if (leave ? presence.leave(b.id, v.id) : presence.beat(b.id, v.id)) tellRoom(b.id);
+      return room(b);
+    }],
+    ["POST", /^\/api\/boards\/([^/]+)\/present$/, async (v, m, url, req) => {
+      const b = boardSeen(v, decodeURIComponent(m[1])), { on } = await body(req);
+      sweepRooms();
+      presence.beat(b.id, v.id);
+      const cur = room(b).presenter, r = presence.present(b.id, v.id, !!on);
+      tellRoom(b.id);
+      if (!r.ok) { const why = on ? `${ont.get(cur)?.name ?? cur} is presenting this board` : "you are not presenting this board"; throw new HttpError(boardStatus(why), why); }
+      return { presenter: r.presenter };
+    }],
+    // the presenter's view: centre and zoom in board coordinates, and a selection only as the board's level sees it
+    ["POST", /^\/api\/boards\/([^/]+)\/view$/, async (v, m, url, req) => {
+      const b = boardSeen(v, decodeURIComponent(m[1])), { cx, cy, k, sel, card } = await body(req);
+      sweepRooms();
+      if (room(b).presenter !== v.id) throw new HttpError(403, "you are not presenting this board");
+      if (![cx, cy, k].every((n) => typeof n === "number" && Number.isFinite(n))) throw new HttpError(400, "a view is finite cx, cy and k");
+      if (sel != null && !Array.isArray(sel)) throw new HttpError(400, "sel is a list of ids");
+      const atLevel = ont.view({ clearance: b.minClearance }); // no id: nobody's private objects either
+      broadcast({ kind: "board.view", boardId: b.id, by: v.id, cx, cy, k: Math.min(2, Math.max(0.25, k)),
+        sel: (sel || []).filter((id) => typeof id === "string" && atLevel.get(id)).slice(0, 20), card: b.cards.some((c) => c.id === card) ? card : null });
+      return { ok: true };
+    }],
+    // an assessment run as the viewer capped at the board's level for every read, landed as a server-made card through
+    // update_board, so it is audited, levelled and redacted like any other op (spec §6.10, plan 2b ruling 3)
+    ["POST", /^\/api\/boards\/([^/]+)\/assess$/, async (v, m, url, req) => {
+      const b = await body(req), board = ont.view(v).get(decodeURIComponent(m[1]));
+      if (!board || board.type !== "Board") throw new HttpError(404, "This board was deleted, or you can no longer see it.");
+      if (board.status !== "open") throw new HttpError(409, `${board.id} is closed; reopen it to edit`);
+      if (!ASSESS_KINDS.includes(b.kind)) throw new HttpError(400, `kind is one of ${ASSESS_KINDS.join(", ")}`);
+      if (b.window != null && !Object.hasOwn(WINDOWS, b.window)) throw new HttpError(400, "window is 4h, 24h or 7d");
+      // reads as nobody at the board's level, so a record private to the asker is never used (ruling 2); the action and
+      // an RCA run (its Draft is theirs) keep the person
+      const actor = rank(v.clearance) > rank(board.minClearance) ? { ...v, clearance: board.minClearance } : v, view = ont.view({ id: null, clearance: board.minClearance });
+      if (typeof b.subjectId !== "string" || !view.get(b.subjectId)) throw new HttpError(404, `no object ${b.subjectId}`);
+      // the add tried on a copy before the run (fit and card cap), so an RCA that can't land leaves no Draft
+      try { applyOp(ont, board, { op: "add_card", card: { kind: "assessment", ref: { ids: [b.subjectId] }, opts: { result: {} } } }, { actor, at: tel.now(), version: board.version, serverMade: true }); } catch (e) { throw new HttpError(boardStatus(e.message), e.message); }
+      let result;
+      try { result = await assess(b.kind, { view, tel, read: (id, w) => readHistory({ tel, ont, historian: sys.historian }, id, w), runtime, actor }, b.subjectId, b.window); } catch (e) { throw new HttpError(400, e.message); }
+      // the run can be slow (a Historian read): the board may have been deleted or closed meanwhile
+      const still = ont.view(v).get(board.id);
+      if (still?.type !== "Board") throw new HttpError(404, "This board was deleted, or you can no longer see it.");
+      if (still.status !== "open") throw new HttpError(409, `${board.id} is closed; reopen it to edit`);
+      const card = { kind: "assessment", ref: { ids: [b.subjectId] }, opts: { result: { ...result, by: v.id, at: tel.now() } } };
+      const r = actions.invoke({ action: "update_board", params: { boardId: board.id, version: still.version, op: { op: "add_card", card } }, actor, serverMade: true });
+      if (r.status !== "done") throw new HttpError(boardStatus(r.reason), r.reason);
+      return { ...ont.view(v).get(board.id), cardId: r.decision.params.id }; // the card it made, so the client moves that one
+    }],
+    // raise an issue or draft a work order from a card (plan phase 5): the action runs as the person, unchanged; its
+    // record is carded by their own add_card only when the board's level sees it, else they alone are told
+    ["POST", /^\/api\/boards\/([^/]+)\/act$/, async (v, m, url, req) => {
+      const b = await body(req), board = ont.view(v).get(decodeURIComponent(m[1]));
+      if (board?.type !== "Board") throw new HttpError(404, "This board was deleted, or you can no longer see it.");
+      if (board.status !== "open") throw new HttpError(409, `${board.id} is closed; reopen it to edit`);
+      if (!["raise_issue", "create_work_order", "request_permit"].includes(b.action)) throw new HttpError(400, "a board raises an issue, drafts a work order or requests a permit, nothing else");
+      const title = typeof b.title === "string" ? b.title.trim() : "";
+      if (!title || title.length > 200) throw new HttpError(400, "a title is 1 to 200 characters");
+      if (b.action === "create_work_order" && b.priority != null && !["P1", "P2", "P3", "P4"].includes(b.priority)) throw new HttpError(400, "priority is P1, P2, P3 or P4");
+      // the part and the work order it is linked to (Phase C ruling 8): on the subject asset, seen at the board's level
+      const atLevel = ont.view({ clearance: rank(v.clearance) > rank(board.minClearance) ? board.minClearance : v.clearance }); // no id: nobody's private objects (review 1, M-1)
+      const link = Object.fromEntries(["partId", "workOrderId"].filter((k) => b[k] != null && (k === "workOrderId" ? b.action !== "create_work_order" : b.action === "raise_issue")).map((k) => {
+        const o = typeof b[k] === "string" ? atLevel.get(b[k]) : null;
+        if (!o || !b.assetId || o.assetId !== b.assetId) throw new HttpError(400, `${k} ${String(b[k]).slice(0, 40)} is not on this asset`);
+        return [k, o.id];
+      }));
+      const params = b.action === "request_permit" ? { assetId: b.assetId ?? null, note: title, ...link }
+        : { title, assetId: b.assetId ?? null, ...(b.action === "create_work_order" && b.priority ? { priority: b.priority } : {}), ...(b.action === "raise_issue" ? link : {}) };
+      const made = boardAct(v, b.action, params);
+      const need = neededLevel(ont, made), from = board.cards.find((c) => c.id === b.from);
+      let cardId = null, note = null;
+      if (!need || rank(need) > rank(board.minClearance)) note = `${made} is made, but it needs ${need ?? "more"} clearance and this board is ${board.minClearance}, so it is not on the board.`;
+      else {
+        const at = freeSpot(board.cards, { x: from ? from.x + from.w + 40 : 40, y: from ? from.y : 40, w: 340, h: 220 });
+        const r = actions.invoke({ action: "update_board", params: { boardId: board.id, version: board.version, op: { op: "add_card", card: { kind: "record", ref: { ids: [made] }, ...at } } }, actor: v });
+        if (r.status === "done") cardId = r.decision.params.id; else note = `${made} is made, but it is not on the board: ${r.reason}`;
+      }
+      return { ...ont.view(v).get(board.id), made, cardId, note };
+    }],
+    // the released model's P&ID sheets, drawn and pruned to the viewer like the 3D view (src/drawings/sheet.mjs)
+    ["GET", /^\/api\/plant\/sheets$/, () => pidSheets().map((s) => ({ number: s.number, rev: s.rev }))],
+    ["GET", /^\/api\/plant\/sheets\/([^/]+)$/, (v, m) => {
+      const s = pidSheets().find((x) => x.number === decodeURIComponent(m[1])); // matched against the model's own list, never a path
+      if (!s) throw new HttpError(404, "no such sheet in the released model");
+      const { drawn, ...sheet } = sheetSvg(fs.readFileSync(new URL(`../data/drawings/${s.file}`, import.meta.url), "utf8"), sheetSeen(v));
+      // each drawn tag's 3D id, so the drawer never guesses ids; a tag with no visible object (a typical) has none
+      return { ...sheet, tags: Object.fromEntries(drawn.map((t) => [t, tagId(v, t)]).filter(([, id]) => id)) };
+    }],
+    // the released model's DXF drawings (GA, hydraulic profile) for the CAD card, pruned to the viewer like the sheets:
+    // hidden structures, machines and levels are left out, and lines are cut at hidden zones as the 3D view cuts them
+    ["GET", /^\/api\/plant\/cad$/, () => cadSources().map((s) => ({ number: s.number, rev: s.rev }))],
+    ["GET", /^\/api\/plant\/cad\/([^/]+)$/, (v, m) => {
+      const s = cadSources().find((x) => x.number === decodeURIComponent(m[1])); // matched against the model's own list, never a path
+      if (!s) throw new HttpError(404, "no such drawing in the released model");
+      const rects = hiddenRects(v);
+      const { drawn, ...cad } = cadSvg(fs.readFileSync(new URL(`../data/drawings/${s.file}`, import.meta.url), "utf8"), { visible: sheetSeen(v), clip: (pts) => clipPath(pts.map(([x, y]) => [x, y, 0]), rects) });
+      return { ...cad, tags: Object.fromEntries(drawn.map((t) => [t, tagId(v, t)]).filter(([, id]) => id)) };
+    }],
     ["GET", /^\/api\/plant\/models$/, () => ont.list("PlantModel").sort((a, b) => a.rev.localeCompare(b.rev)).map(modelSummary)],
     ["GET", /^\/api\/plant\/models\/([^/]+)$/, (v, m) => modelDetail(v, decodeURIComponent(m[1]))],
     ["POST", /^\/api\/plant\/ingest$/, async (v, m, url, req) => {
@@ -356,11 +664,21 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     }],
     ["GET", /^\/api\/plant\/graph\/(upstream|downstream)\/([^/]+)$/, (v, m, url) => {
       const g = plantGraph(v), id = nodeOf(g, decodeURIComponent(m[2])), mode = url.searchParams.get("mode") === "backwash" ? "backwash" : "normal";
-      const items = (m[1] === "upstream" ? upstreamOf : downstreamOf)(id, g, { mode });
+      // each item also says its tag and the P&ID sheet it is drawn on, so the drawer can mark it or list it by sheet
+      // a machine also names its host structure (the drawer leaves a structure's own machines out of its walk) and is
+      // listed on its host's sheet, since sheets are indexed by structure
+      const model = currentModel(), hostOf = (pid) => pid.startsWith("POS-") ? ont.list("MachinePlacement", (p) => p.modelId === model.id && p.positionId === pid)[0]?.structureId ?? null : null;
+      const items = (m[1] === "upstream" ? upstreamOf : downstreamOf)(id, g, { mode }).map((x) => {
+        const o = ont.get(x.id), tag = o?.tag ?? o?.positionTag ?? null;
+        const host = hostOf(x.id);
+        const n = (tag && sheetOf(tag)) || (host && sheetOf(ont.get(host)?.tag));
+        return { ...x, tag, host, sheet: n ? `RB-PID-${n}` : null };
+      });
       // where the walk starts in the works: structures with no flow in and a main-stream flow out (not a recycle or a dose)
       const flowIn = (n) => (g.in.get(n) || []).some((e) => e.kind === "flow" && (mode === "backwash" || e.mode !== "intermittent"));
       const sources = items.filter((x) => !x.recycle && g.nodes.get(x.id)?.type === "Structure" && !flowIn(x.id) && (g.out.get(x.id) || []).some((e) => e.kind === "flow" && !e.recycle)).map((x) => x.id);
-      return { id, mode, items, sources };
+      // host: the start machine's own structure (null for a structure), so the drawer leaves out its siblings and building
+      return { id, host: ont.view(v).get(hostOf(id) ?? "") ? hostOf(id) : null, mode, items, sources };
     }],
     ["GET", /^\/api\/plant\/graph\/paths$/, (v, m, url) => {
       const g = plantGraph(v), from = nodeOf(g, url.searchParams.get("from")), to = nodeOf(g, url.searchParams.get("to"));
@@ -374,7 +692,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       const flowMlD = given || Math.round(meas * 10) / 10 || CAPACITY_MLD;
       return { path, flowMlD, measured: !given && !!meas, window: travelWindow(path, g, { flowMlD, lagMin: Number(url.searchParams.get("lag")) || 0 }) };
     }],
-    ["GET", /^\/api\/objects$/, (v, m, url) => { const view = ont.view(v); const q = url.searchParams.get("q"); const type = url.searchParams.get("type"); return (q ? view.search(q, 50) : view.list(type || null)).filter((o) => !type || o.type === type).slice(0, 500).map(shown); }],
+    ["GET", /^\/api\/objects$/, (v, m, url) => { const view = ont.view(v); const q = url.searchParams.get("q"); const type = url.searchParams.get("type"); return (q ? view.search(q, 50, type ? [type] : null) : view.list(type || null)).filter((o) => !type || o.type === type).slice(0, 500).map(shown); }],
     ["GET", /^\/api\/objects\/([^/]+)$/, (v, m) => objectPayload(v, decodeURIComponent(m[1]))],
     ["GET", /^\/api\/schema$/, (v) => { const view = ont.view(v); const types = {}; for (const o of view.list()) types[o.type] = (types[o.type] || 0) + 1; return { types }; }],
     ["GET", /^\/api\/assets\/([^/]+)\/model$/, (v, m) => {
@@ -383,12 +701,28 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       if (!a || a.type !== "Asset") throw new HttpError(404, "not found");
       return { asset: a, parts: view.list("Part", (p) => p.assetId === a.id), sensors: tel.sensorsFor(a.id).filter((s) => view.get(s.id)).map(latest), procedure: (currentProcedure(view.list("Procedure"), a.template) || { steps: [] }).steps, procedureId: (currentProcedure(view.list("Procedure"), a.template) || {}).id || null, findings: view.list("Finding", (f) => f.assetId === a.id), figure: figureFor(a.id) };
     }],
-    ["GET", /^\/api\/telemetry\/([^/]+)$/, (v, m, url) => { const id = decodeURIComponent(m[1]); if (!ont.view(v).get(id)) throw new HttpError(404, "not found"); return { id, now: tel.now(), values: tel.history(id, Math.min(20160, Number(url.searchParams.get("n")) || 240)) }; }],
-    ["GET", /^\/api\/agents$/, () => runtime.specs().map((s) => {
-      const props = ont.list("Proposal", (p) => p.actorId === s.name);
+    // ?window=4h|24h|7d&source=auto|historian|wateros reads from the Historian or the store and says which (src/history.mjs)
+    ["GET", /^\/api\/telemetry\/([^/]+)$/, async (v, m, url) => {
+      const id = decodeURIComponent(m[1]), window = url.searchParams.get("window"), source = url.searchParams.get("source") || "auto";
+      if (!ont.view(v).get(id)) throw new HttpError(404, "not found");
+      if (!window) return { id, now: tel.now(), values: tel.history(id, Math.min(20160, Number(url.searchParams.get("n")) || 240)) };
+      if (!Object.hasOwn(WINDOWS, window) || !SOURCES.includes(source)) throw new HttpError(400, "window is 4h, 24h or 7d; source is auto, historian or wateros");
+      return { id, now: tel.now(), ...(await readHistory({ tel, ont, historian: sys.historian }, id, window, source)) };
+    }],
+    ["GET", /^\/api\/context-pack$/, (v, m, url) => (url.searchParams.get("draft") ? draftView(ont, v, { persona: url.searchParams.get("persona") }) : { ...servedPack(ont, v, { persona: url.searchParams.get("persona") }), ...packControls(ont, v, tel.now()), mcp: mcpStatus(v) })],
+    ["GET", /^\/api\/agents$/, (v) => { const view = ont.view(v); return runtime.specs().map((s) => {
+      const props = ont.list("Proposal", (p) => p.actorId === s.name && !p.seeded); // seeded history is evidence, not a track record
       const decided = props.filter((p) => p.state !== "open");
-      return { ...s, runs: runtime.runs().filter((r) => r.agent === s.name).length, proposals: props.length, acceptance: decided.length ? Math.round((decided.filter((p) => p.state === "approved").length / decided.length) * 100) : null };
-    })],
+      // runs counted as /api/runs lists them, through the viewer's view (fix wave 2, U2)
+      return { ...s, adjustable: Object.hasOwn(SETTINGS, s.name), scope: RUN_SCOPE[s.name] ?? null, runs: runtime.runs().filter((r) => r.agent === s.name && view.get(r.id)).length, proposals: props.length, acceptance: decided.length ? Math.round((decided.filter((p) => p.state === "approved").length / decided.length) * 100) : null };
+    }); }],
+    // what the floor is telling an agent's adapters: engineer and above, roles only (adaptive fleet)
+    ["GET", /^\/api\/agents\/([^/]+)\/adapt$/, (v, m) => {
+      const agent = decodeURIComponent(m[1]);
+      if (!Object.hasOwn(SETTINGS, agent)) throw new HttpError(404, "that agent has no adjustable settings");
+      if (rank(v.clearance) < rank("engineer")) throw new HttpError(403, "adapt needs engineer clearance");
+      return adaptFor(ont, agent, v, tel.now());
+    }],
     // the decision statement read back, with the shadow record against the promotion criteria (agents design §4)
     ["GET", /^\/api\/agents\/([^/]+)\/spec$/, (v, m) => {
       const spec = specFor(ont, decodeURIComponent(m[1]));
@@ -421,8 +755,15 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     }],
     // IT's catalogue: IT administrators edit it (through the action route); the works manager reads it
     ["GET", /^\/api\/assets\/([^/]+)\/specs$/, (v, m) => specsPayload(v, decodeURIComponent(m[1]))],
+    // the chips and the procedure card (Phase B rulings 8–9): the asset_context tool itself, so it is read at the caller's
+    // view (or ?level) and scrubbed as the agents get it: no person's name or id, not even a brief line's spec confirmer
+    ["GET", /^\/api\/assets\/([^/]+)\/context$/, async (v, m) => {
+      const c = await kgTools.find((t) => t.name === "asset_context").run({ asset: decodeURIComponent(m[1]) }, v);
+      if (!c.found) throw new HttpError(404, "not found");
+      return c;
+    }],
     ["GET", /^\/api\/workorders\/([^/]+)\/brief$/, (v, m) => {
-      const b = jobBrief(ont.view(v), decodeURIComponent(m[1]), { now: tel.now() });
+      const view = ont.view(v), id = decodeURIComponent(m[1]), b = jobBrief(view, id, { now: tel.now(), jobs: pastJobs(ont, view, view.get(id)?.assetId) });
       if (!b) throw new HttpError(404, "not found");
       return { lines: b.lines, full: b.full };
     }],
@@ -468,17 +809,18 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       if (!runtime.spec(name)) throw new HttpError(404, "unknown agent");
       if (rank(v.clearance) < rank("engineer")) throw new HttpError(403, "engineer clearance needed to change the autonomy dial");
       const b = await body(req);
-      try { const s = runtime.setAutonomy(name, b.action, b.level); audit.append({ actor: v.id, actorKind: "person", action: "set_autonomy", ref: name, detail: `${b.action}=${b.level}` }); return s; } catch (e) { throw new HttpError(400, e.message); }
+      try { const s = runtime.setAutonomy(name, b.action, b.level); audit.append({ actor: v.id, actorKind: "person", signedIn: v.signedIn ?? null, action: "set_autonomy", ref: name, detail: `${b.action}=${b.level}` }); return s; } catch (e) { throw new HttpError(400, e.message); }
     }],
     ["GET", /^\/api\/runs$/, (v) => { const view = ont.view(v); return runtime.runs().filter((r) => view.get(r.id)).slice(-100).reverse(); }],
     ["GET", /^\/api\/runs\/([^/]+)$/, (v, m) => { const id = decodeURIComponent(m[1]); if (!ont.view(v).get(id) || !runtime.getRun(id)) throw new HttpError(404, "not found"); return runtime.getRun(id); }],
-    ["GET", /^\/api\/proposals$/, (v, m, url) => ont.view(v).list("Proposal", (p) => !url.searchParams.get("state") || p.state === url.searchParams.get("state"))],
+    ["GET", /^\/api\/proposals$/, (v, m, url) => ont.view(v).list("Proposal", (p) => !url.searchParams.get("state") || p.state === url.searchParams.get("state")).map(mayResolve(v))],
     ["POST", /^\/api\/proposals\/([^/]+)\/resolve$/, async (v, m, url, req) => {
       const id = decodeURIComponent(m[1]);
       if (!ont.view(v).get(id)) throw new HttpError(404, "not found");
       const b = await body(req);
-      const r = actions.resolve(id, { verdict: b.verdict, params: b.params, reason: b.reason, by: v });
-      if (r.status === "refused") throw new HttpError(/already/.test(r.reason) ? 409 : 400, r.reason);
+      const r = actions.resolve(id, { verdict: b.verdict, params: b.params, reason: b.reason, reasonCode: b.reasonCode, by: v });
+      if (r.status === "refused") throw new HttpError(/already/.test(r.reason) ? 409 : actions.whyNotResolve(ont.get(id), v) ? 403 : 400, r.reason);
+      if (r.status === "done") runtime.debriefClosed(r.decision.objects, v); // an approved close too (Phase E ruling 8)
       return r;
     }],
     ["POST", /^\/api\/actions\/([^/]+)$/, async (v, m, url, req) => {
@@ -486,15 +828,22 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       const action = decodeURIComponent(m[1]);
       const r = actions.invoke({ action, params: b.params || {}, actor: v });
       if (r.status === "refused") throw new HttpError(/ needs \w+ clearance$/.test(r.reason) ? 403 : 400, r.reason);
+      if (action === "update_board" && r.status === "done" && b.params?.op?.op === "set_level") tellRoom(b.params.boardId); // as /ops does
       if (action === "update_issue" && b.params.patch && b.params.patch.state === "done") runtime.run("Scribe", { actingUser: v, scope: { issueId: b.params.issueId }, trigger: { kind: "event", on: "issue done" } });
+      if (r.status === "done") runtime.debriefClosed(r.decision.objects, v); // a close runs Debrief (Phase E ruling 8)
       return r;
     }],
     ["POST", /^\/api\/decisions\/([^/]+)\/reverse$/, (v, m) => { const r = actions.reverse(decodeURIComponent(m[1]), v); if (r.status === "refused") throw new HttpError(409, r.reason); return r; }],
     ["POST", /^\/api\/plant\/ask$/, async (v, m, url, req) => {
       const q = (await body(req)).question;
       if (typeof q !== "string" || !q.trim() || q.length > 500) throw new HttpError(400, "question must be 1-500 characters");
-      return siteAgent.ask({ question: q.trim(), viewer: v });
+      const r = await siteAgent.ask({ question: q.trim(), viewer: v });
+      asked.delete(`${v.id}\n${q.trim()}`); asked.set(`${v.id}\n${q.trim()}`, r);
+      if (asked.size > 500) asked.delete(asked.keys().next().value); // shortcut: the 500 newest asks are kept in memory, lost on restart; keep them per person if that bites
+      return r;
     }],
+    // #/ask/<question> opened in a new tab: the asker's own last answer to it, while they can still open the stored Answer (D-5)
+    ["GET", /^\/api\/plant\/ask$/, (v, m, url) => { const r = asked.get(`${v.id}\n${(url.searchParams.get("q") || "").trim()}`); if (!r || !ont.view(v).get(r.answerId)) throw new HttpError(404, "not asked"); return r; }],
     ["POST", /^\/api\/copilot\/open$/, async (v, m, url, req) => {
       const b = await body(req);
       try { const s = copilot.open({ ...b, user: v }); return { id: s.id, insight: s.insight }; } catch (e) { throw new HttpError(404, e.message); }
@@ -508,7 +857,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       if (bm) {
         const view = ont.view(v), a = view.list("Asset", (x) => x.positionTag && x.positionTag.toLowerCase() === bm[1].replace(/[?.!]$/, "").toLowerCase())[0];
         const wo = a && view.list("WorkOrder", (w) => w.assetId === a.id && !["closed", "cancelled"].includes(w.state)).sort((x, y) => String(y.planned).localeCompare(String(x.planned)))[0];
-        const b = wo && jobBrief(view, wo.id, { now: tel.now() });
+        const b = wo && jobBrief(view, wo.id, { now: tel.now(), jobs: pastJobs(ont, view, a.id) });
         return { answer: b && b.lines.length ? b.lines.filter((l) => !/^Reply "brief"/.test(l)).join("\n") : a ? `No open job on ${a.positionTag} to brief you on.` : `I do not know ${bm[1]}.`, citations: wo ? [{ id: wo.id, label: wo.title }] : [], lookHere: [] };
       }
       return copilot.ask(s.id, question);
@@ -519,14 +868,30 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       try { return copilot.tag({ sessionId: s.id, ...(await body(req)) }); } catch (e) { throw new HttpError(400, e.message); }
     }],
     ["GET", /^\/api\/evals\/([^/]+)$/, (v, m) => runEvals(() => createSystem({ seed: sys.seed }), decodeURIComponent(m[1]), ont)],
-    ["GET", /^\/api\/knowledge$/, (v) => { const view = ont.view(v); return { findings: view.list("Finding"), feedback: view.list("Feedback") }; }],
+    // the Knowledge Hub (Phase E ruling 12): notes to verify, due again and verified, at the viewer's view; the author's
+    // name is for this member's screen only (no Claude path reads this route)
+    ["GET", /^\/api\/knowledge$/, (v) => {
+      const view = ont.view(v), now = tel.now(), tag = (id) => view.get(id)?.positionTag || id;
+      const notes = view.list("KnowledgeNote", (n) => n.state !== "withdrawn").sort((a, b) => String(b.at).localeCompare(String(a.at))).map((n) => ({
+        id: n.id, text: n.text, status: n.status, sourceTag: n.assetId ? tag(n.assetId) : null, step: n.step ?? null, procedureId: n.procedureId || null, at: n.at,
+        author: ont.get(n.authorId)?.name || n.authorLabel || null, group: !n.verified ? "verify" : isStale(n, now) ? "due" : "verified",
+        scope: n.scope ? noteScopeText(view.get, n) : null, reach: n.reach ? n.reach.filter((id) => view.get(id)).length : null,
+        scopes: ["asset", "family", "site"].filter((s) => s === "site" || (n.assetId && (s === "asset" || view.get(n.assetId)?.template))).map((s) => [s, noteScopeText(view.get, n, s)])
+      }));
+      return { findings: view.list("Finding", (f) => f.state !== "withdrawn"), feedback: view.list("Feedback"), notes, corrections: view.list("Correction"), issues: view.list("Issue", (i) => !["done", "dropped"].includes(i.state)), canVerify: rank(v.clearance) >= rank("engineer") };
+    }],
     ["GET", /^\/api\/compliance$/, (v) => ({ items: dropPackEvidence(ctxFor(v)), submissions: ont.list("Submission") })],
-    ["GET", /^\/api\/audit$/, (v) => { if (rank(v.clearance) < rank("supervisor")) throw new HttpError(403, "supervisor clearance needed for the audit log"); return { verified: audit.verify(), entries: audit.all().slice(-200).reverse() }; }],
+    ["GET", /^\/api\/audit$/, (v) => { if (rank(v.clearance) < rank("supervisor")) throw new HttpError(403, "supervisor clearance needed for the audit log"); // an entry naming an object hidden from the reader (a board above them, its decisions) is left out
+      const view = ont.view(v), gone = new Map();
+      // a deleted board leaves only its id; it stays hidden at the strictest level its levelled decisions still carry
+      const goneLevel = (id) => { if (!gone.has(id)) gone.set(id, ont.list("Decision", (d) => d.objects?.includes(id)).reduce((a, d) => (d.minClearance && rank(d.minClearance) > rank(a) ? d.minClearance : a), "technician")); return gone.get(id); };
+      const hidden = (id) => typeof id === "string" && (ont.get(id) ? !view.get(id) : rank(goneLevel(id)) > rank(v.clearance));
+      return { verified: audit.verify(), entries: audit.all().filter((e) => !(e.level && rank(e.level) > rank(v.clearance)) && ![e.ref, ...(e.objects || [])].some(hidden)).slice(-200).reverse() }; }],
     ["POST", /^\/api\/muster$/, async (v, m, url, req) => {
       if (rank(v.clearance) < rank("supervisor")) throw new HttpError(403, "supervisor clearance needed");
       const b = await body(req);
       muster.on = !!b.on; muster.since = muster.on ? tel.now() : null; muster.checkins.clear();
-      audit.append({ actor: v.id, actorKind: "person", action: "muster", detail: muster.on ? "on" : "off" });
+      audit.append({ actor: v.id, actorKind: "person", signedIn: v.signedIn ?? null, action: "muster", detail: muster.on ? "on" : "off" });
       broadcast({ kind: "muster", on: muster.on });
       return { on: muster.on };
     }],
@@ -538,7 +903,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       const b = await body(req);
       if (typeof b.autoSubmit !== "boolean") throw new HttpError(400, "autoSubmit must be true or false");
       ont.upsert({ id: v.id, type: "Person", autoSubmit: b.autoSubmit });
-      audit.append({ actor: v.id, actorKind: "person", action: "consent", detail: `autoSubmit=${b.autoSubmit}` });
+      audit.append({ actor: v.id, actorKind: "person", signedIn: v.signedIn ?? null, action: "consent", detail: `autoSubmit=${b.autoSubmit}` });
       return { autoSubmit: b.autoSubmit };
     }],
     ["GET", /^\/api\/channels$/, (v) => {
@@ -638,12 +1003,13 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     for (const name of dueStudioAgents(ont, tel.now(), last)) runtime.run(name, { actingUser: SYSTEM_USER, trigger: { kind: "schedule" } }); // as their builders
     if (dueScenes() > before) runtime.run("Geo Watch", { actingUser: SYSTEM_USER, trigger: { kind: "event", on: "Scene ingested" } });
     if (tel.now().slice(0, 13) !== hour) { hour = tel.now().slice(0, 13); runtime.run("Project Watch", { actingUser: SYSTEM_USER, trigger: { kind: "schedule" } }); }
-    if (tel.now().slice(0, 10) !== day) { day = tel.now().slice(0, 10); runtime.run("Procedure Steward", { actingUser: SYSTEM_USER, trigger: { kind: "schedule" } }); recommendAll(); triageSpecs(); }
+    if (tel.now().slice(0, 10) !== day) { day = tel.now().slice(0, 10); runtime.run("Procedure Steward", { actingUser: SYSTEM_USER, trigger: { kind: "schedule" } }); runtime.run("Agent Steward", { actingUser: SYSTEM_USER, trigger: { kind: "schedule" } }); recommendAll(); triageSpecs(); }
     since += minutes;
     if (since >= 15) {
       since = 0;
       for (const a of ["Process Watch", "Asset Watch", "Permit Guard"]) runtime.run(a, { actingUser: SYSTEM_USER, trigger: { kind: "schedule" } });
     }
+    sweepRooms();
     broadcast({ kind: "clock", clock: tel.now() });
   }
 
@@ -664,30 +1030,44 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
 
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, "http://localhost");
+    // RFC 9728: where an outside client learns which issuer signs tokens for /mcp (public metadata, so any origin may read it)
+    if (mcpAuth?.isMetadataPath(url.pathname) && req.method === "GET") {
+      res.writeHead(200, { "content-type": "application/json", "access-control-allow-origin": "*" });
+      return res.end(JSON.stringify(mcpAuth.metadata));
+    }
+    if (mcpOnly && url.pathname !== "/mcp") { res.writeHead(404, { "content-type": "text/plain" }); return res.end("not found"); }
     if (!url.pathname.startsWith("/api/") && url.pathname !== "/mcp") return serveStatic(url, res);
     try {
       if (url.pathname === "/mcp") {
         // DNS rebinding: a browser page rebound to 127.0.0.1 sends a foreign Origin; CLI clients send none. No ?as= here.
-        const port = req.socket.localPort, origin = req.headers.origin;
-        if (origin !== undefined && origin !== `http://localhost:${port}` && origin !== `http://127.0.0.1:${port}`) throw new HttpError(403, "origin not allowed");
-        return await handleMcp(req, res, { tools: kgTools, viewer: viewerOf(req, null) });
+        // Behind IAP the web app's own https origin is allowed too: a rebinding page cannot get an IAP token for this audience.
+        const port = req.socket.localPort, origin = req.headers.origin, self = (iap || mcpAuth) && origin === `https://${req.headers.host}`;
+        if (origin !== undefined && !self && origin !== `http://localhost:${port}` && origin !== `http://127.0.0.1:${port}`) throw new HttpError(403, "origin not allowed");
+        // local mode trusts x-acting-user, so only over a loopback connection; IAP and OAuth modes check their own tokens
+        if (!mcpAuth && !iap && !["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.localAddress)) throw new HttpError(403, "x-acting-user is trusted on a loopback connection only: set WWOS_MCP_ISSUER to serve outside clients");
+        const v = mcpAuth ? await outsideViewer(req) : await viewerOf(req, null);
+        // each call and read is audited as the persona; the carve-out keeps no state, so it logs the row too (Cloud Logging)
+        const onUse = (kind, ref, argsHash) => { const row = audit.append({ actor: v.id, actorKind: "mcp-client", signedIn: v.signedIn ?? null, clientId: v.outside?.clientId ?? null, action: `mcp.${kind}`, ref, ...(argsHash && { argsHash }) }); if (mcpOnly) console.log(JSON.stringify({ mcpAudit: row })); };
+        const stepUp = (r, scope) => { const e = mcpAuth.stepUp(scope); r.writeHead(e.status, { "content-type": "application/json", ...e.headers }); r.end(JSON.stringify({ error: e.message })); };
+        return await handleMcp(req, res, { tools: mcpTools, viewer: v, resources: mcpResources, onUse, stepUp, plantTime: () => tel.now() });
       }
       // The chat stub's webhook: the sender is the channel member, not a console user.
       // shortcut: header-trusted sender, like x-acting-user; a real WhatsApp webhook verifies Meta's signature.
       const inbound = req.method === "POST" && url.pathname.match(/^\/api\/channels\/([^/]+)\/inbound$/);
       if (inbound) {
         const sender = req.headers["x-channel-sender"];
+        const signedIn = iap ? await signedInAs(req, sender) : undefined;
         if (!sender || !ont.get(sender)) throw new HttpError(401, "unknown sender");
         const b = await body(req);
         let out;
-        try { out = await channels.inbound(decodeURIComponent(inbound[1]), sender, { text: b.text, media: b.media }); } catch (e) {
+        try { out = await channels.inbound(decodeURIComponent(inbound[1]), sender, { text: b.text, media: b.media, signedIn }); } catch (e) {
           throw new HttpError(/not a member/.test(e.message) ? 403 : /not found/.test(e.message) ? 404 : 400, e.message);
         }
         res.writeHead(200, { "content-type": "application/json" });
         return res.end(JSON.stringify(out));
       }
       if (url.pathname === "/api/events") {
-        const sv = viewerOf(req, url);
+        const sv = await viewerOf(req, url);
         res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
         res.write(`data: ${JSON.stringify({ kind: "hello", clock: tel.now() })}\n\n`);
         clients.set(res, sv);
@@ -696,14 +1076,14 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       }
       const route = routes.find(([mth, re]) => mth === req.method && re.test(url.pathname));
       if (!route) throw new HttpError(404, "no such route");
-      const v = viewerOf(req, url);
+      const v = req.method === "GET" ? capLevel(await viewerOf(req, url), url) : await viewerOf(req, url);
       const out = await route[2](v, url.pathname.match(route[1]), url, req);
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify(out, (k, val) => (val === Infinity ? null : val)));
     } catch (e) {
       const status = e.status || 500;
       if (status === 500) console.error(e);
-      res.writeHead(status, { "content-type": "application/json" });
+      res.writeHead(status, { "content-type": "application/json", ...e.headers }); // an OAuth challenge or Retry-After (src/mcp-auth.mjs)
       res.end(JSON.stringify({ error: e.message }));
     }
   });
@@ -711,13 +1091,65 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
   return server;
 }
 
+// The carve-out (WWOS_MCP_ONLY=1) answers from the main service's latest save, whole: when the state file changes, a fresh
+// system is built from it (build(state) -> a createServer server) and swapped in for the next request, so grants,
+// audiences, clearances, deletions and bindings all follow the main service (review 1, I1). Checked at most every `every`
+// ms, on a request (Cloud Run gives CPU only then). Fails closed: if the file cannot be read, the last good snapshot
+// serves for at most `staleFor` ms after its last good check, then every request is 503 until a readable save appears.
+export function carveoutHandler({ file, build, every = 30e3, staleFor = 90e3, now = Date.now }) {
+  let current = null, seen = null, checked = -Infinity, good = -Infinity, pending = null;
+  const refresh = async () => {
+    try {
+      const st = fs.statSync(file), mark = `${st.mtimeMs}:${st.size}`;
+      if (mark !== seen || !current) { current = await build(loadState(file, 7)); seen = mark; }
+      good = now();
+    } catch (e) { console.error(`carve-out: state not refreshed (${String(e?.message).slice(0, 200)})`); }
+    checked = now();
+  };
+  const handler = async (req, res) => {
+    if (now() - checked >= every) await (pending ||= refresh().finally(() => { pending = null; }));
+    if (!current || now() - good > staleFor) {
+      res.writeHead(503, { "content-type": "application/json", "retry-after": "30" });
+      return res.end(JSON.stringify({ error: "plant state unavailable; try again shortly" }));
+    }
+    current.emit("request", req, res); // the snapshot's own handler; one being replaced finishes what it started
+  };
+  handler.refresh = () => (pending ||= refresh().finally(() => { pending = null; }));
+  return handler;
+}
+
 // Run directly: start the server and advance the plant clock one minute every two seconds.
 const SELF = fileURLToPath(import.meta.url);
 if (process.argv[1] && path.resolve(process.argv[1]).toLowerCase() === SELF.toLowerCase()) {
   const port = Number(process.argv[2]) || Number(process.env.PORT) || 8830;
-  const sys = createSystem({ seed: 7 });
-  const server = createServer(sys, { kgTools: await kgToolsFor(sys, process.env, { writeThrough: true }) });
-  for (const a of ["Shift Handover", "Process Watch", "Asset Watch", "Permit Guard", "Shift Cover", "Drop Pack", "Project Watch", "Procedure Steward"]) sys.runtime.run(a, { actingUser: SYSTEM_USER, trigger: { kind: "startup" } });
+  // WWOS_STATE_FILE: where changes are kept across restarts (docs/CLOUD-RUN.md); unset, every start is fresh as before.
+  const stateFile = process.env.WWOS_STATE_FILE;
+  const operators = parseOperators(process.env.WWOS_OPERATORS || "");
+  // WWOS_MCP_ISSUER: /mcp becomes an OAuth resource server for outside assistants (docs/MCP-CONNECT.md)
+  const mcpAuth = process.env.WWOS_MCP_ISSUER ? createMcpAuth({ issuer: process.env.WWOS_MCP_ISSUER, resource: process.env.WWOS_MCP_RESOURCE, rate: Number(process.env.WWOS_MCP_RATE) || 60, operators, emailClaim: process.env.WWOS_MCP_EMAIL_CLAIM || "email" }) : null;
+  // WWOS_MCP_ONLY=1: the carve-out outside IAP (deploy/gcp/mcp-carveout.sh). It serves /mcp only from the main service's
+  // latest save, rebuilt whole when the save changes, and runs nothing: no Odoo sync, agents, plant clock or saves.
+  if (process.env.WWOS_MCP_ONLY === "1") {
+    if (!mcpAuth || !stateFile) throw new Error("WWOS_MCP_ONLY=1 needs WWOS_MCP_ISSUER, WWOS_MCP_RESOURCE and WWOS_STATE_FILE");
+    // one mcpAuth across rebuilds, so its key cache and rate buckets carry on
+    const handler = carveoutHandler({ file: stateFile, build: async (state) => { const s = createSystem({ seed: 7, state }); return createServer(s, { kgTools: await kgToolsFor(s, process.env), mcpAuth, mcpOnly: true }); } });
+    await handler.refresh();
+    http.createServer(handler).listen(port, process.env.WWOS_HOST || "127.0.0.1", () => console.log(`Water Works OS MCP carve-out on port ${port} (state from ${stateFile})`));
+  } else {
+  const state = stateFile ? loadState(stateFile, 7) : null;
+  const sys = createSystem({ seed: 7, state });
+  await odooFor(sys, process.env); // before the agents' start-of-shift runs read the plant
+  const iap = process.env.WWOS_IAP_AUDIENCE ? { audience: process.env.WWOS_IAP_AUDIENCE, keys: googleIapKeys(), operators } : undefined;
+  const server = createServer(sys, { kgTools: await kgToolsFor(sys, process.env, { writeThrough: true }), iap, mcpAuth, mcpResource: process.env.WWOS_MCP_RESOURCE || null });
+  // a resumed shift has had its start-of-shift runs
+  if (!state) for (const a of ["Shift Handover", "Process Watch", "Asset Watch", "Permit Guard", "Shift Cover", "Drop Pack", "Project Watch", "Procedure Steward"]) sys.runtime.run(a, { actingUser: SYSTEM_USER, trigger: { kind: "startup" } });
   setInterval(() => server.tick(1), 2000).unref();
-  server.listen(port, process.env.WWOS_HOST || "127.0.0.1", () => console.log(`Water Works OS on http://localhost:${port}  (plant clock ${sys.tel.now()}, Claude ${llmEnabled() ? "on" : "off: deterministic agents"})`));
+  if (stateFile) {
+    const save = () => { try { saveState(stateFile, sys); } catch (e) { console.error(`state not saved: ${e.message}`); } };
+    setInterval(save, 30000).unref();
+    // Cloud Run sends SIGTERM 10 s before it stops an instance
+    for (const sig of ["SIGTERM", "SIGINT"]) process.once(sig, () => { save(); process.exit(0); });
+  }
+  server.listen(port, process.env.WWOS_HOST || "127.0.0.1", () => console.log(`Water Works OS on http://localhost:${port}  (plant clock ${sys.tel.now()}, Claude ${llmEnabled() ? "on" : "off: deterministic agents"}, state ${stateFile ? (state ? `resumed from ${state.savedAt}` : "new") : "not kept"})`));
+  }
 }

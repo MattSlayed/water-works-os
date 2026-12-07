@@ -23,7 +23,7 @@ test("answer evidence: a cited permit, requirement and procedure take their indi
 
 test("answer evidence: numbers follow citation order; alerts map severity; unknown and hidden records stay unrated", () => {
   const out = ev(mgr, "ALT-00005", "SEN-RAW-turb@2026-10-14T05:00Z..2026-10-14T06:00Z", "NOPE");
-  assert.deepEqual(out.map((s) => [s.n, s.type, s.status]), [[1, "Alert", "amber"], [2, "Sensor", "none"], [3, "Record", "none"]]);
+  assert.deepEqual(out.map((s) => [s.n, s.type, s.status]), [[1, "Alert", "amber"], [2, "Sensor", "green"], [3, "Record", "none"]]); // a sensor inside its alarm band is green (fix wave 3, V4, D-5)
   assert.equal(out[0].dates[0].at, "2026-10-14");
   const [hidden] = ev(tech, "SEN-CHL-A-flow");
   assert.deepEqual([hidden.type, hidden.status, hidden.dates], ["Record", "none", []]);
@@ -45,13 +45,14 @@ test("answer evidence: a permit that expired earlier today is expired; evidence 
   assert.deepEqual(answerEvidence(s.ont, s.tel, mgr, []), []);
 });
 
-test("write-back: an answer that may quote an audience-restricted record is kept at manager; ids never reuse a number", () => {
+test("write-back: an answer that may quote an audience-restricted record is kept at the asker's level for the asker; ids never reuse a number", () => {
   const s = createSystem({ seed: 7 });
   const issue = s.ont.list("Issue", (i) => i.audience)[0] || s.ont.upsert({ id: "ISS-T", type: "Issue", title: "t", audience: ["P-028"] });
   assert.equal(writeAnswer(s.ont, tech, { answer: "a", citations: [{ id: "PRJ-RES2" }], model: null }, "t").minClearance, "technician");
-  assert.equal(writeAnswer(s.ont, tech, { answer: "b", citations: [{ id: issue.id }], model: null }, "t").minClearance, "manager");
+  const b = writeAnswer(s.ont, tech, { answer: "b", citations: [{ id: issue.id }], model: null }, "t");
+  assert.deepEqual([b.minClearance, b.audience], ["technician", ["P-028"]]);
   const c = writeAnswer(s.ont, { id: "P-008", clearance: "supervisor" }, { answer: "c", citations: [], model: "m" }, "t");
-  assert.deepEqual([c.id, c.minClearance], ["ANS-3", "manager"]);
+  assert.deepEqual([c.id, c.minClearance, c.audience], ["ANS-3", "supervisor", ["P-008"]]);
   assert.equal(writeAnswer(s.ont, mgr, { answer: "d", citations: [], model: "m" }, "t").minClearance, "manager");
   s.ont.remove("ANS-2");
   assert.equal(writeAnswer(s.ont, mgr, { answer: "e", citations: [], model: null }, "t").id, "ANS-5");

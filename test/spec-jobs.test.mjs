@@ -17,6 +17,7 @@ const setup = () => {
   const permit = () => {
     const p = s.actions.invoke({ action: "open_permit", params: { assetId: dp2.id, kind: "general", holderId: "P-032" }, actor: as(s, "P-008") });
     s.actions.invoke({ action: "record_isolation", params: { permitId: p.decision.objects[0], point: "MCC-1 feeder 2" }, actor: as(s, "P-008") });
+    s.actions.invoke({ action: "verify_isolation", params: { permitId: p.decision.objects[0], point: "MCC-1 feeder 2" }, actor: as(s, "P-009") }); // a second supervisor (Phase G2)
   };
   const triage = () => s.runtime.run("Spec Triage", { actingUser: SM, chain: false });
   const approve = () => s.actions.resolve(s.ont.list("Proposal", (x) => x.action === "update_spec" && x.state === "open")[0].id, { verdict: "approve", by: SM });
@@ -93,9 +94,10 @@ test("a step with no pin falls back to the part band", () => {
   assert.deepEqual([need.specId, need.lo, need.hi, need.unit], [null, part.band.lo, part.band.hi, part.band.unit]);
 });
 
-test("brief in chat: the full brief during a job, and a nudge with none running", async () => {
+test("brief in chat: the full brief during a job, and the project job's step with no work order running", async () => {
   const t = setup();
-  assert.match((await t.say("brief")).replies[0].text, /No job is running/);
+  // P-032 is on project job EXE-PRJ-4: with no work-order job running, brief gives its next step (fix wave 3, V1)
+  assert.match((await t.say("brief")).replies[0].text, /You are on .*\(EXE-PRJ-4\)\. Step 2\/4/);
   await t.say("start WO-26044");
   const full = (await t.say("brief")).replies[0].text;
   assert.match(full, /Same model: check delivery by draw-down/);

@@ -14,6 +14,7 @@ const setup = () => {
   const permit = () => {
     const p = sys.actions.invoke({ action: "open_permit", params: { assetId: hlpb.id, kind: "general", holderId: "P-028" }, actor: as(sys, "P-009") });
     sys.actions.invoke({ action: "record_isolation", params: { permitId: p.decision.objects[0], point: "MCC-2 feeder 4" }, actor: as(sys, "P-009") });
+    sys.actions.invoke({ action: "verify_isolation", params: { permitId: p.decision.objects[0], point: "MCC-2 feeder 4" }, actor: as(sys, "P-008") }); // a second supervisor (Phase G2)
   };
   const running = () => sys.ont.list("Execution", (e) => e.personId === "P-028" && e.state === "running")[0];
   return { sys, hlpb, say, permit, running };
@@ -28,13 +29,18 @@ test("J8: start, a locked step, the permit, steps by chat, and an out-of-band re
   assert.ok(t.running());
   const first = await t.say("start step 1");
   assert.match(first.replies[0].text, /Step 1\/11/);
-  assert.match(first.replies[0].text, /permit/);
+  assert.match(first.replies[0].text, /machine running/);
+  // the running readings need no permit; the stop-and-isolate step after them does (fix wave 3, V1)
+  t.sys.tel.tick(5);
+  const one = await t.say("done");
+  assert.match(one.replies[0].text, /Step 2\/11/);
+  assert.match(one.replies[0].text, /permit/);
   const locked = await t.say("done");
   assert.equal(locked.outcome, "asked");
   assert.match(locked.replies[0].text, /permit/);
-  assert.equal(t.running().steps[0].state, "todo");
+  assert.equal(t.running().steps[1].state, "todo");
   t.permit();
-  for (let n = 1; n <= 6; n++) {
+  for (let n = 2; n <= 6; n++) {
     t.sys.tel.tick(5);
     const r = await t.say("done");
     assert.match(r.replies[0].text, new RegExp(`Step ${n + 1}/11`), `after step ${n}`);
@@ -89,10 +95,12 @@ test("a question about a named asset reaches the Copilot without a running job",
 test("done with no job running asks once and writes nothing", async () => {
   const t = setup();
   const before = t.sys.ont.list("Decision").length;
-  const r = await t.say("done", { ch: "CHN-P-030", from: "P-030" });
+  // P-031 has no job of any kind (P-030 is on a project job: fix wave 3, V1)
+  assert.equal(t.sys.ont.list("Execution", (e) => e.personId === "P-031").length, 0);
+  const r = await t.say("done", { ch: "CHN-P-031", from: "P-031" });
   assert.equal(r.outcome, "asked");
   assert.match(r.replies[0].text, /start/);
-  assert.equal(t.sys.ont.list("Execution", (e) => e.personId === "P-030" && e.state === "running").length, 0);
+  assert.equal(t.sys.ont.list("Execution", (e) => e.personId === "P-031" && e.state === "running").length, 0);
   assert.equal(t.sys.ont.list("Decision").filter((d) => d.action !== "send_message").length, before);
 });
 

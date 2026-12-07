@@ -1,17 +1,28 @@
 // Water Works OS web console. Plain ES modules, no build step. Every request carries the acting person;
 // the server prunes what that person may not see before it leaves.
+import { noteHref, notificationsHtml, unreadCount } from "/board-comments.js";
+import { createOfflineApi } from "/offline.js";
+import { PACK_PERSONAS, packSummary, packGroups } from "/context-pack.js";
+import { outsideHtml } from "/mcp-connect.js";
+import { chipsHtml, chipFill, resolveBody, acceptCall, adaptHtml, agentChangesHtml, scopePickerHtml, decisionToast, REASONS } from "/adapt.js";
+import { propsHtml, navOf, runCallsHtml, citeHtml, answerHtml, askMemo } from "/render.js";
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+// a citation reads by its label, its id kept for tracing (Phase C review 1)
+const citeText = (c) => (c.label && c.label !== c.id ? `${esc(c.label)} (${esc(c.id)})` : esc(c.id));
 const view = $("#view");
 const store = { get: (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
 const state = { user: store.get("wwos.user", "P-001"), me: null, twin: null, copilot: null, layers: { assets: true, alerts: true, people: true, permits: true } };
+const proposed = {}; // suggestion id -> the procedure version it proposed, so a retry after a failed accept only accepts
+// the Site Agent's answers this tab has had: back or reload on #/ask/<question> shows one, never a new Claude call (U3)
+const asks = askMemo((() => { try { return sessionStorage; } catch { return null; } })());
 
-async function api(path, { method = "GET", body } = {}) {
-  const res = await fetch(path, { method, headers: { "x-acting-user": state.user, "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
-  const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw Object.assign(new Error(json.error || res.statusText), { status: res.status });
-  return json;
-}
+// Every request goes through the offline api (Phase D rulings 14-16): offline, reads come from the acting person's own
+// pack, and step ticks and field notes queue; it is the only code that reads or writes a pack.
+const lsStore = { getItem: (k) => localStorage.getItem(k), setItem: (k, v) => localStorage.setItem(k, v), removeItem: (k) => localStorage.removeItem(k) };
+const off = createOfflineApi({ fetch: (...a) => fetch(...a), caches: globalThis.caches, store: lsStore,
+  who: () => ({ id: state.user, signedIn: (state.me ? state.me.signedIn : store.get("wwos.signedIn", "")) || null }), onState: () => drawNet(), onSync: synced });
+const api = off.api;
 // a KG tool call through /mcp, the door the agents use; the server runs it as the acting person and prunes the result
 async function kg(name, args) {
   const res = await fetch("/mcp", { method: "POST", headers: { "x-acting-user": state.user, "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) });
@@ -20,9 +31,11 @@ async function kg(name, args) {
   if (j.result.isError) throw new Error(j.result.content[0].text);
   return JSON.parse(j.result.content[0].text);
 }
-function toast(msg) {
+// href: the toast is a link to it (a notification, Phase D ruling 5)
+function toast(msg, href) {
   const t = $("#toast");
-  t.textContent = msg;
+  if (href) t.innerHTML = `<a href="${esc(href)}">${esc(msg)}</a>`; else t.textContent = msg;
+  t.classList.toggle("link", !!href);
   t.classList.add("show");
   clearTimeout(toast.t);
   toast.t = setTimeout(() => t.classList.remove("show"), 3500);
@@ -48,7 +61,7 @@ function mapSvg(m, { compact } = {}) {
         <circle cx="${Number(a.xy[0])}" cy="${Number(a.xy[1])}" r="3.6"/>${L.alerts && a.alert ? `<circle class="ring" cx="${Number(a.xy[0])}" cy="${Number(a.xy[1])}" r="7.5"/>` : ""}
         ${compact ? "" : `<text x="${Number(a.xy[0]) + 5}" y="${Number(a.xy[1]) + 2}">${esc(a.tag)}</text>`}</g>`).join("") : "";
     const ppl = L.people && z.people ? `<text class="ppl" x="${Number(x) + Number(w) - 6}" y="${Number(y) + Number(h) - 4}" text-anchor="end">${Number(z.people)}</text>` : "";
-    return `<g class="zone ${esc(z.hazard)}"><rect x="${Number(x)}" y="${Number(y)}" width="${Number(w)}" height="${Number(h)}"/><title>${esc(z.id)} ${esc(z.name)}</title><text x="${x + 4}" y="${y + 9}">${esc(z.id)}${!compact && w >= 100 ? " " + esc(z.name.split(" ")[0]) : ""}</text>${assets}${ppl}</g>`;
+    return `<g class="zone" data-hazard="${esc(z.hazard)}"><rect x="${Number(x)}" y="${Number(y)}" width="${Number(w)}" height="${Number(h)}"/><title>${esc(z.id)} ${esc(z.name)}</title><text x="${x + 4}" y="${y + 9}">${esc(z.id)}${!compact && w >= 100 ? " " + esc(z.name.split(" ")[0]) : ""}</text>${assets}${ppl}</g>`;
   }).join("");
   const permits = L.permits ? m.permits.map((p) => { const z = m.zones.find((zz) => zz.assets.some((a) => a.id === p.assetId)); if (!z) return ""; const [x, y, w, h] = z.rect; return `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="none" stroke="var(--amber)" stroke-width="1.2" stroke-dasharray="4 2"/>`; }).join("") : "";
   const [bx, by, bX, bY] = m.bounds || [0, 0, 750, 190];
@@ -75,8 +88,8 @@ function plantSide(it) {
   const rows = it.kind3d === "machine" ? [["Position", it.positionId], ["In", it.structureId], ["State", it.state], ["Class", it.assetClass], ["Active alerts", it.alerts]]
     : it.kind3d === "valve" ? [["Kind", it.kind], ["Filter", it.filter], ["Line", it.lineId], ["Normal state", it.normalState], ["Actuated", it.actuated ? "yes" : "no"]]
     : [["Kind", String(it.kind || "").replace(/_/g, " ")], ["Zone", it.zoneId], ["Floor level", it.baseLevel], ["Top water level", it.twl], ["Volume m³", it.volumeM3], it.diameter ? ["Diameter m", it.diameter] : ["Plan m", it.w ? `${it.w} × ${it.l}` : null]];
-  return `<h2>${esc(it.kind3d)}</h2><h3 style="margin:0 0 8px">${esc(it.tag)}</h3><table>${rows.filter(([, v]) => v != null && v !== "").map(([k, v]) => `<tr><td class="meta">${esc(k)}</td><td>${esc(v)}</td></tr>`).join("")}</table>
-    <div class="btns" style="margin-top:10px"><button class="btn" id="flyto">Fly to</button>${it.kind3d !== "valve" ? `<button class="btn" id="upstream">Show upstream</button>` : ""}<a class="btn" href="#/object/${encodeURIComponent(it.id)}">Record</a>${it.assetId || it.positionId ? `<button class="btn" data-rca="${esc(it.assetId || it.positionId)}">Find root cause</button>` : ""}${it.assetId ? `<a class="btn primary" href="#/asset/${encodeURIComponent(it.assetId)}">Open twin</a>` : ""}</div>`;
+  return `<h2>${esc(it.kind3d)}</h2><h3 style="margin:0 0 8px">${esc(it.tag)}</h3><div class="tscroll"><table>${rows.filter(([, v]) => v != null && v !== "").map(([k, v]) => `<tr><td class="meta">${esc(k)}</td><td>${esc(v)}</td></tr>`).join("")}</table></div>
+    <div class="btns" style="margin-top:10px"><button class="btn" id="flyto">Fly to</button>${it.kind3d !== "valve" ? `<button class="btn" id="upstream">Show upstream</button>` : ""}<a class="btn" href="#/object/${encodeURIComponent(it.id)}">Record</a><button class="btn" data-canvas="${esc(it.id)}">Open on canvas</button>${it.assetId || it.positionId ? `<button class="btn" data-rca="${esc(it.assetId || it.positionId)}">Find root cause</button>` : ""}${it.assetId ? `<a class="btn primary" href="#/asset/${encodeURIComponent(it.assetId)}">Open twin</a>` : ""}</div>`;
 }
 const SHARE = { 0.25: "¼", 0.5: "½", 0.0833: "1/12", 0.3333: "⅓" };
 const plantStates = (d) => Object.fromEntries([...d.machines.filter((m) => m.positionId).map((m) => [m.positionId, { state: m.state, alerts: m.alerts }]), ...d.samplePoints.map((sp) => [sp.id, { reading: sp.reading }])]);
@@ -203,13 +216,74 @@ function askHtml(question, r, picked, today, width) {
   <section class="panel atime" aria-label="When it happens"><h2>When it happens</h2>${askTimeline(src, picked, today, width)}</section>`;
 }
 
+// ---------- Connect an assistant (Phase H2): the released ICM context pack, rendered for you, and its release ----------
+// draft: show the latest draft's own files (as it would be released) instead of the released pack; Release sits only there.
+async function drawPack(host, persona = "", draft = false) {
+  let p, shown;
+  const q = persona ? `persona=${encodeURIComponent(persona)}` : "";
+  try {
+    p = await api(`/api/context-pack${q ? `?${q}` : ""}`);
+    shown = draft && p.draft ? await api(`/api/context-pack?draft=1${q ? `&${q}` : ""}`) : p;
+  } catch (e) { host.innerHTML = `<h2>Connect an assistant</h2><p class="meta">${esc(e.message)}</p>`; return; }
+  const d = p.draft, isDraft = shown !== p, list = (xs) => (xs.length ? xs.map(esc).join(", ") : "none");
+  host.innerHTML = `<div class="row"><h2>Connect an assistant</h2>${p.behind ? pill("behind", "watch") : pill(p.state)}</div>
+    <p class="meta">Context pack ${esc(packSummary(p))}. Rules and routing for an AI assistant, rendered for you: it never widens what you can see. Served over MCP (wateros://context/… resources and the get_context tool) once the MCP connection is configured. A code change to the pack's wording also marks it behind and needs a new release.</p>
+    <div class="btns"><label class="field">Persona <select id="ctxpersona"><option value="">All personas</option>${PACK_PERSONAS.map((x) => `<option${x === persona ? " selected" : ""}>${x}</option>`).join("")}</select></label>
+      ${d ? `<button class="btn" id="ctxmode">${isDraft ? `Show released v${esc(p.version)}` : `Show draft v${esc(d.version)}`}</button>` : ""}</div>
+    ${d ? `<h3>New version</h3><p class="meta">Draft v${esc(d.version)} waits for release: ${esc(d.reason)}. ${d.changed.length + d.added.length + d.removed.length ? `Against the released pack: changed ${list(d.changed)}; added ${list(d.added)}; removed ${list(d.removed)}.` : "Its files are the same as the released pack's."}</p>` : ""}
+    ${isDraft ? `<p class="meta"><b>You are reading the draft</b>, as it would be released.</p>${p.mayRelease ? `<div class="btns"><button class="btn primary" id="ctxrelease">Release v${esc(shown.version)}</button><span class="meta">Human-only: you release it yourself; no agent can.</span></div>` : ""}`
+      : p.mayRelease ? `<p class="meta">Read the draft before you release it.</p>` : ""}
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-top:10px">
+      <nav aria-label="Pack files"><ul class="list">${packGroups(shown.files).map((g) => `<li><div class="meta">${esc(g.group)}</div><div class="btns">${g.paths.map((f) => `<button class="btn" data-ctxfile="${esc(f)}">${esc(g.group === "Layer 0" ? f : f.slice(g.group.length + 1))}</button>`).join("")}</div></li>`).join("")}</ul></nav>
+      <div><div class="row"><b class="mono" id="ctxname"></b><button class="btn" id="ctxcopy">Copy</button></div><pre id="ctxtext" tabindex="0"></pre></div>
+    </div>
+    ${p.mayPropose ? `<form id="ctxpropose" class="btns"><label class="field">Reason<input id="ctxreason" required placeholder="What changed?"></label><button class="btn">Propose new version</button></form>` : ""}
+    <h3>Outside assistants</h3>${outsideHtml(p.mcp)}`;
+  const show = (f) => { $("#ctxname", host).textContent = f; $("#ctxtext", host).textContent = shown.files[f]; host.querySelectorAll("[data-ctxfile]").forEach((b) => b.classList.toggle("primary", b.dataset.ctxfile === f)); };
+  show(shown.files["CLAUDE.md"] != null ? "CLAUDE.md" : Object.keys(shown.files)[0]);
+  $("#ctxpersona", host).addEventListener("change", (e) => drawPack(host, e.target.value, isDraft));
+  $("#ctxmode", host)?.addEventListener("click", () => drawPack(host, persona, !isDraft));
+  // on a phone the viewer sits below the file list: bring it into view (U4)
+  host.querySelectorAll("[data-ctxfile]").forEach((b) => b.addEventListener("click", () => { show(b.dataset.ctxfile); $("#ctxtext", host).parentElement.scrollIntoView({ block: "nearest" }); }));
+  // the clipboard needs a secure context; elsewhere the text is selected for Ctrl+C
+  $("#ctxcopy", host).addEventListener("click", () => {
+    const pre = $("#ctxtext", host), name = $("#ctxname", host).textContent;
+    const select = () => { const r = document.createRange(); r.selectNodeContents(pre); const s = getSelection(); s.removeAllRanges(); s.addRange(r); toast(`${name} is selected: press Ctrl+C to copy it.`); };
+    if (navigator.clipboard?.writeText) navigator.clipboard.writeText(pre.textContent).then(() => toast(`${name} copied.`), select); else select();
+  });
+  const act = async (action, params, done) => { try { await api(`/api/actions/${action}`, { method: "POST", body: { params } }); toast(done); } catch (e) { toast(e.message); } drawPack(host, persona); };
+  // the release names the draft on screen, by its id and hash: if it changed since, the server refuses
+  $("#ctxrelease", host)?.addEventListener("click", (e) => { e.target.disabled = true; act("release_context_pack", { packId: shown.id, hash: shown.hash }, `Context pack v${shown.version} released.`); });
+  $("#ctxpropose", host)?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const reason = $("#ctxreason", host).value.trim();
+    if (!reason) { toast("Say why: a reason is required."); return; }
+    act("propose_context_pack", { reason }, "New context pack version proposed; the works manager is told.");
+  });
+  // Outside assistants (web/mcp-connect.js): bind, revoke, and a manager's per-client switches
+  $("#mcpbind", host)?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const input = $("#mcpsubject", host), subject = input?.value.trim();
+    if (input && !subject) { toast("Type the outside identity: the email or sub you sign in to the assistant with."); return; }
+    act("bind_mcp_persona", input ? { subject } : {}, "Persona bound: your outside assistants act as you.");
+  });
+  host.querySelectorAll("[data-mcprevoke]").forEach((b) => b.addEventListener("click", () => { b.disabled = true; act("revoke_mcp_binding", { bindingId: b.dataset.mcprevoke }, "Binding revoked: those assistants are cut off."); }));
+  host.querySelectorAll("[data-mcpclient]").forEach((c) => c.addEventListener("change", () => act("set_mcp_client_policy", { clientId: c.dataset.mcpclient, privateRecords: c.checked }, `Private records ${c.checked ? "on" : "off"} for that client.`)));
+  $("#mcpaddclient", host)?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const clientId = $("#mcpclient", host).value.trim();
+    if (!clientId) { toast("Type the client id: the token's azp or client_id."); return; }
+    act("set_mcp_client_policy", { clientId, privateRecords: false }, "Client added, private records off.");
+  });
+}
+
 const views = {
   async ask(q) {
     // your own chat and the group chats; a manager can read every person's chat, which stays one link away
     const chans = await api("/api/channels").catch(() => []), mine = chans.filter((c) => c.groupName || c.personId === state.user || (c.members || []).includes(state.user));
     view.innerHTML = `<div id="askv"><div class="row"><div><h1>Ask</h1></div></div>
       <nav class="convos" aria-label="Conversations"><a href="#/ask" aria-current="page">Site Agent</a>${mine.map((c) => `<a href="#/chat/${encodeURIComponent(c.id)}">${esc(c.label)}</a>`).join("")}${chans.length > mine.length ? `<a href="#/chat">All chats · ${chans.length}</a>` : ""}</nav>
-      <form id="askf" class="askbar" role="search"><label for="askq" class="sr">Ask about any project, permit or procedure</label><input id="askq" placeholder="Ask about any project, permit or procedure" autocomplete="off"><button class="btn primary">Ask</button></form>
+      <form id="askf" class="askbar" role="search"><label for="askq" class="sr">Ask about any project, permit or procedure</label><textarea id="askq" rows="1" placeholder="Ask about any project, permit or procedure" autocomplete="off"></textarea><button class="btn primary">Ask</button></form>
       <div class="row askchips"><div class="btns" role="group" aria-label="Suggested questions">${ASK_SUGGEST.map((s) => `<button type="button" class="btn" data-suggest="${esc(s)}">${esc(s)}</button>`).join("")}</div>
         <span class="meta">Answers only use records your role can read. People show as roles and counts.</span></div>
       <p id="askannounce" class="sr" aria-live="polite"></p><div id="askout"></div></div>`;
@@ -236,13 +310,21 @@ const views = {
       const btns = view.querySelectorAll("#askf button, [data-suggest]");
       btns.forEach((b) => { b.disabled = true; });
       out.innerHTML = `<p class="meta" role="status">Reading the knowledge graph…</p>`;
-      try { res = state.lastAsk?.question === question ? state.lastAsk.res : await api("/api/plant/ask", { method: "POST", body: { question } }); state.lastAsk = null; picked = res.sources.length ? 1 : 0; draw(); }
+      try { res = await api("/api/plant/ask", { method: "POST", body: { question } }); asks.set(state.user, question, res); picked = res.sources.length ? 1 : 0; draw(); }
       catch (err) { out.innerHTML = ""; toast(err.message); }
       btns.forEach((b) => { b.disabled = false; });
     };
     $("#askf").addEventListener("submit", (e) => { e.preventDefault(); run($("#askq").value); });
+    $("#askq").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#askf").requestSubmit(); } });
     view.querySelectorAll("[data-suggest]").forEach((b) => b.addEventListener("click", () => run(b.dataset.suggest)));
-    if (q) run(q);
+    // a route visit (back, reload, a link) shows the answer this tab already has; only the top bar's fresh question asks
+    if (q) {
+      const kept = asks.get(state.user, q) || (state.askNow === q ? null : await api(`/api/plant/ask?q=${encodeURIComponent(q)}`).catch(() => null)); // a new tab or device gets the asker's last answer (D-5)
+      if (kept) { question = q; res = kept; $("#askq").value = q; picked = res.sources.length ? 1 : 0; draw(); }
+      else if (state.askNow === q) run(q);
+      else { $("#askq").value = q; out.innerHTML = `<p class="meta">Not asked in this tab yet. Press Ask to ask the Site Agent.</p>`; }
+      state.askNow = null;
+    }
   },
   async console() {
     const [c, m] = await Promise.all([api("/api/console"), api("/api/map")]);
@@ -281,7 +363,7 @@ const views = {
       <div class="btns"><button class="btn ${m.muster.on ? "" : "primary"}" id="muster">${m.muster.on ? "End muster" : "Start muster"}</button></div></div>
       <div class="layers" role="group" aria-label="Layers">${Object.keys(L).map((k) => `<label><input type="checkbox" data-layer="${k}" ${L[k] ? "checked" : ""}> ${k}</label>`).join("")}</div>
       <div class="grid console"><section class="panel map">${mapSvg(m)}<p class="meta">Dots: green running, blue standby, grey isolated. Red rings: active alert. Amber numbers: people by zone. Dashed amber: open permit.</p></section><div class="grid">${roll}
-      <section class="panel"><h2>Zones</h2><table><thead><tr><th>Zone</th><th>Hazard</th><th>Assets</th><th>People</th></tr></thead><tbody>${m.zones.map((z) => `<tr><td>${esc(z.id)} ${esc(z.name)}</td><td>${esc(z.hazard)}</td><td class="val">${z.assets.length}</td><td class="val">${z.people}</td></tr>`).join("")}</tbody></table></section></div></div>`;
+      <section class="panel"><h2>Zones</h2><div class="tscroll"><table><thead><tr><th>Zone</th><th>Hazard</th><th>Assets</th><th>People</th></tr></thead><tbody>${m.zones.map((z) => `<tr><td>${esc(z.id)} ${esc(z.name)}</td><td>${esc(z.hazard)}</td><td class="val">${z.assets.length}</td><td class="val">${z.people}</td></tr>`).join("")}</tbody></table></div></section></div></div>`;
     bindMap(view);
     view.querySelectorAll("[data-layer]").forEach((c) => c.addEventListener("change", () => { L[c.dataset.layer] = c.checked; views.map(); }));
     $("#muster").addEventListener("click", async () => { try { await api("/api/muster", { method: "POST", body: { on: !m.muster.on } }); views.map(); } catch (e) { toast(e.message); } });
@@ -454,7 +536,7 @@ const views = {
     const assets = await api("/api/objects?type=Asset");
     const rows = assets.sort((a, b) => String(a.positionTag).localeCompare(String(b.positionTag))).map((a) => `<tr><td><a href="#/asset/${encodeURIComponent(a.id)}"><b>${esc(a.positionTag || a.name)}</b></a></td><td>${esc(a.name)}</td><td>${esc(a.assetClass)}</td><td>${pill(a.state)}</td><td>${a.hero ? pill("3D model", "agent") : ""}</td><td class="meta">${esc(a.zoneId)}</td></tr>`).join("");
     view.innerHTML = `<h2>every machine, ontologised</h2><h1>Assets and twin</h1><p class="sub">Hero assets open in the Asset Workbench with a 3D breakdown and the Technician Copilot.</p>
-      <section class="panel"><table><thead><tr><th>Tag</th><th>Name</th><th>Class</th><th>State</th><th>Model</th><th>Zone</th></tr></thead><tbody>${rows}</tbody></table></section>`;
+      <section class="panel"><div class="tscroll"><table><thead><tr><th>Tag</th><th>Name</th><th>Class</th><th>State</th><th>Model</th><th>Zone</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
   },
 
   async plant(id) {
@@ -467,8 +549,8 @@ const views = {
     const enc = encodeURIComponent;
     const contact = d.structures.find((s) => s.kind === "contact_tank") || d.structures[d.structures.length - 1];
     const chips = ["chlorine", contact && `upstream of ${contact.tag}`, "neighbours of SITE-RB", "turbidity", "people on HLP-B", "people on site"].filter(Boolean);
-    view.innerHTML = `<div class="row"><div><h2>the works as drawn · plant model rev ${esc(d.model.rev)} · released ${time(d.model.release && d.model.release.at)} by ${esc(d.model.release && d.model.release.by)}</h2><h1>Plant</h1></div>
-        <div class="btns"><span class="btns ptabs" role="tablist" aria-label="Plant view"><button class="btn" role="tab" data-ptab="3d" aria-controls="p3d">3D</button><button class="btn" role="tab" data-ptab="graph" aria-controls="pgraph">Graph</button></span><a class="btn" href="#/plantmodels">Revisions and review</a><a class="btn" href="#/map">Site map</a></div></div>
+    view.innerHTML = `<div class="row"><div><h2>the works as drawn · plant model rev ${esc(d.model.rev)} · released ${time(d.model.release && d.model.release.at)}${d.model.release?.byRole ? ` by the ${esc(d.model.release.byRole)}` : ""}</h2><h1>Plant</h1></div>
+        <div class="btns"><span class="btns ptabs" role="tablist" aria-label="Plant view"><button class="btn" role="tab" data-ptab="3d" aria-controls="p3d">3D</button><button class="btn" role="tab" data-ptab="graph" aria-controls="pgraph">Graph</button></span><a class="btn" href="#/plantmodels">Revisions and review</a><a class="btn" href="#/board/new">New board</a><a class="btn" href="#/map">Site map</a></div></div>
       <div class="plantwrap"><section class="panel bloom" id="pgraph" role="tabpanel" aria-label="Plant knowledge graph">
           <form id="bq" class="bloombar"><label for="bqi">Query the graph</label><input id="bqi" maxlength="200" autocomplete="off" placeholder="chlorine · upstream of 16UGH01 · neighbours of SITE-RB"><button class="btn primary">Run</button><button type="button" class="btn" id="breset">Reset</button></form>
           <div class="bloomchips">${chips.map((c) => `<button type="button" class="chip" data-bchip="${esc(c)}">${esc(c)}</button>`).join("")}</div>
@@ -478,8 +560,82 @@ const views = {
         <aside class="side"><section class="panel" id="pagent"><h2>Site Agent</h2>
           <form id="pask" class="btns" style="flex-wrap:nowrap"><label class="sr" for="pq">Ask the Site Agent</label><input id="pq" maxlength="500" placeholder="What is happening with the turbidity alert?" style="flex:1;background:var(--bg2);border:1px solid var(--line);padding:8px"><button class="btn primary">Ask</button></form>
           <div id="pans" aria-live="polite"></div></section>
-        <section class="panel" id="psel" aria-live="polite"></section></aside></div>`;
+        <section class="panel" id="psel" aria-live="polite"></section></aside></div>
+      <button class="drawtab" id="drawtab" aria-expanded="false" aria-controls="pdraw">Drawings</button>
+      <aside class="drawer" id="pdraw" aria-label="P&amp;ID drawings" hidden><div class="row"><h2>P&amp;ID drawings</h2><button class="btn" id="drawclose">Close</button></div>
+        <label class="field">Sheet <select id="drawsel"></select></label><p class="meta" id="drawmeta"></p>
+        <section class="drawsel-panel" id="drawpanel" aria-live="polite"></section><div class="sheet" id="drawsvg"></div></aside>`;
     const stage = $(".stage3d.plant"), graphEl = $("#pgraph"), side = $("#psel"), stageHtml = stage.innerHTML;
+    // ---- P&ID drawer: the released model's sheets, drawn and pruned server-side (src/drawings/sheet.mjs) ----
+    const drawtab = $("#drawtab"), drawer = $("#pdraw"), drawsel = $("#drawsel"), sheetEl = $("#drawsvg"), panel = $("#drawpanel");
+    let sheetTags = {}; // tag -> 3D id, for what this viewer may see (server-built)
+    const loadSheet = async (n) => {
+      const s = await api(`/api/plant/sheets/${enc(n)}`);
+      sheetEl.innerHTML = s.svg; // our own SVG, every value escaped by the renderer
+      sheetTags = s.tags || {};
+      panel.innerHTML = ""; delete panel.dataset.tag; // a new sheet starts with nothing selected
+      $("#drawmeta").textContent = `${s.title} · rev ${s.rev} · laid out from the sheet's connections · showing only what you may see`;
+      store.set("wwos.sheet", n);
+    };
+    const drawOpen = async (open) => {
+      drawer.hidden = !open; drawtab.setAttribute("aria-expanded", String(open));
+      if (!open) return drawtab.focus();
+      if (!drawsel.options.length) {
+        const list = await api("/api/plant/sheets");
+        drawsel.innerHTML = list.map((s) => `<option value="${esc(s.number)}">${esc(s.number)} rev ${esc(s.rev)}</option>`).join("");
+        const last = store.get("wwos.sheet", null);
+        if (list.some((s) => s.number === last)) drawsel.value = last;
+        await loadSheet(drawsel.value);
+      }
+      drawsel.focus();
+    };
+    drawtab.addEventListener("click", () => drawOpen(drawer.hidden).catch((e) => toast(e.message)));
+    $("#drawclose").addEventListener("click", () => drawOpen(false));
+    drawsel.addEventListener("change", () => loadSheet(drawsel.value).catch((e) => toast(e.message)));
+    drawer.addEventListener("keydown", (e) => { if (e.key === "Escape") drawOpen(false); });
+    // select a tag: it turns white, the panel says what it is and offers 3D, upstream and downstream
+    const mark = (cls, tags = []) => {
+      sheetEl.querySelectorAll(`.${cls}`).forEach((el) => el.classList.remove(cls));
+      for (const t of tags) sheetEl.querySelectorAll(`[data-tag="${CSS.escape(t)}"]`).forEach((el) => el.classList.add(cls));
+    };
+    const selectTag = async (el) => {
+      const tag = el.dataset.tag, id = sheetTags[tag];
+      mark("up"); mark("dn"); mark("sel", [tag]);
+      panel.dataset.tag = tag;
+      panel.innerHTML = `<h3>${esc(tag)}</h3><p class="meta" id="dpwhat"></p>${id ? `<div class="btns"><button class="btn" data-dp="3d">Show in 3D</button>
+        <button class="btn" data-dp="upstream">Upstream</button><button class="btn" data-dp="downstream">Downstream</button><button class="btn" data-canvas="${esc(id)}">Open on canvas</button></div><p class="meta" id="dpwalk"></p>` : ""}`;
+      const what = $("#dpwhat");
+      if (!id) { what.textContent = "Drawn here only: no single plant object to show in 3D."; return; }
+      const o = await api(`/api/objects/${enc(id)}`).catch(() => null);
+      if (panel.dataset.tag === tag && o) what.textContent = `${o.object.type} · ${o.object.name || o.object.title || id}`;
+    };
+    sheetEl.addEventListener("click", (e) => { const el = e.target.closest("[data-tag]"); if (el) selectTag(el).catch((err) => toast(err.message)); });
+    sheetEl.addEventListener("keydown", (e) => {
+      // from the keyboard, focus moves to the panel's first button (the panel sits above the sheet)
+      if ((e.key === "Enter" || e.key === " ") && e.target.matches?.("[data-tag]")) { e.preventDefault(); selectTag(e.target).then(() => panel.querySelector("button")?.focus(), (err) => toast(err.message)); }
+    });
+    panel.addEventListener("click", async (e) => {
+      const b = e.target.closest("[data-dp]"), tag = panel.dataset.tag, id = tag && sheetTags[tag];
+      if (!b || !id) return;
+      try {
+        if (b.dataset.dp === "3d") {
+          drawOpen(false); await setTab("3d");
+          if (!state.plant) return toast("The 3D view isn't available on this device.");
+          state.plant.flyTo(id); state.plant.highlight([id]); return;
+        }
+        const dir = b.dataset.dp, w = await api(`/api/plant/graph/${dir}/${enc(id)}`);
+        if (panel.dataset.tag !== tag) return; // the selection moved on while the walk was loading
+        // the tag an item is drawn under here: itself, or the typical (15HFA##) that stands for it
+        const drawnAs = (t) => t && (sheetEl.querySelector(`[data-tag="${CSS.escape(t)}"]`) ? t : [...sheetEl.querySelectorAll('[data-tag$="##"]')].map((el) => el.dataset.tag).find((d) => t.startsWith(d.slice(0, -2))));
+        const own = (i) => i.id === id || i.host === id || (w.host && (i.id === w.host || i.host === w.host)); // itself, its building, its siblings
+        const items = w.items.filter((i) => !own(i)), here = items.filter((i) => drawnAs(i.tag)); // a structure's own machines are not its upstream
+        mark("up"); mark("dn"); mark(dir === "upstream" ? "up" : "dn", here.map((i) => drawnAs(i.tag)));
+        const away = {};
+        for (const i of items.filter((x) => !here.includes(x))) (away[i.sheet || "not on a sheet"] ||= []).push(i.tag || i.id);
+        $("#dpwalk").textContent = !items.length ? `Nothing ${dir} of ${tag} in the released model.`
+          : `${here.length} ${dir} on this sheet${Object.keys(away).length ? `. Also ${dir}: ${Object.entries(away).map(([s, t]) => `${s}: ${[...new Set(t)].join(", ")}`).join(" · ")}` : ""}.`;
+      } catch (err) { toast(err.message); }
+    });
     let tab = null;
 
     // ---- graph (Bloom): the KG the agents query, through the same MCP door, as the acting person ----
@@ -668,9 +824,9 @@ const views = {
       out.innerHTML = `<div class="msg me">${esc(q)}</div><div class="msg meta">Reading live data and documents…</div>`;
       try {
         const r = await api("/api/plant/ask", { method: "POST", body: { question: q } });
-        out.lastElementChild.outerHTML = `<div class="msg">${esc(r.answer)}${r.citations.length ? `<br><span class="cite">${r.citations.map((c) => esc(c.id)).join(" · ")}</span>` : ""}<br><span class="cite">${r.model ? "written by Claude from live data and documents" : "from the active alert and its live readings"}${r.focus.length ? "" : "; nothing to show on the map"}</span></div>`;
+        out.lastElementChild.outerHTML = `<div class="msg">${answerHtml(r.answer, r.citations)}${r.citations.length ? `<br><span class="cite">${citeHtml(r.citations.map((c) => `[${c.id}]`).join(" · "), r.citations)}</span>` : ""}<br><span class="cite">${r.model ? "written by Claude from live data and documents" : "from the active alert and its live readings"}${r.focus.length ? "" : "; nothing to show on the map"}</span></div>`;
         if (r.project) out.insertAdjacentHTML("beforeend", indicatorCards(r.project, r.changed));
-        state.lastAsk = { question: q, res: r };
+        asks.set(state.user, q, r);
         out.insertAdjacentHTML("beforeend", `<div class="btns"><a class="btn" href="#/ask/${encodeURIComponent(q)}">Open in Ask with its evidence</a></div>`);
         if (r.focus.length && state.plant) { state.plant.caption(null); state.plant.highlight(r.focus); state.plant.frame(r.focus, { min: 60, tilt: 0.9 }); }
         if (r.focus.length && tab === "graph") { state.bloom.highlight(r.focus); state.bloom.frame(r.focus); state.bloom.select(r.focus[0]); }
@@ -685,6 +841,25 @@ const views = {
       show(mc ? { ...mc, kind3d: "machine" } : { ...(d.structures.find(hitOf) || d.valves.find(hitOf)), kind3d: d.structures.some(hitOf) ? "structure" : "valve" });
     }
   },
+  // a board (#/board/:id): the surface and its cards live in web/board.js
+  async board(arg) {
+    let [id, commentId] = arg.split("/"); // #/board/<board>/<comment>: a mention opens on its comment (Phase D ruling 2)
+    state.board?.dispose();
+    state.board = null;
+    const gone = () => { state.board?.dispose(); state.board = null; view.innerHTML = `<h1>Not found, or not visible to you</h1><p class="sub">This board was deleted, or you can no longer see it.</p>`; };
+    if (id === "new") { const nb = await api("/api/boards", { method: "POST", body: {} }); id = nb.id; history.replaceState(null, "", `#/board/${encodeURIComponent(id)}`); }
+    let b;
+    try { b = await api(`/api/boards/${encodeURIComponent(id)}`); } catch (e) { if (e.status === 404) return gone(); throw e; }
+    const { mountBoard } = await import("/board.js");
+    // Take offline (ruling 14): pack it as me, then draw it again so every read the board makes is kept too
+    const offline = { queued: () => off.queued(), take: async (bd, subject) => {
+      const n = await off.take(bd, subject);
+      toast(`Offline pack ready: ${n} reads kept for you. Reads you make while it is on are kept too.`);
+      route();
+    } };
+    state.board = mountBoard(view, b, { me: state.me, api, esc, toast, spark, onGone: gone, offline });
+    if (commentId) state.board.focusComment(commentId);
+  },
   async refreshPlant() {
     const d = await api("/api/plant");
     if (d.model.id !== state.plantRev) return views.plant();
@@ -698,7 +873,7 @@ const views = {
       const received = dws.filter((d) => d.status === "received");
       view.innerHTML = `<div class="row"><div><h2>drawing set → plant model</h2><h1>Plant model revisions</h1></div>
           <div class="btns"><a class="btn" href="#/plant">Plant</a>${eng && received.length ? `<button class="btn primary" id="ingest">Ingest received drawings (${received.length})</button>` : ""}</div></div>
-        <section class="panel"><table><thead><tr><th>Model</th><th>Status</th><th>Cells</th><th>Unreviewed</th><th>Released</th><th>Drawings</th></tr></thead><tbody>${ms.map((m) => `<tr><td><a href="#/plantmodels/${enc(m.id)}"><b>${esc(m.id)}</b></a></td><td>${pill(m.status, m.status === "released" ? "done" : m.status === "superseded" ? "noted" : "proposed")}</td><td class="val">${m.cells}</td><td>${Object.entries(m.unreviewed).map(([g, n]) => `${esc(g)} ${n}`).join(" · ") || "none"}</td><td class="meta">${m.release ? `${time(m.release.at)} by ${esc(m.release.by)}` : ""}</td><td class="meta">${m.sources.map((x) => `${esc(x.number)} ${esc(x.rev)}`).join(", ")}</td></tr>`).join("")}</tbody></table></section>
+        <section class="panel"><div class="tscroll"><table><thead><tr><th>Model</th><th>Status</th><th>Cells</th><th>Unreviewed</th><th>Released</th><th>Drawings</th></tr></thead><tbody>${ms.map((m) => `<tr><td><a href="#/plantmodels/${enc(m.id)}"><b>${esc(m.id)}</b></a></td><td>${pill(m.status, m.status === "released" ? "done" : m.status === "superseded" ? "noted" : "proposed")}</td><td class="val">${m.cells}</td><td>${Object.entries(m.unreviewed).map(([g, n]) => `${esc(g)} ${n}`).join(" · ") || "none"}</td><td class="meta">${m.release ? `${time(m.release.at)} by ${esc(m.release.by)}` : ""}</td><td class="meta">${m.sources.map((x) => `${esc(x.number)} ${esc(x.rev)}`).join(", ")}</td></tr>`).join("")}</tbody></table></div></section>
         <section class="panel" style="margin-top:12px"><h2>Received, not yet ingested</h2><ul class="list">${received.map((d) => `<li>${link(d.id, d.name)}</li>`).join("") || `<li class="empty">None.</li>`}</ul></section>`;
       $("#ingest")?.addEventListener("click", async (e) => {
         e.target.disabled = true;
@@ -723,8 +898,8 @@ const views = {
       <div id="relmsg" role="status"></div>
       ${open && eng && sheets.length ? `<div class="btns" style="margin:8px 0">${sheets.map(([sh, n]) => `<button class="btn" data-sheet="${esc(sh)}">Accept extracted · ${esc(sh)} (${n})</button>`).join("")}</div>` : ""}
       <section class="panel"><div class="row"><h2>To review · ${todo.length}</h2><label class="field" style="min-width:260px">Filter cells<input id="cf" type="search" placeholder="tag, field or sheet"></label></div>
-        <table class="cells"><thead><tr><th>Cell</th><th>Sheet</th><th>Grade</th><th>Value</th><th>Reasoning</th><th></th></tr></thead><tbody id="todo">${todo.slice(0, 400).map(row).join("") || `<tr><td colspan="6" class="empty">Nothing left to review.</td></tr>`}</tbody></table></section>
-      <section class="panel" style="margin-top:12px"><h2>Reviewed · ${cells.length - todo.length}</h2><table class="cells"><tbody id="done">${cells.filter((c) => c.reviewed).slice(0, 150).map(row).join("")}</tbody></table>${cells.length - todo.length > 150 ? `<p class="meta">Showing 150; filter to find others.</p>` : ""}</section></div>`;
+        <div class="tscroll"><table class="cells"><thead><tr><th>Cell</th><th>Sheet</th><th>Grade</th><th>Value</th><th>Reasoning</th><th></th></tr></thead><tbody id="todo">${todo.slice(0, 400).map(row).join("") || `<tr><td colspan="6" class="empty">Nothing left to review.</td></tr>`}</tbody></table></div></section>
+      <section class="panel" style="margin-top:12px"><h2>Reviewed · ${cells.length - todo.length}</h2><div class="tscroll"><table class="cells"><tbody id="done">${cells.filter((c) => c.reviewed).slice(0, 150).map(row).join("")}</tbody></table></div>${cells.length - todo.length > 150 ? `<p class="meta">Showing 150; filter to find others.</p>` : ""}</section></div>`;
     const act = async (params) => { try { await api("/api/actions/review_cells", { method: "POST", body: { params: { modelId: id, ...params } } }); views.plantmodels(id); } catch (err) { toast(err.message); } };
     view.querySelectorAll("[data-sheet]").forEach((b) => b.addEventListener("click", () => act({ accept: "EXTRACTED", sheet: b.dataset.sheet })));
     const onGrid = (e) => {
@@ -755,8 +930,9 @@ const views = {
     });
   },
 
-  async asset(id) {
+  async asset(arg) {
     state.copilot = null; // a session belongs to one asset: going straight to another must not answer about the last
+    const [id, part] = arg.split("/"); // #/asset/<asset>/<part>: that part selected and isolated (Phase D ruling 7)
     const m = await api(`/api/assets/${encodeURIComponent(id)}/model`);
     const specsD = await api(`/api/assets/${encodeURIComponent(id)}/specs`).catch(() => null);
     const briefD = specsD && specsD.workOrderId ? await api(`/api/workorders/${encodeURIComponent(specsD.workOrderId)}/brief`).catch(() => null) : null;
@@ -766,7 +942,8 @@ const views = {
     const tree = Object.entries(groups).map(([g, ps]) => `<div class="grp">${esc(g)}</div>${ps.map((p) => `<button data-part="${esc(p.id)}">${esc(p.name)} <span class="meta">${esc(p.din)}</span></button>`).join("")}`).join("");
     const alarmed = m.sensors.some(isAlarm);
     view.innerHTML = `<div class="row"><div><h2>${esc(a.zoneId)} · ${esc(a.serial || "")} · ${esc(a.make)} ${esc(a.model)}</h2><h1>${esc(a.name)} (${esc(a.positionTag)})</h1></div>
-        <div class="btns">${pill(a.state)}${alarmed ? pill("sensor above alarm", "high") : ""}<a class="btn" href="#/object/${encodeURIComponent(a.id)}">Object view</a>${["supervisor", "engineer", "manager"].includes(state.me.clearance) ? `<button class="btn" id="permit">Open permit and isolate</button>` : ""}</div></div>
+        <div class="btns">${pill(a.state)}${alarmed ? pill("sensor above alarm", "high") : ""}<a class="btn" href="#/object/${encodeURIComponent(a.id)}">Object view</a><button class="btn" data-canvas="${esc(a.id)}">Open on canvas</button>${["supervisor", "engineer", "manager"].includes(state.me.clearance) ? `<button class="btn" id="permit">Open permit and isolate</button><button class="btn" id="verifyiso" aria-controls="verifylist">Verify isolation</button>` : ""}</div></div>
+      <section class="panel" id="verifylist" aria-live="polite" hidden></section>
       <div class="work">
         <nav class="panel tree" aria-label="Components"><label class="field">Filter components<input id="pf" type="search"></label><div id="tree">${tree || `<p class="empty">No part breakdown for this asset yet.</p>`}</div></nav>
         <section class="panel stage3d${m.figure ? " fig" : ""}" aria-label="Asset model">${m.figure ? `<iframe class="figure" title="${esc(a.positionTag)} figure. Click a part to open it here." sandbox="allow-scripts" src="${esc(m.figure.page)}"></iframe><button class="btn modesw" id="modesw">3D model</button>` : ""}<div class="disclose">TEMPLATE 3D · built from the released asset model · not the OEM's geometry</div>
@@ -774,7 +951,7 @@ const views = {
           <button class="btn" id="iso">Isolate</button><button class="btn" id="loc">Locate</button><button class="btn" id="reset">Reset</button></div></section>
         <aside class="side">
           <section class="panel"><div class="tabs" role="tablist"><button class="on" data-tab="part" role="tab">Part</button><button data-tab="tel" role="tab">Telemetry</button><button data-tab="proc" role="tab">Procedure</button><button data-tab="brief" role="tab">Brief</button><button data-tab="specs" role="tab">Specs</button></div><div id="tab"></div></section>
-          <section class="panel" aria-label="Technician Copilot"><h2 style="color:var(--violet)">Technician Copilot</h2><div class="chat" id="chat"><div class="msg">Select a part or ask what to check next.</div></div>
+          <section class="panel" aria-label="Technician Copilot"><h2 style="color:var(--violet)">Technician Copilot</h2><div id="chips"></div><div id="chipout" aria-live="polite"></div><div class="chat" id="chat"><div class="msg">Select a part or ask what to check next.</div></div>
             <form id="ask" class="btns" style="flex-wrap:nowrap"><label class="sr" for="q">Ask the Copilot</label><input id="q" placeholder="What should I check next?" style="flex:1;background:var(--bg2);border:1px solid var(--line);padding:8px"><button class="btn primary">Ask</button></form></section>
         </aside>
       </div>`;
@@ -848,16 +1025,22 @@ const views = {
       if (e.source === $(".figure")?.contentWindow && e.data?.type === "anatomy:pick" && partById[m.figure.parts[e.data.part]]) select(m.figure.parts[e.data.part]);
     };
     window.addEventListener("message", state.figureMsg);
+    // from the figure to the 3D model; the model mounts on first use: a canvas sizes itself when it mounts, and a hidden
+    // one would size to nothing
+    const show3d = async () => {
+      if (!$(".stage3d").classList.contains("fig")) return;
+      $(".stage3d").classList.remove("fig"); $("#modesw").textContent = "Figure";
+      if (!state.twin) await mountModel();
+    };
     if (m.figure) {
-      // the 3D model mounts on first use: a canvas sizes itself when it mounts, and a hidden one would size to nothing
       $("#modesw").addEventListener("click", async (e) => {
-        const fig = $(".stage3d").classList.toggle("fig");
-        e.currentTarget.textContent = fig ? "3D model" : "Figure";
-        if (!fig && !state.twin) await mountModel();
+        if (!$(".stage3d").classList.contains("fig")) { $(".stage3d").classList.add("fig"); e.currentTarget.textContent = "3D model"; return; }
+        await show3d();
       });
     } else await mountModel();
+    if (part && partById[part]) { select(part); await show3d(); state.twin?.isolate(part); }
     $("#ex").addEventListener("input", (e) => state.twin?.setExplode(e.target.value / 100));
-    $("#iso").addEventListener("click", () => state.twin?.isolate(selected));
+    $("#iso").addEventListener("click", async () => { await show3d(); state.twin?.isolate(selected); }); // on the figure too (Phase D ruling 7)
     $("#loc").addEventListener("click", () => selected && state.twin?.locate(selected));
     $("#reset").addEventListener("click", () => { state.twin?.isolate(null); state.twin?.highlight([]); $("#ex").value = 0; state.twin?.setExplode(0); });
 
@@ -867,14 +1050,14 @@ const views = {
       const s = await api("/api/copilot/open", { method: "POST", body: { assetId: a.id, partId: selected } });
       state.copilot = s.id;
       const ins = s.insight;
-      chat.innerHTML = `<div class="msg"><b>Situation.</b> ${ins.alerts.map((x) => esc(x.title)).join("; ") || "No active alert"}. Permit: ${ins.permit ? esc(ins.permit.id) : "none open"}; isolation ${ins.isolated ? "applied" : "not recorded"}. Hazard: ${esc(ins.hazards || "none")}. ${ins.findings.length} verified finding(s) on this asset family.</div>`;
+      chat.innerHTML = `<div class="msg"><b>Situation.</b> ${ins.alerts.map((x) => esc(x.title)).join("; ") || "No active alert"}. Permit: ${ins.permit ? esc(ins.permit.id) : "none open"}; isolation ${esc(ins.isolation || (ins.isolated ? "applied" : "not recorded"))}. Hazard: ${esc(ins.hazards || "none")}. ${ins.findings.length} verified finding(s) on this asset family.</div>`;
     };
     const ask = async (q) => {
       await ensureCopilot();
       chat.querySelectorAll("[data-confirm]").forEach((b) => { b.disabled = true; });
       chat.insertAdjacentHTML("beforeend", `<div class="msg me">${esc(q)}</div>`);
       const r = await api(`/api/copilot/${state.copilot}/ask`, { method: "POST", body: { question: q } });
-      chat.insertAdjacentHTML("beforeend", `<div class="msg">${esc(r.answer)}${r.withheld && !r.answer.includes(r.withheld) ? `<br><span style="color:var(--amber)">${esc(r.withheld)}</span>` : ""}${r.citations?.length ? `<br><span class="cite">${r.citations.map((c) => esc(c.id)).join(" · ")}</span>` : ""}${r.model ? `<br><span class="cite">written by Claude from the records above</span>` : ""}${r.confirm ? `<br><button class="btn" data-confirm>Record ${esc(r.confirm.value)} ${esc(r.confirm.unit)}</button>` : ""}</div>`);
+      chat.insertAdjacentHTML("beforeend", `<div class="msg">${esc(r.answer)}${r.withheld && !r.answer.includes(r.withheld) ? `<br><span style="color:var(--amber)">${esc(r.withheld)}</span>` : ""}${r.citations?.length ? `<br><span class="cite">${r.citations.map((c) => citeText(c)).join(" · ")}</span>` : ""}${r.model ? `<br><span class="cite">written by Claude from the records above</span>` : ""}${r.confirm ? `<br><button class="btn" data-confirm>Record ${esc(r.confirm.value)} ${esc(r.confirm.unit)}</button>` : ""}</div>`);
       chat.scrollTop = chat.scrollHeight;
       state.twin?.highlight(r.lookHere);
       // shortcut: a figure lights one part at a time, so several look-heres show the first; light them all when figures can
@@ -883,13 +1066,46 @@ const views = {
     };
     chat.addEventListener("click", async (e) => { if (e.target.matches("[data-confirm]:not(:disabled)")) { try { await ask("Yes"); } catch (err) { toast(err.message); } } });
     $("#ask").addEventListener("submit", async (e) => { e.preventDefault(); const q = $("#q").value.trim(); if (!q) return; $("#q").value = ""; try { await ask(q); } catch (err) { toast(err.message); } });
+    // the chips (Phase B ruling 8): the asset's context at my own view, shown here; none calls Claude
+    const chips = await import("/board-agent.js");
+    $("#chips").innerHTML = chips.chipsHtml(esc);
+    $("#chips").addEventListener("click", async (e) => {
+      const c = chips.CHIPS.find((x) => x.id === e.target.closest("[data-chip]")?.dataset.chip);
+      if (!c || c.disabled) return;
+      try { $("#chipout").innerHTML = `<div class="msg"><b>${esc(c.label)}</b>${chips.chipAnswer(c.id, await api(`/api/assets/${encodeURIComponent(id)}/context`), c.id === "past" ? (await api(`/api/objects/${encodeURIComponent(id)}`)).related.workOrders : [], esc)}<span class="cite">from the records, not Claude</span></div>`; }
+      catch (err) { toast(err.message); }
+    });
     drawTab();
     $("#permit")?.addEventListener("click", async () => {
       try {
         const p = await api("/api/actions/open_permit", { method: "POST", body: { params: { assetId: a.id, kind: "general", holderId: state.user } } });
-        await api("/api/actions/record_isolation", { method: "POST", body: { params: { permitId: p.decision.objects[0], point: `Local isolator at ${a.positionTag}`, by: state.user } } });
-        toast(`${p.decision.objects[0]} open on ${a.positionTag}, isolation recorded.`);
+        // every point on the asset's isolation list when it has one (Phase C ruling 5), else the local isolator
+        const points = (await api(`/api/assets/${encodeURIComponent(a.id)}/context`)).safety.isolationPoints;
+        for (const x of points.length ? points : [null]) await api("/api/actions/record_isolation", { method: "POST", body: { params: { permitId: p.decision.objects[0], point: x ? x.point : `Local isolator at ${a.positionTag}`, ...(x ? { isolationPointId: x.id } : {}) } } });
+        toast(`${p.decision.objects[0]} open on ${a.positionTag}, ${points.length ? `all ${points.length} isolations` : "isolation"} recorded; a second supervisor verifies before intrusive steps.`);
       } catch (e) { toast(e.message); }
+    });
+    // the second pair of eyes (Phase G2): the unverified points on the open permit, each verified on its own after checking it
+    // in the field (review round 2: never all in one click); the server refuses the applier and a non-verifier
+    const vl = $("#verifylist");
+    const showVerify = async () => {
+      const pm = (await api(`/api/assets/${encodeURIComponent(a.id)}/context`)).safety.permit;
+      // only a point's latest application counts, so only it is offered (review round 3, M-1)
+      const todo = (pm?.isolations || []).filter((x, i, all) => x.state === "applied" && !x.verified && !all.slice(i + 1).some((y) => y.state === "applied" && y.point === x.point));
+      vl.hidden = false;
+      vl.innerHTML = `<h2>Verify isolation${pm ? ` · ${esc(pm.id)}` : ""}</h2>${!pm ? `<p class="empty">No open permit on ${esc(a.positionTag)}.</p>` : !todo.length ? `<p class="meta">Every isolation on ${esc(pm.id)} is verified.</p>`
+        : `<p class="meta">Check each point in the field, then verify it. Only a person who did not apply it can.</p><ul class="list">${todo.map((x) => `<li>${esc(x.point)} <button class="btn" data-verify="${esc(x.isoId ?? "")}" data-point="${esc(x.point)}" data-permit="${esc(pm.id)}">Verify this point</button></li>`).join("")}</ul>`}`;
+    };
+    $("#verifyiso")?.addEventListener("click", async () => { try { await showVerify(); } catch (e) { toast(e.message); } });
+    vl?.addEventListener("click", async (e) => {
+      const b = e.target.closest("[data-verify]");
+      if (!b) return;
+      b.disabled = true;
+      try {
+        await api("/api/actions/verify_isolation", { method: "POST", body: { params: { permitId: b.dataset.permit, ...(b.dataset.verify ? { isoId: b.dataset.verify } : { point: b.dataset.point }) } } });
+        toast(`Verified: ${b.dataset.point}.`);
+        await showVerify();
+      } catch (err) { toast(err.message); b.disabled = false; }
     });
   },
 
@@ -897,7 +1113,7 @@ const views = {
     const [wos, drafts] = await Promise.all([api("/api/objects?type=WorkOrder"), api("/api/objects?type=Draft")]);
     const open = wos.filter((w) => !["closed", "cancelled"].includes(w.state));
     view.innerHTML = `<h1>Work orders and issues</h1>
-      <div class="grid console"><section class="panel"><h2>Open work · ${open.length}</h2><table><thead><tr><th>Order</th><th>Title</th><th>State</th><th>Priority</th><th>Assignee</th></tr></thead><tbody>${open.map((w) => `<tr><td>${link(w.id)}</td><td>${esc(w.title)}</td><td>${pill(w.state)}</td><td>${esc(w.priority)}</td><td>${w.assigneeId ? link(w.assigneeId) : "—"}</td></tr>`).join("")}</tbody></table></section>
+      <div class="grid console"><section class="panel"><h2>Open work · ${open.length}</h2><div class="tscroll"><table><thead><tr><th>Order</th><th>Title</th><th>State</th><th>Priority</th><th>Assignee</th></tr></thead><tbody>${open.map((w) => `<tr><td>${link(w.id)}</td><td>${esc(w.title)}</td><td>${pill(w.state)}</td><td>${esc(w.priority)}</td><td>${w.assigneeId ? link(w.assigneeId) : "—"}</td></tr>`).join("")}</tbody></table></div></section>
       <section class="panel"><h2>Agent drafts</h2><ul class="list">${drafts.slice().reverse().map((d) => `<li><details><summary><b>${esc(d.title)}</b> <span class="meta">${esc(d.kind)}</span></summary><pre>${esc(d.body)}</pre></details></li>`).join("") || `<li class="empty">No drafts.</li>`}</ul></section></div>
       <div id="workissues"></div>`;
     await views.issues(null, $("#workissues"));
@@ -905,24 +1121,71 @@ const views = {
 
   async agents() {
     const [agents, runs] = await Promise.all([api("/api/agents"), api("/api/runs")]);
+    // what an agent run from here can be pointed at: the alerts and open work orders this person sees (fix wave 2, U2)
+    const needs = new Set(agents.map((a) => a.scope).filter(Boolean)), pick = { alertId: [], workOrderId: [] };
+    if (needs.has("alertId")) pick.alertId = (await api("/api/objects?type=Alert").catch(() => [])).filter((x) => x.state === "active");
+    if (needs.has("workOrderId")) pick.workOrderId = (await api("/api/objects?type=WorkOrder").catch(() => [])).filter((x) => !["closed", "cancelled"].includes(x.state));
     const canDial = ["engineer", "manager"].includes(state.me?.clearance);
     const lv = ["read", "draft", "notify", "propose", "act"];
-    view.innerHTML = `<h2>agents on the same ontology as people</h2><h1>Agent Hub</h1><p class="sub">${canDial ? "You can change each agent's autonomy dial." : "Engineer clearance is needed to change the autonomy dial."} The effective level is the lower of the dial and the action's ceiling.</p>
-      <section class="panel" style="overflow-x:auto"><table><thead><tr><th>Agent</th><th>Trigger</th><th>Autonomy per action</th><th>Runs</th><th>Accepted</th><th></th></tr></thead><tbody>
+    view.innerHTML = `<h2>agents on the same ontology as people</h2><h1>Agent Hub</h1><p class="meta"><button type="button" class="btn" data-goto="ctxpack">Connect an assistant</button></p><p class="sub">${canDial ? "You can change each agent's autonomy dial." : "Engineer clearance is needed to change the autonomy dial."} The effective level is the lower of the dial and the action's ceiling.</p>
+      <section class="panel"><div class="tscroll"><table><thead><tr><th>Agent</th><th>Trigger</th><th>Autonomy per action</th><th>Runs</th><th>Accepted</th><th></th></tr></thead><tbody>
       ${agents.map((a) => `<tr><td><b>${esc(a.name)}</b><div class="meta">${esc(a.purpose)}</div></td><td class="meta">${esc(a.trigger.kind)}${a.trigger.every ? " · " + esc(a.trigger.every) : ""}${a.trigger.on ? " · " + esc(a.trigger.on) : ""}</td>
         <td class="dial">${a.tools.map((t) => `<label style="display:flex;gap:6px;align-items:center;margin-bottom:4px"><span class="mono" style="font-size:12px;min-width:170px">${esc(t)}</span><select data-agent="${esc(a.name)}" data-action="${esc(t)}" ${canDial ? "" : "disabled"}>${lv.map((l) => `<option ${a.autonomy[t] === l ? "selected" : ""}>${l}</option>`).join("")}</select></label>`).join("") || `<span class="meta">read-only</span>`}</td>
         <td class="val">${a.runs}</td><td class="val">${a.acceptance == null ? "—" : a.acceptance + "%"}</td>
-        <td><div class="btns"><button class="btn primary" data-run="${esc(a.name)}">Run</button><button class="btn" data-evals="${esc(a.name)}">Evals</button></div><div data-evalout="${esc(a.name)}"></div></td></tr>`).join("")}
-      </tbody></table></section>
+        <td>${scopePickerHtml(a, pick[a.scope] || [], scopeKept[a.name])}<div class="btns"><button class="btn primary" data-run="${esc(a.name)}">Run</button><button class="btn" data-evals="${esc(a.name)}">Evals</button></div>${(() => { const last = runs.find((r) => r.agent === a.name); return last ? `<div class="meta">Last run <a href="#/run/${esc(last.id)}">${esc(last.id)}</a></div>` : ""; })()}<div data-evalout="${esc(a.name)}"></div></td></tr>`).join("")}
+      </tbody></table></div></section>
       <section class="panel" id="stmts" style="margin-top:14px"><h2>Decision statements</h2><p class="meta">What each agent may do, who answers it, and its off switches. Open one to read it back.</p>
         ${agents.map((a) => `<details class="stmt" data-spec="${esc(a.name)}"><summary><b>${esc(a.name)}</b></summary><div data-specout="${esc(a.name)}"><span class="meta">loading…</span></div></details>`).join("")}</section>
-      <section class="panel" style="margin-top:14px"><h2>Recent runs</h2><table><thead><tr><th>Run</th><th>Agent</th><th>Trigger</th><th>Status</th><th>Read</th><th>Calls</th><th>Outputs</th></tr></thead><tbody>${runs.slice(0, 40).map((r) => `<tr><td><a href="#/run/${r.id}">${r.id}</a></td><td>${esc(r.agent)}</td><td class="meta">${esc(r.trigger.kind)}</td><td>${pill(r.status)}</td><td class="val">${r.read.length}</td><td class="val">${r.calls.length}</td><td class="val">${r.outputs.length}</td></tr>`).join("")}</tbody></table></section>`;
+      <section class="panel" id="adapt" style="margin-top:14px" hidden></section>
+      <section class="panel" style="margin-top:14px"><h2>Recent runs</h2><div class="tscroll"><table><thead><tr><th>Run</th><th>Agent</th><th>Trigger</th><th>Status</th><th>Read</th><th>Calls</th><th>Outputs</th></tr></thead><tbody>${runs.slice(0, 40).map((r) => `<tr><td><a href="#/run/${r.id}">${r.id}</a></td><td>${esc(r.agent)}</td><td class="meta">${esc(r.trigger.kind)}</td><td>${pill(r.status)}</td><td class="val">${r.read.length}</td><td class="val">${r.calls.length}</td><td class="val">${r.outputs.length}</td></tr>`).join("")}</tbody></table></div></section>
+      <section class="panel" id="ctxpack" style="margin-top:14px" aria-label="Connect an assistant"><h2>Connect an assistant</h2><span class="meta">loading…</span></section>`;
+    drawPack($("#ctxpack"));
+    // the hash is the router, so an in-page jump scrolls instead of setting #ctxpack (D-6)
+    $("[data-goto=ctxpack]")?.addEventListener("click", () => $("#ctxpack").scrollIntoView({ behavior: "smooth", block: "start" }));
+    // what the floor is telling an agent's adapters: engineer clearance and up, for an agent with an adjustable setting
+    const adaptBox = $("#adapt"), adaptData = {};
+    const drawAdapt = async () => {
+      if (!canDial) return;
+      for (const a of agents.filter((x) => x.adjustable)) adaptData[a.name] = await api(`/api/agents/${encodeURIComponent(a.name)}/adapt`).catch(() => null);
+      const got = Object.entries(adaptData).filter(([, d]) => d);
+      adaptBox.hidden = !got.length;
+      adaptBox.innerHTML = got.map(([n, d]) => adaptHtml(n, d)).join("");
+    };
+    drawAdapt();
+    adaptBox.addEventListener("submit", async (e) => {
+      const f = e.target.closest("form[data-propose-release]");
+      if (!f) return;
+      e.preventDefault();
+      const agent = f.dataset.proposeRelease, sug = adaptData[agent].suggestion, sp = sug?.proposal?.params;
+      const params = Object.fromEntries([...f.querySelectorAll("[data-setting]")].map((i) => [i.dataset.setting, Number(i.value)]));
+      const same = sp && !sug.stale && Object.entries(params).every(([k, v]) => sp.params?.[k] === v); // the steward's own numbers: its skill text and id ride along
+      const rb = f.dataset.rollback && adaptData[agent].rollback, back = rb && Object.entries(params).every(([k, v]) => rb.params[k] === v); // a rollback carries the old skill text too
+      const b = f.querySelector("button[type=submit]"); b.disabled = true;
+      try {
+        // adopting the steward's own numbers accepts its suggestion in the same action (and closes the colleagues' copies)
+        const overrideReason = f.querySelector("[data-override-reason]").value.trim();
+        await api("/api/actions/propose_agent_release", { method: "POST", body: { params: { agent, params, reason: f.querySelector("[data-release-reason]").value.trim(), ...(overrideReason ? { overrideReason } : {}), ...(same ? { skill: sp.skill, fromSuggestion: sug.id } : back ? { skill: rb.skill } : {}) } } });
+        toast("Draft proposed. The works manager releases it.");
+        await drawAdapt();
+      } catch (err) { toast(/overrideReason/.test(err.message) && !/no longer passes/.test(err.message) ? `${err.message.split(";")[0]}. Fill in the override reason to propose it anyway.` : err.message); b.disabled = false; }
+    });
+    // "Roll back to v<n-1>": the form prefilled with that release's values; the manager releases it as usual (fix wave 2, U2)
+    adaptBox.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-rollback]"), rb = b && adaptData[b.dataset.rollback]?.rollback;
+      if (!rb) return;
+      const f = b.closest("form");
+      for (const i of f.querySelectorAll("[data-setting]")) if (rb.params[i.dataset.setting] != null) i.value = rb.params[i.dataset.setting];
+      f.querySelector("[data-release-reason]").value = `Roll back to v${rb.version}`;
+      f.dataset.rollback = "1";
+      const ov = f.querySelector("[data-override-reason]"); ov.required = !!rb.tests?.failed.length; // asked before submit, never after a 400 (D-3)
+      (ov.required ? ov : f.querySelector("[data-release-reason]")).focus();
+    });
     view.querySelectorAll("select[data-agent]").forEach((s) => s.addEventListener("change", async () => {
       try { await api(`/api/agents/${encodeURIComponent(s.dataset.agent)}/autonomy`, { method: "PUT", body: { action: s.dataset.action, level: s.value } }); toast(`${s.dataset.agent}: ${s.dataset.action} set to ${s.value}.`); } catch (e) { toast(e.message); }
     }));
     const card = (r) => {
       const s = r.spec, sh = r.shadow, c = r.promotion.criteria;
-      const who = s.approver && s.approver.clearanceOf ? "anyone with the action's clearance" : `${esc(s.approver)}${s.backup ? `, or ${esc(s.backup)} after ${esc(s.escalateAfterMin)} min` : ""}`;
+      const who = s.approver && s.approver.clearanceOf ? "the role each action is for, else anyone with its clearance" : `${esc(s.approver)}${s.backup ? `, or ${esc(s.backup)} after ${esc(s.escalateAfterMin)} min` : ""}`;
       return `<div class="row">${pill(s.mode, s.mode === "bounded" ? "running" : "watch")} ${pill(s.state)}<span class="meta">owner ${esc(s.owner)} · v${esc(s.version)}</span></div>
         <ul class="list">${r.sentences.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>
         <p class="meta">Approver: ${who}. If nobody answers: ${esc(s.onTimeout)}, never applied.</p>
@@ -957,12 +1220,11 @@ const views = {
 
   async run(id) {
     const r = await api(`/api/runs/${encodeURIComponent(id)}`);
-    view.innerHTML = `<h2>Run log · ${esc(r.id)}</h2><h1>${esc(r.agent)} <span class="meta">v${esc(r.version)}</span></h1>
+    view.innerHTML = `<h2>Run log · ${esc(r.id)}</h2><h1>${esc(r.agent)} <span class="meta">v${esc(r.releaseVersion ?? r.version)}</span></h1>
       <p class="sub">Trigger ${esc(r.trigger.kind)}${r.trigger.from ? ` from <a href="#/run/${esc(r.trigger.from)}">${esc(r.trigger.from)}</a>` : ""} · acting for ${esc(r.actingUserId)} · plant time ${time(r.plantTime)} · ${pill(r.status)}</p>
       <div class="grid console"><section class="panel"><h2>Reasoning</h2><ol>${r.reasoning.map((x) => `<li>${esc(x)}</li>`).join("") || `<li class="empty">No reasoning notes.</li>`}</ol>
-        <h2>Tool calls</h2><ol>${r.calls.map((c) => `<li><span class="mono">${esc(c.tool)}</span> <span class="meta">${esc(JSON.stringify(c.args)).slice(0, 220)}</span><br><span class="meta">→ ${esc(JSON.stringify(c.result)).slice(0, 220)}</span></li>`).join("")}</ol>
-        ${r.refusals.length ? `<h2>Refused</h2><ul>${r.refusals.map((x) => `<li>${esc(x.action)}: ${esc(x.reason)}</li>`).join("")}</ul>` : ""}</section>
-      <section class="panel"><h2>Outputs</h2><ul class="list">${r.outputs.map((o) => `<li>${o.ref ? `${esc(o.action)} → ${link(o.ref)} ${pill(o.status)}` : `<pre>${esc(o.text || JSON.stringify(o))}</pre>`}</li>`).join("") || `<li class="empty">None.</li>`}</ul>
+        ${runCallsHtml(r)}</section>
+      <section class="panel"><h2>Outputs</h2><ul class="list">${r.outputs.map((o) => `<li>${o.ref ? `${esc(o.action)} → ${link(o.ref)} ${pill(o.status)}${(r.calls.find((c) => c.result?.ref === o.ref)?.result?.objects || []).filter((id) => id !== o.ref).map((id) => ` ${link(id)}`).join("")}` : `<pre>${esc(o.text || JSON.stringify(o))}</pre>`}</li>`).join("") || `<li class="empty">None.</li>`}</ul>
         <h2>Objects read (${r.read.length})</h2><p class="meta">${r.read.slice(0, 120).map((x) => link(x)).join(" · ")}</p></section></div>`;
   },
 
@@ -971,27 +1233,34 @@ const views = {
     const ev = (e) => `<li>${link(e.id)} <span class="meta">${e.ageMin == null ? "" : `${e.ageMin} min old · `}${esc(e.note)}</span></li>`;
     view.innerHTML = `<h2>Root cause · ${esc(d.id)}</h2><h1>${esc(d.title.replace(/^Root cause: /, ""))}</h1>
       <p class="sub">${pill(r.verdict, r.verdict === "explained" ? "done" : "medium")} ${r.symptom && r.symptom.sensorId ? `Symptom ${link(r.symptom.sensorId)}${r.symptom.onsetAt ? `, onset ${time(r.symptom.onsetAt)}` : ""}.` : ""} ${r.window ? `Travel window from the intake ${r.window.onsetH}–${r.window.tailH} h (mean ${r.window.meanH} h).` : ""} ${r.why ? esc(r.why) + "." : ""}</p>
+      <p><button class="btn" data-canvas="${esc(d.id)}">Open on canvas</button></p>
       <div class="grid console"><section class="panel"><h2>Causes, ranked</h2><ol>${r.causes.map((c) => `<li><div class="row"><b>${esc(c.label)}</b>${pill(c.kind, c.kind === "local" ? "high" : "watch")}<span class="meta">weight ${esc(c.weight)}</span><a class="btn" href="${esc(c.showMe)}">Show me</a></div><ul class="list">${c.evidence.map(ev).join("")}</ul></li>`).join("") || `<li class="empty">None: ${esc(r.verdict)}.</li>`}</ol></section>
       <section class="panel"><h2>Rejected</h2><ul class="list">${r.rejected.map((x) => `<li><b>${esc(x.label)}</b><div class="meta">${esc(x.reason)}</div></li>`).join("") || `<li class="empty">None.</li>`}</ul>
         <p class="meta">Deterministic: change onsets, the released plant model's process graph and its travel windows. Nothing here is guessed.</p></section></div>`;
   },
 
   async proposals() {
+    // the reason chip in bold, then the person's own words with the chip's label taken off their front (D-2)
+    const own = (w, l = REASONS[w.reasonCode], t = String(w.reason ?? "")) => (l && t.toLowerCase().startsWith(l.toLowerCase()) ? t.slice(l.length).replace(/^[:.\s]+/, "") : t);
+    const whyHtml = (w) => (w ? `${REASONS[w.reasonCode] ? `<b>${esc(REASONS[w.reasonCode])}</b> ` : ""}${esc(own(w))}` : "");
     const ps = await api("/api/proposals");
     const open = ps.filter((p) => p.state === "open" && p.action !== "update_spec"), done = ps.filter((p) => p.state !== "open");
     // spec changes (job brief design §8): the winner beside every passed-over source; only the site manager acts
     const specP = ps.filter((p) => p.state === "open" && p.action === "update_spec"), specData = {};
     for (const p of specP) if (p.params.assetId && !specData[p.params.assetId]) specData[p.params.assetId] = await api(`/api/assets/${encodeURIComponent(p.params.assetId)}/specs`).catch(() => null);
     const orgs = specP.length ? await api("/api/objects?type=Organisation").catch(() => []) : [];
+    // drafts of an agent's settings, for a manager to release: the hash shown is the one read here
+    const changes = state.me?.clearance === "manager" ? await Promise.all((await api("/api/agents").catch(() => [])).filter((a) => a.adjustable).map(async (a) => ({ agent: a.name, ...(await api(`/api/agents/${encodeURIComponent(a.name)}/adapt`).catch(() => ({ drafts: [] }))) }))) : [];
+    $("#prop-count").textContent = ps.filter((p) => p.state === "open" && p.canResolve).length + changes.reduce((n, c) => n + (c.mayRelease ? c.drafts.length : 0), 0) || ""; // a resolve shows at once (D-2), agent drafts too (D-3)
     const specCard = (p) => {
       const d = specData[p.params.assetId], byId = Object.fromEntries((d ? d.candidates : []).map((c) => [c.id, c]));
       const sp = d && d.specs.find((s) => s.id === p.params.specId), win = byId[p.params.candidateId], mine = state.me.id === p.approver;
-      return `<section class="panel" style="margin-bottom:12px"><div class="row"><b>${esc(d ? d.asset.positionTag : "")} ${esc(sp ? sp.measure.toLowerCase() : p.params.specId)}: ${sp ? `${esc(sp.lo)}–${esc(sp.hi)} → ` : ""}${esc(p.params.lo)}–${esc(p.params.hi)} ${esc(p.params.unit || "")}</b><span class="meta">${esc(p.id)} · ${link(p.params.assetId)}</span></div>
+      return `<section class="panel" style="margin-bottom:12px"><div class="row"><b>${esc(d ? d.asset.positionTag : "")} ${esc(sp ? sp.measure.toLowerCase() : p.params.specId)}: ${sp ? `${esc(sp.lo)}–${esc(sp.hi)} → ` : ""}${esc(p.params.lo)}–${esc(p.params.hi)} ${esc(p.params.unit || "")}</b><span class="meta">${link(p.id)} · ${link(p.params.assetId)}</span></div>
         <p>${esc(p.params.why || "")}${p.params.flag ? ` <span style="color:var(--amber)">${esc(p.params.flag)}</span>` : ""}</p>${win && win.text ? `<blockquote class="meta">“${esc(win.text)}”</blockquote>` : ""}
-        <table><thead><tr><th>Passed over</th><th>Value</th><th>Why</th>${mine ? "<th>Wrong, not just older?</th>" : ""}</tr></thead><tbody>${p.params.passedOver.map((x) => { const c = byId[x.candidateId] || {}; return `<tr><td>${esc(x.title)}${c.text ? `<div class="meta">${esc(c.text)}</div>` : ""}</td><td>${esc(x.value ?? "unread")}</td><td>${esc(x.reason)}</td>${mine ? `<td>
+        <div class="tscroll"><table><thead><tr><th>Passed over</th><th>Value</th><th>Why</th>${mine ? "<th>Wrong, not just older?</th>" : ""}</tr></thead><tbody>${p.params.passedOver.map((x) => { const c = byId[x.candidateId] || {}; return `<tr><td>${esc(x.title)}${c.text ? `<div class="meta">${esc(c.text)}</div>` : ""}</td><td>${esc(x.value ?? "unread")}</td><td>${esc(x.reason)}</td>${mine ? `<td>
           <label><input type="checkbox" data-wrong="${esc(x.candidateId)}"> this source is wrong</label>
           <select data-scope="${esc(x.candidateId)}" aria-label="Correction scope"><option value="asset">this asset</option><option value="template">this make and model</option>${orgs.map((o) => `<option value="org:${esc(o.id)}">this organisation: ${esc(o.name)}</option>`).join("")}</select>
-          <input data-note="${esc(x.candidateId)}" maxlength="100" placeholder="One-line note" aria-label="Correction note"></td>` : ""}</tr>`; }).join("")}</tbody></table>
+          <input data-note="${esc(x.candidateId)}" maxlength="100" placeholder="One-line note" aria-label="Correction note"></td>` : ""}</tr>`; }).join("")}</tbody></table></div>
         ${mine ? `<label class="field">Reason (needed to edit or reject)<textarea rows="2" data-sreason="${esc(p.id)}"></textarea></label>
           <div class="btns"><label>Low <input data-lo="${esc(p.id)}" value="${esc(p.params.lo)}" size="8"></label><label>High <input data-hi="${esc(p.id)}" value="${esc(p.params.hi)}" size="8"></label></div>
           <div class="btns"><button class="btn primary" data-spec="approve" data-id="${esc(p.id)}">Confirm</button><button class="btn" data-spec="edit" data-id="${esc(p.id)}">Edit value</button><button class="btn" data-spec="reject" data-id="${esc(p.id)}">Reject</button></div>`
@@ -999,17 +1268,17 @@ const views = {
     };
     // unsure sources stay listed until someone deals with them, whether or not a change is open
     const unsure = (await api("/api/objects?type=SpecCandidate").catch(() => [])).filter((c) => c.grade === "AMBIGUOUS" && c.status === "suggested");
-    view.innerHTML = `<h2>agents propose, people decide</h2><h1>Proposals</h1>
-      ${specP.length ? `<h2>Spec changes · ${specP.length}</h2>${specP.map(specCard).join("")}` : ""}${unsure.length ? `<section class="panel" style="margin-bottom:12px"><h2>Read these yourself</h2><p class="meta">Triage could not read these, so it proposes nothing from them.</p><ul class="list">${unsure.map((c) => `<li>${esc(c.source.title)} <span class="meta">${link(c.subject)} · ${esc(String(c.source.at || "").slice(0, 10))}</span></li>`).join("")}</ul></section>` : ""}
-      ${open.map((p) => `<section class="panel" style="margin-bottom:12px"><div class="row"><b>${esc(p.action)}</b><span class="meta">${esc(p.id)} · ${esc(p.actorId)}${p.runId ? ` · <a href="#/run/${esc(p.runId)}">${esc(p.runId)}</a>` : ""}</span></div>
+    view.innerHTML = `<h2>agents propose, people decide</h2><h1>Approvals</h1>
+      ${agentChangesHtml(changes)}${specP.length ? `<h2>Spec changes · ${specP.length}</h2>${specP.map(specCard).join("")}` : ""}${unsure.length ? `<section class="panel" style="margin-bottom:12px"><h2>Read these yourself</h2><p class="meta">Triage could not read these, so it proposes nothing from them.</p><ul class="list">${unsure.map((c) => `<li>${esc(c.source.title)} <span class="meta">${link(c.subject)} · ${esc(String(c.source.at || "").slice(0, 10))}</span></li>`).join("")}</ul></section>` : ""}
+      ${open.map((p) => `<section class="panel" style="margin-bottom:12px"><div class="row"><b>${esc(p.action)}</b><span class="meta">${link(p.id)} · ${esc(p.actorId)}${p.runId ? ` · <a href="#/run/${esc(p.runId)}">${esc(p.runId)}</a>` : ""}</span></div>
         <pre>${esc(JSON.stringify(p.params, null, 2))}</pre>${p.evidence?.length ? `<p class="meta">Evidence: ${p.evidence.map((e) => esc(typeof e === "string" ? e : JSON.stringify(e))).join(" · ")}</p>` : ""}
-        ${p.card ? `<dl class="kv"><dt>Expected effect</dt><dd>${esc(p.card.expectedEffect)}</dd><dt>Evidence age</dt><dd>${p.card.evidence.map((e) => `${esc(e.id)} ${e.ageMin == null ? "" : `(${esc(e.ageMin)} min old)`}`).join(" · ") || "none cited"}</dd>
+        ${p.card ? `<dl class="kv"><dt>Expected effect</dt><dd>${esc(p.card.expectedEffect)}</dd><dt>Evidence age</dt><dd>${p.card.evidence.map((e) => `${link(e.id)} (${e.ageMin == null ? "time unknown" : `${esc(e.ageMin)} min old`})`).join(" · ") || "none cited"}</dd>
           <dt>Constraints checked</dt><dd>${esc(p.card.constraintsChecked.join(", "))}</dd><dt>Alternatives</dt><dd>${p.card.alternatives.length ? esc(p.card.alternatives.map((x) => (typeof x === "string" ? x : JSON.stringify(x))).join("; ")) : "none given"}</dd>
-          <dt>Approver</dt><dd>${p.approver && p.approver.clearanceOf ? "anyone with the action's clearance" : esc(p.approver)}${p.escalateAt ? ` · ${esc(p.backup)} may answer from ${time(p.escalateAt)}` : ""}${p.timedOut ? " · timed out, held" : ""}</dd></dl>` : ""}
-        <label class="field">Reason (needed to edit or reject)<textarea rows="2" data-reason="${esc(p.id)}"></textarea></label>
+          <dt>Approver</dt><dd>${esc(p.approverRole)}${p.escalateAt ? ` · ${esc(p.backup)} may answer from ${time(p.escalateAt)}` : ""}${p.timedOut ? " · timed out, held" : ""}</dd></dl>` : ""}
+        ${p.canResolve ? `<label class="field">Reason (needed to edit or reject)<textarea rows="2" data-reason="${esc(p.id)}"></textarea></label>${chipsHtml(p)}
         <label class="field">Edited parameters (JSON, for Edit and approve)<textarea rows="2" data-params="${esc(p.id)}">${esc(JSON.stringify(p.params))}</textarea></label>
-        <div class="btns"><button class="btn decide" data-verdict="approve" data-id="${esc(p.id)}">Approve</button><button class="btn decide" data-verdict="edit" data-id="${esc(p.id)}">Edit and approve</button><button class="btn decide" data-verdict="reject" data-id="${esc(p.id)}">Reject</button></div></section>`).join("") || `<p class="empty">Nothing is waiting for you.</p>`}
-      <section class="panel"><h2>Resolved</h2><table><thead><tr><th>Proposal</th><th>Action</th><th>By agent</th><th>State</th><th>Resolved by</th></tr></thead><tbody>${done.map((p) => `<tr><td>${link(p.id)}</td><td>${esc(p.action)}</td><td>${esc(p.actorId)}</td><td>${pill(p.state)}</td><td>${esc(p.resolvedBy)}</td></tr>`).join("")}</tbody></table></section>`;
+        <div class="btns"><button class="btn decide" data-verdict="approve" data-id="${esc(p.id)}">Approve</button><button class="btn decide" data-verdict="edit" data-id="${esc(p.id)}">Edit and approve</button><button class="btn decide" data-verdict="reject" data-id="${esc(p.id)}">Reject</button></div>` : `<p class="meta">Answered by: ${esc(p.approverRole)}. You cannot answer this one.</p>`}</section>`).join("") || `<p class="empty">Nothing is waiting for you.</p>`}
+      <section class="panel"><h2>Resolved</h2><div class="tscroll"><table><thead><tr><th>Proposal</th><th>Action</th><th>By agent</th><th>State</th><th>Resolved by</th><th>Why</th></tr></thead><tbody>${done.map((p) => `<tr><td>${link(p.id)}</td><td>${esc(p.action)}</td><td>${esc(p.actorId)}</td><td>${pill(p.state)}</td><td>${esc(p.resolvedRole || "")}</td><td>${whyHtml(p.why)}</td></tr>`).join("")}</tbody></table></div></section>`;
     view.querySelectorAll("[data-spec]").forEach((b) => b.addEventListener("click", async () => {
       const id = b.dataset.id, p = specP.find((x) => x.id === id), d = specData[p.params.assetId], verdict = b.dataset.spec;
       const reason = view.querySelector(`[data-sreason="${CSS.escape(id)}"]`).value.trim();
@@ -1026,29 +1295,52 @@ const views = {
           await api("/api/actions/record_correction", { method: "POST", body: { params: { line: (note ? `${po.title}: ${note}` : `${po.title} is wrong for ${d.asset.positionTag}.`).slice(0, 100), scope, wrongSourceRef: { kind: c.kind, id: c.sourceId }, wrongValue: po.value, fromId: id } } });
           made++;
         }
-        toast(`${id}: ${verdict}${made ? `, ${made} correction(s) recorded` : ""}`);
+        toast(`${decisionToast({ id, verdict, reason, proposal: p })}${made ? ` ${made} correction(s) recorded.` : ""}`);
         views.proposals();
       } catch (e) { toast(e.message); }
     }));
     view.querySelectorAll("[data-verdict]").forEach((b) => b.addEventListener("click", async () => {
-      const id = b.dataset.id, reason = view.querySelector(`[data-reason="${CSS.escape(id)}"]`).value.trim();
+      const id = b.dataset.id, reason = view.querySelector(`[data-reason="${CSS.escape(id)}"]`).value.trim(), code = view.querySelector(`[data-reasoncode="${CSS.escape(id)}"]`)?.value || "";
       let params;
       if (b.dataset.verdict === "edit") { try { params = JSON.parse(view.querySelector(`[data-params="${CSS.escape(id)}"]`).value); } catch { return toast("Edited parameters are not valid JSON."); } }
-      try { await api(`/api/proposals/${encodeURIComponent(id)}/resolve`, { method: "POST", body: { verdict: b.dataset.verdict, reason, params } }); toast(`${id}: ${b.dataset.verdict}`); views.proposals(); } catch (e) { toast(e.message); }
+      const r = resolveBody({ verdict: b.dataset.verdict, reason, reasonCode: code, params });
+      if (!r.ok) return toast(r.error);
+      try { await api(`/api/proposals/${encodeURIComponent(id)}/resolve`, { method: "POST", body: r.body }); toast(decisionToast({ id, verdict: b.dataset.verdict, reason, reasonCode: code, proposal: open.find((x) => x.id === id) })); views.proposals(); } catch (e) { toast(e.message); }
+    }));
+    view.querySelectorAll("[data-chip]").forEach((c) => c.addEventListener("click", () => {
+      const id = c.dataset.id, box = view.querySelector(`[data-reason="${CSS.escape(id)}"]`), f = chipFill(c.dataset.chip, box.value);
+      view.querySelector(`[data-reasoncode="${CSS.escape(id)}"]`).value = f.reasonCode; box.value = f.reason;
+      c.parentElement.querySelectorAll("[data-chip]").forEach((x) => x.setAttribute("aria-pressed", String(x === c)));
+    }));
+    view.querySelectorAll("[data-release-id]").forEach((b) => b.addEventListener("click", async () => {
+      b.disabled = true;
+      try { await api("/api/actions/release_agent_release", { method: "POST", body: { params: { releaseId: b.dataset.releaseId, hash: b.dataset.releaseHash } } }); toast(`${b.dataset.releaseId} released.`); views.proposals(); } catch (e) { toast(e.message); b.disabled = false; }
     }));
   },
 
   async knowledge() {
     const k = await api("/api/knowledge");
+    // notes to verify, due again and verified (Phase E ruling 12); an engineer verifies with a scope
+    const noteLi = (n) => `<li><div>${esc(n.text)}</div><div class="meta">${link(n.id)} · ${esc(n.sourceTag || "no asset")}${n.step != null ? `, step ${esc(n.step)}` : ""} · ${pill(n.status === "candidate" ? "candidate" : n.group === "verify" ? "unverified" : n.group === "due" ? "review due" : "verified", n.group === "verified" ? "done" : "medium")}${n.author ? ` · ${esc(n.author)}` : ""}${n.scope ? ` · for ${esc(n.scope)}, ${esc(n.reach)} asset(s)` : ""}</div>
+      ${k.canVerify && n.group !== "verified" ? `<div class="btns"><label class="sr" for="sc-${esc(n.id)}">Scope for ${esc(n.id)}</label><select id="sc-${esc(n.id)}" data-scope="${esc(n.id)}">${n.scopes.map(([s, label]) => `<option value="${esc(s)}"${s === (n.scopes.some(([x]) => x === "family") ? "family" : n.scopes[0][0]) ? " selected" : ""}>${esc(label)}</option>`).join("")}</select><button class="btn primary" data-verify="${esc(n.id)}">Verify</button></div>` : ""}</li>`;
+    const group = (g, title, empty) => { const ns = k.notes.filter((n) => n.group === g); return `<section class="panel" aria-label="${esc(title)}"><h2>${esc(title)} · ${ns.length}</h2><ul class="list">${ns.map(noteLi).join("") || `<li class="empty">${esc(empty)}</li>`}</ul></section>`; };
     view.innerHTML = `<h2>tribal knowledge as a governed loop</h2><h1>Knowledge Hub</h1>
-      <div class="grid console"><section class="panel"><h2>Findings · ${k.findings.length}</h2><ul class="list">${k.findings.slice().reverse().map((f) => `<li><div class="row"><b>${link(f.id)}</b>${f.verified ? pill("verified", "done") : pill("unverified", "medium")}</div><div>${esc(f.text)}</div><div class="meta">${f.partId ? link(f.partId) : ""} · ${esc(f.authorRole || f.authorId || "")} · ${esc(f.at)}</div></li>`).join("")}</ul></section>
+      <div class="grid console">${group("verify", "Notes to verify", "None waiting.")}${group("due", "Due for re-verification", "None due.")}</div>
+      <div class="grid console" style="margin-top:14px">${group("verified", "Verified notes", "None verified yet.")}<section class="panel" aria-label="Corrections"><h2>Corrections · ${k.corrections.length}</h2>${correctionsHtml(k.corrections)}</section></div>
+      <div class="grid console" style="margin-top:14px"><section class="panel" aria-label="Open issues"><h2>Open issues · ${k.issues.length}</h2><ul class="list">${k.issues.map((i) => `<li><div class="row"><b>${esc(i.title)}</b>${pill(i.state)}</div><div class="meta">${link(i.id)}${i.step != null ? ` · step ${esc(i.step)}` : ""}</div></li>`).join("") || `<li class="empty">None open.</li>`}</ul></section></div>
+      <div class="grid console" style="margin-top:14px"><section class="panel"><h2>Findings · ${k.findings.length}</h2><ul class="list">${k.findings.slice().reverse().map((f) => `<li><div class="row"><b>${link(f.id)}</b>${f.verified ? pill("verified", "done") : pill("unverified", "medium")}</div><div>${esc(f.text)}</div><div class="meta">${f.partId ? link(f.partId) : ""} · ${esc(f.authorRole || f.authorId || "")} · ${esc(f.at)}</div></li>`).join("")}</ul></section>
       <section class="panel"><h2>Feedback on agents · ${k.feedback.length}</h2><ul class="list">${k.feedback.slice().reverse().map((f) => `<li><div class="row"><b>${esc(f.verdict)}</b><span class="meta">${link(f.targetId)}</span></div><div>${esc(f.comment || "")}</div><div class="meta">${esc(f.authorId)} · ${time(f.at)}</div></li>`).join("") || `<li class="empty">No feedback yet. Reject or edit a proposal with a reason to add some.</li>`}</ul></section></div>`;
+    view.querySelectorAll("[data-verify]").forEach((b) => b.addEventListener("click", async () => {
+      const noteId = b.dataset.verify, scope = view.querySelector(`[data-scope="${CSS.escape(noteId)}"]`).value;
+      b.disabled = true;
+      try { await api("/api/actions/verify_knowledge_note", { method: "POST", body: { params: { noteId, scope } } }); toast(`${noteId} verified. Everyone with open work in scope is told.`); views.knowledge(); } catch (e) { toast(e.message); b.disabled = false; }
+    }));
   },
 
   async compliance() {
     const c = await api("/api/compliance");
     view.innerHTML = `<h2>compliance as a workflow</h2><h1>Blue Drop evidence</h1>
-      <section class="panel"><table><thead><tr><th>Requirement</th><th>Status</th><th>Evidence</th></tr></thead><tbody>${c.items.map((i) => `<tr><td>${link(i.requirementId)}</td><td>${pill(i.status)}</td><td>${esc(i.detail)}${i.refs.length ? `<div class="meta">${i.refs.slice(0, 8).map((r) => link(r)).join(" · ")}</div>` : ""}</td></tr>`).join("")}</tbody></table>
+      <section class="panel"><div class="tscroll"><table><thead><tr><th>Requirement</th><th>Status</th><th>Evidence</th></tr></thead><tbody>${c.items.map((i) => `<tr><td>${link(i.requirementId)}</td><td>${pill(i.status)}</td><td>${esc(i.detail)}${i.refs.length ? `<div class="meta">${i.refs.slice(0, 8).map((r) => link(r)).join(" · ")}</div>` : ""}</td></tr>`).join("")}</tbody></table></div>
       <div class="btns"><button class="btn" data-run="Drop Pack">Refresh with the Drop Pack agent</button><button class="btn primary" id="submit">Submit pack (named person)</button></div></section>`;
     $("#submit").addEventListener("click", async () => { try { await api("/api/actions/submit_compliance_pack", { method: "POST", body: { params: { framework: "Blue Drop" } } }); toast("Submitted and recorded."); } catch (e) { toast(e.message); } });
   },
@@ -1057,27 +1349,30 @@ const views = {
     const s = await api("/api/schema");
     view.innerHTML = `<h2>the connective tissue</h2><h1>Ontology</h1><p class="sub">Object types and counts visible to you. Search any object.</p>
       <form id="os" class="btns"><label class="sr" for="oq">Search objects</label><input id="oq" placeholder="HLP-B, F07, P-023, WO-…" style="flex:1;max-width:420px;background:var(--bg2);border:1px solid var(--line);padding:8px"><button class="btn primary">Search</button></form>
-      <div id="ores"></div><section class="panel" style="margin-top:12px"><table><thead><tr><th>Type</th><th>Objects</th></tr></thead><tbody>${Object.entries(s.types).sort((a, b) => b[1] - a[1]).map(([t, n]) => `<tr><td><a href="#/search/type:${encodeURIComponent(t)}">${esc(t)}</a></td><td class="val">${n}</td></tr>`).join("")}</tbody></table></section>`;
+      <div id="ores"></div><section class="panel" style="margin-top:12px"><div class="tscroll"><table><thead><tr><th>Type</th><th>Objects</th></tr></thead><tbody>${Object.entries(s.types).sort((a, b) => b[1] - a[1]).map(([t, n]) => `<tr><td><a href="#/search/type:${encodeURIComponent(t)}">${esc(t)}</a></td><td class="val">${n}</td></tr>`).join("")}</tbody></table></div></section>`;
     $("#os").addEventListener("submit", (e) => { e.preventDefault(); location.hash = `#/search/${encodeURIComponent($("#oq").value)}`; });
   },
 
   async search(q) {
     q = decodeURIComponent(q || "");
     const list = q.startsWith("type:") ? await api(`/api/objects?type=${encodeURIComponent(q.slice(5))}`) : await api(`/api/objects?q=${encodeURIComponent(q)}`);
-    view.innerHTML = `<h2>Search</h2><h1>${esc(q)}</h1><section class="panel"><table><thead><tr><th>Object</th><th>Type</th><th>Name</th></tr></thead><tbody>${list.slice(0, 300).map((o) => `<tr><td>${o.type === "Asset" ? `<a href="#/asset/${encodeURIComponent(o.id)}">${esc(o.id)}</a>` : link(o.id)}</td><td>${esc(o.type)}</td><td>${esc(o.name || o.title || o.text || o.tag || "")}</td></tr>`).join("") || `<tr><td colspan="3" class="empty">Nothing visible matches.</td></tr>`}</tbody></table></section>`;
+    view.innerHTML = `<h2>Search</h2><h1>${esc(q)}</h1><section class="panel"><div class="tscroll"><table><thead><tr><th>Object</th><th>Type</th><th>Name</th></tr></thead><tbody>${list.slice(0, 300).map((o) => `<tr><td>${o.type === "Asset" ? `<a href="#/asset/${encodeURIComponent(o.id)}">${esc(o.id)}</a>` : link(o.id)}</td><td>${esc(o.type)}</td><td>${esc(o.name || o.title || o.text || o.tag || "")}</td></tr>`).join("") || `<tr><td colspan="3" class="empty">Nothing visible matches.</td></tr>`}</tbody></table></div></section>`;
   },
 
   async object(id) {
     const o = await api(`/api/objects/${encodeURIComponent(id)}`);
     const ob = o.object;
+    const boards = ob.type === "Board" ? [] : await api(`/api/boards?about=${encodeURIComponent(ob.id)}`).catch(() => []);
     const wb = ob.type === "WorkOrder" ? await api(`/api/workorders/${encodeURIComponent(ob.id)}/brief`).catch(() => null) : null;
-    const props = Object.entries(ob).filter(([k]) => !["prov", "geom", "explode"].includes(k)).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(typeof v === "object" ? JSON.stringify(v) : v)}</dd>`).join("");
-    view.innerHTML = `<h2>${esc(ob.type)}</h2><h1>${esc(ob.name || ob.title || ob.id)}</h1>${ob.type === "Asset" && ob.template ? `<p><a class="btn primary" href="#/asset/${encodeURIComponent(ob.id)}">Open in the Asset Workbench</a></p>` : ""}${ob.type === "Alert" && ob.assetId ? `<p><button class="btn primary" data-rca="${esc(ob.id)}">Find root cause</button></p>` : ""}
-      <div class="grid console"><section class="panel"><h2>Properties</h2><dl class="kv">${props}</dl><h2 style="margin-top:12px">Provenance</h2><dl class="kv">${Object.entries(ob.prov || {}).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl></section>
-      <div class="grid">${wb ? `<section class="panel" aria-label="Brief"><h2>Brief before you start</h2>${briefHtml(wb.full)}</section>` : ""}<section class="panel"><h2>Links · ${o.links.length}</h2><ul class="list">${o.links.map((l) => `<li>${l.dir === "out" ? "→" : "←"} <span class="mono">${esc(l.rel)}</span> ${l.other ? link(l.other.id, `${l.other.type} ${l.other.name}`) : ""}</li>`).join("") || `<li class="empty">None visible.</li>`}</ul></section>
+    lightNav(navOf(ob.type), "object"); // the menu item for its type, now it is known (fix wave 2, U3)
+    view.innerHTML = `<h2>${esc(ob.type)}</h2><h1>${esc(ob.name || ob.title || ob.id)}</h1>${ob.type === "Asset" && ob.template ? `<p><a class="btn primary" href="#/asset/${encodeURIComponent(ob.id)}">Open in the Asset Workbench</a></p>` : ""}${ob.type === "Alert" && ob.assetId ? `<p><button class="btn primary" data-rca="${esc(ob.id)}">Find root cause</button></p>` : ""}${!NO_CANVAS.includes(ob.type) && !ob.audience?.length ? `<p><button class="btn" data-canvas="${esc(ob.id)}">Open on canvas</button></p>` : ""}
+      <div class="grid console"><section class="panel"><h2>Properties</h2>${propsHtml(ob)}<h2 style="margin-top:12px">Provenance</h2><dl class="kv">${Object.entries(ob.prov || {}).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl></section>
+      <div class="grid">${boards.length ? `<section class="panel" aria-label="Boards about this"><h2>Boards about this</h2><ul class="list bpanel-boards">${boards.map((x) => `<li><a href="#/board/${encodeURIComponent(x.id)}">${esc(x.title)}</a> ${pill(x.minClearance, "noted")}${x.status === "archived" ? ` ${pill("archived", "dropped")}` : ""}</li>`).join("")}</ul></section>` : ""}${wb ? `<section class="panel" aria-label="Brief"><h2>Brief before you start</h2>${briefHtml(wb.full)}</section>` : ""}<section class="panel"><h2>Links · ${o.links.length}</h2><ul class="list">${o.links.map((l) => `<li>${l.dir === "out" ? "→" : "←"} <span class="mono">${esc(l.rel)}</span> ${l.other ? link(l.other.id, `${l.other.type} ${l.other.name}`) : ""}</li>`).join("") || `<li class="empty">None visible.</li>`}</ul></section>
+      ${o.step ? `<section class="panel"><h2>Cited step ${esc(o.step.step)}</h2><p>${esc(o.step.text)}</p>${o.step.hazard ? `<p class="meta">Hazard: ${esc(o.step.hazard)}</p>` : ""}</section>` : ""}
+      ${o.window ? `<section class="panel"><h2>Cited window</h2><p class="meta">${time(o.window.from)} to ${time(o.window.to)} · ${o.window.values.length} readings${o.window.values.length ? `, ${num(Math.min(...o.window.values.map((x) => x.v)))} to ${num(Math.max(...o.window.values.map((x) => x.v)))} ${esc(ob.unit || "")}` : ""}</p></section>` : ""}
       ${o.sensors.length ? `<section class="panel"><h2>Live values</h2><ul class="list">${o.sensors.map((s) => `<li class="row"><span>${esc(s.name)}</span><span class="val" style="color:${isAlarm(s) ? "var(--red)" : "inherit"}">${num(s.value)} ${esc(s.unit)}</span></li>`).join("")}</ul></section>` : ""}
       ${o.runs.length ? `<section class="panel"><h2>Agents that read this</h2><ul class="list">${o.runs.map((r) => `<li><a href="#/run/${r.id}">${esc(r.agent)}</a> <span class="meta">${time(r.plantTime)}</span></li>`).join("")}</ul></section>` : ""}
-      ${o.related.decisions.length ? `<section class="panel"><h2>Decisions</h2><ul class="list">${o.related.decisions.map((d) => `<li class="row"><span>${esc(d.action)} by ${esc(d.actorId)}${d.approvedBy ? ` · approved by ${esc(d.approvedBy)}` : ""}</span>${d.reversed ? pill("reversed", "rejected") : d.reversible ? `<button class="btn" data-reverse="${esc(d.id)}">Reverse</button>` : ""}</li>`).join("")}</ul></section>` : ""}
+      ${o.related.decisions.length ? `<section class="panel"><h2>Decisions</h2><ul class="list">${o.related.decisions.map((d) => `<li class="row"><span>${esc(d.action)} by ${esc(d.actorId)}${d.approvedBy ? ` · approved by ${esc(d.approvedBy)}` : ""}</span>${d.reversed ? pill("reversed", "rejected") : d.canReverse ? `<button class="btn" data-reverse="${esc(d.id)}">Reverse</button>` : ""}</li>`).join("")}</ul></section>` : ""}
       </div></div>`;
     view.querySelectorAll("[data-reverse]").forEach((b) => b.addEventListener("click", async () => { try { const r = await api(`/api/decisions/${encodeURIComponent(b.dataset.reverse)}/reverse`, { method: "POST" }); toast(r.kept && r.kept.length ? `Reversed; kept later changes to ${r.kept.join(", ")}.` : "Reversed."); views.object(id); } catch (e) { toast(e.message); } }));
   },
@@ -1157,10 +1452,10 @@ const views = {
     const [d, ind, snaps] = await Promise.all([api(`/api/projects/${enc(id)}`), api(`/api/projects/${enc(id)}/indicators`).catch(() => null), api(`/api/projects/${enc(id)}/snapshots`).catch(() => [])]);
     const p = d.project, st = d.status;
     const canConfirm = ["supervisor", "engineer", "manager"].includes(state.me.clearance);
-    view.innerHTML = `<h2>project</h2><h1>${esc(p.title)}</h1><p class="sub">${esc(p.contractorEmployer || "")} · ${esc(p.start)} to ${esc(p.end)} · last contractor report ${st.lastReportAt ? `${esc(st.daysSinceReport)} days ago` : "never"}${st.quiet ? ` ${pill("quiet", "medium")}` : ""}</p>
+    view.innerHTML = `<h2>project</h2><h1>${esc(p.title)}</h1><p><button class="btn" data-canvas="${esc(p.id)}">Open on canvas</button></p><p class="sub">${esc(p.contractorEmployer || "")} · ${esc(p.start)} to ${esc(p.end)} · last contractor report ${st.lastReportAt ? `${esc(st.daysSinceReport)} days ago` : "never"}${st.quiet ? ` ${pill("quiet", "medium")}` : ""}</p>
       ${ind ? indicatorCards(ind) : ""}
       <div class="grid console">
-        <section class="panel" aria-label="Milestones"><h2>Milestones</h2><table><thead><tr><th>Milestone</th><th>Due</th><th>State</th><th></th></tr></thead><tbody>${p.milestones.map((m) => `<tr><td>${esc(m.id)} ${esc(m.title)}</td><td>${esc(m.due)}${st.overdue.includes(m.id) ? ` ${pill("overdue", "high")}` : ""}</td><td>${m.confirmedAt ? pill("confirmed", "done") : m.claimedAt ? pill("claimed", "proposed") : pill("open")}</td><td>${m.claimedAt && !m.confirmedAt && canConfirm ? `<button class="btn decide" data-confirm="${esc(m.id)}">Confirm</button>` : ""}</td></tr>`).join("")}</tbody></table>
+        <section class="panel" aria-label="Milestones"><h2>Milestones</h2><div class="tscroll"><table><thead><tr><th>Milestone</th><th>Due</th><th>State</th><th></th></tr></thead><tbody>${p.milestones.map((m) => `<tr><td>${esc(m.id)} ${esc(m.title)}</td><td>${esc(m.due)}${st.overdue.includes(m.id) ? ` ${pill("overdue", "high")}` : ""}</td><td>${m.confirmedAt ? pill("confirmed", "done") : m.claimedAt ? pill("claimed", "proposed") : pill("open")}</td><td>${m.claimedAt && !m.confirmedAt && canConfirm ? `<button class="btn decide" data-confirm="${esc(m.id)}">Confirm</button>` : ""}</td></tr>`).join("")}</tbody></table></div>
           <p class="meta">A claim is what the contractor said in the group. A milestone is done when a supervisor confirms it.</p></section>
         <div class="grid">
           <section class="panel" aria-label="Claims"><h2>Claims from the group · ${d.claims.length}</h2><ul class="list">${d.claims.slice().reverse().map((c) => `<li><div class="row"><b>${esc(c.milestoneId || "general")}</b>${c.confirmed ? pill("confirmed", "done") : pill("claim")}</div><div>${esc(c.text)}</div><div class="meta">${esc(c.by)} · ${time(c.at)}${c.evidence.length ? ` · ${c.evidence.map(esc).join(", ")}` : ""}</div></li>`).join("") || `<li class="empty">No claims yet.</li>`}</ul></section>
@@ -1176,7 +1471,7 @@ const views = {
 
   async procedures() {
     const ps = await api("/api/procedures");
-    view.innerHTML = `<h2>digitised SOPs</h2><h1>Procedures</h1><section class="panel"><table><thead><tr><th>Procedure</th><th>Version</th><th>State</th><th>Steps</th><th>Source</th><th>Review by</th></tr></thead><tbody>${ps.map((p) => `<tr><td><a href="#/procedure/${encodeURIComponent(p.id)}">${esc(p.title)}</a></td><td>v${esc(p.version)}</td><td>${pill(p.state, p.state === "released" ? "done" : p.state === "draft" ? "proposed" : "noted")}</td><td>${esc(p.steps)}</td><td>${p.sourceRef ? `${esc(p.sourceRef.system)} rev ${esc(p.sourceRef.revision)}` : ""}${p.sourceBehind ? ` ${pill("source copy behind", "medium")}` : ""}</td><td>${p.stale_after && p.state === "released" ? `${esc(p.stale_after.slice(0, 10))}${p.stale ? ` ${pill("review due", "high")}` : ""}` : "—"}</td></tr>`).join("")}</tbody></table></section>`;
+    view.innerHTML = `<h2>digitised SOPs</h2><h1>Procedures</h1><section class="panel"><div class="tscroll"><table><thead><tr><th>Procedure</th><th>Version</th><th>State</th><th>Steps</th><th>Source</th><th>Review by</th></tr></thead><tbody>${ps.map((p) => `<tr><td><a href="#/procedure/${encodeURIComponent(p.id)}">${esc(p.title)}</a></td><td>v${esc(p.version)}</td><td>${pill(p.state, p.state === "released" ? "done" : p.state === "draft" ? "proposed" : "noted")}</td><td>${esc(p.steps)}</td><td>${p.sourceRef ? `${esc(p.sourceRef.system)} rev ${esc(p.sourceRef.revision)}` : ""}${p.sourceBehind ? ` ${pill("source copy behind", "medium")}` : ""}</td><td>${p.stale_after && p.state === "released" ? `${esc(p.stale_after.slice(0, 10))}${p.stale ? ` ${pill("review due", "high")}` : ""}` : "—"}</td></tr>`).join("")}</tbody></table></div></section>`;
   },
 
   async procedure(id) {
@@ -1193,7 +1488,7 @@ const views = {
     };
     view.innerHTML = `<h2>procedure</h2><h1>${esc(p.title)} v${esc(p.version)}</h1>
       <p class="sub">${pill(p.state, p.state === "released" ? "done" : "proposed")} · from ${d.document ? link(d.document.id, d.document.title) : esc(p.documentId)}${d.document && d.document.sourceBehind ? ` ${pill("SharePoint copy behind", "medium")}` : ""} · versions: ${d.versions.map((v) => `<a href="#/procedure/${encodeURIComponent(v.id)}">v${esc(v.version)}</a> ${esc(v.state)}`).join(" · ")}${p.stale_after && p.state === "released" ? ` · review by ${esc(p.stale_after.slice(0, 10))}${p.stale ? ` ${pill("review due", "high")}` : ""}` : ""}</p>
-      <section class="panel"><table><thead><tr><th>#</th><th>Step</th><th>Expected</th>${perf ? "<th>Median</th>" : ""}<th>Notes / issues</th></tr></thead><tbody>${p.steps.map(row).join("")}</tbody></table>
+      <section class="panel"><div class="tscroll"><table><thead><tr><th>#</th><th>Step</th><th>Expected</th>${perf ? "<th>Median</th>" : ""}<th>Notes / issues</th></tr></thead><tbody>${p.steps.map(row).join("")}</tbody></table></div>
         ${canEdit ? `<label class="field">Reason for the new version<textarea id="reason" rows="2"></textarea></label><div class="btns"><button class="btn primary" id="propose">Propose the next version</button></div>` : ""}
         ${canRelease ? `<p class="meta">Proposed by ${esc(p.proposedBy)}: ${esc(p.reason)}</p><div class="btns"><button class="btn primary" id="release">Release v${esc(p.version)}</button></div>` : ""}</section>`;
     $("#propose")?.addEventListener("click", async () => {
@@ -1207,7 +1502,9 @@ const views = {
 
   async mywork() {
     const me = state.me;
-    const [perf, notes] = await Promise.all([api(`/api/performance/person/${encodeURIComponent(me.id)}`), api("/api/objects?type=KnowledgeNote")]);
+    const [perf, notes, tells, drafts, wos] = await Promise.all([api(`/api/performance/person/${encodeURIComponent(me.id)}`), api("/api/objects?type=KnowledgeNote"), api("/api/me/notifications").catch(() => []), api("/api/objects?type=Draft").catch(() => []), api("/api/objects?type=WorkOrder").catch(() => [])]);
+    // the Debriefs on my closed jobs, to answer (Phase E ruling 8)
+    const myWos = new Set(wos.filter((w) => w.assigneeId === me.id).map((w) => w.id)), debriefs = drafts.filter((d) => d.kind === "debrief" && d.state === "draft" && myWos.has(d.aboutId));
     const crew = ["supervisor", "engineer", "manager"].includes(me.clearance) ? await api("/api/performance/crew").catch(() => null) : null;
     const mine = notes.filter((n) => n.authorId === me.id);
     const pct = (x) => (x == null ? "—" : `${Math.round(x * 100)}%`);
@@ -1216,14 +1513,21 @@ const views = {
     view.innerHTML = `<h2>my work</h2><h1>My work</h1><p class="sub">Your own numbers, for you first. Your supervisor and the engineers see them too. Nobody sees a ranking.</p>
       <div class="grid console">
         <section class="panel" aria-label="Time per step"><h2>Time per step against the procedure · ${esc(perf.executions)} job(s)</h2>
-          ${done.length ? `<table><thead><tr><th>Step</th><th>Median</th><th>Expected</th><th><span class="sr">Against expected</span></th></tr></thead><tbody>${done.map((s) => `<tr><td><a href="#/procedure/${encodeURIComponent(s.procedureId)}">${esc(s.step)}. ${esc(s.text)}</a></td><td>${num(s.median)} min</td><td>${esc(s.expected)} min</td><td style="min-width:90px">${bar(s)}</td></tr>`).join("")}</tbody></table><p class="meta">The line marks the expected time.</p>` : `<p class="empty">No finished jobs on record yet.</p>`}</section>
+          ${done.length ? `<div class="tscroll"><table><thead><tr><th>Step</th><th>Median</th><th>Expected</th><th><span class="sr">Against expected</span></th></tr></thead><tbody>${done.map((s) => `<tr><td><a href="#/procedure/${encodeURIComponent(s.procedureId)}">${esc(s.step)}. ${esc(s.text)}</a></td><td>${num(s.median)} min</td><td>${esc(s.expected)} min</td><td style="min-width:90px">${bar(s)}</td></tr>`).join("")}</tbody></table></div><p class="meta">The line marks the expected time.</p>` : `<p class="empty">No finished jobs on record yet.</p>`}</section>
         <div class="grid">
           <section class="panel" aria-label="Summary"><h2>Summary</h2><dl class="kv"><dt>Jobs</dt><dd>${esc(perf.executions)}</dd><dt>First time right</dt><dd>${pct(perf.firstTimeRight)}</dd><dt>Issues raised</dt><dd>${esc(perf.issuesRaised)}</dd><dt>Field notes</dt><dd>${esc(perf.notesContributed)}</dd></dl>
             <label class="consent"><input type="checkbox" id="consent" ${me.autoSubmit ? "checked" : ""}> Let the Scribe submit my job cards without asking</label></section>
+          <section class="panel" aria-label="Notifications"><h2>Notifications · ${tells.length}</h2>${notificationsHtml(tells, esc)}</section>
+          ${debriefs.length ? `<section class="panel" aria-label="Debriefs to answer"><h2>Debriefs to answer · ${debriefs.length}</h2>${debriefs.map((d) => `<form data-debrief="${esc(d.id)}"><p><b>${esc(d.title)}</b> <span class="meta">${link(d.aboutId)}</span></p>${String(d.body).split("\n").map((q) => `<label class="field">${esc(q)}<textarea rows="2" maxlength="2000"></textarea></label>`).join("")}<div class="btns"><button class="btn primary" type="submit">Send answers</button></div></form>`).join("")}<p class="meta">Each answer becomes a note for an engineer to verify before anyone else sees it.</p></section>` : ""}
           <section class="panel" aria-label="My field notes"><h2>My field notes · ${mine.length}</h2><ul class="list">${mine.map((n) => `<li>${esc(n.text)}<div class="meta">${link(n.id)} ${n.verified ? pill("verified", "done") : pill("unverified", "medium")}</div></li>`).join("") || `<li class="empty">None yet. Finish a job by chat and answer the last question.</li>`}</ul></section>
-          ${crew ? `<section class="panel" aria-label="Crew rollup"><h2>Crew, by procedure</h2><table><thead><tr><th>Procedure</th><th>Jobs</th><th>First time right</th><th>Long steps</th></tr></thead><tbody>${crew.procedures.map((c) => `<tr><td>${esc(c.title)} v${esc(c.version)}</td><td>${esc(c.executions)}</td><td>${pct(c.firstTimeRight)}</td><td>${c.longSteps.map((s) => `step ${esc(s.step)} (${esc(s.ratio)}x)`).join(", ") || "—"}</td></tr>`).join("")}</tbody></table></section>` : ""}
+          ${crew ? `<section class="panel" aria-label="Crew rollup"><h2>Crew, by procedure</h2><div class="tscroll"><table><thead><tr><th>Procedure</th><th>Jobs</th><th>First time right</th><th>Long steps</th></tr></thead><tbody>${crew.procedures.map((c) => `<tr><td>${esc(c.title)} v${esc(c.version)}</td><td>${esc(c.executions)}</td><td>${pct(c.firstTimeRight)}</td><td>${c.longSteps.map((s) => `step ${esc(s.step)} (${esc(s.ratio)}x)`).join(", ") || "—"}</td></tr>`).join("")}</tbody></table></div></section>` : ""}
         </div>
       </div>`;
+    view.querySelectorAll("[data-debrief]").forEach((f) => f.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const answers = [...f.querySelectorAll("textarea")].map((t) => t.value.trim());
+      try { const r = await api("/api/actions/answer_debrief", { method: "POST", body: { params: { documentId: f.dataset.debrief, answers } } }); toast(`Sent: ${r.decision.objects.length - 1} note(s) for an engineer to verify.`); views.mywork(); } catch (err) { toast(err.message); }
+    }));
     $("#consent").addEventListener("change", async (e) => {
       try { await api("/api/me/consent", { method: "PUT", body: { autoSubmit: e.target.checked } }); state.me.autoSubmit = e.target.checked; toast(e.target.checked ? "The Scribe will submit your job cards." : "The Scribe will ask before submitting."); } catch (err) { toast(err.message); e.target.checked = !e.target.checked; }
     });
@@ -1237,12 +1541,13 @@ const views = {
       <p class="sub">Describe something you do by hand. The studio says whether it is a rule, an agent or a person's job, builds a statement only from what IT lets your role use, replays it on your last 14 days, and starts it in shadow, where it changes nothing until someone else promotes it.</p>
       ${state.llm ? "" : `<p class="meta" id="claude-off">Claude is off: the keyword planner builds a document digester, a watch, a weekly report, a chaser or a supplier tidy-up.</p>`}
       <section class="panel" id="suggested"><h2>Suggested for you</h2><p class="meta">Only you see these. Each comes from your own work in the last 30 days; nothing you view or search is recorded.</p>
-        <ul class="list">${sugs.map((s) => `<li data-sug="${esc(s.id)}"><b>${esc(s.title)}</b><div class="meta">${esc(s.basis)} About ${esc(s.savedMinPerWeek)} min a week.</div>
+        <ul class="list">${sugs.map((s) => `<li data-sug="${esc(s.id)}"><b>${esc(s.title)}</b><div class="meta">${esc(s.basis)}${s.savedMinPerWeek ? ` About ${esc(s.savedMinPerWeek)} min a week.` : ""}</div>
           <details><summary class="meta">Evidence (${s.evidence.length})</summary><p class="meta">${s.evidence.slice(0, 40).map(ev).join(" · ")}</p></details>
-          <div class="btns"><button class="btn primary" data-accept-sug="${esc(s.id)}">${s.statement ? "Accept: open in the studio" : "Accept"}</button><input aria-label="Reason (optional)" placeholder="Reason (optional)" data-dismiss-reason="${esc(s.id)}"><button class="btn" data-dismiss-sug="${esc(s.id)}">Dismiss</button></div></li>`).join("") || `<li class="empty">Nothing to suggest yet.</li>`}</ul></section>
+          ${s.proposal?.steps ? `<details><summary class="meta">The ${s.proposal.steps.length} steps you would propose</summary><ol class="steps">${s.proposal.steps.map((st) => `<li>${esc(st.text)}${st.requires?.permit ? ` ${pill(st.requires.isolation ? "permit and isolation" : "permit", "medium")}` : ""}${st.requires?.reading ? ` ${pill(st.requires.reading.measure, "low")}` : ""}${st.hazard ? ` <span class="meta">Hazard: ${esc(st.hazard)}</span>` : ""}</li>`).join("")}</ol></details>` : ""}
+          <div class="btns"><button class="btn primary" data-accept-sug="${esc(s.id)}">${s.proposal?.action === "propose_agent_release" ? "Propose this change to the agent" : s.proposal ? "Propose it as the next version" : s.statement ? "Accept: open in the studio" : "Accept"}</button><input aria-label="Reason (optional)" placeholder="Reason (optional)" data-dismiss-reason="${esc(s.id)}"><button class="btn" data-dismiss-sug="${esc(s.id)}">Dismiss</button></div></li>`).join("") || `<li class="empty">Nothing to suggest yet.</li>`}</ul></section>
       <section class="panel" id="studio" style="margin-top:14px">
         <h2>1 · Describe it</h2>
-        <label class="field">What do you do by hand?<textarea id="st-text" rows="3" placeholder="When a supplier invoice comes into the accounts inbox, read it, check it against the PO and file it in the right supplier folder."></textarea></label>
+        <label class="field">What do you do by hand?<textarea id="st-text" rows="3" maxlength="2000" placeholder="When a supplier invoice comes into the accounts inbox, read it, check it against the PO and file it in the right supplier folder."></textarea></label>
         <div class="btns"><label class="meta">Example document <select id="st-doc"><option value="">none</option>${docs.map((d) => `<option value="${esc(d.id)}">${esc(d.name)} · ${esc(d.verdict)}</option>`).join("")}</select></label><button class="btn primary" id="st-plan">Plan it</button></div>
         <div id="st-screen"></div><div id="st-read"></div><div id="st-replay"></div><div id="st-start"></div>
       </section>`;
@@ -1295,7 +1600,7 @@ const views = {
         try {
           replayed = await api("/api/studio/replay", { method: "POST", body: { spec: cur.spec } });
           $("#st-replay-out").innerHTML = `<p><b>${replayed.agreed} of ${replayed.cases}</b> agree with what you did · ${replayed.unsure} unsure · ${replayed.caught} caught (duplicates and bank changes) · ${replayed.differed} differ</p>
-            <table class="cells"><thead><tr><th>Document</th><th>Outcome</th><th>It would</th><th>You did</th><th>Why</th></tr></thead><tbody>${replayed.examples.map((x) => `<tr class="${x.outcome === "unsure" ? "amb" : ""}"><td class="mono">${esc(x.name)}</td><td>${pill(x.outcome, x.outcome === "agreed" ? "done" : x.outcome === "caught" ? "agent" : "medium")}</td><td class="meta">${esc(x.path || x.verdict)}</td><td class="meta">${esc(x.personPath || "not filed")}</td><td class="meta">${esc(x.reason || "")}</td></tr>`).join("")}</tbody></table>`;
+            <div class="tscroll"><table class="cells"><thead><tr><th>Document</th><th>Outcome</th><th>It would</th><th>You did</th><th>Why</th></tr></thead><tbody>${replayed.examples.map((x) => `<tr class="${x.outcome === "unsure" ? "amb" : ""}"><td class="mono">${esc(x.name)}</td><td>${pill(x.outcome, x.outcome === "agreed" ? "done" : x.outcome === "caught" ? "agent" : "medium")}</td><td class="meta">${esc(x.path || x.verdict)}</td><td class="meta">${esc(x.personPath || "not filed")}</td><td class="meta">${esc(x.reason || "")}</td></tr>`).join("")}</tbody></table></div>`;
         } catch (err) { toast(err.message); } finally { b.disabled = false; }
       }
       if (b.id === "st-go") {
@@ -1307,6 +1612,7 @@ const views = {
       const b = e.target.closest("[data-accept-sug],[data-dismiss-sug]");
       if (!b) return;
       const id = b.dataset.acceptSug || b.dataset.dismissSug, s = sugs.find((x) => x.id === id);
+      b.disabled = true; // a double click proposes once
       try {
         if (b.dataset.dismissSug) {
           const reason = $("#suggested").querySelector(`[data-dismiss-reason="${CSS.escape(id)}"]`).value.trim();
@@ -1314,14 +1620,21 @@ const views = {
           toast("Dismissed. It will not come back for 30 days.");
           return views.studio();
         }
+        // a CMMS SOP to review (plan A2, ruling 13): accepting it is the person's own proposal of the next version; a retry
+        // after a failed accept only accepts
+        const call = acceptCall(s);
+        if (call?.error) return toast(call.error);
+        const made = call && (proposed[id] ||= await api(`/api/actions/${call.action}`, { method: "POST", body: { params: call.params } }));
         await api("/api/actions/accept_suggestion", { method: "POST", body: { params: { suggestionId: id } } });
+        if (made && call.action === "propose_agent_release") { toast("Draft proposed. The works manager releases it."); location.hash = "#/agents"; return; }
+        if (made) { toast("Draft proposed. The works manager releases it."); location.hash = `#/procedure/${encodeURIComponent(made.decision.objects[0])}`; return; }
         $("#suggested").querySelector(`[data-sug="${CSS.escape(id)}"]`).remove();
         if (!s.statement) return toast("Noted.");
         const r = await api("/api/studio/sentences", { method: "POST", body: { spec: s.statement, sentences: [] } });
         $("#st-text").value = s.title;
         showPlan({ screen: { verdict: "agent", reason: "From your suggestion.", questions: [] }, plan: { template: r.spec.template, spec: r.spec }, sentences: r.sentences, problems: r.problems });
         studio.scrollIntoView({ behavior: "smooth" });
-      } catch (err) { toast(err.message); }
+      } catch (err) { toast(err.message); } finally { b.disabled = false; }
     });
   },
 
@@ -1330,12 +1643,12 @@ const views = {
     const cat = await api("/api/catalogue"), lvls = ["read", "draft", "notify", "propose", "act"];
     view.innerHTML = `<h2>what agents may touch</h2><h1>IT catalogue</h1>
       <p class="sub">${cat.canEdit ? "You are an IT administrator: you set which roles may use each connector, the most an agent may do with it, and sign lines off for a role." : "Read only: IT administrators change the catalogue."} A studio agent never does more than its builder's role allows here.</p>
-      ${cat.connectors.map((c) => `<section class="panel" style="margin-bottom:12px"><h2>${esc(c.kind)}</h2><table><thead><tr><th>Operation</th><th>Action</th><th>Roles</th><th>Most an agent may do</th><th>IT sign-off</th></tr></thead><tbody>
+      ${cat.connectors.map((c) => `<section class="panel" style="margin-bottom:12px"><h2>${esc(c.kind)}</h2><div class="tscroll"><table><thead><tr><th>Operation</th><th>Action</th><th>Roles</th><th>Most an agent may do</th><th>IT sign-off</th></tr></thead><tbody>
         ${c.lines.map((l) => `<tr><td class="mono">${esc(l.op)}</td><td class="mono">${esc(l.action || "—")}</td>
           <td>${cat.canEdit ? `<input class="mono" data-roles="${esc(c.kind)}|${esc(l.op)}" value="${esc(l.roles.join(", "))}" aria-label="Roles for ${esc(c.kind)} ${esc(l.op)}">` : esc(l.roles.join(", "))}</td>
           <td>${cat.canEdit ? `<select data-max="${esc(c.kind)}|${esc(l.op)}">${lvls.map((x) => `<option ${x === l.maxLevel ? "selected" : ""}>${x}</option>`).join("")}</select>` : esc(l.maxLevel)}</td>
           <td>${l.itSignOff ? l.roles.filter((r) => r !== "*").map((r) => (l.signedOff || {})[r] ? `<div class="meta">${esc(r)}: signed off by ${esc(l.signedOff[r].by)} ${time(l.signedOff[r].at)}</div>` : cat.canEdit ? `<button class="btn" data-signoff="${esc(c.kind)}|${esc(l.op)}|${esc(r)}">Sign off for ${esc(r)}</button>` : `<div class="meta">${esc(r)}: ${pill("needs IT approval", "medium")}</div>`).join("") : `<span class="meta">not needed</span>`}</td></tr>`).join("")}
-      </tbody></table>${cat.canEdit ? `<div class="btns"><button class="btn" data-save-con="${esc(c.kind)}">Save ${esc(c.kind)}</button></div>` : ""}</section>`).join("")}`;
+      </tbody></table></div>${cat.canEdit ? `<div class="btns"><button class="btn" data-save-con="${esc(c.kind)}">Save ${esc(c.kind)}</button></div>` : ""}</section>`).join("")}`;
     view.querySelectorAll("[data-signoff]").forEach((b) => b.addEventListener("click", async () => {
       const [kind, op, role] = b.dataset.signoff.split("|");
       try { await api("/api/actions/sign_off_catalogue_line", { method: "POST", body: { params: { kind, op, role } } }); toast(`${kind} ${op} signed off for ${role}.`); views.catalogue(); } catch (e) { toast(e.message); }
@@ -1359,7 +1672,7 @@ const views = {
     if (!id) {
       const ds = await api("/api/intakes");
       view.innerHTML = `<h2>documents the digester read</h2><h1>Documents</h1><p class="sub">Only the agent's builder and its approver see these. Unsure fields are reviewed beside the document.</p>
-        <section class="panel"><table><thead><tr><th>Document</th><th>Supplier</th><th>Total</th><th>Verdict</th><th>Issues</th><th>Received</th></tr></thead><tbody>${ds.map((d) => `<tr><td><a href="#/intakes/${encodeURIComponent(d.id)}"><b>${esc(d.name)}</b></a></td><td>${esc(d.supplier || "unreadable")}</td><td class="val">${d.total == null ? "?" : num(d.total)}</td><td>${pill(d.verdict, d.verdict === "file" ? "done" : d.verdict === "person" ? "high" : "medium")} <span class="meta">${esc(d.state)}</span></td><td class="meta">${esc(d.issues.join(", "))}</td><td class="meta">${time(d.receivedAt)}</td></tr>`).join("") || `<tr><td colspan="6" class="empty">No documents yet.</td></tr>`}</tbody></table></section>`;
+        <section class="panel"><div class="tscroll"><table><thead><tr><th>Document</th><th>Supplier</th><th>Total</th><th>Verdict</th><th>Issues</th><th>Received</th></tr></thead><tbody>${ds.map((d) => `<tr><td><a href="#/intakes/${encodeURIComponent(d.id)}"><b>${esc(d.name)}</b></a></td><td>${esc(d.supplier || "unreadable")}</td><td class="val">${d.total == null ? "?" : num(d.total)}</td><td>${pill(d.verdict, d.verdict === "file" ? "done" : d.verdict === "person" ? "high" : "medium")} <span class="meta">${esc(d.state)}</span></td><td class="meta">${esc(d.issues.join(", "))}</td><td class="meta">${time(d.receivedAt)}</td></tr>`).join("") || `<tr><td colspan="6" class="empty">No documents yet.</td></tr>`}</tbody></table></div></section>`;
       return;
     }
     const d = await api(`/api/intakes/${encodeURIComponent(id)}`), open = d.state === "digested";
@@ -1370,10 +1683,10 @@ const views = {
     view.innerHTML = `<div id="intake"><div class="row"><div><h2>${esc(d.id)} · ${esc(d.state)}</h2><h1>${esc(d.preview.name)}</h1></div><div class="btns"><a class="btn" href="#/intakes">All documents</a></div></div>
       <p class="sub">${pill(d.verdict, d.verdict === "file" ? "done" : d.verdict === "person" ? "high" : "medium")} ${d.match.issues.map((i) => esc(i.detail)).join(" · ") || "Matches its PO and goods receipt."} ${d.verdict === "file" ? `Files to <span class="mono">${esc(d.destination.path)}</span>.` : ""}</p>
       <div class="grid console intake-grid"><section class="panel"><h2>The document · ${esc(d.preview.quality || "")}</h2><pre class="docpage">${page}</pre></section>
-      <section class="panel"><h2>Fields</h2><table class="cells"><thead><tr><th>Field</th><th>Grade</th><th>Value</th><th>Reasoning</th><th></th></tr></thead><tbody>
+      <section class="panel"><h2>Fields</h2><div class="tscroll"><table class="cells"><thead><tr><th>Field</th><th>Grade</th><th>Value</th><th>Reasoning</th><th></th></tr></thead><tbody>
         ${[...d.cells].sort((a, b) => order[a.grade] - order[b.grade]).map((c) => `<tr class="${c.grade === "AMBIGUOUS" ? "amb" : c.grade === "INFERRED" ? "inf" : ""}"><td class="mono">${esc(c.key)}</td><td>${pill(c.grade, c.grade === "AMBIGUOUS" ? "medium" : c.grade === "INFERRED" ? "agent" : "low")}</td><td class="mono cv">${esc(val(c.value)).slice(0, 120)}</td><td class="why meta">${esc(c.reasoning)}</td>
           <td>${c.reviewed ? `<span class="meta">${esc(c.reviewed.by)} ${time(c.reviewed.at)}</span>` : open && c.grade !== "EXTRACTED" ? `<div class="btns"><button class="btn" data-ok="${esc(c.key)}">Accept</button><button class="btn" data-fix="${esc(c.key)}">Correct</button></div>` : ""}</td></tr>`).join("")}
-      </tbody></table></section></div></div>`;
+      </tbody></table></div></section></div></div>`;
     const review = async (mark) => { try { await api("/api/actions/review_intake_cells", { method: "POST", body: { params: { intakeId: id, marks: [mark] } } }); views.intakes(id); } catch (e) { toast(e.message); } };
     $("#intake").addEventListener("click", (e) => {
       const b = e.target.closest("button");
@@ -1391,7 +1704,7 @@ const views = {
   async audit() {
     const a = await api("/api/audit");
     view.innerHTML = `<h2>every action, chained</h2><h1>Audit log</h1><p class="sub">Hash chain ${a.verified ? pill("verified", "done") : pill("broken", "gap")}</p>
-      <section class="panel" style="overflow-x:auto"><table><thead><tr><th>#</th><th>Actor</th><th>Action</th><th>Outcome</th><th>Ref</th><th>Hash</th></tr></thead><tbody>${a.entries.map((e) => `<tr><td class="val">${e.seq}</td><td>${esc(e.actor)} <span class="meta">${esc(e.actorKind || "")}</span></td><td class="mono">${esc(e.action)}</td><td>${pill(e.outcome || "done")}${e.reason ? `<div class="meta">${esc(e.reason)}</div>` : ""}</td><td>${e.ref ? link(e.ref) : ""}</td><td class="meta">${esc(e.hash)}</td></tr>`).join("")}</tbody></table></section>`;
+      <section class="panel"><div class="tscroll"><table><thead><tr><th>#</th><th>Actor</th><th>Action</th><th>Outcome</th><th>Ref</th><th>Hash</th></tr></thead><tbody>${a.entries.map((e) => `<tr><td class="val">${e.seq}</td><td>${esc(e.actor)} <span class="meta">${esc(e.actorKind || "")}</span></td><td class="mono">${esc(e.action)}</td><td>${pill(e.outcome || "done")}${e.reason ? `<div class="meta">${esc(e.reason)}</div>` : ""}</td><td>${e.ref ? link(e.ref) : ""}</td><td class="meta">${esc(e.hash)}</td></tr>`).join("")}</tbody></table></div></section>`;
   }
 };
 
@@ -1400,32 +1713,47 @@ const views = {
 const SECTIONS = [
   { nav: "ask", tabs: [], also: ["ask", "chat"] },
   { nav: "console", tabs: [], also: ["console"] },
-  { nav: "plant", tabs: [["plant", "Plant"], ["map", "Site"], ["region", "Region"], ["assets", "Assets"]], also: ["plantmodels", "asset"] },
+  { nav: "plant", tabs: [["plant", "Plant"], ["map", "Site"], ["region", "Region"], ["assets", "Assets"]], also: ["plantmodels", "asset", "board"] },
   { nav: "work", tabs: [["mywork", "Mine"], ["work", "Work orders and issues"], ["proposals", "Approvals"], ["procedures", "Procedures"]], also: ["issues", "procedure"] },
   { nav: "projects", tabs: [], also: ["projects", "project"] },
   { nav: "records", tabs: [["intakes", "Documents"], ["knowledge", "Knowledge"], ["compliance", "Compliance"], ["ontology", "Ontology"]], also: ["search", "object"] },
   { nav: "agents", tabs: [["agents", "Agents"], ["studio", "Studio"], ["catalogue", "Permissions"], ["audit", "Audit log"]], also: ["run", "rca"] }
 ];
 const sectionOf = (name) => SECTIONS.find((x) => x.tabs.some(([r]) => r === name) || x.also.includes(name));
-async function route() {
-  const [, name = "console", arg] = location.hash.match(/^#\/([^/]+)\/?(.*)$/) || [];
-  const sec = sectionOf(name), sub = $("#subnav");
-  document.querySelectorAll("[data-nav]").forEach((a) => { const on = a.dataset.nav === sec?.nav; a.classList.toggle("active", on); if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
+// light a menu item and show its section's tabs
+function lightNav(nav, name) {
+  const sec = SECTIONS.find((x) => x.nav === nav), sub = $("#subnav");
+  document.querySelectorAll("[data-nav]").forEach((a) => { const on = a.dataset.nav === nav; a.classList.toggle("active", on); if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
   sub.hidden = !sec?.tabs.length;
   sub.innerHTML = sec?.tabs.map(([r, label]) => `<a href="#/${r}"${r === name ? ' aria-current="page"' : ""}>${esc(label)}</a>`).join("") || "";
+}
+async function route() {
+  const [, name = "console", arg] = location.hash.match(/^#\/([^/]+)\/?(.*)$/) || [];
+  lightNav(sectionOf(name)?.nav, name);
   if (name !== "asset") { state.twin?.dispose(); state.twin = null; state.copilot = null; }
   if (name !== "plant") { state.plant?.dispose(); state.plant = null; state.bloom?.dispose(); state.bloom = null; }
+  if (name !== "board") { state.board?.dispose(); state.board = null; }
   if (name !== "region") { state.region?.dispose(); state.region = null; state.regionRefresh = null; }
   const fn = views[name];
   if (!fn) { view.innerHTML = `<h1>Not found</h1>`; return; }
-  try { await fn(arg ? decodeURIComponent(arg) : undefined); } catch (e) { view.innerHTML = `<h1>${e.status === 404 ? "Not found, or not visible to you" : "Something went wrong"}</h1><p class="sub">${esc(e.message)}</p>`; }
+  try { await fn(arg ? decodeURIComponent(arg) : undefined); } catch (e) { view.innerHTML = `<h1>${e.offline ? "Offline" : e.status === 404 ? "Not found, or not visible to you" : "Something went wrong"}</h1><p class="sub">${esc(e.message)}</p>`; }
   view.focus({ preventScroll: true });
 }
+const scopeKept = {}; // agent -> the scope its last Run from this page used
 document.addEventListener("click", async (e) => {
   const b = e.target.closest("[data-run]");
   if (!b) return;
   b.disabled = true;
-  try { const r = await api(`/api/agents/${encodeURIComponent(b.dataset.run)}/run`, { method: "POST", body: {} }); toast(`${r.agent}: ${r.status}, ${r.outputs.length} output(s).`); route(); } catch (err) { toast(err.message); } finally { b.disabled = false; }
+  // an agent that needs an alert or a work order runs on the one picked beside its button
+  const sel = document.querySelector(`[data-scope-for="${CSS.escape(b.dataset.run)}"]`), scope = sel ? { [sel.dataset.scopeKey]: sel.value } : undefined;
+  if (sel) scopeKept[b.dataset.run] = sel.value; // the re-render after the run shows the scope it used (D-4)
+  try {
+    const r = await api(`/api/agents/${encodeURIComponent(b.dataset.run)}/run`, { method: "POST", body: scope ? { scope } : {} });
+    const n = Array.isArray(r.outputs) ? r.outputs.length : r.outputs;
+    await route();
+    // a link to the new run (a studio agent's log is its builder's, so none then)
+    toast(`${r.agent}: ${r.status}, ${n} output(s).${r.note ? ` ${r.note}` : ` Open ${r.id}.`}`, r.note ? null : `#/run/${r.id}`);
+  } catch (err) { toast(err.message); } finally { b.disabled = false; }
 });
 document.addEventListener("click", async (e) => {
   const b = e.target.closest("[data-rca]");
@@ -1433,44 +1761,144 @@ document.addEventListener("click", async (e) => {
   b.disabled = true;
   try { const d = await api("/api/rca", { method: "POST", body: { targetId: b.dataset.rca } }); location.hash = `#/rca/${encodeURIComponent(d.id)}`; } catch (err) { toast(err.message); b.disabled = false; }
 });
+// what prefill in src/boards.mjs refuses as a board's origin
+const NO_CANVAS = ["Board", "Decision", "Proposal", "BoardComment", "Answer", "ProjectSnapshot", "Person", "Competency", "Presence", "Participant", "Channel", "Message", "Execution", "Feedback"];
+// Open on canvas: a board pre-filled from the object (or blank), then open it
+async function openCanvas(originId) {
+  try { const b = await api("/api/boards", { method: "POST", body: originId ? { originId } : {} }); location.hash = `#/board/${encodeURIComponent(b.id)}`; } catch (err) { toast(err.message); }
+}
+document.addEventListener("click", (e) => { const b = e.target.closest("[data-canvas]"); if (b) openCanvas(b.dataset.canvas); });
 $("#cmd").addEventListener("submit", async (e) => {
   e.preventDefault();
   const q = $("#cmd-input").value.trim();
   if (!q) return;
   const run = q.match(/^run\s+(.+)$/i);
   if (run) { try { const r = await api(`/api/agents/${encodeURIComponent(run[1])}/run`, { method: "POST", body: {} }); location.hash = `#/run/${r.id}`; } catch (err) { toast(err.message); } return; }
-  if (q.includes("?")) { location.hash = `#/ask/${encodeURIComponent(q)}`; return; }
+  if (q.includes("?")) { state.askNow = q; location.hash = `#/ask/${encodeURIComponent(q)}`; return; }
   location.hash = `#/search/${encodeURIComponent(q)}`;
 });
+// type-ahead (Phase D ruling 12): an ARIA combobox over the objects I may see, through the board's debounced search
+const cmdIn = $("#cmd-input"), cmdOpts = $("#cmd-opts");
+let sugg = [], suggAt = -1;
+const closeSugg = () => { sugg = []; suggAt = -1; cmdOpts.hidden = true; cmdOpts.innerHTML = ""; cmdIn.setAttribute("aria-expanded", "false"); cmdIn.removeAttribute("aria-activedescendant"); };
+const markSugg = (i) => {
+  suggAt = i;
+  cmdOpts.querySelectorAll("[role=option]").forEach((o, k) => o.setAttribute("aria-selected", String(k === i)));
+  if (i >= 0) cmdIn.setAttribute("aria-activedescendant", `cmd-opt-${i}`); else cmdIn.removeAttribute("aria-activedescendant");
+};
+const goSugg = (o) => { closeSugg(); location.hash = o.type === "Asset" ? `#/asset/${encodeURIComponent(o.id)}` : `#/object/${encodeURIComponent(o.id)}`; };
+import("/board.js").then(({ typeAhead, searchRowHtml }) => typeAhead(cmdIn, (q) => (q.length >= 2 && !q.includes("?") && !/^runs/i.test(q) ? api(`/api/objects?q=${encodeURIComponent(q)}`).then((l) => l.slice(0, 8), () => []) : []), (list) => {
+  if (document.activeElement !== cmdIn) return;
+  sugg = list; suggAt = -1;
+  if (!list.length) return closeSugg();
+  cmdOpts.innerHTML = list.map((o, i) => `<li role="option" id="cmd-opt-${i}" aria-selected="false" class="srow">${searchRowHtml(o, esc)}</li>`).join("");
+  cmdOpts.hidden = false; cmdIn.setAttribute("aria-expanded", "true");
+}));
+cmdIn.addEventListener("keydown", (e) => {
+  if (cmdOpts.hidden) return;
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); markSugg((suggAt + (e.key === "ArrowDown" ? 1 : sugg.length - 1 + (suggAt < 0 ? 1 : 0))) % sugg.length); }
+  else if (e.key === "Enter" && suggAt >= 0) { e.preventDefault(); goSugg(sugg[suggAt]); }
+  else if (e.key === "Escape") { e.preventDefault(); closeSugg(); }
+});
+cmdIn.addEventListener("blur", () => setTimeout(() => { if (document.activeElement !== cmdIn) closeSugg(); }, 150));
+cmdOpts.addEventListener("pointerdown", (e) => { const o = e.target.closest("[role=option]"); if (o) { e.preventDefault(); goSugg(sugg[Number(o.id.slice(8))]); } });
+$("#cmd").addEventListener("submit", closeSugg);
 document.addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); $("#cmd-input").focus(); } });
 
 async function boot() {
-  const people = await fetch("/api/people", { headers: { "x-acting-user": "P-001" } }).then((r) => r.json());
+  navigator.serviceWorker?.register("/sw.js").catch(() => {}); // the app's own files, for loading offline (Phase D ruling 13)
+  // offline: the people list from my pack, else just me
+  const people = await fetch("/api/people", { headers: { "x-acting-user": "P-001" } }).then((r) => r.json()).catch(() => api("/api/people")).catch(() => [{ id: state.user, role: "offline", clearance: "?" }]);
   const sel = $("#role");
   sel.innerHTML = people.map((p) => `<option value="${esc(p.id)}" ${p.id === state.user ? "selected" : ""}>${esc(p.id)} · ${esc(p.role.replace(/_/g, " "))} (${esc(p.clearance)})</option>`).join("");
-  sel.addEventListener("change", () => { state.user = sel.value; store.set("wwos.user", sel.value); connect(); loadMe().then(route); });
+  sel.addEventListener("change", () => { state.board?.dispose(); state.board = null; state.user = sel.value; state.me = null; store.set("wwos.user", sel.value); closeBell(); drawNet(); connect(); loadMe().then(() => { off.sync(); return route(); }); });
+  addEventListener("online", () => off.sync());
+  $("#netbadge").addEventListener("click", () => { if ($("#bellpop").hidden) $("#bell").click(); });
   await loadMe();
   connect();
   window.addEventListener("hashchange", route);
   route();
+  drawNet(); off.sync();
 }
 async function loadMe() {
-  try { state.me = await api("/api/me"); } catch { state.user = "P-001"; state.me = await api("/api/me"); }
-  const c = await api("/api/console");
+  try { state.me = await api("/api/me"); } catch (e) {
+    // offline with no pack: who I was, as far as this browser knows; the server decides everything once back
+    if (e.offline) state.me = { id: state.user, name: state.user, role: "", clearance: "technician" };
+    else { state.user = "P-001"; state.me = await api("/api/me"); }
+  }
+  store.set("wwos.signedIn", state.me.signedIn || "");
+  const c = await api("/api/console").catch(() => null);
+  if (!c) return bell();
   $("#clock").textContent = new Date(c.clock).toISOString().slice(0, 16).replace("T", " ") + " plant";
   const chip = $("#llm-chip");
-  chip.textContent = c.llm ? "Claude on" : "deterministic agents";
+  chip.textContent = c.llm ? "Claude on" : c.siteAgent ? "Site Agent: Claude · agents deterministic" : "deterministic agents";
   chip.classList.toggle("on", c.llm);
   state.llm = !!c.llm;
-  $("#prop-count").textContent = c.proposals.length || "";
+  $("#prop-count").textContent = c.proposals.filter((p) => p.canResolve).length + (c.agentDrafts || 0) || ""; // only what this person can answer or release
+  bell();
 }
-let es, pending;
+// ---- the bell (Phase D ruling 5): my notifications newer than its last opening, per person; no menu item ----
+async function bell() {
+  const who = state.user, list = await api("/api/me/notifications").catch(() => []);
+  if (who !== state.user) return list; // switched meanwhile: the next person's own call draws it
+  const n = unreadCount(list, store.get(`wwos.seen.${state.user}`, ""));
+  $("#bell-n").textContent = n || "";
+  $("#bell").setAttribute("aria-label", n ? `Notifications, ${n} new` : "Notifications");
+  if (!$("#bellpop").hidden) $("#bellpop").innerHTML = `<h2>Notifications</h2>${notificationsHtml(list.slice(0, 20), esc)}${offlineHtml()}`;
+  return list;
+}
+// The bell panel's offline part (Phase D rulings 15-16): what didn't sync, my pack, and Work offline
+function offlineHtml() {
+  const s = off.state();
+  return `${s.refused.length ? `<h2>Not synced</h2><ul class="list">${s.refused.map((r, i) => `<li>${esc({ complete_step: `Step ${r.params.step} done`, add_knowledge_note: "Field note" }[r.action] || r.action)} · ${esc(time(r.at))}<div class="meta" style="color:var(--amber)">${esc(r.reason)}</div><button class="linkbtn" type="button" data-dismiss="${i}">Dismiss</button></li>`).join("")}</ul>` : ""}
+    <h2>Offline</h2><p class="meta">${s.pack ? `Offline pack: board ${esc(s.pack.boardId)}, taken ${esc(time(s.pack.at))}. Your reads are kept in it while it is on.` : "No offline pack. Open a job's board and press Take offline."}${s.queued ? ` ${s.queued} change(s) waiting to sync.` : ""}</p>
+    <label class="consent"><input type="checkbox" id="workoff" ${s.forced ? "checked" : ""}> Work offline</label>${s.pack ? ` <button class="btn" type="button" data-drop>Drop offline pack</button>` : ""}`;
+}
+$("#bellpop").addEventListener("click", async (e) => {
+  const d = e.target.closest("[data-dismiss]");
+  if (d) { off.dismiss(Number(d.dataset.dismiss)); bell(); }
+  if (e.target.closest("[data-drop]")) { await off.drop(); toast("Offline pack dropped."); bell(); }
+});
+$("#bellpop").addEventListener("change", (e) => { if (e.target.id === "workoff") off.workOffline(e.target.checked); });
+// The badge (ruling 15): offline, changes waiting, or a refusal to read
+function drawNet() {
+  const s = off.state(), b = $("#netbadge");
+  b.hidden = !s.offline && !s.queued && !s.refused.length;
+  b.textContent = [s.offline ? "Offline" : null, s.queued ? `${s.queued} queued` : null, s.refused.length ? `${s.refused.length} not synced` : null].filter(Boolean).join(" · ");
+  if (!$("#bellpop").hidden) bell();
+}
+// a replay finished (ruling 16): said, and a refusal stays in the bell panel until dismissed
+function synced({ synced: n, refused }) {
+  if (refused.length) toast(`${n ? `${n} synced. ` : ""}Not synced: ${refused[0].reason}${refused.length > 1 ? ` (and ${refused.length - 1} more, in the bell)` : ""}`);
+  else toast(`${n} offline change(s) synced.`);
+  if (location.hash.startsWith("#/board/")) route();
+}
+function closeBell() { const pop = $("#bellpop"); pop.hidden = true; pop.innerHTML = ""; $("#bell").setAttribute("aria-expanded", "false"); }
+$("#bell").addEventListener("click", async () => {
+  if (!$("#bellpop").hidden) return closeBell();
+  $("#bellpop").hidden = false; $("#bell").setAttribute("aria-expanded", "true");
+  const list = await bell();
+  if (list[0]) store.set(`wwos.seen.${state.user}`, list[0].at);
+  $("#bell-n").textContent = ""; $("#bell").setAttribute("aria-label", "Notifications");
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#bellpop").hidden) { closeBell(); $("#bell").focus(); } });
+document.addEventListener("click", (e) => { if (!$("#bellpop").hidden && !e.target.closest("#bellpop, #bell")) closeBell(); });
+window.addEventListener("hashchange", closeBell);
+let es, pending, propsDirty = false;
+const toasted = new Set();
 function connect() {
+  // notifications already on record when the stream opens are old news
+  api("/api/me/notifications").then((l) => l.forEach((n) => toasted.add(n.id)), () => {});
   es?.close();
   es = new EventSource(`/api/events?as=${encodeURIComponent(state.user)}`);
   es.onmessage = (m) => {
     const e = JSON.parse(m.data);
+    state.board?.onEvent(e);
+    // a notification addressed to me (the stream carries only those I may see): toast it when it is my newest
+    // once per notification: a board raise re-upserts old ones, which must not toast again
+    if (e.kind === "ontology.upsert" && e.type === "Notification" && !toasted.has(e.id)) api("/api/me/notifications").then((l) => { if (l[0]?.id === e.id && !toasted.has(e.id)) { toasted.add(e.id); toast(l[0].message, noteHref(l[0])); bell(); } }, () => {});
     if (e.kind === "clock") $("#clock").textContent = e.clock.slice(0, 16).replace("T", " ") + " plant";
+    propsDirty ||= ["Proposal", "AgentRelease"].includes(e.type); // the badge re-reads proposals only after one changed, never on a clock tick (U3)
     clearTimeout(pending);
     // refresh live views only; forms on other views are left alone
     pending = setTimeout(async () => {
@@ -1480,7 +1908,7 @@ function connect() {
       if (live.includes(name) && !typing) views[name](arg ? decodeURIComponent(arg) : undefined);
       if (name === "plant" && state.plant) views.refreshPlant().catch(() => {});
       if (name === "region" && state.region) views.refreshRegion().catch(() => {});
-      try { const c = await api("/api/proposals?state=open"); $("#prop-count").textContent = c.length || ""; } catch {}
+      if (propsDirty) { propsDirty = false; try { const c = await api("/api/console"); $("#prop-count").textContent = c.proposals.filter((p) => p.canResolve).length + (c.agentDrafts || 0) || ""; } catch {} }
     }, 1500);
   };
 }

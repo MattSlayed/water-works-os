@@ -5,28 +5,99 @@ Private test deployment in project `se-project-49281`, region `africa-south1`. S
 ## What it is
 
 - Synthetic data and the in-memory graph only. Timebase stays on this machine, so `WWOS_KG_BACKEND` isn't set.
-- No API key, so agents give deterministic answers.
-- Anonymous requests get 403. Project owners can reach it after signing in with Google.
-- Scales to zero. **Everything changed at runtime is lost when the instance stops**, including approvals.
+- Claude runs through Anthropic's first-party API (`LLM_PROVIDER=anthropic`). Its key is in Secret Manager (`anthropic-api-key`), mounted as `ANTHROPIC_API_KEY`, and only the `wateros-run` service account may read it. Vertex AI has no Claude quota on this project yet (the requests of 20 Aug 2026 were denied); see "Claude's API key" for the switch. Until `front-door.sh` has run, agents give deterministic answers.
+- People sign in with Google through IAP. Only the addresses in `IAP_USERS` get in. Anonymous requests never reach the app.
+- Scales to zero, and keeps what people and agents changed across restarts and redeploys (see "Saved state").
 - `.gcloudignore` is an allowlist. `data/geo/` stays on this machine. The anatomy figures in `web/figures/` are uploaded, in their blueprint colours, except CHL-A and CHL-B: sync refuses a zone above technician clearance.
 
-`x-acting-user` is still trusted as sent. Anyone with access can act as any person. Real sign-in must replace it before real people or data go in.
+Operators (`WWOS_OPERATORS`) are demo operators: each signed-in address may act as any persona (`email=*`). Per-person limits come later, with real users.
+
+## Saved state
+
+`WWOS_STATE_FILE` names one JSON file (`src/state.mjs`). It holds what changed after the seed: objects and links, the hash-chained audit log, the agent runs, autonomy settings, the id counters and the plant clock. The server writes it every 30 s and on SIGTERM, which Cloud Run sends before stopping an instance. A start lays the file over a fresh seed, so a redeploy's seed fixes still show, except on objects someone has changed.
+
+- **Where.** Bucket `gs://se-project-49281-water-works-os-state` (`STATE_BUCKET`), in `africa-south1`, mounted at `/state`. Only `wateros-run` may write it. Soft delete keeps overwritten snapshots for 7 days.
+- **Limits.**
+  - A crash, as opposed to a normal stop, loses up to 30 s.
+  - Undo is not available for a decision made before a restart.
+  - Copilot chat sessions, "Mark seen" and muster start empty.
+  - `--max-instances 1` must stay: a second instance would overwrite the first's saves.
+- **Start over.** Delete the object, then restart: `gcloud storage rm gs://se-project-49281-water-works-os-state/wateros-state.json`.
+- **Roll back a bad save.** `gcloud storage ls --soft-deleted gs://se-project-49281-water-works-os-state/`, then `gcloud storage restore` the generation you want.
+- **Locally.** Unset, as before, every start is fresh. `WWOS_STATE_FILE=state.json npm start` keeps state between runs.
 
 ## Open it
 
-```
-gcloud run services proxy water-works-os --region africa-south1 --project se-project-49281 --port 8835
-```
+Browse to https://water-works-os-426022356353.africa-south1.run.app and sign in with Google. IAP checks the address against `IAP_USERS`, and the app checks IAP's signed token again.
 
-Then browse to http://localhost:8835.
+## Set up and redeploy
 
-## Redeploy
+Every project-specific value lives in `deploy/gcp/front-door.env` (the parameters are listed in `front-door.env.example`). One script does it all: APIs, the `wateros-run` service account with access to Claude (the key's secret, or `roles/aiplatform.user` for Vertex), IAP's custom OAuth client when the project has no organisation (see below), the deploy with `--iap --no-allow-unauthenticated`, who may sign in, a monthly budget with alerts at 50%, 90% and 100%, and an uptime check with an email alert.
 
 ```
-gcloud run deploy water-works-os --project se-project-49281 --source . --region africa-south1 --no-allow-unauthenticated --memory 1Gi --cpu 1 --min-instances 0 --max-instances 1 --set-env-vars WWOS_HOST=0.0.0.0
+DRY_RUN=1 bash deploy/gcp/front-door.sh    # prints each gcloud command, runs none
+bash deploy/gcp/front-door.sh              # does it; safe to run again
 ```
 
-Before each deploy, check what will leave the machine with `gcloud meta list-files-for-upload`.
+`VERTEX_REGION=global` and `LLM_MODEL=claude-opus-5-5` were confirmed in Model Garden on 2026-11-07; Claude Opus 5.5 is served from the global endpoint only. The script uses `--source .`, so it redeploys the code too.
+
+What a re-run does not change:
+- **The budget and the alert email.** A budget or email channel that already exists is left as it is, so a new `BUDGET_USD`, `BUDGET_CURRENCY` or `ALERT_EMAIL` has no effect on it. Edit them in the Console: Billing → Budgets & alerts, and Monitoring → Alerting → Edit notification channels. `BUDGET_CURRENCY` must be the billing account's currency (a South African company account may be ZAR).
+- **Who may sign in, when someone leaves `IAP_USERS`.** The script only adds IAP bindings. Remove the old one by hand:
+
+  ```
+  gcloud iap web remove-iam-policy-binding --project se-project-49281 --resource-type=cloud-run --service=water-works-os --region=africa-south1 --member=user:EMAIL --role=roles/iap.httpsResourceAccessor
+  ```
+
+  Until then IAP still lets that address in. After the re-run the app refuses it anyway, because the address is no longer in `WWOS_OPERATORS`, but the static app shell and figures still load.
+
+Before each deploy, check what will leave the machine with `gcloud meta list-files-for-upload`. `deploy/` is not in the allowlist, so it stays here.
+
+## Claude's API key
+
+**First run.** The script reads the key only from `ANTHROPIC_API_KEY` in your shell, never from a file. It reads it only while the secret has no version yet. Copy it from `.env` into the same shell without printing it. The line in `.env` must be `ANTHROPIC_API_KEY=sk-...`, without quotes.
+
+```
+export ANTHROPIC_API_KEY=$(sed -n 's/^ANTHROPIC_API_KEY=//p' .env | tr -d '\r')
+DRY_RUN=1 bash deploy/gcp/front-door.sh    # a dry run cannot see the secret's versions, so it wants the key too
+bash deploy/gcp/front-door.sh
+```
+
+The key reaches Secret Manager on gcloud's standard input. It never appears in the output, in a dry run, or in a `bash -x` trace. Later runs find the secret's version and need no key.
+
+**Rotate it.** Export the new key the same way, then add a version and redeploy, so a fresh instance reads `:latest`:
+
+```
+printf %s "$ANTHROPIC_API_KEY" | gcloud secrets versions add anthropic-api-key --data-file=- --project se-project-49281
+bash deploy/gcp/front-door.sh
+gcloud secrets versions list anthropic-api-key --project se-project-49281      # then disable the old one:
+gcloud secrets versions disable OLD_VERSION --secret anthropic-api-key --project se-project-49281
+```
+
+**Spend.** The GCP budget (`BUDGET_USD`) does not see Anthropic's bill, so set a monthly spend limit in the [Anthropic Console](https://console.anthropic.com/settings/limits) as well.
+
+**Switch to Vertex AI** once Claude quota is granted: set `LLM_PROVIDER=vertex` in `front-door.env` and run the script again. It grants `roles/aiplatform.user`, sets the Vertex variables, and redeploys with `--clear-secrets`, so the key is no longer mounted. The secret itself stays until you delete it (`gcloud secrets delete anthropic-api-key --project se-project-49281`). To switch back, set `LLM_PROVIDER=anthropic`. The script then grants no Vertex role, but it does not revoke one granted earlier.
+
+## IAP sign-in without an organisation
+
+`se-project-49281` has no organisation: `gcloud projects get-ancestors se-project-49281` lists only the project. IAP's Google-managed OAuth client admits only users inside an organisation, so without a custom OAuth client neither address in `IAP_USERS` can sign in. A project inside an organisation needs this too if any `IAP_USERS` address is outside it, such as a Gmail address.
+
+Creating the client is a one-time step, done by hand in the Console; it cannot be scripted. In the project's [Google Auth Platform](https://console.cloud.google.com/auth/overview):
+
+1. **Branding:** set an app name. The user support email is `ALERT_EMAIL`.
+2. **Audience:** choose External, and leave the publishing status on Testing. Add every `IAP_USERS` address as a test user.
+3. **Clients → Create client → Web application.** After it is created, open it and add the authorised redirect URI `https://iap.googleapis.com/v1/oauth/clientIds/CLIENT_ID:handleRedirect`, with CLIENT_ID replaced by the client's own id.
+4. **Download the JSON** to a folder outside the repo; it holds the client secret. Set `IAP_OAUTH_CLIENT_FILE` in `front-door.env` to its absolute path, with forward slashes (`C:/Users/you/secrets/wateros-iap-client.json`).
+
+`front-door.sh` looks up the organisation itself. With none, it stops before changing anything until `IAP_OAUTH_CLIENT_FILE` names the file. It then applies the client to IAP at the project level (`gcloud iap settings set`), before the deploy turns IAP on. The secret goes through a temporary file that only you can read, which is deleted when the script ends. It never appears in the output, in a dry run either.
+
+## Move to the company project
+
+1. Copy `deploy/gcp/front-door.env.example` to `deploy/gcp/front-door.env` and set `PROJECT`, `REGION`, `BILLING_ACCOUNT`, `ALERT_EMAIL`, `IAP_USERS`, `LLM_PROVIDER`, `VERTEX_REGION` and `LLM_MODEL`.
+2. If the project has no organisation, or any `IAP_USERS` address is outside it, follow "IAP sign-in without an organisation" and set `IAP_OAUTH_CLIENT_FILE`.
+3. With `LLM_PROVIDER=anthropic`, export the key first (see "Claude's API key").
+4. Run `DRY_RUN=1 bash deploy/gcp/front-door.sh`, read the plan, then run it without `DRY_RUN`.
+5. With `LLM_PROVIDER=vertex`, check the Claude model is enabled in Model Garden for the new project, with quota.
 
 ## Remove it
 

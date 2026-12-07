@@ -2,12 +2,14 @@
 // Historian MCP. MCP only, never REST. Atlas has no clearance: it answers every zone, and the tools prune.
 import { HISTORIAN_READ } from "../timebase/historian-read.mjs";
 import { sameRel, createMemoryBackend } from "./backend-memory.mjs";
+import { rankSearch, searchScore, searchWords } from "../ontology.mjs";
 
 const short = (s) => String(s).split(":").pop(); // urn:atlas:ontology:riverbend:Structure -> Structure
 
 export const ATLAS_QUERIES = {
   // the far end of a traversal carries no label (Atlas ignores it); type tests go in WHERE
-  search: "MATCH (n) WHERE n.wosId IS NOT NULL AND (toLower(n.wosId) CONTAINS $q OR toLower(n.Label) CONTAINS $q OR toLower(n.name) CONTAINS $q OR toLower(n.kind) CONTAINS $q OR toLower(n.title) CONTAINS $q) RETURN n.wosId AS id, labels(n) AS type, n.Label AS label",
+  // the fields search matches; WaterOS ranks them (rankSearch), so Atlas and memory find the same objects
+  search: "MATCH (n) WHERE n.wosId IS NOT NULL RETURN n.wosId AS id, labels(n) AS type, n.Label AS label, n.name AS name, n.kind AS kind, n.title AS title",
   get: "MATCH (n) WHERE n.wosId = $id RETURN n.wosId AS id, labels(n) AS type, n.Label AS label, properties(n) AS props",
   neighbors: "MATCH (n)-[r]->(m) WHERE n.wosId = $id RETURN type(r) AS rel, 'out' AS dir, m.wosId AS id UNION MATCH (n)<-[r]-(m) WHERE n.wosId = $id RETURN type(r) AS rel, 'in' AS dir, m.wosId AS id",
   flowEdges: "MATCH (a)-[r:feeds]->(b) RETURN a.wosId AS src, b.wosId AS dst, r.kind AS kind, r.lineId AS lineId, r.share AS split, r.mode AS mode, r.recycle AS recycle, r.length AS len, r.pumped AS pumped",
@@ -64,11 +66,9 @@ export function createAtlasBackend({ atlas, historian, domain = "riverbend", bra
   return {
     async search(q, types, limit = 20) {
       const s = String(q ?? "").trim().toLowerCase();
-      if (!s) return [];
-      const hits = (await objects(ATLAS_QUERIES.search, { q: s })).map((h) => ({
-        id: h.id, type: typeOf(h.type), label: h.label, score: [h.id, h.label].some((x) => x && String(x).toLowerCase() === s) ? 1 : 0.5
-      }));
-      return hits.filter((h) => !types?.length || types.includes(h.type)).sort((a, b) => b.score - a.score).slice(0, limit);
+      if (!searchWords(s).length && !types?.length) return [];
+      const rows = (await objects(ATLAS_QUERIES.search)).map((h) => ({ ...h, type: typeOf(h.type) }));
+      return rankSearch(rows, s, { types, limit, every: false }).map((h) => ({ id: h.id, type: h.type, label: h.label, score: searchScore(h, s) }));
     },
     async get(id) {
       const [h] = await objects(ATLAS_QUERIES.get, { id });

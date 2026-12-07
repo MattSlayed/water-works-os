@@ -70,3 +70,10 @@ test("audience limits an object to named viewers and the manager", () => {
   assert.ok(o.view({ id: "P-001", clearance: "manager" }).get("M1"));
   assert.ok(o.view({ id: "P-029", clearance: "technician" }).get("M2"));
 });
+test("an upsert event names the asset the object is about, so a spec card refreshes only for its own", () => {
+  const ont = fresh(), seen = [];
+  ont.on((e) => seen.push(e));
+  ont.upsert({ id: "RDG-T1", type: "Reading", assetId: "AST-85704", measure: "x", value: 1 });
+  ont.upsert({ id: "FND-T2", type: "Finding", text: "t" });
+  assert.deepEqual(seen.map((e) => e.assetId ?? null), ["AST-85704", null]);
+});

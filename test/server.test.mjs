@@ -70,9 +70,9 @@ test("running an agent returns its run; unknown agent is 404", async () => {
 test("resolving a proposal twice gives 409 on the second", async () => {
   const p = sys.ont.list("Proposal", (x) => x.state === "open")[0];
   assert.ok(p, "chain left an open proposal");
-  const a = await call(`/api/proposals/${p.id}/resolve`, { method: "POST", as: "P-004", body: { verdict: "approve", reason: "ok" } });
+  const a = await call(`/api/proposals/${p.id}/resolve`, { method: "POST", as: "P-008", body: { verdict: "approve", reason: "ok" } }); // the shift supervisor answers a dose change (fix wave 2, U1)
   assert.equal(a.status, 200);
-  const b = await call(`/api/proposals/${p.id}/resolve`, { method: "POST", as: "P-004", body: { verdict: "approve" } });
+  const b = await call(`/api/proposals/${p.id}/resolve`, { method: "POST", as: "P-008", body: { verdict: "approve" } });
   assert.equal(b.status, 409);
 });
 
@@ -117,7 +117,7 @@ const send = async (channel, sender, text) => {
 };
 
 test("inbound chat: a member gets one reply; a non-member, a missing sender or an unknown channel is refused", async () => {
-  const survey = sys.ont.list("WorkOrder", (w) => w.title === "HLP-B: 6-monthly vibration survey")[0].id;
+  const survey = sys.ont.list("WorkOrder", (w) => w.title === "HLP-B: 6-monthly inspection and overhaul")[0].id;
   const r = await send("CHN-P-028", "P-028", `start ${survey}`);
   assert.equal(r.status, 200);
   assert.equal(r.json.replies.length, 1);
@@ -355,4 +355,44 @@ test("GET /api/projects/:id/snapshots lists newest first and hides a manager sna
   assert.deepEqual(again[0].changed, [{ area: "plant", from: asMgr[0].areas.plant.status, to: "red" }]);
   assert.deepEqual((await call("/api/projects/PRJ-SLG/snapshots", { as: "P-028" })).json.map((s) => s.id), [a.id]);
   assert.equal((await call("/api/projects/PRJ-NOPE/snapshots")).status, 404);
+});
+
+test("P&ID sheets: listed from the released model, drawn per viewer, chlorine house pruned for a technician", async () => {
+  const list = await call("/api/plant/sheets");
+  assert.deepEqual(list.json.map((s) => s.number), ["01", "02", "03", "04", "05", "06", "07", "08"].map((n) => `RB-PID-${n}`));
+  const mgr = (await call("/api/plant/sheets/RB-PID-07")).json, tech = (await call("/api/plant/sheets/RB-PID-07", { as: techId() })).json;
+  assert.match(mgr.svg, /data-tag="16UHC01"/);
+  for (const t of ["16UHC01", "CHL-A", "CHL-B"]) assert.ok(!tech.svg.includes(t), `${t} reached a technician`);
+  assert.match(tech.svg, /data-tag="16UGH01"/);
+  assert.match((await call("/api/plant/sheets/RB-PID-05", { as: techId() })).json.svg, /data-tag="15HFA##"/, "the typical filter shows while its filters do");
+  assert.equal((await call("/api/plant/sheets/..%2F..%2Fpackage.json")).status, 404);
+  assert.equal((await call("/api/plant/sheets/RB-GA-001")).status, 404, "only P&IDs");
+});
+
+test("sheet tags map to 3D ids for what the viewer may see; walks carry tags and sheet numbers", async () => {
+  const mid = (await call("/api/plant")).json.model.id;
+  const s = (await call("/api/plant/sheets/RB-PID-01")).json;
+  assert.equal(s.tags["10UPA01"], `${mid}:STR-10UPA01`);
+  assert.equal(s.tags["RWP-A"], "POS-RWP-A");
+  const t = (await call("/api/plant/sheets/RB-PID-07", { as: techId() })).json;
+  assert.ok(!("16UHC01" in t.tags) && !("CHL-A" in t.tags), "hidden tags have no id for a technician");
+  const f = (await call("/api/plant/sheets/RB-PID-05")).json;
+  assert.equal(f.tags["15HFA##"], undefined, "a typical has no single 3D object");
+  assert.equal(f.tags["16UGH01"], `${mid}:STR-16UGH01`, "an off-sheet connector still maps");
+  const up = (await call(`/api/plant/graph/upstream/${encodeURIComponent(`${mid}:STR-14UGE04`)}`)).json;
+  const pump = up.items.find((i) => i.id === `${mid}:STR-10UPA01`);
+  assert.equal(pump.tag, "10UPA01");
+  assert.equal(pump.sheet, "RB-PID-01");
+  // a walk through hidden plant: the manager's names the chlorine house and dosing, the technician's names none of it
+  const hidden = ["16UHC01", "CHL-A", "CHL-B", "12UHB01"], cw = `/api/plant/graph/upstream/${encodeURIComponent(`${mid}:STR-16UGH01`)}`;
+  const mw = (await call(cw)).json, tw = (await call(cw, { as: techId() })).json;
+  for (const t of ["16UHC01", "CHL-A", "12UHB01"]) assert.ok(mw.items.some((i) => i.tag === t), `manager's walk has ${t}`);
+  assert.ok(!JSON.stringify(tw).match(new RegExp(hidden.join("|"))), "a technician's walk names nothing hidden, in id, tag or sheet");
+  // a structure's own machines say they are inside it, and a machine is listed on its structure's sheet
+  const own = (await call(`/api/plant/graph/upstream/${encodeURIComponent(`${mid}:STR-10UPA01`)}`)).json.items.find((i) => i.tag === "RWP-A");
+  assert.equal(own.host, `${mid}:STR-10UPA01`);
+  assert.equal(own.sheet, "RB-PID-01");
+  // a walk from a machine names the machine's own host, so the drawer can leave out its siblings and its own building
+  for (const dir of ["upstream", "downstream"]) assert.equal((await call(`/api/plant/graph/${dir}/POS-RWP-A`)).json.host, `${mid}:STR-10UPA01`, dir);
+  assert.equal((await call(`/api/plant/graph/upstream/${encodeURIComponent(`${mid}:STR-10UPA01`)}`)).json.host, null, "a structure has no host");
 });

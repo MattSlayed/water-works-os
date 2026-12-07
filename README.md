@@ -155,6 +155,11 @@ as an MCP endpoint at `POST /mcp` on the same port as the console.
   `WWOS_KG_BACKEND=atlas` reads Timebase Atlas and Historian through their MCP. Do not set `atlas` until the install is licensed and the domain compiles: the MCP connection succeeds
   even then (only the compile is refused), so there is no fallback to memory and every graph query fails. `WWOS_KG_CYPHER=1` adds a twelfth,
   linted `cypher` tool.
+- **Semantic fallback for `documents`:** `WWOS_EMBED=1` (on in the Docker image) returns the eight passages closest in meaning,
+  marked `match: "semantic"`, when no passage holds every word of the query. It runs nomic-embed-text in-process through
+  `@huggingface/transformers`, so no text leaves the machine, and it ranks only what the viewer may already read. The first run
+  downloads the model (about 140 MB; behind a TLS-inspecting proxy set `NODE_EXTRA_CA_CERTS`); boot warms about 120 passages in
+  around 5 s. On the Cognee spike's six questions it took paraphrase hit@5 from 0/6 to 6/6 and kept keywords at 6/6.
 - **People data and the model provider:** MCP clients such as Claude Code send tool results (people data for supervisors and above) to the model provider; inference is cross-border, disclosed under POPIA s72 (see `src/llm.mjs`). `/mcp` accepts no foreign `Origin` and takes the viewer from `x-acting-user` only.
 - **Backfill the Historian and load Atlas** (the stack is at `E:\Timebase`): set `TIMEBASE_CLIENT_ID`,
   `TIMEBASE_SECRET_FILE` (a path under `E:\Timebase\secrets\`, never the secret itself) and, if Pulse's CA is not trusted,

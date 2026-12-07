@@ -278,11 +278,11 @@ test("approval cards: evidence with its age, the constraints checked, the expect
 test("overrides are learnt: a rejection with a reason becomes an eval case", async () => {
   const s = createSystem();
   const p = setpointProposal(s);
-  assert.equal(resolveAs(s, p.id, "P-004", "reject", "artisan on leave").status, "rejected");
-  const learned = s.ont.list("LearnedEval");
+  assert.equal(resolveAs(s, p.id, "P-008", "reject", "artisan on leave").status, "rejected"); // a shift supervisor: a planner does not answer a setpoint (fix wave 2, U1)
+  const learned = s.ont.list("LearnedEval", (l) => !/^LEV-PW-H/.test(l.id)); // the fresh server's seeded history is also learnt
   assert.equal(learned.length, 1);
   assert.deepEqual([learned[0].agent, learned[0].expect, learned[0].reason], ["Process Watch", "not request_setpoint_change", "artisan on leave"]);
-  assert.equal((await runEvals(() => createSystem(), "Process Watch", s.ont)).learned, 1);
+  assert.deepEqual((await runEvals(() => createSystem(), "Process Watch", s.ont)).learned, { total: 11, replayable: 11 }); // the new case and the 10 seeded decisions
 });
 
 test("relative revert: reversing an agent's change keeps a person's later edit of the same field", () => {

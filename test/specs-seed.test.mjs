@@ -31,7 +31,7 @@ test("the 2025 dosing project, its corrections and the organisations are seeded"
   const s = createSystem(), prj = s.ont.get("PRJ-H2025-DOSE");
   assert.deepEqual([prj.state, prj.clientOrgId, prj.contractorOrgId], ["closed", "ORG-OWNER", "ORG-SYNCON"]);
   assert.ok(prj.assetIds.includes(tagOf(s, "DP-2").id) && prj.assetIds.includes(tagOf(s, "DP-1").id));
-  assert.deepEqual(s.ont.list("Organisation").map((o) => [o.id, o.kind]).sort(), [["ORG-DOSATEC", "oem"], ["ORG-OWNER", "owner"], ["ORG-SYNCON", "contractor"]]);
+  assert.deepEqual(s.ont.list("Organisation").map((o) => [o.id, o.kind]).sort(), [["ORG-DOSATEC", "oem"], ["ORG-NOVATEK", "vendor"], ["ORG-OWNER", "owner"], ["ORG-SYNCON", "contractor"]]);
   assert.ok(s.ont.list("Project").every((p) => p.clientOrgId === "ORG-OWNER"));
   assert.deepEqual(s.ont.get("COR-H01").scope, { template: "dosing_pump" });
   assert.deepEqual(s.ont.get("COR-H02").scope, { orgId: "ORG-SYNCON" });
