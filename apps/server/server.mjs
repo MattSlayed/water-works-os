@@ -170,7 +170,7 @@ export async function odooFor(sys, env = process.env, { log: log0 = console.log,
 // now: the wall clock board presence expires on (a test passes its own).
 // siteAgentClient: a Claude-shaped client for the Site Agent, for tests only (plan phase 4, ruling 20).
 // media: where capture bytes are kept (src/media.mjs; WWOS_MEDIA_DIR, default ./media): the system's, which a test sets.
-// mcpAuth (src/mcp-auth.mjs, WWOS_MCP_ISSUER): /mcp takes OAuth bearer tokens only, bound to personas (Phase H1).
+// mcpAuth (packages/core/mcp-auth.mjs, WWOS_MCP_ISSUER): /mcp takes OAuth bearer tokens only, bound to personas (Phase H1).
 // mcpOnly: serve /mcp and its discovery documents and nothing else (the carve-out service outside IAP).
 // mcpResources: the MCP resources provider {list(viewer), read(uri, viewer)}; H2's released context pack by default, in
 // every mode (local, IAP, OAuth and the carve-out), with its get_context tool beside the KG tools on /mcp.
@@ -1162,7 +1162,7 @@ ${q.trim()}`, out); }
     } catch (e) {
       const status = e.status || 500;
       if (status === 500) console.error(e);
-      res.writeHead(status, { "content-type": "application/json", ...e.headers }); // an OAuth challenge or Retry-After (src/mcp-auth.mjs)
+      res.writeHead(status, { "content-type": "application/json", ...e.headers }); // an OAuth challenge or Retry-After (packages/core/mcp-auth.mjs)
       res.end(JSON.stringify({ error: e.message }));
     }
   });
@@ -1215,7 +1215,7 @@ if (process.argv[1] && path.resolve(process.argv[1]).toLowerCase() === SELF.toLo
     await handler.refresh();
     http.createServer(handler).listen(port, process.env.WWOS_HOST || "127.0.0.1", () => console.log(`Water Works OS MCP carve-out on port ${port} (state from ${stateFile})`));
   } else {
-  const state = stateFile ? loadState(stateFile, 7) : null;
+  const state = stateFile ? loadState(stateFile, 7, undefined, { setAside: true }) : null;
   const sys = createSystem({ seed: 7, state });
   await odooFor(sys, process.env); // before the agents' start-of-shift runs read the plant
   const iap = process.env.WWOS_IAP_AUDIENCE ? { audience: process.env.WWOS_IAP_AUDIENCE, keys: googleIapKeys(), operators } : undefined;

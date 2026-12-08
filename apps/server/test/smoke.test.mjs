@@ -7,9 +7,15 @@ import { mkdtempSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import net from "node:net";
+import { once } from "node:events";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
-const PORT = 18830, BASE = `http://127.0.0.1:${PORT}`;
+// a free port, so two runs at once never share a server; the server reads 0 as "use 8830", so it is given a real one
+const probe = net.createServer().listen(0, "127.0.0.1");
+await once(probe, "listening");
+const PORT = probe.address().port, BASE = `http://127.0.0.1:${PORT}`;
+await once(probe.close(), "close");
 
 test("the server app starts over a v1 saved state, serves the web app and an API path, and keeps the v1 file aside", async () => {
   const dir = mkdtempSync(path.join(tmpdir(), "wwos-smoke-")), f = path.join(dir, "state.json");
@@ -25,6 +31,7 @@ test("the server app starts over a v1 saved state, serves the web app and an API
       home = await fetch(`${BASE}/`).catch(() => null);
     }
     assert.ok(home, `server did not answer within 10 s:\n${out}`);
+    assert.equal(child.exitCode, null, `another process answered; ours exited:\n${out}`);
     assert.equal(home.status, 200);
     assert.match(home.headers.get("content-type"), /text\/html/);
     const r = await fetch(`${BASE}/api/agents/Process%20Watch/adapt`, { headers: { "x-acting-user": "P-001" } });

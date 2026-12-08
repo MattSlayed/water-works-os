@@ -62,12 +62,13 @@ export function saveState(file, sys) {
 
 // null when there is nothing saved yet. A snapshot from another seed, format or pack is refused, never half-read.
 // A v1 snapshot (saved before packs) is set aside whole as <file>.v1.bak, its audit chain untouched, and the demo
-// starts fresh from the seed: a Cloud Run restart after the v2 deploy must not crash-loop.
-export function loadState(file, seed, pack = PACK) {
+// starts fresh from the seed: a Cloud Run restart after the v2 deploy must not crash-loop. Only the server's own start
+// asks for that (setAside); every other reader is refused a v1 file, so a read never moves the file it reads.
+export function loadState(file, seed, pack = PACK, { setAside = false } = {}) {
   if (!existsSync(file)) return null;
   const s = JSON.parse(readFileSync(file, "utf8"));
   if (s.seed !== seed) throw new Error(`${file}: saved for seed ${s.seed}, not ${seed}`);
-  if (s.v === 1) {
+  if (s.v === 1 && setAside) {
     renameSync(file, `${file}.v1.bak`); // replaces an older .bak
     console.warn(`${file}: state format 1 set aside as ${file}.v1.bak; starting fresh`);
     return null;

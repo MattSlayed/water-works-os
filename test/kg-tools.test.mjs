@@ -194,8 +194,10 @@ test("people never touches the backend", async () => {
 });
 
 test("agents never import REST", () => {
-  const dir = new URL("../src/kg/", import.meta.url);
-  const files = readdirSync(dir).filter((f) => f.endsWith(".mjs")).map((f) => new URL(f, dir));
+  const files = ["../src/kg/", "../packages/core/kg/", "../packages/packs/water/kg/"].flatMap((d) => {
+    const dir = new URL(d, import.meta.url);
+    return readdirSync(dir).filter((f) => f.endsWith(".mjs")).map((f) => new URL(f, dir));
+  });
   const mcp = new URL("../packages/core/mcp-server.mjs", import.meta.url);
   if (existsSync(mcp)) files.push(mcp);
   assert.ok(files.length >= 4);

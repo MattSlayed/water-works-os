@@ -10,8 +10,13 @@ const file = () => path.join(mkdtempSync(path.join(tmpdir(), "wwos-state-v2-")),
 
 test("a v1 state file is set aside and the system starts fresh", () => {
   const f = file();
-  writeFileSync(f, JSON.stringify({ v: 1, seed: 7 })); assert.equal(loadState(f, 7), null);
+  writeFileSync(f, JSON.stringify({ v: 1, seed: 7 })); assert.equal(loadState(f, 7, undefined, { setAside: true }), null);
   assert.ok(existsSync(`${f}.v1.bak`)); assert.ok(!existsSync(f));
+});
+test("a reader that does not ask to set aside is refused a v1 file, which stays where it is", () => {
+  const f = file();
+  writeFileSync(f, JSON.stringify({ v: 1, seed: 7 })); assert.throws(() => loadState(f, 7), /state format 1, expected 2/);
+  assert.ok(existsSync(f)); assert.ok(!existsSync(`${f}.v1.bak`));
 });
 test("a v2 snapshot round-trips and names its pack", () => { const f = file(); saveState(f, createSystem({ seed: 7 })); const s = loadState(f, 7); assert.equal(s.v, 2); assert.deepEqual(s.pack, { id: "water", version: "1.0.0" }); });
 test("a state saved for another pack is refused", () => { const f = file(); writeFileSync(f, JSON.stringify({ v: 2, seed: 7, pack: { id: "mining" } })); assert.throws(() => loadState(f, 7), /saved for pack mining, not water/); });

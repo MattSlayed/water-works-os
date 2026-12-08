@@ -14,7 +14,7 @@ const walk = (d) => readdirSync(d).flatMap((n) => {
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 test("no retired id survives", () => {
-  const files = [...walk(join(ROOT, "src")).filter((f) => !f.endsWith("crosswalk.mjs")), ...walk(join(ROOT, "packages", "packs", "water")).filter((f) => f.endsWith(".mjs") && !f.endsWith("crosswalk.mjs") && !/[\\/]test[\\/]/.test(f)),...walk(join(ROOT, "web")), ...walk(join(ROOT, "packages", "packs", "water", "data", "drawings")), join(ROOT, "README.md")];
+  const files = [...walk(join(ROOT, "src")).filter((f) => !f.endsWith("crosswalk.mjs")), ...walk(join(ROOT, "packages", "packs", "water")).filter((f) => f.endsWith(".mjs") && !f.endsWith("crosswalk.mjs") && !/[\\/]test[\\/]/.test(f)),...walk(join(ROOT, "web")), ...["packages/core", "apps"].flatMap((d) => walk(join(ROOT, d)).filter((f) => f.endsWith(".mjs") && !/[\\/]test[\\/]/.test(f))), ...walk(join(ROOT, "packages", "packs", "water", "data", "drawings")), join(ROOT, "README.md")];
   const olds = [...new Set([...RENAMES.map(([o]) => o), ...RETIRED])];
   const hits = [];
   for (const f of files) {

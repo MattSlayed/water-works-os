@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { generateWorks } from "@novatek/pack-water/generate.mjs";
 import { createOntology } from "@novatek/core/ontology.mjs";
 import { createTelemetry } from "@novatek/core/telemetry.mjs";
+import water from "@novatek/pack-water";
 import { pulseToken } from "../src/timebase/pulse.mjs";
 import { restCall } from "../src/timebase/rest.mjs";
 import { connectMcp } from "../src/timebase/mcp.mjs";
@@ -126,12 +127,13 @@ test("historian tags", () => {
 
 test("series matches history, clipped to the window", () => {
   const start = "2026-10-01T00:00:00Z";
-  const tel = createTelemetry({ ont, start, minutes: 600, startCursorMin: 600 });
+  const tel = createTelemetry({ ont, start, minutes: 600, startCursorMin: 600, model: water.telemetry });
   const id = "SEN-F07-turb";
   const s = tel.series(id, start, "2026-10-01T00:10:00Z");
   assert.equal(s.length, 11);
   assert.equal(s[0].t, "2026-10-01T00:00:00.000Z");
   assert.equal(s[10].t, "2026-10-01T00:10:00.000Z");
+  assert.ok(s.some((p) => p.v > 0), "a modelled series, so the comparison below is not all zeros");
   assert.deepEqual(s.map((p) => p.v), tel.history(id, 601).slice(0, 11));
   assert.equal(tel.series(id, "2026-09-30T00:00:00Z", "2026-10-01T00:00:00Z").length, 1);
   assert.equal(tel.series(id, "2027-01-01T00:00:00Z", "2027-01-02T00:00:00Z").length, 0);
