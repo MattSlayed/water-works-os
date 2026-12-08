@@ -16,7 +16,8 @@ import { packSources, renderPack, packHash, REF_VIEWER, draftHash } from "./cont
 import { transcriptChunk } from "./capture.mjs";
 import { buildRollups } from "./rollup.mjs";
 
-export const LEVELS = ["read", "draft", "notify", "propose", "act"];
+import { LEVELS, def } from "@novatek/core/registry.mjs";
+export { LEVELS };
 const lv = (l) => LEVELS.indexOf(l);
 
 let seq = 0;
@@ -24,10 +25,6 @@ const nextId = (p) => `${p}-${String(++seq).padStart(5, "0")}`;
 // A restored state carries the counter, so a new id never lands on a saved object (src/state.mjs).
 export const actionIds = { get: () => seq, reserve: (n) => { seq = Math.max(seq, n); } };
 const wallClock = () => new Date().toISOString();
-
-// needs: the level an actor must hold to apply the action directly. ceiling: the most an agent may ever hold
-// for it ("human" = never an agent). minClearance: the least clearance of the actor (or the person an agent acts for).
-const def = (needs, ceiling, required, apply, minClearance = "technician") => ({ needs, ceiling, required, apply, minClearance });
 
 // The revert is relative (agents design §4.6): it restores only the fields that still hold what the patch wrote, so a
 // later edit by someone else is kept; it returns { kept: [fields] }.

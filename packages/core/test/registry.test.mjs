@@ -1,0 +1,25 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { ACTIONS, FUNCTIONS, HOOKS, AGENT_SPECS, AGENT_LOGIC, GRAPH_TOOLS, HARD_CONSTRAINTS, HAZARD_COMPETENCE, VERIFIERS, UNITS, def } from "../registry.mjs";
+import { loadExtensions } from "../host.mjs";
+
+test("hazard competence starts with confined-space only", () => assert.deepEqual(Object.keys(HAZARD_COMPETENCE), ["confined-space"]));
+test("core seeds the four neutral constraints", () => assert.deepEqual(HARD_CONSTRAINTS.map((c) => c.id), ["no-control-write", "permit-holder", "money-propose", "human-only-releases"]));
+test("loadExtensions fills every registry kind", () => {
+  loadExtensions([{ id: "t1", actions: { t_ping: def("read", "read", [], () => ({})) }, functions: { f1: () => 1 }, hooks: { h1: () => 2 },
+    agents: [{ spec: { name: "T Echo", tools: [], autonomy: {} }, logic: () => {} }], graphTools: [{ name: "t_tool", make: () => ({}) }] }]);
+  assert.ok(ACTIONS.t_ping); assert.equal(FUNCTIONS.f1(), 1); assert.equal(HOOKS.h1(), 2);
+  assert.ok(AGENT_SPECS.some((s) => s.name === "T Echo") && AGENT_LOGIC.has("T Echo")); assert.ok(GRAPH_TOOLS.some((t) => t.name === "t_tool"));
+});
+test("loading the same extension twice is a no-op", () => { const e = { id: "t2", functions: { f: () => 1 } }; loadExtensions([e]); loadExtensions([e]); assert.equal(FUNCTIONS.f(), 1); });
+test("a different extension under a loaded id is refused", () => assert.throws(() => loadExtensions([{ id: "t2" }]), /extension t2 loaded twice/));
+test("two extensions claiming one action id fail and name both", () => {
+  loadExtensions([{ id: "a", actions: { dup: def("read", "read", [], () => 1) } }]);
+  assert.throws(() => loadExtensions([{ id: "b", actions: { dup: def("read", "read", [], () => 2) } }]), /action dup registered by a and b/);
+});
+test("two extensions claiming one agent name fail and name both", () => {
+  loadExtensions([{ id: "c", agents: [{ spec: { name: "Dup" }, logic: () => 1 }] }]);
+  assert.throws(() => loadExtensions([{ id: "d", agents: [{ spec: { name: "Dup" }, logic: () => 2 }] }]), /agent Dup registered by c and d/);
+});
+test("the identical value from two extensions is a no-op", () => { const f = () => 3; loadExtensions([{ id: "e", functions: { same: f } }, { id: "g", functions: { same: f } }]); assert.equal(FUNCTIONS.same, f); });
+test("verifiers and units append once, in order", () => { loadExtensions([{ id: "v", verifiers: ["x", "y"], units: ["zz"] }, { id: "w", verifiers: ["y", "z"] }]); assert.deepEqual(VERIFIERS, ["x", "y", "z"]); assert.equal(UNITS.at(-1), "zz"); });
