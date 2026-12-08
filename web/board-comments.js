@@ -2,7 +2,7 @@
 // autocomplete over the people who may open the board. Mentions go to the server as the ids picked from the list, never
 // names parsed from the text (ruling 6). Every API string reaches the DOM through esc() or textContent.
 export const DELETE_ASK = "Delete for good? This can't be undone, and it won't be in the agent's memory.";
-const LEVELS = ["technician", "operator", "supervisor", "engineer", "manager"]; // CLEARANCES in src/ontology.mjs
+const LEVELS = ["technician", "operator", "supervisor", "engineer", "manager"]; // CLEARANCES in packages/core/ontology.mjs
 const when = (at) => String(at).slice(0, 16).replace("T", " ");
 const enc = encodeURIComponent;
 

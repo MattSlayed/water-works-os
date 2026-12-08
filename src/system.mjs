@@ -25,7 +25,7 @@ import { keepRollupsFresh } from "./rollup.mjs";
 // state: a saved snapshot (src/state.mjs), laid over a fresh seed so a redeploy's new seed objects still appear.
 // The start-of-shift events at the end are already in it, so they run only on a fresh start.
 // media: where capture bytes are kept (src/media.mjs); perceive: perception.mjs's, a test passes its own.
-// embedder: what the semantic index embeds with (src/kg/embed.mjs: WWOS_EMBED_URL, else the word hash).
+// embedder: what the semantic index embeds with (packages/core/kg/embed.mjs: WWOS_EMBED_URL, else the word hash).
 // pack: v1 runs exactly one pack per instance, the one src/register.mjs loaded.
 export function createSystem({ pack = PACK, seed = 7, state = null, media = createMediaStore(), perceive = geminiPerceive, embedder = createEmbedder() } = {}) {
   if (pack !== PACK) throw new Error(`createSystem: pack ${pack?.id} is not the loaded pack ${PACK.id} (one pack per instance)`);

@@ -2,7 +2,7 @@
 // only use the context tools: reads through the acting user's view, function tools, and typed actions under the dial.
 // They reach the registry through src/legacy-extension.mjs; the runtime is packages/core/runtime.mjs. A table, never a shim.
 // shortcut: agent logic is deterministic code over the ontology; with ANTHROPIC_API_KEY the Copilot and Ask answers use
-// Claude (src/llm.mjs). Upgrade path: run each spec through the Claude Agent SDK with the same tool wrapper.
+// Claude (packages/core/llm.mjs). Upgrade path: run each spec through the Claude Agent SDK with the same tool wrapper.
 import { runningJobOf } from "./actions-legacy.mjs";
 import * as F from "./functions.mjs";
 import { baseline } from "./scenes.mjs";

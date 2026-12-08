@@ -21,7 +21,7 @@ export const HSC_STEPS_D = [
   ["Close out: record the as-found and as-left readings, parts used and notes on the work order. Technician and supervisor sign off; the engineer signs any deviation; the permit is closed.", null, null, { permit: false, isolation: false }, 15, "Sign-off"]
 ];
 
-// SOP rev C as WaterOS holds it (src/generate.mjs T.centrifugal_pump.steps): superseded by rev D
+// SOP rev C as WaterOS holds it (packages/packs/water/generate.mjs T.centrifugal_pump.steps): superseded by rev D
 export const HSC_STEPS_C = [
   "Confirm the permit to work and the isolation are in place", "Record DE and NDE vibration and bearing temperature with the machine running",
   "Check for soft foot at each motor foot with a feeler gauge (limit 0.05 mm)", "Remove the coupling guard and inspect the coupling elements",

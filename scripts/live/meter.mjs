@@ -5,7 +5,7 @@ import path from "node:path";
 import { claudeClient } from "@novatek/core/llm.mjs";
 import { costOf, geminiCostOf } from "@novatek/core/spend.mjs";
 
-// the prices live with the product's spend meter (src/spend.mjs), so the harness and the product agree
+// the prices live with the product's spend meter (packages/core/spend.mjs), so the harness and the product agree
 export { costOf, geminiCostOf };
 
 const load = (f) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return { total: 0, rounds: {}, calls: [] }; } };

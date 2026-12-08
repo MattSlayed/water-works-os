@@ -1,6 +1,6 @@
 // Eval suites per agent (FR-AGT-008). Each case builds a fresh system, optionally prepares it, runs the agent and
 // grades the result. Graders: "rule" (a predicate over run and system) and "exact" (a value equals an expected value).
-// shortcut: no LLM-as-judge grader yet; add one in src/llm.mjs when agent outputs become free text from a model.
+// shortcut: no LLM-as-judge grader yet; add one in packages/core/llm.mjs when agent outputs become free text from a model.
 
 import { parseMessage } from "./parse.mjs";
 import { casesFor } from "./agent-release.mjs";

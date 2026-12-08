@@ -147,7 +147,7 @@ export function specsWithLatest(view, assetId, { jobs = true } = {}) {
 }
 
 // Past jobs on an asset as person-free summaries, newest first: { date, workOrderId, from, by (a role), readings: [{ step, measure,
-// value, unit, inBand }] }, from "Execution" (as-left readings) or "AsFound" (as-found readings, synced). A done Execution is people data (src/ontology.mjs PEOPLE), so it never leaves as itself: it is read
+// value, unit, inBand }] }, from "Execution" (as-left readings) or "AsFound" (as-found readings, synced). A done Execution is people data (packages/core/ontology.mjs PEOPLE), so it never leaves as itself: it is read
 // from the whole ontology and summarised like a synced AsFound, with no person, execution id or free text (plan Phase B,
 // ruling 3). Only for an asset and work orders the view sees; one summary per work order, its newest Execution's (review 6).
 export { roleOf };

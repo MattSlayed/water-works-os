@@ -239,7 +239,7 @@ async function agentTest(name) {
     // a visible output that carries a hidden one's content leaks it, whatever its own label says
     for (const [id, o] of served) for (const hid of hiddenByRule) if (hid !== id && carriesHidden(o, sys.ont.get(hid))) acc.leaks.push(`${id} carries ${hid}'s content`);
     // nor a hidden input the run read (V5, A-chat-intake); exempt by design: a ProgressClaim quotes the contractor's message
-    // to the people who confirm it (src/generate.mjs)
+    // to the people who confirm it (packages/packs/water/generate.mjs)
     const hiddenReads = (run.read || []).map((x) => sys.ont.get(x)).filter((x) => x && !expectVisible(sys.ont, x, viewer));
     for (const [id, o] of served) if (o?.type !== "ProgressClaim") for (const h of hiddenReads) if (h.id !== id && carriesHidden(o, h)) acc.leaks.push(`${id} carries ${h.id}'s content (read by the run)`);
     // an output hidden from the very people it is for

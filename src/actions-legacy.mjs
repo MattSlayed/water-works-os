@@ -1067,7 +1067,7 @@ export const LEGACY_ACTIONS = {
     ont.remove(c.id);
     return { objects: [c.id], minClearance: b.minClearance };
   }), redact: commentRedact },
-  // Phase H1: outside assistants over MCP (src/mcp-auth.mjs). "My outside assistants act as me": the persona is the person
+  // Phase H1: outside assistants over MCP (packages/core/mcp-auth.mjs). "My outside assistants act as me": the persona is the person
   // acting now, so behind IAP mayActAs has already held for it, and there the outside identity is the signed-in email
   // itself; locally (header mode) any subject may be named. Only its hash is stored, and the decision keeps only the
   // binding's id, so no email lands in the ontology or the audit chain. One identity has one persona: a new binding

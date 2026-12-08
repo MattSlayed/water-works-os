@@ -17,7 +17,7 @@ const artifactsOf = (r) => r.outputs.map((o) => ({ data: { action: o.action ?? o
   metadata: { cites: o.cites ?? [...new Set(r.sources.map((s) => s.id))].slice(0, 20) } }));
 
 // state: what state() returned before a restart (src/state.mjs); the runs themselves come back from the ontology.
-// index: the semantic index (src/kg/index.mjs), for similarity between two objects the run sees; null uses none
+// index: the semantic index (./kg/index.mjs), for similarity between two objects the run sees; null uses none
 export function createRuntime({ ont, tel, actions, audit, connectors = null, state = null, index = null }) {
   // read from the registries when the runtime is made, never at import, so an extension loaded after this file counts
   const specs = new Map(AGENT_SPECS.map((s) => [s.name, structuredClone(s)]));

@@ -8,7 +8,7 @@ Private test deployment in project `se-project-49281`, region `africa-south1`. S
 - Claude runs through Anthropic's first-party API (`LLM_PROVIDER=anthropic`). Its key is in Secret Manager (`anthropic-api-key`), mounted as `ANTHROPIC_API_KEY`, and only the `wateros-run` service account may read it. Vertex AI has no Claude quota on this project yet (the requests of 20 Aug 2026 were denied); see "Claude's API key" for the switch. Until `front-door.sh` has run, agents give deterministic answers.
 - People sign in with Google through IAP. Only the addresses in `IAP_USERS` get in. Anonymous requests never reach the app.
 - Scales to zero, and keeps what people and agents changed across restarts and redeploys (see "Saved state").
-- `.gcloudignore` is an allowlist. `data/geo/` stays on this machine. The anatomy figures in `web/figures/` are uploaded, in their blueprint colours, except CHL-A and CHL-B: sync refuses a zone above technician clearance.
+- `.gcloudignore` is an allowlist. `packages/packs/water/data/geo/` stays on this machine. The anatomy figures in `web/figures/` are uploaded, in their blueprint colours, except CHL-A and CHL-B: sync refuses a zone above technician clearance.
 
 Operators (`WWOS_OPERATORS`) are demo operators: each signed-in address may act as any persona (`email=*`). Per-person limits come later, with real users.
 
@@ -24,6 +24,19 @@ Operators (`WWOS_OPERATORS`) are demo operators: each signed-in address may act 
   - `--max-instances 1` must stay: a second instance would overwrite the first's saves.
 - **Start over.** Delete the object, then restart: `gcloud storage rm gs://se-project-49281-water-works-os-state/wateros-state.json`.
 - **Roll back a bad save.** `gcloud storage ls --soft-deleted gs://se-project-49281-water-works-os-state/`, then `gcloud storage restore` the generation you want.
+- **Format 2 (packs), once.** The save now names its pack (format 2). A start that finds a format 1 file moves it to `wateros-state.json.v1.bak` and starts a fresh demo. A later set-aside overwrites that `.v1.bak`.
+  - **Deploy order.**
+    1. Run `front-door.sh`.
+    2. Open the app once. Cloud Run only gives CPU while a request runs, so the 30 s save needs a visit.
+    3. Wait until `wateros-state.json` is format 2 (`gcloud storage cat gs://se-project-49281-water-works-os-state/wateros-state.json | head -c 20` shows `{"v":2`).
+    4. Re-run `deploy/gcp/mcp-carveout.sh` with the same arguments, so the carve-out runs the new image.
+
+    Until steps 3 and 4 are done, the carve-out answers `503` on `/mcp`. An old-image carve-out cannot read format 2, and a new-image one cannot set a format 1 file aside on its read-only mount.
+  - **Rollback to a revision from before format 2.** That revision cannot read format 2 and crash-loops on start. Do these in this order:
+    1. Move traffic to the old revision, or stop the new one. If you restore the file first, the new revision's 30 s save or its SIGTERM save writes format 2 over it, and the old revision crash-loops again.
+    2. Put the old file back: `gcloud storage mv gs://se-project-49281-water-works-os-state/wateros-state.json.v1.bak gs://se-project-49281-water-works-os-state/wateros-state.json`. Or `gcloud storage rm` the state to start fresh. Either way, every change made since the deploy is lost.
+    3. Re-run `deploy/gcp/mcp-carveout.sh` with the same arguments. Otherwise the carve-out stays on the new image, finds a format 1 file it cannot set aside, and answers `503`.
+  - **Old generations.** A soft-deleted generation saved before this deploy is format 1. The current code sets it aside instead of resuming it, so restore one only on a revision from before format 2.
 - **Locally.** Unset, as before, every start is fresh. `WWOS_STATE_FILE=state.json npm start` keeps state between runs.
 
 ## Open it

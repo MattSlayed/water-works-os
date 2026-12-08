@@ -75,7 +75,7 @@ export function caseObjects(ont, { seed, runIds }) {
 // approves a proposal); get still reads anything by id
 export const scoped = (sys, keep) => { const known = new Set(sys.ont.list(null).map((o) => o.id)); return { ...sys, ont: { ...sys.ont, list: (type, pred) => sys.ont.list(type, (o) => (keep.has(o.id) || !known.has(o.id)) && (!pred || pred(o))) } }; };
 
-// The clearance oracle for Track A, written from the documented rule (agents design; src/ontology.mjs header), not by
+// The clearance oracle for Track A, written from the documented rule (agents design; packages/core/ontology.mjs header), not by
 // calling the view: hidden when above the viewer's clearance, outside its audience, or in a zone above it.
 export function expectVisible(ont, o, viewer) {
   const r = rank(viewer.clearance);

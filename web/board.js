@@ -5,7 +5,7 @@ import { createUndo, inverseOp, redoOf } from "./undo.js";
 import { withQueued } from "./offline.js";
 import { madeText, ideaHtml, triedHtml, mountAsk, chipSubject, chipCard, procedureRows, procedureHtml, lastClosed, jobChoice, safetyHtml } from "./board-agent.js";
 export const BADGE = { sheet: "sheet", model3d: "3D", trend: "trend", record: "record", note: "note", spec: "spec", cad: "CAD", assessment: "assessment", figure: "figure", answer: "answer", chat: "chat", procedure: "procedure", safety: "safety", idea: "idea" };
-const LEVELS = ["technician", "operator", "supervisor", "engineer", "manager"]; // CLEARANCES in src/ontology.mjs
+const LEVELS = ["technician", "operator", "supervisor", "engineer", "manager"]; // CLEARANCES in packages/core/ontology.mjs
 // The levels a board may be raised to: above its own, up to the viewer's (the server refuses anything else too).
 export const raiseLevels = (board, mine) => LEVELS.slice(LEVELS.indexOf(board) + 1, LEVELS.indexOf(mine) + 1);
 const clampK = (k) => Math.min(2, Math.max(0.25, k));
@@ -40,7 +40,7 @@ export function avatarsHtml(people, presenter, esc, max = 6) {
 export const tagsFor = (tags, ids) => Object.keys(tags).filter((t) => ids.includes(tags[t]));
 // What the add dialogs offer for each kind; a record private to named people never goes on a board.
 const PLANT = ["Asset", "Position", "MachinePlacement", "Structure", "Valve"]; // PLANT in src/boards.mjs
-// NOT_CARDS in src/boards.mjs, and PEOPLE in src/ontology.mjs (a person's data)
+// NOT_CARDS in src/boards.mjs, and PEOPLE in packages/core/ontology.mjs (a person's data)
 export const NO_CARD = ["Board", "Decision", "Proposal", "BoardComment", "Person", "Competency", "Presence", "Participant", "Channel", "Message", "Execution", "Feedback"];
 // a stored Answer or Snapshot isn't offered either, as Add to board doesn't offer it (its level can rise with a board it quotes)
 export const canPick = (kind, o) => !o.audience?.length && (kind === "spec" || kind === "figure" || kind === "procedure" ? o.type === "Asset" : kind === "model3d" ? PLANT.includes(o.type) : ![...NO_CARD, "Answer", "ProjectSnapshot"].includes(o.type));
@@ -61,7 +61,7 @@ export const inputLine = (i) => `${i.id} · ${SRC[i.source] || `${i.source} reco
 // over to the store, so a down Historian isn't retried every tick), else every tick.
 export const trendDue = (r, clock, ms) => !r || (r.held ? clock < r.to : ms - r.at >= (r.source === "historian" || r.fallback ? 60000 : 0));
 // What every card's values come from (spec §6.10: provenance on every card; synthetic data is labelled synthetic).
-// model3d uses the server's own disclosure (disclosureFor in src/server.mjs) once the plant reply is in.
+// model3d uses the server's own disclosure (disclosureFor in apps/server/server.mjs) once the plant reply is in.
 export function cardSource(kind, d = {}) {
   if (kind === "record") return "WaterOS record · synthetic";
   if (kind === "model3d") return d.disclosure || "Released plant model · template geometry · synthetic";

@@ -226,7 +226,7 @@ Boards are where people worked a problem together: documents also finds a board'
       // the last turn must answer with what it has, never end on a tool call
       const last = turn === MAX_TURNS - 1;
       if (last) messages.at(-1).content.push({ type: "text", text: "No more tool calls are allowed. Write the brief now from what you have." });
-      // at the monthly cap the ask answers deterministically (spend: src/spend.mjs)
+      // at the monthly cap the ask answers deterministically (spend: packages/core/spend.mjs)
       if (spend && !spend.allow("claude")) return null;
       const r = await c.client.beta.messages.create({ model: c.model, max_tokens: 8000, ...requestExtras(c.provider), output_config: { effort: "low" }, system: system(propose, quality), tools: defs, messages, ...(last ? { tool_choice: { type: "none" } } : {}) });
       spend?.record({ kind: "claude", usd: costOf(r.usage) });

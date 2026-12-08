@@ -39,6 +39,6 @@ test("no cycle joins actions and the harness", () => assert.deepEqual(joined(["s
 test("no cycle joins agents and kg/tools", () => assert.deepEqual(joined(["src/agents.mjs", "src/agents-legacy.mjs"], "src/kg/tools.mjs"), []));
 test("the registration closure holds no shim and no cycle", () => {
   const c = closure("src/register.mjs"); c.delete("src/register.mjs");
-  for (const f of ["src/register.mjs", "src/actions.mjs", "src/agents.mjs", "src/kg/tools.mjs", "src/system.mjs", "src/server.mjs", "apps/server/server.mjs"]) assert.ok(!c.has(f), f);
+  for (const f of ["src/register.mjs", "src/actions.mjs", "src/agents.mjs", "src/kg/tools.mjs", "src/system.mjs", "apps/server/server.mjs"]) assert.ok(!c.has(f), f);
   assert.deepEqual(sccs(c).filter((s) => s.length > 1), []);
 });

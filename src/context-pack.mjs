@@ -339,7 +339,7 @@ export function packControls(ont, viewer, now) {
   return { draft: d ? { id: d.id, version: d.version, reason: d.reason, hash: draftHash(ont, d), ...diff() } : null, mayPropose: may("propose_context_pack") && author, mayRelease: may("release_context_pack") && !!d };
 }
 
-// MCP resources provider for src/mcp-server.mjs: { list(viewer), read(uri, viewer) }.
+// MCP resources provider for packages/core/mcp-server.mjs: { list(viewer), read(uri, viewer) }.
 export const contextResources = (ont) => ({
   list: (viewer) => (!released(ont) ? [] : Object.keys(servedPack(ont, viewer).files)).map((p) => ({ uri: `${URI}${p}`, name: p, mimeType: "text/markdown" })),
   read: (uri, viewer) => {
