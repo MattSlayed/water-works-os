@@ -5,6 +5,10 @@
 !package-lock.json
 !src/
 !src/**
+!packages/
+!packages/**
+!apps/
+!apps/**
 !data/
 !data/**
 data/geo/

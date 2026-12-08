@@ -2,11 +2,16 @@
 FROM node:22.18.0-slim
 WORKDIR /app
 COPY package.json package-lock.json ./
+COPY packages/core/package.json packages/core/
+COPY packages/packs/water/package.json packages/packs/water/
+COPY apps/server/package.json apps/server/
 RUN npm ci --omit=dev
 # the documents tool's semantic fallback model, fetched at build so a running instance never downloads anything (src/kg/embed.mjs)
 RUN node -e "import('@huggingface/transformers').then(({ pipeline }) => pipeline('feature-extraction', 'nomic-ai/nomic-embed-text-v1.5', { dtype: 'q8' }))"
 ENV WWOS_EMBED=1
 COPY src ./src
+COPY packages ./packages
+COPY apps ./apps
 COPY data ./data
 COPY web ./web
 COPY skills ./skills
