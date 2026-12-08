@@ -1,8 +1,11 @@
-// The one place extensions are loaded for this instance: the core's base operations, the pack, then legacy.
-import { loadExtensions } from "@novatek/core/host.mjs";
+// The one place extensions are loaded for this instance: the core's base operations, the pack, the modules, then legacy.
+// Modules load before legacy, so a clash with legacy names the module first.
+import { loadExtensions, loadModules } from "@novatek/core/host.mjs";
 import coreBaseOps from "@novatek/core/base-ops/index.mjs";
 import water from "@novatek/pack-water";
 import legacy from "./legacy-extension.mjs";
 
-loadExtensions([coreBaseOps, water, legacy]);
+loadExtensions([coreBaseOps, water]);
+export const MODULES = loadModules([], { pack: water });
+loadExtensions([legacy]);
 export const PACK = water;

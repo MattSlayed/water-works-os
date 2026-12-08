@@ -39,6 +39,10 @@ export const TRADE_FOR = Object.create(null);
 export const SITE = Object.create(null);
 // the systems of record a system actor may name (id -> display name); core knows none, an extension adds its own
 export const SYSTEMS = Object.create(null);
+// a module's routes ({ module, method, path, handler }), its schedules ({ module, id, every, atStart, run }), and the pack's settings for each module
+export const ROUTES = [];
+export const SCHEDULES = [];
+export const PROFILES = Object.create(null);
 
 // kind -> how one entry lands. Agents are stored as { spec, logic } and compared as a pair.
 const SINKS = {
@@ -51,7 +55,10 @@ const SINKS = {
   system: (k, v) => { SYSTEMS[k] = v; },
   agent: (k, v) => { AGENT_SPECS.push(v.spec); AGENT_LOGIC.set(k, v.logic); },
   "graph tool": (k, v) => { GRAPH_TOOLS.push(v); },
-  constraint: (k, v) => { HARD_CONSTRAINTS.push(v); }
+  constraint: (k, v) => { HARD_CONSTRAINTS.push(v); },
+  route: (k, v) => { ROUTES.push(v); },
+  schedule: (k, v) => { SCHEDULES.push(v); },
+  profile: (k, v) => { PROFILES[k] = v; }
 };
 const held = new Map(); // `${kind}\0${key}` -> { value, from }
 const sameValue = (a, b) => Object.is(a, b) || (a && b && a.spec !== undefined && a.spec === b.spec && a.logic === b.logic);

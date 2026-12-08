@@ -170,7 +170,12 @@ export function createRuntime({ ont, tel, actions, audit, connectors = null, sta
       ont.upsert({ id: hs.id, type: "AgentSpec", mode: "assisted" });
       if (audit) audit.append({ actor: "harness", actorKind: "system", action: "demote_agent", outcome: "done", ref: hs.id, reason: why, runId: r.id });
     }
-    if (opts.chain !== false && depth < 6) for (const x of next) run(x.agent, { ...opts, scope: x.scope, mission: null, trigger: { kind: "chain", from: r.id } }, depth + 1);
+    if (opts.chain !== false && depth < 6) for (const x of next) {
+      studio(x.agent); // a studio agent joins specs on its first run
+      // a link is there only when its module loaded (spec §6.2): a missing one ends that branch, and the stored run says so
+      if (!specs.has(x.agent)) { r.reasoning.push(`${x.agent} is not loaded; the chain stops here.`); ont.upsert({ id: r.id, type: "AgentRun", reasoning: [...r.reasoning] }); continue; }
+      run(x.agent, { ...opts, scope: x.scope, mission: null, trigger: { kind: "chain", from: r.id } }, depth + 1);
+    }
     return r;
   }
 

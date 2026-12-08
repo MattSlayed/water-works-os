@@ -53,6 +53,7 @@ import { createPresence } from "@novatek/core/presence.mjs";
 import { connectOdoo } from "../../src/connectors/odoo.mjs";
 import { syncFromOdoo, odooWriteBack } from "../../src/odoo-sync.mjs";
 import { servedPack, packControls, draftView, contextResources, getContextTool } from "../../src/context-pack.mjs";
+import { ROUTES, SCHEDULES, MODULES } from "@novatek/core";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const WEB = path.resolve(here, "..", "..", "web");
@@ -470,6 +471,13 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
   };
   const tellRoom = (boardId) => { const b = ont.get(boardId); if (b?.type === "Board") broadcast({ kind: "board.presence", boardId, ...room(b) }); };
   const sweepRooms = () => { for (const id of presence.sweep()) tellRoom(id); };
+
+  // A module's route handler, found in ROUTES at request time, so a module that is gone answers 404 (spec §6.10).
+  const viaModule = (module, method, p) => (v, m, url, req) => {
+    const r = ROUTES.find((x) => x.module === module && x.method === method && x.path === p);
+    if (!r) throw new HttpError(404, `the ${module} module is not loaded`);
+    return r.handler({ sys, viewer: v, params: m.slice(1).map(decodeURIComponent), url, body: () => body(req) });
+  };
 
   const routes = [
     ["GET", /^\/api\/region$/, (v, m, url) => regionPayload(sys, v, { clipLine: clipLineFor(v), trails: (url.searchParams.get("trails") || "").split(",").filter(Boolean), live })],
@@ -1044,6 +1052,10 @@ ${q.trim()}`, out); }
       return { procedures: ont.list("Procedure", (p) => p.state === "released").map((p) => { const f = performanceFor({ procedureId: p.id }, ...w); return { procedureId: p.id, title: p.title, version: p.version, executions: f.executions, firstTimeRight: f.firstTimeRight, issues: f.issuesRaised, notes: f.notesContributed, longSteps: f.steps.filter((s) => s.ratio >= 1.5).map((s) => ({ step: s.step, ratio: s.ratio })) }; }) };
     }],
   ];
+  // the modules and why any failed, for the console; each module's routes under /api/m/<id>, ":name" segments as params
+  routes.push(["GET", /^\/api\/modules$/, () => [...MODULES.values()].map(({ manifest: m, status, reason }) => ({ id: m.id, name: m.name, painPoint: m.painPoint, version: m.version, status, reason }))]);
+  const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  for (const r of ROUTES) routes.push([r.method, new RegExp(`^/api/m/${r.module}${r.path.split("/").map((s) => (s.startsWith(":") ? "([^/]+)" : esc(s))).join("/")}$`), viaModule(r.module, r.method, r.path)]);
 
   // Plant clock: scheduled agents run every 15 plant minutes, as the system user; Project Watch every plant hour
   // (it posts the weekly status from Friday 15:00), Procedure Steward each plant day (it notifies once a week).
@@ -1057,6 +1069,9 @@ ${q.trim()}`, out); }
   const recommendAll = () => { for (const p of ont.list("Person")) runtime.run("Recommender", { actingUser: { id: p.id, kind: "person", clearance: p.clearance, role: p.role }, chain: false, audience: [p.id], trigger: { kind: "schedule" } }); };
   recommendAll();
   triageSpecs();
+  // module schedules: once now when atStart, then each plant day; one that throws is logged, not fatal (spec §6.10)
+  const runSchedules = (due) => { for (const s of SCHEDULES) if (due(s)) try { s.run(sys); } catch (e) { console.error(`[modules] ${s.module} schedule ${s.id}: ${e.message}`); } };
+  runSchedules((s) => s.atStart);
   // a scene is processed 3 h after acquisition; Geo Watch runs when one becomes due (Region design §5.4)
   const dueScenes = () => ont.list("Scene", (s) => s.inWindow && Date.parse(s.acquiredAt) + 3 * 3600000 <= Date.parse(tel.now())).length;
   // the plant dream, after the stewards (floor story design §8); Claude rewords its items afterwards, metered, when a provider is set
@@ -1073,7 +1088,7 @@ ${q.trim()}`, out); }
     for (const name of dueStudioAgents(ont, tel.now(), last)) runtime.run(name, { actingUser: SYSTEM_USER, trigger: { kind: "schedule" } }); // as their builders
     if (dueScenes() > before) runtime.run("Geo Watch", { actingUser: SYSTEM_USER, trigger: { kind: "event", on: "Scene ingested" } });
     if (tel.now().slice(0, 13) !== hour) { hour = tel.now().slice(0, 13); runtime.run("Project Watch", { actingUser: SYSTEM_USER, trigger: { kind: "schedule" } }); }
-    if (tel.now().slice(0, 10) !== day) { day = tel.now().slice(0, 10); runtime.run("Procedure Steward", { actingUser: SYSTEM_USER, trigger: { kind: "schedule" } }); runtime.run("Agent Steward", { actingUser: SYSTEM_USER, trigger: { kind: "schedule" } }); dreamNight(); recommendAll(); triageSpecs(); expireCaptures(ont, tel.now(), audit); }
+    if (tel.now().slice(0, 10) !== day) { day = tel.now().slice(0, 10); runtime.run("Procedure Steward", { actingUser: SYSTEM_USER, trigger: { kind: "schedule" } }); runtime.run("Agent Steward", { actingUser: SYSTEM_USER, trigger: { kind: "schedule" } }); dreamNight(); recommendAll(); triageSpecs(); runSchedules((s) => s.every === "plant-day"); expireCaptures(ont, tel.now(), audit); }
     since += minutes;
     if (since >= 15) {
       since = 0;

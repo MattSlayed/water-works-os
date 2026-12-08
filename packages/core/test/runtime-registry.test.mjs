@@ -24,6 +24,15 @@ test("with no hooks the core context answers empty", () => {
   assert.deepEqual(seen, [[], [], undefined]);
 });
 
+test("a chain link to an agent that is not loaded is skipped, and the stored run says so", () => {
+  loadExtensions([{ id: "t-chain", agents: [{ spec: { name: "Linker", version: "1", tools: [], autonomy: {} }, logic: () => [{ agent: "Absent", scope: {} }] }] }]);
+  const ont = createOntology();
+  const r = createRuntime({ ont, tel, actions: null, audit: null }).run("Linker", { actingUser: SYS });
+  assert.equal(r.status, "completed", r.error);
+  assert.deepEqual(r.reasoning, ["Absent is not loaded; the chain stops here."]);
+  assert.deepEqual(ont.get(r.id).reasoning, ["Absent is not loaded; the chain stops here."]);
+});
+
 test("a saved autonomy for an agent no extension registered is skipped", () => {
   loadExtensions([{ id: "t-saved", agents: [{ spec: { name: "EchoSaved", version: "1", tools: [], autonomy: {} }, logic: () => {} }] }]);
   const rt = createRuntime({ ont: createOntology(), tel, actions: null, audit: null, state: { n: 0, autonomy: { Gone: { x: "act" }, EchoSaved: {} } } });

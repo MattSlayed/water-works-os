@@ -1,6 +1,7 @@
 // The public core surface, by name. Deep imports (`@novatek/core/<file>.mjs`) still reach everything else.
-export { ACTIONS, VERIFIERS, UNITS, AGENT_SPECS, AGENT_LOGIC, GRAPH_TOOLS, HARD_CONSTRAINTS, FUNCTIONS, HOOKS, HAZARD_COMPETENCE, TRADE_FOR, SITE, def, LEVELS, register } from "./registry.mjs";
-export { loadExtensions } from "./host.mjs";
+export { ACTIONS, VERIFIERS, UNITS, AGENT_SPECS, AGENT_LOGIC, GRAPH_TOOLS, HARD_CONSTRAINTS, FUNCTIONS, HOOKS, HAZARD_COMPETENCE, TRADE_FOR, SITE, ROUTES, SCHEDULES, PROFILES, def, LEVELS, register } from "./registry.mjs";
+export { loadExtensions, loadModules, satisfies, MODULES } from "./host.mjs";
+export { CORE_VERSION } from "./version.mjs";
 export { createOntology, rank, CLEARANCES, PEOPLE } from "./ontology.mjs";
 export { createAudit, AUDIT_VERSION } from "./audit.mjs";
 export { checkWrite, specFor, specId, specFromManifest, hardIds, statementSentences, expectedEffect, approverRole, proposalAsks, answersFor, releasedFor } from "./harness.mjs";
