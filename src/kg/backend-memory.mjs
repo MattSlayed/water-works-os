@@ -2,7 +2,7 @@
 // Like Atlas it answers every zone; the tools prune every result to the viewer.
 import { graphFrom } from "../functions.mjs";
 import { currentPlantModel } from "../plant.mjs";
-import { rankSearch, searchScore } from "../ontology.mjs";
+import { rankSearch, searchScore } from "@novatek/core/ontology.mjs";
 
 export const sameRel = (a, b) => String(a).toLowerCase().replace(/_/g, "") === String(b).toLowerCase().replace(/_/g, "");
 export const labelOf = (o) => String(o.tag ?? o.name ?? o.title ?? o.id);

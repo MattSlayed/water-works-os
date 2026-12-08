@@ -8,11 +8,11 @@
 // Deterministic; Claude only rewords contradiction and pattern items afterwards (wordDream), metered, with the template
 // text as the fallback. Items and patterns name assets, steps and agents, never people.
 import { createHash } from "node:crypto";
-import { hashEmbed } from "./kg/embed.mjs";
+import { hashEmbed } from "@novatek/core/kg/embed.mjs";
 import { unnamer } from "./kg/tools.mjs";
 import { REASON_LABELS } from "./agent-release.mjs";
-import { askClaude } from "./llm.mjs";
-import { costOf } from "./spend.mjs";
+import { askClaude } from "@novatek/core/llm.mjs";
+import { costOf } from "@novatek/core/spend.mjs";
 import { DREAM_CATEGORIES, awaitingTranscript } from "./actions.mjs";
 import { DREAM_NEVER } from "./harness.mjs";
 

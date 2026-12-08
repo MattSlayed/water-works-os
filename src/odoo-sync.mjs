@@ -2,7 +2,7 @@
 // pattern turned round: Odoo is the source of truth for what it holds, and never overwrites what WaterOS changed
 // (rulings 3-17). odooWriteBack sends Odoo only what WaterOS made: new work orders, their close, reservations (ruling 19).
 import { createHash } from "node:crypto";
-import { chunkByHeading } from "./kg/chunks.mjs";
+import { chunkByHeading } from "@novatek/core/kg/chunks.mjs";
 import { currentProcedure, stepNamed, assetIsolation } from "./functions.mjs";
 import { actionIds, reconcileGrants } from "./actions.mjs";
 

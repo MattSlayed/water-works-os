@@ -1,7 +1,7 @@
 // Worker profiles, and the people relevant to a plant object or line, each with the reasons. Built from WaterOS records
 // (Person, Competency via HOLDS, Presence, WorkOrder, Project via WORKS_ON/TARGETS, Shift). People data stays in
 // WaterOS: nothing here is ever sent to Atlas (POPIA), and every read goes through the viewer's ont.view.
-import { rank, CLEARANCES } from "./ontology.mjs";
+import { rank, CLEARANCES } from "@novatek/core/ontology.mjs";
 import { currentPlantModel } from "./plant.mjs";
 
 // What each competency lets a person work on, matched against a target's asset classes and structure kinds.

@@ -1,6 +1,6 @@
 // The Riverbend physical layer as Timebase Atlas REST bodies (shapes proven by the Atlas spike), and the load plan
 // that makes the loader idempotent. Only the twelve allowlisted types leave WaterOS; people, chat and work never do.
-import { CLEARANCES, rank } from "../ontology.mjs";
+import { CLEARANCES, rank } from "@novatek/core/ontology.mjs";
 import { graphFrom } from "../functions.mjs";
 import { currentPlantModel } from "../plant.mjs";
 

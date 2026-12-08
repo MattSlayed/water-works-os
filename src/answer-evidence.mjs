@@ -1,7 +1,7 @@
 // The records an answer rests on, for the Ask page: each citation's status (from the project indicators the viewer can
 // see), what it says, and its dates for the timeline. Read through ont.view, so a record the viewer cannot see never shows.
 import { projectIndicators } from "./project-indicators.mjs";
-import { rank } from "./ontology.mjs";
+import { rank } from "@novatek/core/ontology.mjs";
 
 const RANK = { red: 3, amber: 2, green: 1, none: 0 };
 const SEVERITY = { high: "red", medium: "amber", low: "green" };

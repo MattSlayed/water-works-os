@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createSystem } from "../src/system.mjs";
-import { createOntology } from "../src/ontology.mjs";
+import { createOntology } from "@novatek/core/ontology.mjs";
 import { generateWorks } from "../src/generate.mjs";
 import { seedPlant } from "../src/plant.mjs";
 import { geometryRefs } from "../src/kg/geometry.mjs";

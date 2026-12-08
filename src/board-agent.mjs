@@ -6,7 +6,7 @@ import { citationsIn, citeIds, routeByIds, MAX_DELEGATIONS } from "./site-agent.
 import { aboutIds, checkCard, NOT_CARDS, ARTIFACT_KINDS } from "./boards.mjs";
 import { assess, ASSESS_KINDS } from "./assess.mjs";
 import { readHistory, WINDOWS } from "./history.mjs";
-import { llmModel } from "./llm.mjs";
+import { llmModel } from "@novatek/core/llm.mjs";
 import { approverRole } from "./agents.mjs";
 import { verifiedLive } from "./brief.mjs";
 

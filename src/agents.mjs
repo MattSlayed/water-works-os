@@ -15,7 +15,7 @@ import { correctionsFor, jobBrief, readingNeed, pastJobs, specsWithLatest, notes
 import { paramOf, releasedFor, SETTINGS, V1_SKILL, REASON_LABELS, casesFor, searchSettings, skillFor, STALE_SUGGESTION, roleLabel } from "./agent-release.mjs";
 import { unnamer } from "./kg/tools.mjs";
 import { neededLevel, procedureLevel } from "./boards.mjs";
-import { rank as clearanceRank } from "./ontology.mjs";
+import { rank as clearanceRank } from "@novatek/core/ontology.mjs";
 import { WORKS_MAILBOX, DOSE_SHEET } from "./connectors/engineering.mjs";
 import { safetyPack } from "./safety.mjs";
 import { dream } from "./dream.mjs";

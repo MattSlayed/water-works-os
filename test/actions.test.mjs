@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { generateWorks } from "../src/generate.mjs";
-import { createOntology } from "../src/ontology.mjs";
-import { createAudit } from "../src/audit.mjs";
+import { createOntology } from "@novatek/core/ontology.mjs";
+import { createAudit } from "@novatek/core/audit.mjs";
 import { createActionService, ACTIONS, LEVELS } from "../src/actions.mjs";
 
 const setup = () => {

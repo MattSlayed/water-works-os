@@ -1,7 +1,7 @@
 // Function tools: models and logic exposed to people and agents alike (PRD §6.4).
 // shortcut: transparent heuristics over the synthetic data; upgrade to trained models with a registry and backtests (FR-ANL-006).
 import { toLocal, toLonLat, CAPACITY_MLD } from "./layout.mjs";
-import { rank } from "./ontology.mjs";
+import { rank } from "@novatek/core/ontology.mjs";
 
 const clamp01 = (x) => Math.max(0, Math.min(1, Number.isFinite(x) ? x : 0));
 const mean = (a) => (a.length ? a.reduce((s, x) => s + x, 0) / a.length : 0);

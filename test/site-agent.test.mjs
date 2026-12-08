@@ -4,7 +4,7 @@ import { createSystem } from "../src/system.mjs";
 import { createServer } from "../src/server.mjs";
 import { readFileSync } from "node:fs";
 import { createSiteAgent, plantFocus, citationsIn } from "../src/site-agent.mjs";
-import { MODEL } from "../src/llm.mjs";
+import { MODEL } from "@novatek/core/llm.mjs";
 import { createKgTools } from "../src/kg/tools.mjs";
 import { createMemoryBackend } from "../src/kg/backend-memory.mjs";
 

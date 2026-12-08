@@ -2,7 +2,7 @@
 // asset: the topics captured and the counts of captures, verified notes and open cases. Built only from what a nobody
 // at that level may see, and topics only: no person id, no name, no question text. Derived and rebuildable, so it is
 // written directly, one id per place, level and day, upserted on every rebuild.
-import { searchWords } from "./ontology.mjs";
+import { searchWords } from "@novatek/core/ontology.mjs";
 import { unnamer, verifiedNow, withholder } from "./kg/tools.mjs";
 
 const live = (n) => !["withdrawn", "merged"].includes(n.state) && n.status !== "deprecated"; // a merged duplicate counts once, in the note it went into

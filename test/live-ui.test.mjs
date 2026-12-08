@@ -8,7 +8,7 @@ import http from "node:http";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { createSystem } from "../src/system.mjs";
-import { rank } from "../src/ontology.mjs";
+import { rank } from "@novatek/core/ontology.mjs";
 import { phoneWidthProbe, apiRecorder, UI_TESTS, UI_RUBRIC, probeProblems, uiTask } from "../scripts/live/ui.mjs";
 
 // a fake DOM: just what the probe reads (box, scroll sizes, computed overflow, parent, id, classes)

@@ -1,7 +1,7 @@
 // Riverbend Atlas, Task 5: the physical layer as Atlas REST bodies, and the idempotent load plan.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createOntology } from "../src/ontology.mjs";
+import { createOntology } from "@novatek/core/ontology.mjs";
 import { generateWorks } from "../src/generate.mjs";
 import { seedPlant, currentPlantModel } from "../src/plant.mjs";
 import { seedKg } from "../src/kg/seed.mjs";

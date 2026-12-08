@@ -4,7 +4,7 @@ import { writeFileSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { generateWorks } from "../src/generate.mjs";
-import { createOntology } from "../src/ontology.mjs";
+import { createOntology } from "@novatek/core/ontology.mjs";
 import { createTelemetry } from "../src/telemetry.mjs";
 import { pulseToken } from "../src/timebase/pulse.mjs";
 import { restCall } from "../src/timebase/rest.mjs";

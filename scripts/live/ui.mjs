@@ -14,7 +14,7 @@ import { pathToFileURL } from "node:url";
 import { boot } from "./boot.mjs";
 import { createMeteredClient } from "./meter.mjs";
 import { LIVE } from "./score.mjs";
-import { rank } from "../../src/ontology.mjs";
+import { rank } from "@novatek/core/ontology.mjs";
 
 // Runs in the page (Playwright serialises it, so it uses nothing from this module). Fits when documentElement, body
 // and main#view do not scroll sideways, no card (.panel) spills its content, no box clips content (an ellipsis or a

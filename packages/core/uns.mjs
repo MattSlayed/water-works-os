@@ -1,6 +1,6 @@
 // Unified namespace (ISA-95) topics for the plant's signals, derived from the ontology so they never drift from it.
 // Path: site / area (zone code) / unit (asset position tag, remote site or process unit) / signal tag, e.g.
-// Riverbend/Z01/RWP-A/VT-101. Codes are used verbatim: they are what is on the drawings, and they do not change when a
+// Site/Z01/P-101A/VT-101. Codes are used verbatim: they are what is on the drawings, and they do not change when a
 // name is reworded. For Sparkplug B the same four parts are group / edge node / device / metric.
 // shortcut: telemetry only (Sensors); add events and setpoints when a real source publishes them.
 

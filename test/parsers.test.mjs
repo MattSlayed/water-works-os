@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { parseDxf } from "../src/ingest/dxf.mjs";
+import { parseDxf } from "@novatek/core/ingest/dxf.mjs";
 import { parseDexpi } from "../src/ingest/dexpi.mjs";
-import { parseCsv } from "../src/ingest/csv.mjs";
+import { parseCsv } from "@novatek/core/ingest/csv.mjs";
 import { STRUCTURES, MACHINES } from "../src/layout.mjs";
 import { LINES, INSTRUMENTS } from "../src/drawings/make.mjs";
 

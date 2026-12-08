@@ -1,7 +1,7 @@
 // Agent releases: an agent's adjustable settings and skill text as versioned, human-released KG objects (AgentRelease),
 // modelled on ContextPack. A run reads its setting through ctx.param; with no released version the default applies.
 import { createHash } from "node:crypto";
-import { rank } from "./ontology.mjs";
+import { rank } from "@novatek/core/ontology.mjs";
 import { unnamer } from "./kg/tools.mjs";
 
 // The settings a release may adjust, with the bounds a proposal must stay inside. min is today's behaviour: never looser.

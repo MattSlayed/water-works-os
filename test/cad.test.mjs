@@ -3,7 +3,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { cadSvg } from "../src/drawings/cad.mjs";
-import { parseDxf } from "../src/ingest/dxf.mjs";
+import { parseDxf } from "@novatek/core/ingest/dxf.mjs";
 import { parseXml } from "../src/ingest/dexpi.mjs";
 import { createSystem } from "../src/system.mjs";
 import { createServer } from "../src/server.mjs";

@@ -1,16 +1,16 @@
 // The agents' read-only knowledge-graph tools, over a memory or an Atlas backend. WaterOS is the clearance authority:
 // Atlas answers every zone to any token, so every item passes ont.view(viewer).get(item.id) or is dropped.
 // Events, documents, geometry and people are WaterOS-only data and are read through ont.view(viewer), never the backend.
-import { rank, PEOPLE } from "../ontology.mjs";
+import { rank, PEOPLE } from "@novatek/core/ontology.mjs";
 import { graphFrom, upstreamOf, downstreamOf, processPaths, travelWindow, verifiedIso } from "../functions.mjs";
 import { currentPlantModel } from "../plant.mjs";
-import { lintCypher } from "./cypher-lint.mjs";
+import { lintCypher } from "@novatek/core/kg/cypher-lint.mjs";
 import { labelOf, sameRel } from "./backend-memory.mjs";
 import { projectIndicators } from "../project-indicators.mjs";
 import { aboutIds } from "../boards.mjs";
 import { assetContext, approverRole, proposalAsks } from "../agents.mjs";
 import { readingNeed } from "../brief.mjs";
-import { localEmbedder, cosine } from "./embed.mjs";
+import { localEmbedder, cosine } from "@novatek/core/kg/embed.mjs";
 
 const EVENT_KINDS = ["Alert", "WorkOrder", "Sample"], RECORD_KINDS = ["Execution", "Message"];
 // asked for by name only, never by default: a deviation is a past job's (R2), so sees() drops it for a role without job history (fix wave 1, T3, B-4)

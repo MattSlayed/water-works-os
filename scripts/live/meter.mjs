@@ -2,8 +2,8 @@
 // priced at Opus 5.5 rates whichever model answered (ledger ruling: an over-count at worst) and kept in a spend file.
 import fs from "node:fs";
 import path from "node:path";
-import { claudeClient } from "../../src/llm.mjs";
-import { costOf, geminiCostOf } from "../../src/spend.mjs";
+import { claudeClient } from "@novatek/core/llm.mjs";
+import { costOf, geminiCostOf } from "@novatek/core/spend.mjs";
 
 // the prices live with the product's spend meter (src/spend.mjs), so the harness and the product agree
 export { costOf, geminiCostOf };

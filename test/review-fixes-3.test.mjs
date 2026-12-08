@@ -7,7 +7,7 @@ import { parseMessage } from "../src/parse.mjs";
 import { extractPlant } from "../src/ingest/extract.mjs";
 import { drawingSet } from "../src/drawings/make.mjs";
 import { generateWorks } from "../src/generate.mjs";
-import { createOntology } from "../src/ontology.mjs";
+import { createOntology } from "@novatek/core/ontology.mjs";
 import { projectPanel, supplyRisks, regionPayload } from "../src/regionview.mjs";
 
 const as = (sys, id) => ({ kind: "person", id, clearance: sys.ont.get(id).clearance });

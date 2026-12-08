@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { MODEL, claudeProvider, claudeClient, requestExtras, llmEnabled, askClaude } from "../src/llm.mjs";
+import { MODEL, claudeProvider, claudeClient, requestExtras, llmEnabled, askClaude } from "@novatek/core/llm.mjs";
 
 const VERTEX = { WWOS_LLM_PROVIDER: "vertex", WWOS_VERTEX_PROJECT: "p", WWOS_VERTEX_REGION: "europe-west1" };
 

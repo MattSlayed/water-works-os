@@ -1,6 +1,6 @@
 // Typed ontology actions, shared by people and agents (PRD §6.3, AD-02), and the action service that applies the
 // autonomy dial (BR-04, BR-05, FR-AGT-004) and writes Decisions, Proposals and Feedback (FR-GOV-002).
-import { rank, PEOPLE } from "./ontology.mjs";
+import { rank, PEOPLE } from "@novatek/core/ontology.mjs";
 import { currentProcedure, procedureFor, stepLock, isolationOf, bandCheck, partNamesIn, stepRequires, staleAfter, reviewEvent, isStale, stepNamed, verifiedIso, jobIsolation, pointIso, qualifies, grantable } from "./functions.mjs";
 import { packageHash, currentPlantModel, writePlant } from "./plant.mjs";
 import { specFor, specId, promotionGap, dreamPromotion, DREAM_NEVER, MODES, checkWrite, approvalTerms, expectedEffect, shadowId, APPROVER_ROLES, answersFor } from "./harness.mjs";

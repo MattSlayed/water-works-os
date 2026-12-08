@@ -2,7 +2,7 @@
 // Historian MCP. MCP only, never REST. Atlas has no clearance: it answers every zone, and the tools prune.
 import { HISTORIAN_READ } from "../timebase/historian-read.mjs";
 import { sameRel, createMemoryBackend } from "./backend-memory.mjs";
-import { rankSearch, searchScore, searchWords } from "../ontology.mjs";
+import { rankSearch, searchScore, searchWords } from "@novatek/core/ontology.mjs";
 
 const short = (s) => String(s).split(":").pop(); // urn:atlas:ontology:riverbend:Structure -> Structure
 

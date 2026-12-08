@@ -1,6 +1,6 @@
 // Boards (Industrial Canvas spec §6.2–6.5): the pure model. One clearance level per board, card operations merged on
 // the server, and what a board is about. It never writes to the ontology; the board actions in src/actions.mjs do.
-import { CLEARANCES, rank, PEOPLE } from "./ontology.mjs";
+import { CLEARANCES, rank, PEOPLE } from "@novatek/core/ontology.mjs";
 import { currentPlantModel } from "./plant.mjs";
 import { sheetOf } from "./drawings/make.mjs";
 import { WINDOWS } from "./history.mjs";

@@ -1,7 +1,7 @@
 // Backfills every ontology sensor into the Timebase Historian dataset "Riverbend". Prints counts only.
 // Usage: TIMEBASE_CLIENT_ID=WaterOS TIMEBASE_SECRET_FILE=<file> [NODE_EXTRA_CA_CERTS=<pulse-ca.pem>] node scripts/timebase/backfill.mjs [--reset]
 import { generateWorks } from "../../src/generate.mjs";
-import { createOntology } from "../../src/ontology.mjs";
+import { createOntology } from "@novatek/core/ontology.mjs";
 import { createTelemetry } from "../../src/telemetry.mjs";
 import { pulseToken } from "../../src/timebase/pulse.mjs";
 import { restCall } from "../../src/timebase/rest.mjs";

@@ -1,8 +1,8 @@
 // Wires the works together: ontology, telemetry, audit, actions, agents.
 import { generateWorks } from "./generate.mjs";
-import { createOntology } from "./ontology.mjs";
+import { createOntology } from "@novatek/core/ontology.mjs";
 import { createTelemetry } from "./telemetry.mjs";
-import { createAudit } from "./audit.mjs";
+import { createAudit } from "@novatek/core/audit.mjs";
 import { createActionService, actionIds } from "./actions.mjs";
 import { createRuntime } from "./agents.mjs";
 import { createCopilot } from "./copilot.mjs";
@@ -15,12 +15,12 @@ import { createConnectors } from "./connectors/index.mjs";
 import { ensureReleases } from "./agent-release.mjs";
 import { ensureSiteAgentRelease, migrateAskSpec } from "./site-agent-release.mjs";
 import { overlay, trackChanges } from "./state.mjs";
-import { createSpend } from "./spend.mjs";
+import { createSpend } from "@novatek/core/spend.mjs";
 import { createMediaStore } from "./media.mjs";
 import { perceive as geminiPerceive } from "./perception.mjs";
 import { perceiveMedia } from "./capture.mjs";
-import { createIndex } from "./kg/index.mjs";
-import { createEmbedder } from "./kg/embed.mjs";
+import { createIndex } from "@novatek/core/kg/index.mjs";
+import { createEmbedder } from "@novatek/core/kg/embed.mjs";
 import { keepRollupsFresh } from "./rollup.mjs";
 
 // state: a saved snapshot (src/state.mjs), laid over a fresh seed so a redeploy's new seed objects still appear.

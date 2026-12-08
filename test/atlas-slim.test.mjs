@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { generateWorks } from "../src/generate.mjs";
-import { createOntology } from "../src/ontology.mjs";
+import { createOntology } from "@novatek/core/ontology.mjs";
 import { seedPlant } from "../src/plant.mjs";
 import { seedKg } from "../src/kg/seed.mjs";
 import { atlasModel, slimModel } from "../src/timebase/atlas-model.mjs";

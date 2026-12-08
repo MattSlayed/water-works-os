@@ -5,12 +5,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createSystem } from "../src/system.mjs";
 import { createServer } from "../src/server.mjs";
-import { createOntology } from "../src/ontology.mjs";
+import { createOntology } from "@novatek/core/ontology.mjs";
 import { snapshotOf } from "../src/state.mjs";
 import { createKgTools, viewFor } from "../src/kg/tools.mjs";
 import { createMemoryBackend } from "../src/kg/backend-memory.mjs";
-import { createIndex } from "../src/kg/index.mjs";
-import { createEmbedder, hashEmbed } from "../src/kg/embed.mjs";
+import { createIndex } from "@novatek/core/kg/index.mjs";
+import { createEmbedder, hashEmbed } from "@novatek/core/kg/embed.mjs";
 
 for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WWOS_LLM", "WWOS_LLM_PROVIDER", "WWOS_GEMINI_API_KEY", "WWOS_GEMINI_PROVIDER", "WWOS_EMBED_URL"]) delete process.env[k];
 

@@ -2,7 +2,7 @@
 // briefs the operator, and names the place so the camera can fly there. With Claude it runs a tool loop over the
 // asker's tools; without it (or when the call fails) it briefs from the best-matching active alert.
 // Inference is cross-border and disclosed under POPIA s72 (NVT-PROJ-BBR-ARC-001 §4); the people tool is never offered.
-import { llmEnabled, llmModel, claudeClient, requestExtras } from "./llm.mjs";
+import { llmEnabled, llmModel, claudeClient, requestExtras } from "@novatek/core/llm.mjs";
 import { toolsFor, PRIVATE, forClaude } from "./kg/tools.mjs";
 import { currentPlantModel } from "./plant.mjs";
 import { projectIndicators } from "./project-indicators.mjs";
@@ -13,7 +13,7 @@ import { answerEvidence, writeAnswer, audienceOf } from "./answer-evidence.mjs";
 import { ARTIFACT_KINDS } from "./boards.mjs";
 import { ASSESS_KINDS } from "./assess.mjs";
 import { specFor } from "./harness.mjs";
-import { costOf } from "./spend.mjs";
+import { costOf } from "@novatek/core/spend.mjs";
 
 const MAX_TURNS = 8;
 // asks to the Site Agent per person per day, a cost guard counted like the board cap (board-agent.mjs ASK_LIMIT)

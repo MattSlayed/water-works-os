@@ -2,9 +2,9 @@
 // EXTRACTED (attribute, element, list row), INFERRED (computed from geometry or placement),
 // AMBIGUOUS (sheets disagree, or a tag binds to no record or to several). Existing records are only read.
 import { createHash } from "node:crypto";
-import { parseDxf } from "./dxf.mjs";
+import { parseDxf } from "@novatek/core/ingest/dxf.mjs";
 import { parseDexpi } from "./dexpi.mjs";
-import { parseCsv } from "./csv.mjs";
+import { parseCsv } from "@novatek/core/ingest/csv.mjs";
 
 const NON_PROCESS = new Set(["mcc", "gen_set", "lab", "admin", "workshop"]); // not expected on a P&ID
 const VALVE_STATE = { inlet: "open", outlet: "open" }; // all other filter valves rest closed

@@ -10,7 +10,7 @@ import { createSystem } from "../../src/system.mjs";
 import { kgToolsFor } from "../../src/server.mjs";
 import { toolsFor } from "../../src/kg/tools.mjs";
 import { grade, citeContext, viewerOf, applySetup } from "../../src/kg/grade.mjs";
-import { MODEL } from "../../src/llm.mjs";
+import { MODEL } from "@novatek/core/llm.mjs";
 
 const MAX_TURNS = 12; // model calls per question; a question still asking for tools after this is graded on no answer
 const { values: { backend, out, only } } = parseArgs({ options: { backend: { type: "string", default: "memory" }, out: { type: "string" }, only: { type: "string" } } });

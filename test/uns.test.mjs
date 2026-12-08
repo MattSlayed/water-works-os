@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createOntology } from "../src/ontology.mjs";
+import { createOntology } from "@novatek/core/ontology.mjs";
 import { generateWorks } from "../src/generate.mjs";
-import { unsTopic, unsTopics } from "../src/uns.mjs";
+import { unsTopic, unsTopics } from "@novatek/core/uns.mjs";
 
 const ont = createOntology(generateWorks(7));
 

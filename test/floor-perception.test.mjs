@@ -11,7 +11,7 @@ import { createSystem } from "../src/system.mjs";
 import { createServer } from "../src/server.mjs";
 import { createMediaStore, MAX_MEDIA_BYTES, MEDIA_TYPES } from "../src/media.mjs";
 import { perceive, geminiProvider, geminiModel, PERCEPTION_SCHEMA } from "../src/perception.mjs";
-import { createSpend } from "../src/spend.mjs";
+import { createSpend } from "@novatek/core/spend.mjs";
 import { createGeminiMeter, geminiCostOf } from "../scripts/live/meter.mjs";
 
 for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WWOS_LLM", "WWOS_LLM_PROVIDER", "WWOS_GEMINI_API_KEY", "WWOS_GEMINI_PROVIDER", "WWOS_EMBED_URL"]) delete process.env[k];

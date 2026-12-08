@@ -3,7 +3,7 @@
 // visible(tag) prunes to the viewer: a hidden structure goes with its outline, a hidden machine or level is left out.
 // clip(points) returns the parts of a polyline outside hidden zones (the server passes clipPath over hiddenRects).
 // Structures, machines and levels carry data-tag (pipes data-line), so Show on board and selection can mark them.
-import { parseDxf } from "../ingest/dxf.mjs";
+import { parseDxf } from "@novatek/core/ingest/dxf.mjs";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const r2 = (n) => Math.round(n * 100) / 100;

@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { PLAN } from "../layout.mjs";
 import { geometryRefs, ownerResolver } from "./geometry.mjs";
-import { chunkByHeading } from "./chunks.mjs";
+import { chunkByHeading } from "@novatek/core/kg/chunks.mjs";
 import { designBasis } from "./design-basis.mjs";
 import { seedProjects } from "./projects-seed.mjs";
 

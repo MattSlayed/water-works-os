@@ -8,7 +8,7 @@
 // Everything imported is used only inside functions: actions.mjs imports this module (an import cycle).
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
-import { CLEARANCES, rank } from "./ontology.mjs";
+import { CLEARANCES, rank } from "@novatek/core/ontology.mjs";
 import { HARD_CONSTRAINTS } from "./harness.mjs";
 import { ACTIONS, VERIFIERS } from "./actions.mjs";
 import { HAZARD_COMPETENCE, TRADE_FOR } from "./functions.mjs";

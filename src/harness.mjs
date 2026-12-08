@@ -1,7 +1,7 @@
 // The harness around every agent (agents design §4): the decision statement each agent is held to, its modes,
 // evidence freshness, the hard constraints it inherits, and the rules for promoting and demoting it.
 import { ACTIONS, catalogueAllows, catalogueLine } from "./actions.mjs";
-import { rank } from "./ontology.mjs";
+import { rank } from "@novatek/core/ontology.mjs";
 import { releasedFor } from "./agent-release.mjs";
 
 export const HARD_CONSTRAINTS = [

@@ -6,7 +6,7 @@ import { ACTIONS, LEVELS, catalogueAllows, catalogueLine } from "./actions.mjs";
 import { HARD_CONSTRAINTS, specId, statementSentences, shadowId } from "./harness.mjs";
 import { digestDoc, isInvoiceDoc } from "./digest.mjs";
 import { TEMPLATES } from "./templates.mjs";
-import { llmEnabled, askClaude } from "./llm.mjs";
+import { llmEnabled, askClaude } from "@novatek/core/llm.mjs";
 
 const lv = (l) => LEVELS.indexOf(l);
 const PERSON = /\b(compliance|blue drop|green drop|interlocks?|set ?points?|sign[- ]?off)\b/i;

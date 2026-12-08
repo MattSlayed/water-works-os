@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { generateWorks } from "../src/generate.mjs";
-import { createOntology } from "../src/ontology.mjs";
+import { createOntology } from "@novatek/core/ontology.mjs";
 
 const fresh = () => createOntology(generateWorks(7));
 const tech = { id: "P-x", role: "millwright", clearance: "technician" };

@@ -6,7 +6,7 @@ import { createSystem } from "../src/system.mjs";
 import { createServer } from "../src/server.mjs";
 import { createKgTools, toolsFor } from "../src/kg/tools.mjs";
 import { createMemoryBackend } from "../src/kg/backend-memory.mjs";
-import { lintCypher } from "../src/kg/cypher-lint.mjs";
+import { lintCypher } from "@novatek/core/kg/cypher-lint.mjs";
 
 const sys = createSystem({ seed: 7 });
 const crosswalk = JSON.parse(readFileSync(new URL("../data/crosswalk.json", import.meta.url), "utf8"));

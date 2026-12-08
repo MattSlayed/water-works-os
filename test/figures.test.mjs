@@ -6,7 +6,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import { createSystem } from "../src/system.mjs";
-import { rank } from "../src/ontology.mjs";
+import { rank } from "@novatek/core/ontology.mjs";
 import { syncFigures, figureFor } from "../src/figures.mjs";
 
 const { ont } = createSystem({ seed: 7 });

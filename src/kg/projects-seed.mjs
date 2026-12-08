@@ -2,7 +2,7 @@
 // permits and compliance evidence. The content is data/riverbend/projects.json; ids, links and zone stamps are made here.
 // Safe to run twice: every id is derived from the order in the file.
 import { readFileSync } from "node:fs";
-import { chunkByHeading } from "./chunks.mjs";
+import { chunkByHeading } from "@novatek/core/kg/chunks.mjs";
 import { releasedOkf } from "../functions.mjs";
 
 const data = JSON.parse(readFileSync(new URL("../../data/riverbend/projects.json", import.meta.url), "utf8"));

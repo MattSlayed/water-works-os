@@ -5,8 +5,8 @@
 // the capture is kept as "needs a transcript". Fields the model is unsure of are named in `uncertain`, never filled in.
 // Endpoints (checked 2026-11-22): https://aistudio.google.com/api-reference/generate-content and
 // https://docs.cloud.google.com/vertex-ai/generative-ai/docs/learn/locations
-import { askClaude, llmEnabled, llmModel } from "./llm.mjs";
-import { costOf, geminiCostOf } from "./spend.mjs";
+import { askClaude, llmEnabled, llmModel } from "@novatek/core/llm.mjs";
+import { costOf, geminiCostOf } from "@novatek/core/spend.mjs";
 
 const strings = { type: "array", items: { type: "string" } };
 export const PERCEPTION_SCHEMA = {

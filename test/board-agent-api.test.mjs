@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { createSystem } from "../src/system.mjs";
 import { createServer } from "../src/server.mjs";
 import { snapshotOf } from "../src/state.mjs";
-import { MODEL } from "../src/llm.mjs";
+import { MODEL } from "@novatek/core/llm.mjs";
 
 for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WWOS_LLM", "WWOS_LLM_PROVIDER"]) delete process.env[k];
 

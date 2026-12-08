@@ -3,7 +3,7 @@ import { runningJobOf } from "./actions.mjs";
 // Deterministic answers from the ontology; when Claude is configured, the answer text is written by the model from the
 // same insight, and the structured checks, citations and look-here stay deterministic.
 import { assetInsight, assetContext } from "./agents.mjs";
-import { askClaude } from "./llm.mjs";
+import { askClaude } from "@novatek/core/llm.mjs";
 import { forClaude } from "./kg/tools.mjs";
 import { bandCheck, isStale, currentProcedure } from "./functions.mjs";
 import { lessonsAt, markShown } from "./lessons.mjs";

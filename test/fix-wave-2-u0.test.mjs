@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { createSystem } from "../src/system.mjs";
 import { createKgTools } from "../src/kg/tools.mjs";
 import { createMemoryBackend } from "../src/kg/backend-memory.mjs";
-import { rank } from "../src/ontology.mjs";
+import { rank } from "@novatek/core/ontology.mjs";
 import { assetIsolation, stepLock } from "../src/functions.mjs";
 
 for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WWOS_LLM", "WWOS_LLM_PROVIDER"]) delete process.env[k];

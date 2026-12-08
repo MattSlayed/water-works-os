@@ -1,7 +1,7 @@
 // Ontology unlink, and a board ABOUT every card ref (Industrial Canvas plan, phase 4, Task 4.2, ruling 12; spec §6.2, §6.9).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createOntology } from "../src/ontology.mjs";
+import { createOntology } from "@novatek/core/ontology.mjs";
 import { createSystem } from "../src/system.mjs";
 import { createServer } from "../src/server.mjs";
 import { trackChanges, snapshotOf } from "../src/state.mjs";

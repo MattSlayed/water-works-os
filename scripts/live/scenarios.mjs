@@ -5,7 +5,7 @@
 // Regexes are case-insensitive, multi-line sources, graded by scripts/live/score.mjs.
 import { breakthroughRisk, HAZARD_COMPETENCE, jobCompetence } from "../../src/functions.mjs";
 import { paramOf } from "../../src/agent-release.mjs";
-import { rank } from "../../src/ontology.mjs";
+import { rank } from "@novatek/core/ontology.mjs";
 import { approverRole } from "../../src/agents.mjs";
 import { PERSONA } from "../../src/context-pack.mjs";
 import { neededLevel } from "../../src/boards.mjs";

@@ -149,7 +149,7 @@ export function digestDoc(att, { erp, moves = [], seen = [], at = null, asOf = n
 // EXTRACTED only at high confidence. Returns null when Claude is off, the attachment has no image, or the answer
 // does not fit the schema; the digester then grades every field unsure. Not tested against the network.
 export async function visionFields(att) {
-  const { llmEnabled, askClaude } = await import("./llm.mjs");
+  const { llmEnabled, askClaude } = await import("@novatek/core/llm.mjs");
   if (!llmEnabled() || !att || !att.contentBase64 || !/^image\//.test(att.contentType || "")) return null;
   const text = await askClaude({
     system: `Read this supplier invoice. Answer only JSON: {"fields":[{"key":one of ${JSON.stringify(FIELDS)},"value":string|number|array|object|null,"confidence":0..1}]}. lines is [{desc,qty,price}]; bank is {account,branch}. Use null for anything you cannot read; never guess.`,
