@@ -1,14 +1,13 @@
-// Root cause (agents design §5): deterministic, over the released plant model's process graph, the region's raw-water
+// Root cause (agents design §5): deterministic, over the released plant model's process graph, the site's source
 // inputs and the telemetry history. Claude never decides a cause; at most it words the summary.
-import { graphFrom, upstreamOf, processPaths, travelWindow, onsetMinute } from "./functions.mjs";
-import { CAPACITY_MLD } from "@novatek/pack-water/layout.mjs";
+// The pack's profiles["root-cause"] names what flows (carrier, carried), the source sensor, the unit with a duty cycle
+// and the plume; FUNCTIONS.travelWindow times the flow.
+import { FUNCTIONS, PROFILES } from "@novatek/core";
+import { graphFrom, upstreamOf, processPaths, onsetMinute } from "@novatek/core/process-graph.mjs";
 
 const DAY = 1440;
 // shortcut: a fixed 78 h of history before the symptom's alert (or `at`); an older symptom needs `at`
 const LOOKBACK_MIN = 78 * 60;
-const FILTER = "Rapid gravity filter";
-const RAW = "SEN-RAW-turb";
-const WATER = /-(turb|headloss)$/; // upstream water can change these; it cannot make a bearing vibrate
 const minutesBetween = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 60000);
 const plus = (iso, m) => new Date(Date.parse(iso) + m * 60000).toISOString();
 
@@ -21,12 +20,12 @@ function seriesTo(ctx, id, at, lookback = LOOKBACK_MIN) {
   const from = Math.max(0, end - lookback);
   return { values: all.slice(from, end + 1), t0: plus(l.at, -(all.length - 1 - from)) };
 }
-// Filters back-wash every 30 h, so each sample is compared with one a filter run earlier; raw water swings daily.
-const optsFor = (id, filter) => (filter ? { baseline: 2 * DAY, period: 1800 } : id === RAW ? { baseline: DAY, period: DAY } : { baseline: 2 * DAY });
+// A unit with a duty cycle compares each sample with one a cycle earlier; the source compares with its own period.
+const optsFor = (P, id, cyclic) => (cyclic ? { baseline: P.cycle.baselineMin, period: P.cycle.periodMin } : id === P.source.sensorId ? { baseline: P.source.baselineMin, period: P.source.periodMin } : { baseline: 2 * DAY });
 // The first change before `at`: the lookback doubles until the onset stops moving, so a change that began before the
 // window is found where it began, not invented at the window's edge. If the record runs out first, it is unknown.
-function onsetAt(ctx, id, at, filter = false) {
-  const o = optsFor(id, filter), first = Math.max(o.baseline, o.period || 0);
+function onsetAt(ctx, P, id, at, cyclic = false) {
+  const o = optsFor(P, id, cyclic), first = Math.max(o.baseline, o.period || 0);
   let prev;
   for (let lookback = LOOKBACK_MIN; lookback <= 64 * DAY; lookback *= 2) {
     const s = seriesTo(ctx, id, at, lookback), i = s ? onsetMinute(s.values, o) : null;
@@ -39,7 +38,7 @@ function onsetAt(ctx, id, at, filter = false) {
   return null;
 }
 
-function symptomOf(ctx, targetId, at) {
+function symptomOf(ctx, P, targetId, at) {
   const t = ctx.get(targetId);
   if (!t) return null;
   const alert = t.type === "Alert" ? t : null;
@@ -47,18 +46,18 @@ function symptomOf(ctx, targetId, at) {
   if (!asset) return null;
   // an asset with an active alert is read at the alert's moment, so the report does not drift with the plant clock
   const active = alert || ctx.list("Alert", (a) => a.assetId === asset.id && a.state === "active").sort((a, b) => a.at.localeCompare(b.at))[0];
-  const when = at || (active && active.at) || ctx.now, filter = asset.assetClass === FILTER;
-  const ids = t.type === "Sensor" ? [t.id] : filter ? [`SEN-${asset.positionTag}-headloss`] : [...((alert && alert.evidence) || []).filter((x) => /^SEN-/.test(x)), ...(asset.levelSensor ? [asset.levelSensor] : []), ...ctx.sensorsFor(asset.id).map((s) => s.id)].filter((id) => ctx.get(id)); // only sensors the run may read, so the reason names none it can't
+  const when = at || (active && active.at) || ctx.now, cyclic = !!P.cycle && asset.assetClass === P.cycle.assetClass;
+  const ids = t.type === "Sensor" ? [t.id] : cyclic ? [P.cycle.sensorOf(asset)] : [...((alert && alert.evidence) || []).filter((x) => /^SEN-/.test(x)), ...(asset.levelSensor ? [asset.levelSensor] : []), ...ctx.sensorsFor(asset.id).map((s) => s.id)].filter((id) => ctx.get(id)); // only sensors the run may read, so the reason names none it can't
   for (const id of new Set(ids)) {
-    const on = onsetAt(ctx, id, when, filter);
-    if (on) return { asset, sensorId: id, onsetAt: on, at: when, filter };
+    const on = onsetAt(ctx, P, id, when, cyclic);
+    if (on) return { asset, sensorId: id, onsetAt: on, at: when, cyclic };
   }
-  return { asset, sensorId: ids[0] || null, onsetAt: null, at: when, filter };
+  return { asset, sensorId: ids[0] || null, onsetAt: null, at: when, cyclic };
 }
 
 // "too late" or "too early" against a travel window, or null when the lag is inside it.
-function timing(lag, w, tag) {
-  if (lag < w.onsetH * 60) return lag < 0 ? `too late: its onset came ${-lag} min after ${tag}'s` : `too late: its onset was ${lag} min before ${tag}'s, but water needs at least ${Math.round(w.onsetH * 60)} min to arrive`;
+function timing(lag, w, tag, carrier) {
+  if (lag < w.onsetH * 60) return lag < 0 ? `too late: its onset came ${-lag} min after ${tag}'s` : `too late: its onset was ${lag} min before ${tag}'s, but ${carrier} needs at least ${Math.round(w.onsetH * 60)} min to arrive`;
   if (lag > w.tailH * 60) return `too early: its onset was ${lag} min before ${tag}'s, after the ${Math.round(w.tailH * 60)} min tail had passed`;
   return null;
 }
@@ -67,7 +66,10 @@ export function rootCause(ctx, { targetId, at } = {}) {
   const insufficient = (why, symptom = null, rejected = []) => ({ symptom, causes: [], rejected, verdict: "Insufficient evidence", why, window: null });
   const model = ctx.list("PlantModel", (m) => m.status === "released")[0];
   if (!model) return insufficient("no released plant model");
-  const sym = symptomOf(ctx, targetId, at);
+  const P = PROFILES["root-cause"], travelWindow = FUNCTIONS.travelWindow; // not ctx.fn, so a run's trace is unchanged
+  if (!P) return insufficient("the pack gives no root-cause profile");
+  if (!travelWindow) return insufficient("the pack gives no travel window");
+  const sym = symptomOf(ctx, P, targetId, at);
   if (!sym) return insufficient(`${targetId} is not an asset, a sensor or an alert on an asset`);
   const { asset } = sym, tag = asset.positionTag || asset.id;
   const symptom = { id: asset.id, sensorId: sym.sensorId, onsetAt: sym.onsetAt };
@@ -79,24 +81,24 @@ export function rootCause(ctx, { targetId, at } = {}) {
   const causes = [], rejected = [];
   let window = null;
 
-  if (sym.filter || WATER.test(sym.sensorId)) {
-    // the raw water at the intake, and the plume on the dam behind it (every area of interest drains to the intake)
-    const raw = ctx.get(RAW), zone = raw && (ctx.get(raw.processUnitId) || {}).zoneId;
+  if (sym.cyclic || P.carried.test(sym.sensorId)) {
+    // the source input at the intake (the first structure in its area), and a plume upstream of it
+    const raw = ctx.get(P.source.sensorId), zone = raw && (ctx.get(raw.processUnitId) || {}).zoneId;
     const intake = [...g.nodes.values()].find((n) => n.type === "Structure" && n.zoneId === zone && !(g.in.get(n.id) || []).some((e) => e.kind === "flow"));
     const path = intake && processPaths(intake.id, node, g, { limit: 1 })[0];
     if (path) {
-      window = travelWindow(path, g, { flowMlD: CAPACITY_MLD });
-      const rawOn = onsetAt(ctx, RAW, sym.at);
+      window = travelWindow(path, g);
+      const rawOn = onsetAt(ctx, P, P.source.sensorId, sym.at);
       if (rawOn) {
-        const lag = minutesBetween(rawOn, sym.onsetAt), late = timing(lag, window, tag);
-        const ev = { id: RAW, ageMin: age(rawOn), note: `raw-water turbidity rose ${lag} min before ${tag}; travel window ${window.onsetH}–${window.tailH} h` };
-        // a plume seen in the 5 days before the raw-water rise, or the day after it
+        const lag = minutesBetween(rawOn, sym.onsetAt), late = timing(lag, window, tag, P.carrier);
+        const ev = { id: P.source.sensorId, ageMin: age(rawOn), note: `${P.source.note} rose ${lag} min before ${tag}; travel window ${window.onsetH}–${window.tailH} h` };
+        // a plume seen in the 5 days before the source rise, or the day after it
         const seenNear = (d) => { const sc = ctx.get(d.sceneId), t = sc ? Date.parse(sc.acquiredAt) : NaN, r = Date.parse(rawOn); return t >= r - 5 * DAY * 60000 && t <= r + DAY * 60000; };
-        const det = ctx.list("GeoDetection", (d) => d.kind === "plume" && d.status !== "rejected" && seenNear(d)).sort((a, b) => (b.status === "confirmed") - (a.status === "confirmed"))[0];
-        if (late) rejected.push({ id: RAW, label: "Raw-water turbidity", reason: late });
-        else if (det) causes.push({ id: det.id, label: `Storm plume in the ${((ctx.get(det.aoiId) || {}).name || det.aoiId).toLowerCase()} (${det.status})`, kind: "contributing", status: det.status, weight: det.status === "confirmed" ? 0.7 : 0.5, onsetAt: rawOn,
+        const det = P.plume && ctx.list("GeoDetection", (d) => d.kind === P.plume.kind && d.status !== "rejected" && seenNear(d)).sort((a, b) => (b.status === "confirmed") - (a.status === "confirmed"))[0];
+        if (late) rejected.push({ id: P.source.sensorId, label: P.source.label, reason: late });
+        else if (det) causes.push({ id: det.id, label: P.plume.label(((ctx.get(det.aoiId) || {}).name || det.aoiId).toLowerCase(), det.status), kind: "contributing", status: det.status, weight: det.status === "confirmed" ? 0.7 : 0.5, onsetAt: rawOn,
           evidence: [{ id: det.id, ageMin: age(det.at), note: `${det.status} plume, confidence ${det.confidence}, scene ${det.sceneId}` }, ev], showMe: `#/region/focus=detection:${det.id}` });
-        else causes.push({ id: RAW, label: "Raw-water turbidity rise", kind: "contributing", weight: 0.5, onsetAt: rawOn, evidence: [ev], showMe: `#/object/${RAW}` });
+        else causes.push({ id: P.source.sensorId, label: P.source.rise, kind: "contributing", weight: 0.5, onsetAt: rawOn, evidence: [ev], showMe: `#/object/${P.source.sensorId}` });
       }
     }
     // machines and structures upstream that changed: inside the travel window they contribute, outside they are rejected
@@ -104,24 +106,24 @@ export function rootCause(ctx, { targetId, at } = {}) {
       const n = g.nodes.get(u.id), pid = n && (n.type === "MachinePlacement" ? n.positionId || u.id : n.positionId);
       const a = pid && ctx.list("Asset", (x) => x.positionId === pid)[0];
       if (!a || a.id === asset.id) continue;
-      const on = ctx.sensorsFor(a.id).map((s) => ({ id: s.id, at: onsetAt(ctx, s.id, sym.at) })).filter((x) => x.at).sort((x, y) => x.at.localeCompare(y.at))[0];
+      const on = ctx.sensorsFor(a.id).map((s) => ({ id: s.id, at: onsetAt(ctx, P, s.id, sym.at) })).filter((x) => x.at).sort((x, y) => x.at.localeCompare(y.at))[0];
       const p = on && processPaths(u.id, node, g, { limit: 1 })[0];
       if (!p) continue;
-      const w = travelWindow(p, g, { flowMlD: CAPACITY_MLD }), lag = minutesBetween(on.at, sym.onsetAt), late = timing(lag, w, tag);
+      const w = travelWindow(p, g), lag = minutesBetween(on.at, sym.onsetAt), late = timing(lag, w, tag, P.carrier);
       const label = `${a.positionTag} ${String(a.template || a.assetClass || "").replace(/_/g, " ")}`.trim();
       if (late) rejected.push({ id: a.id, label, reason: late });
       else causes.push({ id: a.id, label, kind: "contributing", weight: 0.5, onsetAt: on.at, evidence: [{ id: on.id, ageMin: age(on.at), note: `onset ${lag} min before ${tag}, inside ${w.onsetH}–${w.tailH} h` }], showMe: `#/plant/${a.positionId || a.id}` });
     }
-  } else rejected.push({ id: "upstream", label: "Upstream water", reason: `${sym.sensorId} is not a water-quality measure; upstream water cannot cause it` });
+  } else rejected.push({ id: "upstream", label: `Upstream ${P.carrier}`, reason: `${sym.sensorId} is not a ${P.carrier}-quality measure; upstream ${P.carrier} cannot cause it` });
 
   // breadth: one unit alone points to a local cause; several siblings to a common one
   const suffix = sym.sensorId.slice(`SEN-${tag}`.length);
   // peers as Maintenance Triage counts them (same template, same stage), with an onset within 6 h of the symptom's
   const stageOf = (a) => (ctx.get(a.positionId) || {}).stage;
-  const kindOf = (a) => a.template || a.assetClass; // filters carry a class, not a template
+  const kindOf = (a) => a.template || a.assetClass; // a cyclic unit may carry a class, not a template
   const siblings = ctx.list("Asset", (a) => kindOf(a) === kindOf(asset) && a.id !== asset.id && a.positionTag && stageOf(a) === stageOf(asset));
   const near = (on) => on && Math.abs(minutesBetween(on, sym.onsetAt)) <= 6 * 60;
-  const peers = siblings.filter((a) => near(onsetAt(ctx, `SEN-${a.positionTag}${suffix}`, sym.at, sym.filter))), alike = peers.map((a) => a.positionTag);
+  const peers = siblings.filter((a) => near(onsetAt(ctx, P, `SEN-${a.positionTag}${suffix}`, sym.at, sym.cyclic))), alike = peers.map((a) => a.positionTag);
   if (alike.length < 2) {
     const history = [...ctx.list("Finding", (f) => f.assetId === asset.id && f.verified), ...ctx.list("WorkOrder", (w) => w.assetId === asset.id)].slice(-3);
     causes.push({ id: asset.id, label: `${tag} ${String(asset.assetClass || "").toLowerCase()}`.trim(), kind: "local", weight: 1, onsetAt: sym.onsetAt, showMe: `#/plant/${asset.positionId || asset.id}`,

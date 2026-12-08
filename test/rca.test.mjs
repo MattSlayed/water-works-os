@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createSystem } from "../src/system.mjs";
 import { AGENT_SPECS } from "../src/agents.mjs";
 import { runEvals } from "../src/evals.mjs";
-import { outcomeOf } from "../src/rca.mjs";
+import { outcomeOf } from "@novatek/module-root-cause/rca.mjs";
 
 const SYS = { id: "SYSTEM", kind: "person", clearance: "manager", role: "system" };
 const as = (s, id) => ({ kind: "person", id, clearance: s.ont.get(id).clearance });

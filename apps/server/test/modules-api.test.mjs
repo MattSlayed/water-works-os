@@ -12,11 +12,13 @@ const get = (url) => fetch(url, { headers: { "x-acting-user": "P-001" } });
 after(() => { for (const s of servers) s.close(); });
 
 const SPECS = { id: "specs", name: "Specs", painPoint: "Specifications disagree across mail, drawings and sheets", version: "1.0.0", status: "loaded", reason: null };
+const ROOT_CAUSE = { id: "root-cause", name: "Root Cause", painPoint: "The same fault keeps coming back", version: "1.0.0", status: "loaded", reason: null };
+const post = (url, body) => fetch(url, { method: "POST", headers: { "x-acting-user": "P-001", "content-type": "application/json" }, body: JSON.stringify(body) });
 
 test("GET /api/modules lists the modules src/register.mjs loads", async () => {
   const r = await get(`${await boot()}/api/modules`);
   assert.equal(r.status, 200);
-  assert.deepEqual(await r.json(), [SPECS]);
+  assert.deepEqual(await r.json(), [SPECS, ROOT_CAUSE]);
 });
 
 test("the Specs routes answer at /api/m/specs and at their old paths, which answer 404 once the module is gone", async () => {
@@ -34,12 +36,29 @@ test("the Specs routes answer at /api/m/specs and at their old paths, which answ
   } finally { ROUTES.push(...mine); }
 });
 
+test("the Root Cause routes answer at /api/m/root-cause and at /api/rca, which answers 404 once the module is gone", async () => {
+  const base = await boot(), alert = sys.ont.list("Alert")[0];
+  const mounted = await (await post(`${base}/api/m/root-cause/run`, { targetId: alert.id })).json(), old = await (await post(`${base}/api/rca`, { targetId: alert.id })).json();
+  const report = (d) => ({ kind: d.kind, title: d.title, body: d.body, aboutId: d.aboutId, data: d.data });
+  assert.equal(mounted.kind, "rca");
+  assert.deepEqual(report(mounted), report(old));
+  assert.deepEqual(await (await get(`${base}/api/m/root-cause/reports/${old.id}`)).json(), await (await get(`${base}/api/rca/${old.id}`)).json());
+  const mine = ROUTES.filter((x) => x.module === "root-cause");
+  assert.equal(mine.length, 2);
+  for (const r of mine) ROUTES.splice(ROUTES.indexOf(r), 1);
+  try {
+    const gone = await get(`${base}/api/rca/x`);
+    assert.equal(gone.status, 404);
+    assert.deepEqual(await gone.json(), { error: "the root-cause module is not loaded" });
+  } finally { ROUTES.push(...mine); }
+});
+
 test("a module's route mounts under /api/m/<id>, and answers 404 once it is gone", async () => {
   const echo = { id: "echo", version: "1.0.0", core: "^0.1.0", name: "Echo", painPoint: "a test", requires: [], needs: [],
     routes: [{ method: "GET", path: "/things/:id", handler: (req) => ({ id: req.params[0], viewer: req.viewer.id }) }] };
   assert.deepEqual(loadModules([echo], { pack: { provides: [] } }), { loaded: ["echo"], failed: [] });
   const base = await boot();
-  assert.deepEqual(await (await get(`${base}/api/modules`)).json(), [SPECS, { id: "echo", name: "Echo", painPoint: "a test", version: "1.0.0", status: "loaded", reason: null }]);
+  assert.deepEqual(await (await get(`${base}/api/modules`)).json(), [SPECS, ROOT_CAUSE, { id: "echo", name: "Echo", painPoint: "a test", version: "1.0.0", status: "loaded", reason: null }]);
   assert.deepEqual(await (await get(`${base}/api/m/echo/things/a%20b`)).json(), { id: "a b", viewer: "P-001" });
   ROUTES.splice(ROUTES.findIndex((x) => x.module === "echo"), 1);
   const gone = await get(`${base}/api/m/echo/things/a`);

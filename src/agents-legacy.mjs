@@ -7,7 +7,6 @@ import { runningJobOf } from "./actions-legacy.mjs";
 import * as F from "./functions.mjs";
 import { baseline } from "./scenes.mjs";
 import { approverRole, proposalAsks } from "@novatek/core/harness.mjs";
-import { rootCause, rcaSummary } from "./rca.mjs";
 import { jobBrief, readingNeed, pastJobs, specsWithLatest, notesReaching, noteScopeText, verifiedLive, roleOf } from "./brief.mjs";
 import { paramOf, releasedFor, SETTINGS, V1_SKILL, REASON_LABELS, casesFor, searchSettings, skillFor, STALE_SUGGESTION, roleLabel } from "./agent-release.mjs";
 import { unnamer } from "@novatek/core/kg/privacy.mjs";
@@ -34,7 +33,6 @@ const SPECS = [
   v({ name: "Project Watch", purpose: "Keep projects and contracts visible: flag quiet ones daily and post a weekly status to the project group", trigger: { kind: "schedule", every: "daily; Fridays from 15:00 for the weekly status" }, tools: ["send_message", "notify"], autonomy: { send_message: "act", notify: "act" } }),
   v({ name: "Procedure Steward", purpose: "Point engineers at procedure steps that run long or collect notes and issues, and put each verified note's step change to the SOP authors", trigger: { kind: "schedule", every: "weekly" }, tools: ["notify", "record_suggestion"], autonomy: { notify: "act", record_suggestion: "act" } }),
   v({ name: "Geo Watch", purpose: "Watch the dam and catchment in each new scene; raise and triage index anomalies and extent changes; ask for a raw-water sample", trigger: { kind: "event", on: "Scene ingested" }, tools: ["record_detection", "raise_alert", "propose_dose_change", "start_sampling_round", "notify"], autonomy: { record_detection: "act", raise_alert: "act", propose_dose_change: "propose", start_sampling_round: "propose", notify: "act" } }),
-  v({ name: "Root Cause", delegable: true, scopeKeys: ["targetId", "alertId"], whenToUse: "Use it to explain why an alert fired or an asset misbehaves, with ranked causes and their evidence.", purpose: "Explain an alert: rank the local and upstream causes from the process graph, the region and history, with their evidence and the hypotheses rejected", trigger: { kind: "event", on: "Alert ranked high" }, tools: ["draft_document"], autonomy: { draft_document: "act" } }),
   v({ name: "Tag Matcher", delegable: true, scopeKeys: ["targetId"], whenToUse: "Use it to find historian tags that do not match their plant positions.", purpose: "Match historian tags to positions and report unmatched keys", trigger: { kind: "event", on: "Connector import" }, tools: ["draft_document"], autonomy: { draft_document: "act" } }),
   v({ name: "Recommender", purpose: "Suggest agents from how each person works, shown only to that person, with the evidence", trigger: { kind: "schedule", every: "each plant day" }, tools: ["record_suggestion"], autonomy: { record_suggestion: "act" } }),
   v({ name: "Agent Steward", purpose: "Find repeated overrides and draft a reviewed change to the agent's settings or skill text", trigger: { kind: "schedule", every: "day" }, tools: ["record_suggestion", "notify"], autonomy: { record_suggestion: "act", notify: "act" } }),
@@ -703,17 +701,6 @@ const LOGIC = {
   },
 
   "Plant Dream"(ctx) { dream(ctx); },
-
-  "Root Cause"(ctx) {
-    const targetId = ctx.scope.alertId || ctx.scope.targetId, t = targetId && ctx.get(targetId);
-    if (!t) return ctx.think("Nothing in scope to explain.");
-    const r = rootCause(ctx, { targetId, at: ctx.scope.at });
-    ctx.think(`${r.verdict}: ${r.causes.map((c) => `${c.label} (${c.kind})`).join(", ") || r.why}.`);
-    // levelled by what it cites, as Work Pack is, so the engineers it is for read it (fix wave 3, V1); never below any cite
-    const cited = [targetId, r.symptom?.id, r.symptom?.sensorId, ...r.causes.flatMap((c) => [c.id, ...(c.evidence || []).map((e) => e.id)]), ...r.rejected.flatMap((x) => [x.id, ...(x.peers || [])])];
-    const level = cited.map((id) => id && ctx.levelOf(id)).filter(Boolean).reduce((a, c) => (clearanceRank(c) > clearanceRank(a) ? c : a), "technician");
-    ctx.act("draft_document", { kind: "rca", title: `Root cause: ${t.title || t.name || targetId}`, body: rcaSummary(r), aboutId: targetId, assetId: r.symptom ? r.symptom.id : null, minClearance: level, data: r });
-  },
 
   "Tag Matcher"(ctx) {
     const unmatched = [];

@@ -21,6 +21,11 @@ export default {
   units: ["ml\/d", "ntu"], actions: WATER_ACTIONS, agents: WATER_AGENTS,
   telemetry: { id: "water", profile: PROFILE, keyOf, scenario },
   // each module's settings for this site, keyed by module id
-  profiles: { specs: { mailbox: WORKS_MAILBOX, mailOf, sheet: { range: DOSE_SHEET, measure: "delivery" }, measures: MEASURES, units: UNITS } },
+  profiles: { specs: { mailbox: WORKS_MAILBOX, mailOf, sheet: { range: DOSE_SHEET, measure: "delivery" }, measures: MEASURES, units: UNITS },
+    // what flows, the source sensor, the unit with a duty cycle (back-washed every 30 h) and the storm plume behind the intake
+    "root-cause": { carrier: "water", carried: /-(turb|headloss)$/,
+      source: { sensorId: "SEN-RAW-turb", label: "Raw-water turbidity", rise: "Raw-water turbidity rise", note: "raw-water turbidity", baselineMin: 1440, periodMin: 1440 },
+      cycle: { assetClass: "Rapid gravity filter", sensorOf: (asset) => `SEN-${asset.positionTag}-headloss`, baselineMin: 2880, periodMin: 1800 },
+      plume: { kind: "plume", label: (area, status) => `Storm plume in the ${area} (${status})` } } },
   dataDir: new URL("./data/", import.meta.url), drawings: new URL("./data/drawings/", import.meta.url), evalQuestions: new URL("./data/eval-questions.json", import.meta.url)
 };

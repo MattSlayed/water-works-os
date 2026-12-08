@@ -780,15 +780,9 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       const att = sys.connectors.attachment(d.attachmentId) || {};
       return { ...d, preview: { name: att.name || d.name, contentType: att.contentType || null, quality: att.quality || null, textLayer: att.textLayer || null } };
     }],
-    ["POST", /^\/api\/rca$/, async (v, m, url, req) => {
-      const b = await body(req);
-      if (!b.targetId || !ont.view(v).get(b.targetId)) throw new HttpError(404, "not found");
-      const r = runtime.run("Root Cause", { actingUser: v, scope: { targetId: b.targetId }, chain: false, trigger: { kind: "console", by: v.id } });
-      const out = r.outputs.find((o) => o.action === "draft_document" && o.status === "done");
-      if (!out) throw new HttpError(400, (r.refusals[0] || {}).reason || r.error || "no report");
-      return ont.view(v).get(ont.get(out.ref).objects[0]);
-    }],
-    ["GET", /^\/api\/rca\/([^/]+)$/, (v, m) => { const d = ont.view(v).get(decodeURIComponent(m[1])); if (!d || d.type !== "Draft" || d.kind !== "rca") throw new HttpError(404, "not found"); return d; }],
+    // the Root Cause module's routes at their old paths, so the console is unchanged
+    ["POST", /^\/api\/rca$/, viaModule("root-cause", "POST", "/run")],
+    ["GET", /^\/api\/rca\/([^/]+)$/, viaModule("root-cause", "GET", "/reports/:id")],
     ["POST", /^\/api\/agents\/([^/]+)\/run$/, async (v, m, url, req) => {
       const name = decodeURIComponent(m[1]);
       if (!runtime.spec(name)) throw new HttpError(404, "unknown agent");

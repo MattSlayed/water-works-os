@@ -5,6 +5,7 @@ COPY package.json package-lock.json ./
 COPY packages/core/package.json packages/core/
 COPY packages/packs/water/package.json packages/packs/water/
 COPY packages/modules/specs/package.json packages/modules/specs/
+COPY packages/modules/root-cause/package.json packages/modules/root-cause/
 COPY apps/server/package.json apps/server/
 RUN npm ci --omit=dev
 # the documents tool's semantic fallback model, fetched at build so a running instance never downloads anything (packages/core/kg/embed.mjs)
