@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { generateWorks } from "@novatek/pack-water/generate.mjs";
+import { createSystem } from "../src/system.mjs";
+import { AGENT_SPECS } from "@novatek/core/registry.mjs";
 import fs from "node:fs";
 
 const w = generateWorks(7);
@@ -83,4 +85,10 @@ test("every sensor has a unique tag", () => {
   const sensors = ofType("Sensor");
   assert.deepEqual(sensors.filter((s) => !s.tag).map((s) => s.id), []);
   assert.equal(new Set(sensors.map((s) => s.tag)).size, sensors.length);
+});
+test("the pack seeds no agent statements; the host does, one per registered agent", () => {
+  assert.equal(ofType("AgentSpec").length, 0);
+  const specs = createSystem({ seed: 7 }).ont.list("AgentSpec");
+  assert.equal(specs.length, AGENT_SPECS.length); assert.equal(specs.length, 24);
+  for (const s of specs) assert.equal(s.prov.source, "SYNTH-HARNESS");
 });

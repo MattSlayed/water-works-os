@@ -145,10 +145,11 @@ export function packSources(ont) {
     // the Site Agent's skill is its own loop's text (delegation, its tools), not for an outside assistant, and stays out of the 4 KB layer 0
     agentSkills: [...new Set(ont.list("AgentRelease", (r) => r.agent !== "Site Agent").map((r) => r.agent))].map((a) => releasedFor(ont, a)).filter(Boolean)
       .map((r) => ({ agent: r.agent, slug: r.agent.toLowerCase().replace(/\W+/g, "-"), version: r.version, skill: r.skill })).sort(sortBy("slug")),
-    constraints: HARD_CONSTRAINTS.map(({ id, text }) => ({ id, text })),
-    verifiers: [...VERIFIERS],
-    hazardCompetence: { ...HAZARD_COMPETENCE },
-    trades: { ...TRADE_FOR }
+    // sorted, so the pack hash does not move with the order extensions register in
+    constraints: HARD_CONSTRAINTS.map(({ id, text }) => ({ id, text })).sort(sortBy("id")),
+    verifiers: [...VERIFIERS].sort(),
+    hazardCompetence: Object.fromEntries(Object.entries(HAZARD_COMPETENCE).sort(([a], [b]) => a.localeCompare(b))),
+    trades: Object.fromEntries(Object.entries(TRADE_FOR).sort(([a], [b]) => a.localeCompare(b)))
   };
 }
 

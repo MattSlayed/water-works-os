@@ -15,7 +15,8 @@ import { createKgTools } from "../src/kg/tools.mjs";
 import { createMemoryBackend } from "@novatek/core/kg/backend-memory.mjs";
 import { ACTIONS } from "../src/actions.mjs";
 import { HARD_CONSTRAINTS } from "@novatek/core/harness.mjs";
-import { buildPack, draftPack, PACK_PATHS, packPaths, packSources, PERSONAS, packStatus, servedPack, contextResources, getContextTool, OPENING, TOOL_ROUTES, DRAFT_HEAD, draftHash, draftView, packControls } from "../src/context-pack.mjs";
+import { VERIFIERS, HAZARD_COMPETENCE, TRADE_FOR } from "@novatek/core/registry.mjs";
+import { buildPack, draftPack, PACK_PATHS, packPaths, packSources, packHash, PERSONAS, packStatus, servedPack, contextResources, getContextTool, OPENING, TOOL_ROUTES, DRAFT_HEAD, draftHash, draftView, packControls } from "../src/context-pack.mjs";
 import { PACK_PERSONAS, packSummary, packGroups } from "../web/context-pack.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -403,4 +404,17 @@ test("an outside process_controller cannot get an AgentRelease over the KG tools
   const found = async (v) => { try { return (await get.run({ id: "AGR-process-watch-v1" }, v)).found === true; } catch { return false; } };
   assert.equal(await found(as(pc, "engineer")), false, "AgentRelease is not in OPEN_TYPES");
   assert.equal(await found(as(mw, "engineer")), true);
+});
+test("the pack hash does not depend on the order extensions registered in", () => {
+  const was = packHash(buildPack(sys.ont));
+  const keep = { c: [...HARD_CONSTRAINTS], v: [...VERIFIERS], h: { ...HAZARD_COMPETENCE }, t: { ...TRADE_FOR } };
+  const refill = (rec, e) => { for (const k of Object.keys(rec)) delete rec[k]; Object.assign(rec, Object.fromEntries(e)); };
+  try {
+    HARD_CONSTRAINTS.reverse(); VERIFIERS.reverse();
+    refill(HAZARD_COMPETENCE, Object.entries(keep.h).reverse()); refill(TRADE_FOR, Object.entries(keep.t).reverse());
+    assert.equal(packHash(buildPack(sys.ont)), was);
+  } finally {
+    HARD_CONSTRAINTS.splice(0, Infinity, ...keep.c); VERIFIERS.splice(0, Infinity, ...keep.v);
+    refill(HAZARD_COMPETENCE, Object.entries(keep.h)); refill(TRADE_FOR, Object.entries(keep.t));
+  }
 });

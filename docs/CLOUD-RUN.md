@@ -23,6 +23,8 @@ Operators (`WWOS_OPERATORS`) are demo operators: each signed-in address may act 
   - Copilot chat sessions, "Mark seen" and muster start empty.
   - `--max-instances 1` must stay: a second instance would overwrite the first's saves.
 - **Start over.** Delete the object, then restart: `gcloud storage rm gs://se-project-49281-water-works-os-state/wateros-state.json`.
+  A state file that cannot be read (cut off, or not JSON) is not a crash loop: the start moves it to `wateros-state.json.corrupt.bak` and starts a fresh demo. To try to recover it, fetch the `.corrupt.bak`, fix it by hand and copy it back as `wateros-state.json` before the next start. A later set-aside overwrites that `.corrupt.bak`.
+- **Release note: context pack shows "behind" once.** The pack hash no longer depends on the order extensions load in, which changes it once. After this deploy the saved context pack shows "behind", so an engineer proposes a new version and the works manager releases it (Agents, then Connect an assistant).
 - **Roll back a bad save.** `gcloud storage ls --soft-deleted gs://se-project-49281-water-works-os-state/`, then `gcloud storage restore` the generation you want.
 - **Format 2 (packs), once.** The save now names its pack (format 2). A start that finds a format 1 file moves it to `wateros-state.json.v1.bak` and starts a fresh demo. A later set-aside overwrites that `.v1.bak`.
   - **Deploy order.**

@@ -6,8 +6,7 @@ import { ZONES, toLonLat, CAPACITY_MLD } from "./layout.mjs";
 import { assignTags } from "./crosswalk.mjs";
 import { makeScenes } from "./scenes.mjs";
 import { REGION, REMOTE_ZONES, REMOTE_SITES, SITE_XY, PROJECTS, TRACKERS, zoneGeo, zoneAtLocal } from "./region.mjs";
-import { specFromManifest } from "@novatek/core/harness.mjs";
-import { connectorId, AGENT_SPECS } from "@novatek/core/registry.mjs"; // AGENT_SPECS is read in generateWorks, after registration
+import { connectorId } from "@novatek/core/registry.mjs";
 
 export const CLOCK = "2026-10-15T00:00:00Z";
 
@@ -560,9 +559,6 @@ export function generateWorks(seed = 7) {
   note("KN-H07", "DP-1", "Suction check valve", "PRC-DOSING_PUMP-v3", 2, fitter.id, "2026-05-19T15:00:00Z", "Loss of prime was the suction ball, not the diaphragm. Check the ball first.");
   note("KN-H08", "DP-2", "Suction check valve", "PRC-DOSING_PUMP-v3", 2, fitter.id, "2026-10-12T11:05:00Z", "Air collects at the high point of the suction line; bleed it there.");
   note("KN-H09", "CL-1", "Worm gearbox", "PRC-CLARIFIER_DRIVE-v3", 3, millwrights[0].id, "2026-03-30T10:00:00Z", "Gearbox oil looked milky: water ingress through the breather. Fit the desiccant breather.");
-
-  // one decision statement per agent (agents design §4.1)
-  for (const m of AGENT_SPECS) add(specFromManifest(m), "SYNTH-HARNESS");
 
   // ---- Accounts and IT (plan 3b): added after every seeded draw, so no earlier value moves ----
   [["P-043", "Lerato Khumalo", "accounts_clerk", "operator", "P-044"], ["P-044", "Thandi Mokoena", "finance_officer", "supervisor", "P-001"],

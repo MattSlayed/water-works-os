@@ -1,5 +1,7 @@
 // Wires the works together: ontology, telemetry, audit, actions, agents.
 import { PACK } from "./register.mjs";
+import { AGENT_SPECS } from "@novatek/core/registry.mjs";
+import { specFromManifest } from "@novatek/core/harness.mjs";
 import { createOntology } from "@novatek/core/ontology.mjs";
 import { createTelemetry } from "@novatek/core/telemetry.mjs";
 import { createAudit } from "@novatek/core/audit.mjs";
@@ -29,7 +31,10 @@ import { keepRollupsFresh } from "./rollup.mjs";
 // pack: v1 runs exactly one pack per instance, the one src/register.mjs loaded.
 export function createSystem({ pack = PACK, seed = 7, state = null, media = createMediaStore(), perceive = geminiPerceive, embedder = createEmbedder() } = {}) {
   if (pack !== PACK) throw new Error(`createSystem: pack ${pack?.id} is not the loaded pack ${PACK.id} (one pack per instance)`);
-  const ont = createOntology(pack.seed(seed));
+  const works = pack.seed(seed);
+  const ont = createOntology(works);
+  // one decision statement per agent (agents design §4.1), seeded here so the pack needs no registry and each module brings its own
+  for (const m of AGENT_SPECS) { const s = specFromManifest(m); ont.upsert({ ...s, prov: { source: "SYNTH-HARNESS", source_uri: `synth://synth-harness/${s.id}`, source_version: "v1", extracted_at: works.clock, confidence: 1 } }); }
   seedPlant(ont);
   pack.seedKg(ont);
   const changes = trackChanges(ont);

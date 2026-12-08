@@ -64,9 +64,17 @@ export function saveState(file, sys) {
 // A v1 snapshot (saved before packs) is set aside whole as <file>.v1.bak, its audit chain untouched, and the demo
 // starts fresh from the seed: a Cloud Run restart after the v2 deploy must not crash-loop. Only the server's own start
 // asks for that (setAside); every other reader is refused a v1 file, so a read never moves the file it reads.
+// A file that is not JSON, or not an object, is set aside the same way (as <file>.corrupt.bak) instead of crash-looping the start.
 export function loadState(file, seed, pack = PACK, { setAside = false } = {}) {
   if (!existsSync(file)) return null;
-  const s = JSON.parse(readFileSync(file, "utf8"));
+  let s;
+  try { s = JSON.parse(readFileSync(file, "utf8")); if (!s || typeof s !== "object") throw new SyntaxError("not an object"); }
+  catch (e) {
+    if (!setAside || !(e instanceof SyntaxError)) throw e;
+    renameSync(file, `${file}.corrupt.bak`); // kept for hand recovery, replaces an older .bak
+    console.warn(`${file}: unreadable state set aside as ${file}.corrupt.bak; starting fresh`);
+    return null;
+  }
   if (s.seed !== seed) throw new Error(`${file}: saved for seed ${s.seed}, not ${seed}`);
   if (s.v === 1 && setAside) {
     renameSync(file, `${file}.v1.bak`); // replaces an older .bak
