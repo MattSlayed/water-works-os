@@ -2,7 +2,7 @@ import { HARD_CONSTRAINTS_WATER } from "./constraints.mjs";
 import { HAZARD_COMPETENCE_WATER, TRADE_FOR, jobCompetence } from "./competence.mjs";
 import { WATER_AGENTS } from "./agents.mjs";
 import { WATER_ACTIONS } from "./actions.mjs";
-import { breakthroughRisk, storageHours, isAnalyser } from "./functions.mjs";
+import { breakthroughRisk, storageHours, isAnalyser, travelWindow } from "./functions.mjs";
 import { generateWorks } from "./generate.mjs";
 import { seedKg } from "./kg/seed.mjs";
 import { ZONES, GEOREF } from "./layout.mjs";
@@ -12,7 +12,7 @@ export default {
   id: "water", version: "1.0.0", synthetic: true,
   provides: ["processGraph", "layout", "region", "scenes", "procedures", "faultTrees", "designBasis"],
   site: { name: "Riverbend", title: "Riverbend water works", areas: ZONES, origin: GEOREF.origin },
-  seed: generateWorks, seedKg, functions: { breakthroughRisk, storageHours, isAnalyser },
+  seed: generateWorks, seedKg, functions: { breakthroughRisk, storageHours, isAnalyser, travelWindow },
   tradeFor: TRADE_FOR, hazardCompetence: HAZARD_COMPETENCE_WATER, hooks: { jobCompetence },
   hardConstraints: HARD_CONSTRAINTS_WATER,
   // who may verify an isolation (G2 review round 2), beside supervisor clearance

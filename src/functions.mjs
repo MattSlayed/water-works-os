@@ -1,11 +1,12 @@
 // Function tools: models and logic exposed to people and agents alike (PRD §6.4).
 // shortcut: transparent heuristics over the synthetic data; upgrade to trained models with a registry and backtests (FR-ANL-006).
-import { toLocal, toLonLat, CAPACITY_MLD } from "@novatek/pack-water/layout.mjs";
+import { toLocal, toLonLat } from "@novatek/pack-water/layout.mjs";
 import { HAZARD_COMPETENCE } from "@novatek/core/registry.mjs";
 import { TRADE_FOR } from "@novatek/pack-water/competence.mjs";
 // imported, never exported: every export here becomes a FUNCTIONS entry
 import { clamp01, mean, std, tail, head, slope, median } from "@novatek/core/stats.mjs";
 import { currentProcedure } from "@novatek/core/procedures.mjs";
+import * as G from "@novatek/core/process-graph.mjs";
 
 export const VIB_ZONE_D = 7.1; // mm/s, ISO 10816-3 group 1 boundary used as the failure line
 
@@ -33,7 +34,8 @@ export function anomaly(values = [], threshold = 4) {
 }
 
 // The pack's filter and storage models and its analyser test, kept importable from here for assess, evals, the job brief and the legacy agents.
-export { breakthroughRisk, storageHours, isAnalyser } from "@novatek/pack-water/functions.mjs";
+export { breakthroughRisk, storageHours, isAnalyser, travelWindow } from "@novatek/pack-water/functions.mjs";
+export { graphFrom, onsetMinute } from "@novatek/core/process-graph.mjs";
 
 export function consequence({ redundancy = 0, storageHours: h = 24, compliance = false }) {
   const r = redundancy <= 0 ? 1 : redundancy === 1 ? 0.5 : 0.1;
@@ -148,98 +150,11 @@ export function stepNamed(proc, parts, text) {
   return { partId: (name && parts.find((p) => p.name === name)?.id) || null, step: st ? st.step : null };
 }
 
-// ---------- Process graph over the current released plant model (design §4.6) ----------
-// Nodes: plant Structures, and machines keyed by their Position id. Edges: causal Lines (flow), dosing lines
-// (injection, acting on all the water at the injection point) and machine-in-structure (contains).
-// Intermittent lines (backwash, filter-to-waste) are walked only in mode "backwash"; recycle edges are marked, never crossed.
-export function graphFrom(objects) {
-  const nodes = new Map(), out = new Map(), inc = new Map(), alias = new Map();
-  const add = (e) => { (out.get(e.from) || out.set(e.from, []).get(e.from)).push(e); (inc.get(e.to) || inc.set(e.to, []).get(e.to)).push(e); };
-  for (const o of objects) if (o.type === "Structure") { nodes.set(o.id, o); if (o.positionId) alias.set(o.positionId, o.id); }
-  for (const o of objects) if (o.type === "MachinePlacement") {
-    const id = o.positionId || o.id;
-    nodes.set(id, o);
-    if (id !== o.id) alias.set(o.id, id);
-    if (nodes.has(o.structureId)) add({ from: id, to: o.structureId, kind: "contains", split: null, mode: "continuous", recycle: false });
-  }
-  for (const l of objects) if (l.type === "Line" && l.causal && nodes.has(l.fromId)) {
-    const to = l.injectionAt ? l.fromId.replace(/STR-.*$/, `STR-${l.injectionAt}`) : l.toId;
-    if (!nodes.has(to)) continue;
-    add({ from: l.fromId, to, kind: l.injectionAt ? "injection" : "flow", lineId: l.id, split: l.splitFraction ?? null, mode: l.mode, recycle: !!l.recycle, length: l.length || 0, pumped: !!l.pumped });
-  }
-  return { nodes, out, in: inc, alias };
-}
-
-const live = (edges, mode) => (edges || []).filter((e) => mode === "backwash" || e.mode !== "intermittent");
-const flowTotal = (edges) => edges.filter((e) => e.kind === "flow").reduce((s, e) => s + (e.split || 0), 0);
-
-// Sets with shares: the fraction of the node's water that passed through each item (flow), or 1 for a dose or a
-// machine acting on all of it. Every path keeps its own visited set, and recycle edges stop the walk.
-function walk(start, g, up, { depth = 20, mode = "normal" } = {}) {
-  let id0 = g.alias.get(start) || start;
-  const n0 = g.nodes.get(id0);
-  if (up && n0 && n0.type === "MachinePlacement" && g.nodes.has(n0.structureId)) id0 = n0.structureId; // what feeds a machine is what feeds its structure
-  const res = new Map();
-  const step = (id, share, d, seen) => {
-    if (d >= depth) return;
-    const edges = live((up ? g.in : g.out).get(id), mode), total = flowTotal(edges);
-    for (const e of edges) {
-      const next = up ? e.from : e.to;
-      if (seen.has(next)) continue;
-      const s = share * (e.kind === "flow" ? (total ? (e.split || 0) / total : 0) : 1);
-      const r = res.get(next) || res.set(next, { id: next, share: 0 }).get(next);
-      r.share += s;
-      if (e.recycle) { r.recycle = true; continue; }
-      step(next, s, d + 1, new Set(seen).add(next));
-    }
-  };
-  step(id0, 1, 0, new Set([id0]));
-  // a dose reaching the node by two routes still acts on all of its water: shares cap at 1
-  return [...res.values()].map((r) => ({ ...r, share: Math.round(Math.min(1, r.share) * 1e4) / 1e4 }));
-}
-export const upstreamOf = (id, g, opts) => walk(id, g, true, opts);
-export const downstreamOf = (id, g, opts) => walk(id, g, false, opts);
-
-export function processPaths(from, to, g, { limit = 10, depth = 20, mode = "normal" } = {}) {
-  const a = g.alias.get(from) || from, b = g.alias.get(to) || to, paths = [];
-  const dfs = (id, path) => {
-    if (paths.length >= limit) return;
-    if (id === b) return void paths.push(path);
-    if (path.length > depth) return;
-    for (const e of live(g.out.get(id), mode)) if (!e.recycle && !path.includes(e.to)) dfs(e.to, [...path, e.to]);
-  };
-  dfs(a, [a]);
-  return paths;
-}
-
-// Residence-time classes [onset, tail] as multiples of t = V/(Q·share): T10 baffling factors after the EPA classes
-// (clarifier 0.4, contact tank 0.5), a mixed flash-mix tank, staged flocculation, a filter's supernatant over a plug-flow
-// bed, and the reservoir's exponential response (onset 0.1·t, tail 3·t). Unlisted structures are treated as plug flow.
-const RTD = { flash_mix: [0.1, 2.3], flocculator: [0.3, 1.7], clarifier_circular: [0.4, 1.8], filter_bed: [0.2, 1.6], contact_tank: [0.5, 1.5], reservoir_covered: [0.1, 3] };
-export function travelWindow(path, g, { flowMlD = CAPACITY_MLD, lagMin = 0 } = {}) {
-  const Q = (flowMlD * 1000) / 24, speed = flowMlD / CAPACITY_MLD; // line velocity 1.0 m/s gravity, 2.0 m/s pumped, at design flow
-  let on = 0, mean = 0, tl = 0;
-  path.forEach((id, i) => {
-    const e = i > 0 && (g.out.get(path[i - 1]) || []).find((x) => x.to === id);
-    if (e && e.length) { const t = e.length / ((e.pumped ? 2 : 1) * speed) / 3600; on += t; mean += t; tl += t; }
-    const n = g.nodes.get(id);
-    if (n && n.type === "Structure" && n.volumeM3) {
-      const thru = flowTotal(live(g.in.get(id), "normal")) || 1, t = n.volumeM3 / (Q * thru), [fo, ft] = RTD[n.kind] || [1, 1];
-      on += fo * t; mean += t; tl += ft * t;
-    }
-  });
-  const r = (h) => Math.round((h + lagMin / 60) * 100) / 100;
-  return { onsetH: r(on), meanH: r(mean), tailH: r(tl), basis: `design volumes at Q=${flowMlD} ML/d (${Math.round(Q)} m³/h); onset and tail from residence-time classes; lines at 1.0 m/s gravity, 2.0 m/s pumped scaled to flow; sample lag ${lagMin} min` };
-}
-
-// The first sample that leaves the baseline by more than rel × the baseline median. With a period (a known duty
-// cycle such as a filter run), each sample is compared with the one a period earlier, so the cycle itself is not an onset.
-export function onsetMinute(values = [], { baseline = 120, rel = 0.25, period } = {}) {
-  if (values.length <= baseline) return null;
-  const med = median(values.slice(0, baseline)), tol = rel * (Math.abs(med) || 1);
-  for (let i = Math.max(baseline, period || 0); i < values.length; i++) if (Math.abs(values[i] - (period ? values[i - period] : med)) > tol) return i;
-  return null;
-}
+// ---------- Process graph: the walks are core (packages/core/process-graph.mjs); here the public mode "backwash" maps to { intermittent } ----------
+const opts = ({ mode, ...o } = {}) => ({ ...o, intermittent: o.intermittent ?? mode === "backwash" });
+export const upstreamOf = (id, g, o) => G.upstreamOf(id, g, opts(o));
+export const downstreamOf = (id, g, o) => G.downstreamOf(id, g, opts(o));
+export const processPaths = (from, to, g, o) => G.processPaths(from, to, g, opts(o));
 
 // ---------- Spatial functions (Region design §4.1): WGS84 [lon, lat], a local flat projection on the plant origin ----------
 const segDist = (p, a, b) => {
