@@ -10,7 +10,7 @@ each step.
 
 1. Start a fresh server, no saved state, on a free loopback port (never 18841), with every paid key unset:
    `env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u WWOS_LLM -u WWOS_LLM_PROVIDER -u WWOS_GEMINI_API_KEY
-   -u WWOS_GEMINI_PROVIDER -u WWOS_EMBED_URL WWOS_STATE_FILE= node src/server.mjs 18960`. The Site Agent then answers
+   -u WWOS_GEMINI_PROVIDER -u WWOS_EMBED_URL WWOS_STATE_FILE= node apps/server/server.mjs 18960`. The Site Agent then answers
    deterministically and the captures are stored as "needs a transcript". The product meter has only a monthly cap per
    site and does not enforce the live harness caps ($1 a round, $5 in total), so this track makes no paid calls.
 2. Paid perception and synthesis are graded only by Tracks E and F, under the harness meter. Here, grade the

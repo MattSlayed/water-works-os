@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createSystem } from "../src/system.mjs";
-import { createServer } from "../src/server.mjs";
+import { createServer } from "@novatek/server/server.mjs";
 
 const withServer = async (fn) => {
   const s = createSystem(), srv = createServer(s);

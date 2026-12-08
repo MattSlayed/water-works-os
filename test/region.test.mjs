@@ -4,7 +4,7 @@ import { createSystem } from "../src/system.mjs";
 import { GEOREF, STRUCTURES, toLonLat, toLocal } from "@novatek/pack-water/layout.mjs";
 import { REGION } from "@novatek/pack-water/region.mjs";
 import { within, distanceM, nearestAlong, objectsIn } from "../src/functions.mjs";
-import { createServer } from "../src/server.mjs";
+import { createServer } from "@novatek/server/server.mjs";
 
 const sys = createSystem();
 const geo = (id) => REGION.find((r) => r.id === id).geometry;

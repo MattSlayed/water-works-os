@@ -1,7 +1,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createSystem } from "../src/system.mjs";
-import { createServer } from "../src/server.mjs";
+import { createServer } from "@novatek/server/server.mjs";
 
 for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WWOS_LLM", "WWOS_LLM_PROVIDER"]) delete process.env[k];
 
@@ -296,7 +296,7 @@ test("a new card lands in a free spot, not on top of another card", async () => 
 // review fixes 2b: provenance on every card (spec §6.10), wheel over a scrolling card, spec refreshes
 test("every card kind names its source, and synthetic data says so", async () => {
   const { cardSource } = await import("../web/board.js");
-  const { disclosureFor } = await import("../src/server.mjs");
+  const { disclosureFor } = await import("@novatek/server/server.mjs");
   const cases = {
     record: [cardSource("record"), /WaterOS record/],
     model3d: [cardSource("model3d", { disclosure: disclosureFor("B") }), /plant model rev B/],

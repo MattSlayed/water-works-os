@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createSystem } from "../src/system.mjs";
-import { createServer } from "../src/server.mjs";
+import { createServer } from "@novatek/server/server.mjs";
 import { parseMessage } from "../src/parse.mjs";
 import { extractPlant } from "../src/ingest/extract.mjs";
 import { drawingSet } from "../src/drawings/make.mjs";

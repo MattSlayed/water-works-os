@@ -16,4 +16,4 @@ COPY web ./web
 COPY skills ./skills
 ENV WWOS_HOST=0.0.0.0
 USER node
-CMD ["node", "src/server.mjs"]
+CMD ["node", "apps/server/server.mjs"]

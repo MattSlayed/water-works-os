@@ -1,11 +1,11 @@
-// One WaterOS platform as src/server.mjs runs it, on a loopback port: shared by run.mjs (tracks A-C) and ui.mjs (track D).
+// One WaterOS platform as apps/server/server.mjs runs it, on a loopback port: shared by run.mjs (tracks A-C) and ui.mjs (track D).
 import net from "node:net";
 import { createSystem } from "../../src/system.mjs";
-import { createServer, kgToolsFor } from "../../src/server.mjs";
+import { createServer, kgToolsFor } from "@novatek/server/server.mjs";
 import { createMcpAuth } from "@novatek/core/mcp-auth.mjs";
 import { createDevIdp } from "../dev-idp.mjs";
 
-// As src/server.mjs runs it with no saved state: the server (its first Recommender and Spec Triage runs), the
+// As apps/server/server.mjs runs it with no saved state: the server (its first Recommender and Spec Triage runs), the
 // start-of-shift runs (startup: true; fresh: neither, see boot), then one plant minute every two seconds once the clock is started. No Odoo, the
 // in-memory KG. seed: the ids the seeded system holds before the server's own runs.
 export const SYSTEM_USER = { id: "SYSTEM", kind: "person", clearance: "manager", role: "system" };

@@ -2,7 +2,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createSystem } from "../src/system.mjs";
-import { createServer } from "../src/server.mjs";
+import { createServer } from "@novatek/server/server.mjs";
 const J25 = "When a supplier invoice comes into the accounts inbox, read it, check it against the PO and file it in the right supplier folder.";
 
 let srv, base, sys;

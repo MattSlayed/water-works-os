@@ -6,7 +6,7 @@ import { HARD_CONSTRAINTS, specFor, specId, specFromManifest, statementSentences
 import { ACTIONS } from "../src/actions.mjs";
 import { applyTimeouts } from "@novatek/core/harness.mjs";
 import { runEvals } from "../src/evals.mjs";
-import { createServer } from "../src/server.mjs";
+import { createServer } from "@novatek/server/server.mjs";
 
 const SYS = { id: "SYSTEM", kind: "person", clearance: "manager", role: "system" };
 const setMode = (s, name, mode) => s.ont.upsert({ id: specId(name), type: "AgentSpec", mode });

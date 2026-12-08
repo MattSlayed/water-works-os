@@ -3,7 +3,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createSystem } from "../src/system.mjs";
-import { createServer } from "../src/server.mjs";
+import { createServer } from "@novatek/server/server.mjs";
 import { assess } from "../src/assess.mjs";
 import { readHistory } from "../src/history.mjs";
 import { failureRisk, anomaly, bandCheck, breakthroughRisk, consequence, storageHours } from "../src/functions.mjs";

@@ -233,7 +233,7 @@ test("C4 (G6): opening a permit issues the asset's open requests and can name th
 });
 
 const withServer = async (s, fn) => {
-  const { createServer } = await import("../src/server.mjs"), srv = createServer(s);
+  const { createServer } = await import("@novatek/server/server.mjs"), srv = createServer(s);
   await new Promise((r) => srv.listen(0, "127.0.0.1", r));
   const call = async (path, { as = "P-028", method = "GET", body } = {}) => {
     const res = await fetch(`http://127.0.0.1:${srv.address().port}${path}`, { method, headers: { "x-acting-user": as, "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });

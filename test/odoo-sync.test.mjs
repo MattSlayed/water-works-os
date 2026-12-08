@@ -7,7 +7,7 @@ import { generateOdoo } from "../emulators/odoo/generate.mjs";
 import { connectOdoo } from "../src/connectors/odoo.mjs";
 import { syncFromOdoo, odooWriteBack } from "../src/odoo-sync.mjs";
 import { createSystem } from "../src/system.mjs";
-import { odooFor } from "../src/server.mjs";
+import { odooFor } from "@novatek/server/server.mjs";
 
 const servers = [];
 after(() => servers.forEach((s) => s.close()));

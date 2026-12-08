@@ -230,7 +230,7 @@ test("manifestFromSpec is the runtime's view of a studio statement", async () =>
 });
 
 test("the plant tick runs a studio agent when its schedule comes round, as its builder", async () => {
-  const { createServer } = await import("../src/server.mjs");
+  const { createServer } = await import("@novatek/server/server.mjs");
   const s = createSystem(), srv = createServer(s), { spec } = await j25Agent(s);
   srv.tick(59);
   assert.equal(s.runtime.runs().filter((r) => r.agent === spec.name).length, 0);

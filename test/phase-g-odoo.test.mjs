@@ -8,7 +8,7 @@ import { generateOdoo } from "../emulators/odoo/generate.mjs";
 import { connectOdoo } from "../src/connectors/odoo.mjs";
 import { syncFromOdoo, odooWriteBack, pollOdooStages } from "../src/odoo-sync.mjs";
 import { createSystem } from "../src/system.mjs";
-import { odooFor } from "../src/server.mjs";
+import { odooFor } from "@novatek/server/server.mjs";
 import { overlay } from "../src/state.mjs";
 import { isolationOf, assetIsolation } from "../src/functions.mjs";
 

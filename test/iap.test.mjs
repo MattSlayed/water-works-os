@@ -2,7 +2,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { createSystem } from "../src/system.mjs";
-import { createServer } from "../src/server.mjs";
+import { createServer } from "@novatek/server/server.mjs";
 import { verifyIapJwt, googleIapKeys, parseOperators, mayActAs } from "@novatek/core/iap.mjs";
 
 const AUD = "/projects/1/locations/r/services/s";

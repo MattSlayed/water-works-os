@@ -2,7 +2,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createSystem } from "../src/system.mjs";
-import { createServer } from "../src/server.mjs";
+import { createServer } from "@novatek/server/server.mjs";
 import { plantGraph, parseQuery, colourOf } from "../web/bloom.js";
 
 const sys = createSystem({ seed: 7 });

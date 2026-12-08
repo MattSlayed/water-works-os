@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createOntology } from "@novatek/core/ontology.mjs";
 import { createSystem } from "../src/system.mjs";
-import { createServer } from "../src/server.mjs";
+import { createServer } from "@novatek/server/server.mjs";
 import { trackChanges, snapshotOf } from "../src/state.mjs";
 import { atlasWriteThrough } from "../src/timebase/atlas-sync.mjs";
 

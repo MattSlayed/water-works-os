@@ -2,7 +2,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createSystem } from "../src/system.mjs";
-import { createServer } from "../src/server.mjs";
+import { createServer } from "@novatek/server/server.mjs";
 
 const tech = { kind: "person", id: "P-028", clearance: "technician" };
 const sup = { kind: "person", id: "P-008", clearance: "supervisor" };

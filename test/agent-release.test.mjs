@@ -599,7 +599,7 @@ test("the seeded history keeps v1 behaviour unchanged", () => {
 });
 
 // ---- Task 8: the adapters' view over HTTP ----
-import { createServer } from "../src/server.mjs";
+import { createServer } from "@novatek/server/server.mjs";
 const serve = async (sys) => { const srv = createServer(sys); await new Promise((r) => srv.listen(0, r)); const base = `http://127.0.0.1:${srv.address().port}`; return { srv, get: async (p, as = "P-001") => { const r = await fetch(base + p, { headers: { "x-acting-user": as } }); return { status: r.status, body: await r.json() }; }, post: async (p, body, as = "P-001") => { const r = await fetch(base + p, { method: "POST", headers: { "content-type": "application/json", "x-acting-user": as }, body: JSON.stringify(body) }); return { status: r.status, body: await r.json() }; } }; };
 
 test("adapt route refuses below engineer", async () => {

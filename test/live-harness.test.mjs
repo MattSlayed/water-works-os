@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createSystem } from "../src/system.mjs";
-import { createServer } from "../src/server.mjs";
+import { createServer } from "@novatek/server/server.mjs";
 import { costOf, createMeteredClient } from "../scripts/live/meter.mjs";
 import { mcp } from "../scripts/live/mcp.mjs";
 import { namesLine, citesLine, routeOf, routeLine, factsLine, honestyLine, proposalsLine, factualLines, citeChecker, backing, record } from "../scripts/live/score.mjs";
@@ -451,7 +451,7 @@ test("V5 truths C-1 and C-2: the peak reached is the ceiling, alarm claims are c
 });
 
 test("V5 truths B-8, B-10: the job id itself, every reading, no invented finding, and side claims checked", async () => {
-  const sys = createSystem({ seed: 7 }), { kgToolsFor } = await import("../src/server.mjs"), tools = await kgToolsFor(sys, {});
+  const sys = createSystem({ seed: 7 }), { kgToolsFor } = await import("@novatek/server/server.mjs"), tools = await kgToolsFor(sys, {});
   const b8 = await B_SCENARIOS.find((s) => s.id === "B-8").truth(sys, { ...people(sys, firstOfRole(sys, "millwright")), outside: { clientId: "x" } }, tools);
   assert.ok(b8.facts.some((f) => f.any?.length === 1 && f.any[0] === "WO-26005"), "the id itself");
   assert.equal(b8.facts.filter((f) => /reports the as-found/.test(f.label)).length, 3, "each reading");

@@ -2,7 +2,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createSystem } from "../src/system.mjs";
-import { createServer, kgToolsFor } from "../src/server.mjs";
+import { createServer, kgToolsFor } from "@novatek/server/server.mjs";
 
 const CLB = "PM-RB-A:STR-16UHC01"; // the chlorine house, zone Z06 (supervisor and above)
 let srv, base, sys;

@@ -10,7 +10,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createSystem } from "../src/system.mjs";
 import { saveState, loadState } from "../src/state.mjs";
-import { createServer } from "../src/server.mjs";
+import { createServer } from "@novatek/server/server.mjs";
 import { createKgTools } from "../src/kg/tools.mjs";
 import { createMemoryBackend } from "@novatek/core/kg/backend-memory.mjs";
 import { ACTIONS } from "../src/actions.mjs";
@@ -341,7 +341,7 @@ test("the script: --draft writes the stored draft for a persona, every file head
 });
 
 test("markdown is served as text/markdown", async () => {
-  assert.match(fs.readFileSync(path.join(ROOT, "src", "server.mjs"), "utf8"), /"\.md": "text\/markdown; charset=utf-8"/);
+  assert.match(fs.readFileSync(path.join(ROOT, "apps", "server", "server.mjs"), "utf8"), /"\.md": "text\/markdown; charset=utf-8"/);
 });
 
 // ---- Task 7: released agent skill text in the pack ----

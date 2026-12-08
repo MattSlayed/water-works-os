@@ -3,7 +3,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { createSystem } from "../src/system.mjs";
-import { createServer } from "../src/server.mjs";
+import { createServer } from "@novatek/server/server.mjs";
 import { atlasModel, coreModel, slimModel, atlasCost, ATLAS_INSTANCE_LIMIT, CORE_TYPES } from "../src/timebase/atlas-model.mjs";
 import { createAtlasSync, atlasWriteThrough } from "../src/timebase/atlas-sync.mjs";
 import { createKgTools } from "../src/kg/tools.mjs";

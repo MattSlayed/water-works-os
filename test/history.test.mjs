@@ -2,7 +2,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createSystem } from "../src/system.mjs";
-import { createServer } from "../src/server.mjs";
+import { createServer } from "@novatek/server/server.mjs";
 import { readHistory } from "../src/history.mjs";
 
 const sys = createSystem({ seed: 7 }), { ont, tel } = sys, now = tel.now();

@@ -4,8 +4,9 @@
 import { readFileSync, writeFileSync, renameSync, existsSync } from "node:fs";
 import { actionIds } from "./actions.mjs";
 import { channelIds } from "./channels.mjs";
+import { PACK } from "./register.mjs";
 
-const V = 1;
+const V = 2;
 
 // Records what changes from here on. Only that is saved, so a redeploy's fixes to untouched seed objects still show.
 export function trackChanges(ont) {
@@ -38,7 +39,7 @@ const lay = (ont, ls) => ls.filter((l) => {
 });
 
 export const snapshotOf = (sys) => ({
-  v: V, seed: sys.seed, savedAt: new Date().toISOString(), cursor: sys.tel.cursor(),
+  v: V, seed: sys.seed, pack: { id: sys.pack.id, version: sys.pack.version }, savedAt: new Date().toISOString(), cursor: sys.tel.cursor(),
   ont: sys.changes(), audit: sys.audit.all(), ids: { actions: actionIds.get(), channels: channelIds.get() }, runtime: sys.runtime.state()
 });
 
@@ -59,11 +60,19 @@ export function saveState(file, sys) {
   renameSync(`${file}.tmp`, file);
 }
 
-// null when there is nothing saved yet. A snapshot from another seed or format is refused, never half-read.
-export function loadState(file, seed) {
+// null when there is nothing saved yet. A snapshot from another seed, format or pack is refused, never half-read.
+// A v1 snapshot (saved before packs) is set aside whole as <file>.v1.bak, its audit chain untouched, and the demo
+// starts fresh from the seed: a Cloud Run restart after the v2 deploy must not crash-loop.
+export function loadState(file, seed, pack = PACK) {
   if (!existsSync(file)) return null;
   const s = JSON.parse(readFileSync(file, "utf8"));
-  if (s.v !== V) throw new Error(`${file}: state format ${s.v}, expected ${V}`);
   if (s.seed !== seed) throw new Error(`${file}: saved for seed ${s.seed}, not ${seed}`);
+  if (s.v === 1) {
+    renameSync(file, `${file}.v1.bak`); // replaces an older .bak
+    console.warn(`${file}: state format 1 set aside as ${file}.v1.bak; starting fresh`);
+    return null;
+  }
+  if (s.v !== V) throw new Error(`${file}: state format ${s.v}, expected ${V}`);
+  if (s.pack?.id !== pack.id) throw new Error(`${file}: saved for pack ${s.pack?.id}, not ${pack.id}`);
   return s;
 }

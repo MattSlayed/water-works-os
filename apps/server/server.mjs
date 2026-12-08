@@ -1,60 +1,60 @@
 // HTTP API, server-sent events and static web for Water Works OS.
-// Usage: node src/server.mjs [port]  (default 8830). Every response is pruned to the acting person (x-acting-user).
+// Usage: node apps/server/server.mjs [port]  (default 8830). Every response is pruned to the acting person (x-acting-user).
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { createSystem } from "./system.mjs";
-import { loadState, saveState } from "./state.mjs";
-import { dropPackEvidence, approverRole, RUN_SCOPE } from "./agents.mjs";
-import { SETTINGS, adaptFor } from "./agent-release.mjs";
-import { catalogueAllows } from "./actions.mjs";
-import { jobBrief, correctionsFor, specsWithLatest, pastJobs, noteScopeText, roleOf } from "./brief.mjs";
-import { WORKS_MAILBOX } from "./connectors/engineering.mjs";
-import { runEvals } from "./evals.mjs";
+import { createSystem } from "../../src/system.mjs";
+import { loadState, saveState } from "../../src/state.mjs";
+import { dropPackEvidence, approverRole, RUN_SCOPE } from "../../src/agents.mjs";
+import { SETTINGS, adaptFor } from "../../src/agent-release.mjs";
+import { catalogueAllows } from "../../src/actions.mjs";
+import { jobBrief, correctionsFor, specsWithLatest, pastJobs, noteScopeText, roleOf } from "../../src/brief.mjs";
+import { WORKS_MAILBOX } from "../../src/connectors/engineering.mjs";
+import { runEvals } from "../../src/evals.mjs";
 import { rank, CLEARANCES } from "@novatek/core/ontology.mjs";
-import { aboutIds, applyOp, freeSpot, neededLevel } from "./boards.mjs";
-import { assess, ASSESS_KINDS } from "./assess.mjs";
+import { aboutIds, applyOp, freeSpot, neededLevel } from "../../src/boards.mjs";
+import { assess, ASSESS_KINDS } from "../../src/assess.mjs";
 import { llmEnabled } from "@novatek/core/llm.mjs";
-import { createMediaStore } from "./media.mjs";
-import { perceiveMedia, captureFrom, expireCaptures, CAPTURE_NOTICE } from "./capture.mjs";
-import { dueStudioAgents, screen, planFromText, composeWithClaude, validateStatement, statementFromSentences, replay } from "./studio.mjs";
-import { currentProcedure, isStale, performanceFor, projectStatus, graphFrom, upstreamOf, downstreamOf, processPaths, travelWindow } from "./functions.mjs";
-import { currentPlantModel, plantId } from "./plant.mjs";
-import { sheetSvg } from "./drawings/sheet.mjs";
-import { cadSvg } from "./drawings/cad.mjs";
-import { sheetOf } from "./drawings/make.mjs";
+import { createMediaStore } from "../../src/media.mjs";
+import { perceiveMedia, captureFrom, expireCaptures, CAPTURE_NOTICE } from "../../src/capture.mjs";
+import { dueStudioAgents, screen, planFromText, composeWithClaude, validateStatement, statementFromSentences, replay } from "../../src/studio.mjs";
+import { currentProcedure, isStale, performanceFor, projectStatus, graphFrom, upstreamOf, downstreamOf, processPaths, travelWindow } from "../../src/functions.mjs";
+import { currentPlantModel, plantId } from "../../src/plant.mjs";
+import { sheetSvg } from "../../src/drawings/sheet.mjs";
+import { cadSvg } from "../../src/drawings/cad.mjs";
+import { sheetOf } from "../../src/drawings/make.mjs";
 import { siteBounds, toLocal, toLonLat, CAPACITY_MLD } from "@novatek/pack-water/layout.mjs";
-import { regionPayload, sinceYouLeft, supplyRisks, focusOf, projectPanel } from "./regionview.mjs";
-import { sceneGrid } from "./scenes.mjs";
-import { liveStats } from "./geolive.mjs";
+import { regionPayload, sinceYouLeft, supplyRisks, focusOf, projectPanel } from "../../src/regionview.mjs";
+import { sceneGrid } from "../../src/scenes.mjs";
+import { liveStats } from "../../src/geolive.mjs";
 import { handleMcp } from "@novatek/core/mcp-server.mjs";
-import { createKgTools } from "./kg/tools.mjs";
-import { createSiteAgent, SITE_AGENT_DAILY, SITE_AGENT_CAP_REFUSAL } from "./site-agent.mjs";
-import { createBoardAgent, ASK_LIMIT, saToday } from "./board-agent.mjs";
-import { projectIndicators } from "./project-indicators.mjs";
-import { figureFor } from "./figures.mjs";
-import { nOf, changedAreas } from "./project-snapshot.mjs";
-import { lessonsAt, creditOf } from "./lessons.mjs";
-import { wordDream } from "./dream.mjs";
+import { createKgTools } from "../../src/kg/tools.mjs";
+import { createSiteAgent, SITE_AGENT_DAILY, SITE_AGENT_CAP_REFUSAL } from "../../src/site-agent.mjs";
+import { createBoardAgent, ASK_LIMIT, saToday } from "../../src/board-agent.mjs";
+import { projectIndicators } from "../../src/project-indicators.mjs";
+import { figureFor } from "../../src/figures.mjs";
+import { nOf, changedAreas } from "../../src/project-snapshot.mjs";
+import { lessonsAt, creditOf } from "../../src/lessons.mjs";
+import { wordDream } from "../../src/dream.mjs";
 import { createMemoryBackend } from "@novatek/core/kg/backend-memory.mjs";
-import { connectMcp } from "./timebase/mcp.mjs";
-import { pulseToken } from "./timebase/pulse.mjs";
+import { connectMcp } from "../../src/timebase/mcp.mjs";
+import { pulseToken } from "../../src/timebase/pulse.mjs";
 import { createAtlasBackend, createHybridBackend } from "@novatek/core/kg/backend-atlas.mjs";
-import { restCall } from "./timebase/rest.mjs";
-import { profiles, profileOf, peopleFor, resolvePlant } from "./people.mjs";
-import { createAtlasSync, atlasWriteThrough } from "./timebase/atlas-sync.mjs";
-import { readHistory, WINDOWS, SOURCES } from "./history.mjs";
+import { restCall } from "../../src/timebase/rest.mjs";
+import { profiles, profileOf, peopleFor, resolvePlant } from "../../src/people.mjs";
+import { createAtlasSync, atlasWriteThrough } from "../../src/timebase/atlas-sync.mjs";
+import { readHistory, WINDOWS, SOURCES } from "../../src/history.mjs";
 import { applyTimeouts, matchShadow, specFor, statementSentences, shadowRecord, promotionGap, MODES } from "@novatek/core/harness.mjs";
 import { verifyIapJwt, googleIapKeys, parseOperators, mayActAs } from "@novatek/core/iap.mjs";
 import { createMcpAuth, policyId } from "@novatek/core/mcp-auth.mjs";
 import { createPresence } from "@novatek/core/presence.mjs";
-import { connectOdoo } from "./connectors/odoo.mjs";
-import { syncFromOdoo, odooWriteBack } from "./odoo-sync.mjs";
-import { servedPack, packControls, draftView, contextResources, getContextTool } from "./context-pack.mjs";
+import { connectOdoo } from "../../src/connectors/odoo.mjs";
+import { syncFromOdoo, odooWriteBack } from "../../src/odoo-sync.mjs";
+import { servedPack, packControls, draftView, contextResources, getContextTool } from "../../src/context-pack.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const WEB = path.resolve(here, "..", "web");
+const WEB = path.resolve(here, "..", "..", "web");
 const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".png": "image/png", ".md": "text/markdown; charset=utf-8" };
 const SYSTEM_USER = { id: "SYSTEM", kind: "person", clearance: "manager", role: "system" };
 
@@ -98,7 +98,7 @@ export function clipPath(path, rects) {
   return parts.filter((p) => p.length >= 2);
 }
 
-const loadCrosswalk = () => JSON.parse(fs.readFileSync(path.resolve(here, "..", "packages", "packs", "water", "data", "crosswalk.json"), "utf8"));
+const loadCrosswalk = () => JSON.parse(fs.readFileSync(path.resolve(here, "..", "..", "packages", "packs", "water", "data", "crosswalk.json"), "utf8"));
 
 // The KG tools for the MCP endpoint. Memory by default; WWOS_KG_BACKEND=atlas reads Timebase through its MCP, =hybrid keeps
 // the graph in memory and reads readings from Historian, and any failure to connect logs one line (no token, no secret) and falls back to memory. With fallback: false (the eval run,
@@ -135,7 +135,7 @@ export async function kgToolsFor(sys, env = process.env, { fallback = true, writ
 // Odoo (plan phase A2, ruling 2): with WWOS_ODOO_URL set, pull the CMMS/ERP into the ontology once at start and write back
 // what WaterOS makes. Any failure logs one line (never the key) and the server runs as without it. Unset, nothing here runs.
 // emulator: how the key is derived for a loopback URL; the image ships no emulators/ folder, so that import can fail.
-export async function odooFor(sys, env = process.env, { log: log0 = console.log, emulator = () => import("../emulators/odoo/server.mjs") } = {}) {
+export async function odooFor(sys, env = process.env, { log: log0 = console.log, emulator = () => import("../../emulators/odoo/server.mjs") } = {}) {
   const raw = env.WWOS_ODOO_URL;
   if (!raw) return null;
   // a URL's user and password are dropped before use (Odoo authenticates by key), so no message can echo them
@@ -452,7 +452,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
   let live = null; // GEO_LIVE=1: real statistics for a user-supplied area, fetched once at start
   if (process.env.GEO_LIVE === "1") {
     let aoi = null;
-    try { aoi = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "packages", "packs", "water", "data", "geo", "live-aoi.geojson"), "utf8")); } catch (e) { live = { ok: false, reason: `live data unavailable: ${e.message}` }; }
+    try { aoi = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "packages", "packs", "water", "data", "geo", "live-aoi.geojson"), "utf8")); } catch (e) { live = { ok: false, reason: `live data unavailable: ${e.message}` }; }
     if (aoi) liveStats({ aoi }).then((r) => { live = r; broadcast({ kind: "region.live", ok: r.ok }); });
   }
   const notFound = (x) => { if (!x) throw new HttpError(404, "not found"); return x; };
@@ -654,7 +654,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     ["GET", /^\/api\/plant\/sheets\/([^/]+)$/, (v, m) => {
       const s = pidSheets().find((x) => x.number === decodeURIComponent(m[1])); // matched against the model's own list, never a path
       if (!s) throw new HttpError(404, "no such sheet in the released model");
-      const { drawn, ...sheet } = sheetSvg(fs.readFileSync(new URL(`../packages/packs/water/data/drawings/${s.file}`, import.meta.url), "utf8"), sheetSeen(v));
+      const { drawn, ...sheet } = sheetSvg(fs.readFileSync(new URL(`../../packages/packs/water/data/drawings/${s.file}`, import.meta.url), "utf8"), sheetSeen(v));
       // each drawn tag's 3D id, so the drawer never guesses ids; a tag with no visible object (a typical) has none
       return { ...sheet, tags: Object.fromEntries(drawn.map((t) => [t, tagId(v, t)]).filter(([, id]) => id)) };
     }],
@@ -665,7 +665,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       const s = cadSources().find((x) => x.number === decodeURIComponent(m[1])); // matched against the model's own list, never a path
       if (!s) throw new HttpError(404, "no such drawing in the released model");
       const rects = hiddenRects(v);
-      const { drawn, ...cad } = cadSvg(fs.readFileSync(new URL(`../packages/packs/water/data/drawings/${s.file}`, import.meta.url), "utf8"), { visible: sheetSeen(v), clip: (pts) => clipPath(pts.map(([x, y]) => [x, y, 0]), rects) });
+      const { drawn, ...cad } = cadSvg(fs.readFileSync(new URL(`../../packages/packs/water/data/drawings/${s.file}`, import.meta.url), "utf8"), { visible: sheetSeen(v), clip: (pts) => clipPath(pts.map(([x, y]) => [x, y, 0]), rects) });
       return { ...cad, tags: Object.fromEntries(drawn.map((t) => [t, tagId(v, t)]).filter(([, id]) => id)) };
     }],
     ["GET", /^\/api\/plant\/models$/, () => ont.list("PlantModel").sort((a, b) => a.rev.localeCompare(b.rev)).map(modelSummary)],

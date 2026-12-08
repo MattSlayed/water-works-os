@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createSystem } from "../src/system.mjs";
-import { createServer } from "../src/server.mjs";
+import { createServer } from "@novatek/server/server.mjs";
 import { V1_SKILL, releaseHash, skillFor } from "../src/agent-release.mjs";
 import { adaptHtml, agentChangesHtml, scopePickerHtml } from "../web/adapt.js";
 

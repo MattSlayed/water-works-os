@@ -505,7 +505,7 @@ test("G2 review 4, I-3: grants are private records, never on the plant objects o
   assert.equal(sees(s, "P-033", w2), false);
   // M-1: the grantee reads the notice that scheduled them
   assert.ok(sight(s, "P-033").list("Notification", (n) => n.aboutId === w1).length > 0);
-  const { createServer } = await import("../src/server.mjs");
+  const { createServer } = await import("@novatek/server/server.mjs");
   const srv = createServer(s);
   await new Promise((ok) => srv.listen(0, "127.0.0.1", ok));
   try {

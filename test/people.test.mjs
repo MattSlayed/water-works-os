@@ -2,7 +2,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createSystem } from "../src/system.mjs";
-import { createServer } from "../src/server.mjs";
+import { createServer } from "@novatek/server/server.mjs";
 import { profiles, profileOf, peopleFor, resolvePlant, onShift } from "../src/people.mjs";
 import { atlasModel } from "../src/timebase/atlas-model.mjs";
 import { parseQuery } from "../web/bloom.js";

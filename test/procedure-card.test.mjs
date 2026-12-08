@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createSystem } from "../src/system.mjs";
-import { createServer } from "../src/server.mjs";
+import { createServer } from "@novatek/server/server.mjs";
 import { applyOp, KINDS, SIZE } from "../src/boards.mjs";
 import { boardPreface } from "../src/board-agent.mjs";
 import { CHIPS, chipSubject, chipCard, procedureRows, procedureHtml, sparesHtml, jobChoice } from "../web/board-agent.js";

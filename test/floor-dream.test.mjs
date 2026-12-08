@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { createSystem } from "../src/system.mjs";
 import { saveState, loadState } from "../src/state.mjs";
-import { createServer } from "../src/server.mjs";
+import { createServer } from "@novatek/server/server.mjs";
 import { AGENT_SPECS } from "../src/agents.mjs";
 import { dreamPromotion } from "@novatek/core/harness.mjs";
 import { wordDream } from "../src/dream.mjs";

@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createSystem } from "../src/system.mjs";
-import { createServer } from "../src/server.mjs";
+import { createServer } from "@novatek/server/server.mjs";
 import { createOntology } from "@novatek/core/ontology.mjs";
 import { snapshotOf } from "../src/state.mjs";
 import { createKgTools, viewFor } from "../src/kg/tools.mjs";

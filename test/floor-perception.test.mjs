@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { createSystem } from "../src/system.mjs";
-import { createServer } from "../src/server.mjs";
+import { createServer } from "@novatek/server/server.mjs";
 import { createMediaStore, MAX_MEDIA_BYTES, MEDIA_TYPES } from "../src/media.mjs";
 import { perceive, geminiProvider, geminiModel, PERCEPTION_SCHEMA } from "../src/perception.mjs";
 import { createSpend } from "@novatek/core/spend.mjs";

@@ -9,7 +9,7 @@ import { createSystem } from "../src/system.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createServer, carveoutHandler } from "../src/server.mjs";
+import { createServer, carveoutHandler } from "@novatek/server/server.mjs";
 import { saveState } from "../src/state.mjs";
 import { createKgTools } from "../src/kg/tools.mjs";
 import { createMemoryBackend } from "@novatek/core/kg/backend-memory.mjs";

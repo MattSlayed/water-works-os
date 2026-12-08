@@ -1,4 +1,4 @@
-// The live test harness: in-process WaterOS servers on loopback ports, the plant clock running as src/server.mjs runs it,
+// The live test harness: in-process WaterOS servers on loopback ports, the plant clock running as apps/server/server.mjs runs it,
 // the agents tested over real HTTP and scored out of 100 with rubric lines and evidence (scripts/live/score.mjs).
 // node --env-file-if-exists=.env scripts/live/run.mjs --round N [--tracks A,B,C,E,F,G,L] [--hold-min 60]
 // Instances: the adaptive-loop story on a fresh one of its own, its clock held still until v2's first run, so F07's risk

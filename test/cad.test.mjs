@@ -6,7 +6,7 @@ import { cadSvg } from "../src/drawings/cad.mjs";
 import { parseDxf } from "@novatek/core/ingest/dxf.mjs";
 import { parseXml } from "../src/ingest/dexpi.mjs";
 import { createSystem } from "../src/system.mjs";
-import { createServer } from "../src/server.mjs";
+import { createServer } from "@novatek/server/server.mjs";
 import { currentPlantModel } from "../src/plant.mjs";
 
 const dxf = (file) => readFileSync(new URL(`../packages/packs/water/data/drawings/${file}`, import.meta.url), "utf8");

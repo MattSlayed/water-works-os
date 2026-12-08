@@ -3,7 +3,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createSystem } from "../src/system.mjs";
-import { createServer } from "../src/server.mjs";
+import { createServer } from "@novatek/server/server.mjs";
 import { AGENT_SPECS } from "../src/agents.mjs";
 import { specFor } from "@novatek/core/harness.mjs";
 import { snapshotOf } from "../src/state.mjs";

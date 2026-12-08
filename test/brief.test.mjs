@@ -131,7 +131,7 @@ test("B2: watch-outs from a sister asset name it; this asset's own keep 'Step n'
 });
 
 test("B2: the Brief tab counts the readings of a job the technician cannot see as an Execution", async () => {
-  const { createServer } = await import("../src/server.mjs");
+  const { createServer } = await import("@novatek/server/server.mjs");
   const srv = createServer(createSystem());
   await new Promise((r) => srv.listen(0, r));
   try {

@@ -62,7 +62,7 @@ test("E1: a family scope reaches its assets above the note's level too; each vie
   t.ok(t.act("verify_knowledge_note", { noteId: dp, scope: "family" }, "P-002"));
   const reach = t.o.get(dp).reach, hidden = reach.filter((id) => !t.o.view({ id: "P-032", clearance: "technician" }).get(id));
   assert.ok(hidden.length > 0, "the dosing family has assets a technician can't see, and the note reaches them");
-  const { createServer } = await import("../src/server.mjs");
+  const { createServer } = await import("@novatek/server/server.mjs");
   const srv = createServer(t.sys); await new Promise((r) => srv.listen(0, "127.0.0.1", r));
   try {
     const get = (who) => fetch(`http://127.0.0.1:${srv.address().port}/api/objects/${dp}`, { headers: { "x-acting-user": who } }).then((r) => r.json());
@@ -220,7 +220,7 @@ test("E3: the 18 months of Odoo technician notes are mined into candidates: one 
 });
 
 // E4: Debrief when a work order closes, and its answers as candidate notes
-import { createServer } from "../src/server.mjs";
+import { createServer } from "@novatek/server/server.mjs";
 
 const debriefs = (sys, wo) => sys.ont.list("Draft", (d) => d.kind === "debrief" && d.aboutId === wo);
 
