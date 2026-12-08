@@ -14,13 +14,19 @@ const px = path.posix;
 
 // ---- references ------------------------------------------------------------------------------------------
 
-const DIRNAME = String.raw`path\.dirname\(\s*fileURLToPath\(\s*import\.meta\.url\s*\)\s*\)`;
+const DIRNAME = String.raw`(?:path\.dirname\(\s*fileURLToPath\(\s*import\.meta\.url\s*\)\s*\)|import\.meta\.dirname)`;
 const DIRNAME_VAR = new RegExp(String.raw`\b(?:const|let|var)\s+([\w$]+)\s*=\s*${DIRNAME}`, "g");
 const LITERAL = /\s*,\s*(?:"([^"\\\n]*)"|'([^'\\\n]*)')(?=\s*[,)])/y;
+const STRINGS = String.raw`(?:\s*,\s*(?:"[^"\n]*"|'[^'\n]*'))+`;
+// const X = path.resolve(<dirname>, "..")  or  fileURLToPath(new URL("..", import.meta.url)): X is a folder above this file
+const aboveVar = (base) => new RegExp(String.raw`\b(?:const|let|var)\s+([\w$]+)\s*=\s*(?:path\.(?:resolve|join)\(\s*(?:${base})(${STRINGS})\s*\)|fileURLToPath\(\s*new\s+URL\(\s*(?:"([^"\n]*)"|'([^'\n]*)')\s*,\s*import\.meta\.url\s*\)\s*\))`, "g");
+const escName = (n) => String.raw`\b${n.replace(/\$/g, "\\$")}\b`;
 // the `d` flag gives each group's [start, end], so a ref can point at the exact text to replace
-const STATIC_IMPORT = /(?:^|;)[ \t]*(?:import|export)\b[^;"'`()=]*?\bfrom\s*(["'])([^"'\n]+)\1/gmd;
-const SIDE_EFFECT_IMPORT = /(?:^|;)[ \t]*import\s*(["'])([^"'\n]+)\1/gmd;
-const DYNAMIC_IMPORT = /(?<![.\w$])import\s*\(\s*(["'])([^"'\n]+)\1\s*[,)]/gd;
+// an import may follow a block comment on its line
+const STATIC_IMPORT = /(?:^|;|\*\/)[ \t]*(?:import|export)\b[^;"'`()=]*?\bfrom\s*(["'])([^"'\n]+)\1/gmd;
+const SIDE_EFFECT_IMPORT = /(?:^|;|\*\/)[ \t]*import\s*(["'])([^"'\n]+)\1/gmd;
+// a template specifier counts up to its first `${`
+const DYNAMIC_IMPORT = /(?<![.\w$])import\s*\(\s*(?:(["'])([^"'\n]+)\1|`([^`$\n]*)(?:\$\{[^`]*)?`)\s*[,)]/gd;
 const NEW_URL = /new\s+URL\(\s*(?:"([^"\\\n]*)"|'([^'\\\n]*)'|`((?:[^`\\]|\\.)*)`)\s*,\s*import\.meta\.url\s*\)/gd;
 
 /**
@@ -28,20 +34,32 @@ const NEW_URL = /new\s+URL\(\s*(?:"([^"\\\n]*)"|'([^'\\\n]*)'|`((?:[^`\\]|\\.)*)
  * kind "import" | "dynamic": value is the specifier; start..end is the text between the quotes.
  * kind "url": value is the path, or a template literal's text before its first `${`; start..end is that text.
  * kind "path": value is the literal segments joined with "/"; start..end spans the quoted run, quotes included.
+ *   When the call is rooted at a variable that sits above this file, `offset` is that climb ("..") and value starts with it.
  */
 export function refsOf(text) {
   const refs = [];
-  const add = (kind, value, [start, end]) => refs.push({ start, end, value, kind });
+  const add = (kind, value, [start, end], extra) => refs.push({ start, end, value, kind, ...extra });
   for (const m of text.matchAll(STATIC_IMPORT)) add("import", m[2], m.indices[2]);
   for (const m of text.matchAll(SIDE_EFFECT_IMPORT)) add("import", m[2], m.indices[2]);
-  for (const m of text.matchAll(DYNAMIC_IMPORT)) add("dynamic", m[2], m.indices[2]);
+  for (const m of text.matchAll(DYNAMIC_IMPORT)) { const g = m[2] === undefined ? 3 : 2; if (m[g]) add("dynamic", m[g], m.indices[g]); }
   for (const m of text.matchAll(NEW_URL)) {
     const g = [1, 2, 3].find((i) => m[i] !== undefined);
     const value = g === 3 ? m[3].split("${")[0] : m[g];
     if (value && !/^(?:[a-z][a-z0-9+.-]*:|\/)/i.test(value)) add("url", value, [m.indices[g][0], m.indices[g][0] + value.length]);
   }
-  const bases = [DIRNAME, ...[...text.matchAll(DIRNAME_VAR)].map((m) => String.raw`\b${m[1].replace(/\$/g, "\\$")}\b`)].join("|");
-  const call = new RegExp(String.raw`\bpath\.(?:join|resolve)\(\s*(?:${bases})`, "g");
+  // each name that can root a join, with how far above this file's folder it points ("" = the folder itself)
+  const roots = new Map([...text.matchAll(DIRNAME_VAR)].map((m) => [m[1], ""]));
+  const plain = [...roots.keys()].map(escName);
+  for (const m of text.matchAll(aboveVar(["(?:" + DIRNAME + ")", ...plain].join("|")))) {
+    const lits = m[2] === undefined ? [m[3] ?? m[4]] : [...m[2].matchAll(/"([^"\n]*)"|'([^'\n]*)'/g)].map((l) => l[1] ?? l[2]);
+    roots.set(m[1], px.normalize(lits.join("/")).replace(/\/$/, "").replace(/^\.$/, ""));
+  }
+  const bases = [DIRNAME, ...[...roots.keys()].map(escName)].join("|");
+  // path.join/resolve, or a bare join/resolve that this file imports from node:path
+  const bare = [...text.matchAll(/\bimport\s*\{([^}]*)\}\s*from\s*["'](?:node:)?path["']/g)]
+    .flatMap((m) => m[1].split(",").map((s) => s.trim()).filter((s) => s === "join" || s === "resolve"));
+  const fns = [String.raw`\bpath\.(?:join|resolve)`, ...(bare.length ? [String.raw`(?<![.\w$])(?:${bare.join("|")})`] : [])].join("|");
+  const call = new RegExp(String.raw`(?:${fns})\(\s*(${bases})`, "g");
   for (const m of text.matchAll(call)) {
     const segs = [];
     let start = -1, end = -1;
@@ -51,9 +69,17 @@ export function refsOf(text) {
       if (start < 0) start = l.index + l[0].indexOf(l[1] === undefined ? "'" : '"');
       end = l.index + l[0].length;
     }
-    if (segs.length) add("path", segs.join("/"), [start, end]);
+    const offset = roots.get(m[1]) ?? "";
+    if (segs.length) add("path", [offset, ...segs].filter(Boolean).join("/"), [start, end], offset ? { offset } : undefined);
   }
   return refs.sort((a, b) => a.start - b.start);
+}
+
+/** `join(ROOT, "seg"` / `resolve(REPO, "seg"` for the first segments of moved paths that refsOf could not follow, so a rewrite left them stale */
+export function staleRoots(text, segs) {
+  const known = refsOf(text).filter((r) => r.kind === "path");
+  const re = new RegExp(String.raw`\b(?:join|resolve)\(\s*(?:ROOT|REPO)\s*,\s*["'](?:${segs.map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})["']`, "g");
+  return [...text.matchAll(re)].filter((m) => !known.some((r) => r.start >= m.index && r.start <= m.index + m[0].length)).map((m) => m[0]);
 }
 
 // ---- workspace and path helpers -------------------------------------------------------------------------------
@@ -120,16 +146,18 @@ export function rewrite(text, { file, moves, pkgs }) {
     const target = isImport ? resolveSpec(r.value, dir, pkgs) : clean(px.join(dir, r.value));
     if (target === null) continue;
     const newTarget = mapMove(target, moves);
-    if (newTarget === target && newFile === file) continue;
-    let rel = relPath(px.dirname(newFile), newTarget);
+    // a path rooted at a variable above the file is relative to that folder, which its own definition line keeps pointing at
+    if (newTarget === target && (newFile === file || r.offset)) continue;
+    let rel = relPath(r.offset ? clean(px.join(dir, r.offset)) : px.dirname(newFile), newTarget);
     let value;
     if (r.kind === "path") {
       value = rel || ".";
     } else {
       const [tName, tDir] = pkgAt(newTarget) ?? [];
-      if (isImport && tName && tName !== pkgAt(newFile)?.[0]) value = newTarget === tDir ? tName : `${tName}/${newTarget.slice(tDir.length + 1)}`;
+      // a bare package name (its index.mjs) stays bare
+      if (isImport && tName && tName !== pkgAt(newFile)?.[0]) value = newTarget === tDir || newTarget === `${tDir}/index.mjs` ? tName : `${tName}/${newTarget.slice(tDir.length + 1)}`;
       else value = !rel || /^\.\.?(\/|$)/.test(rel) ? rel || "." : `./${rel}`;
-      if (r.kind === "url" && r.value.endsWith("/")) value = `${value}/`;
+      if ((r.kind === "url" || r.kind === "dynamic") && r.value.endsWith("/")) value = `${value}/`;
     }
     if (value === r.value) continue;
     edits.push({ ...r, text: r.kind === "path" ? value.split("/").map((s) => `"${s}"`).join(", ") : value });
@@ -155,6 +183,8 @@ function main(args) {
   const moves = Object.fromEntries(pairs);
   const pkgs = workspaceMap(root);
   const files = new Set([...SCAN, ...pairs.map(([from]) => from)].flatMap((d) => walkFiles(root, d)));
+  files.delete("test/mv.test.mjs"); // its fixtures are strings that look like references
+  const firsts = [...new Set(pairs.map(([from]) => from.split("/")[0]))];
   for (const [from, to] of pairs) {
     fs.mkdirSync(path.dirname(path.join(root, to)), { recursive: true });
     try { execFileSync("git", ["mv", from, to], { cwd: root, stdio: ["ignore", "inherit", "inherit"] }); } catch { fail(`git mv ${from} ${to} failed`); }
@@ -165,6 +195,7 @@ function main(args) {
     const text = fs.readFileSync(at, "utf8");
     const out = rewrite(text, { file, moves, pkgs });
     if (out !== text) { fs.writeFileSync(at, out.replace(/\r\n/g, "\n")); changed++; }
+    for (const hit of staleRoots(out, firsts)) console.warn(`mv: warning: ${mapMove(file, moves)}: ${hit}... may point at a moved path; check it by hand`);
   }
   console.log(`moved ${pairs.length}, rewrote ${changed} file(s)`);
 }

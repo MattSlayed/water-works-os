@@ -32,20 +32,30 @@ const escapes = (file, text, dir) => refsOf(text)
 
 const rel = (i) => i.spec.startsWith(".");
 
+// the import rules as predicates (true = forbidden), so a self-check can feed them made-up imports
+export const coreBad = (i) => !(rel(i) ? inside(i.resolved, CORE) : external(i.spec));
+export const packBad = (f, i) => !(rel(i)
+  ? inside(i.resolved, packDir(f)) || PACK_LEGACY_ALLOWED.has(i.resolved)
+  : i.spec.startsWith("node:") || i.spec === "@novatek/core" || i.spec.startsWith("@novatek/core/"));
+
 test("core imports only core, node: and the optional SDKs", () => {
-  const bad = inCore.flatMap((f) => importsOf(f, ROOT)
-    .filter((i) => !(rel(i) ? inside(i.resolved, CORE) : external(i.spec)))
-    .map((i) => `${f}: ${i.spec}`));
+  const bad = inCore.flatMap((f) => importsOf(f, ROOT).filter(coreBad).map((i) => `${f}: ${i.spec}`));
   assert.deepEqual(bad, []);
 });
 
 test("a pack imports only itself, core, node: and the legacy allowlist", () => {
-  const bad = inPacks.flatMap((f) => importsOf(f, ROOT)
-    .filter((i) => !(rel(i)
-      ? inside(i.resolved, packDir(f)) || PACK_LEGACY_ALLOWED.has(i.resolved)
-      : i.spec.startsWith("node:") || i.spec === "@novatek/core" || i.spec.startsWith("@novatek/core/")))
-    .map((i) => `${f}: ${i.spec}`));
+  const bad = inPacks.flatMap((f) => importsOf(f, ROOT).filter((i) => packBad(f, i)).map((i) => `${f}: ${i.spec}`));
   assert.deepEqual(bad, []);
+});
+
+test("the import rules flag a core reach into src, a pack reaching another pack, and a pack reaching a shim", () => {
+  assert.ok(coreBad({ spec: "../../src/x.mjs", resolved: "src/x.mjs" }));
+  assert.ok(!coreBad({ spec: "./x.mjs", resolved: "packages/core/x.mjs" }));
+  const f = "packages/packs/water/a.mjs";
+  assert.ok(packBad(f, { spec: "@novatek/pack-other", resolved: "packages/packs/other/index.mjs" }));
+  assert.ok(packBad(f, { spec: "../../../src/actions.mjs", resolved: "src/actions.mjs" }));
+  assert.ok(!packBad(f, { spec: "@novatek/core/registry.mjs", resolved: "packages/core/registry.mjs" }));
+  assert.ok(!packBad(f, { spec: "../../../src/functions.mjs", resolved: "src/functions.mjs" }));
 });
 
 test("no url or path reference leaves its package", () => {

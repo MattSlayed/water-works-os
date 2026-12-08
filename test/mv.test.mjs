@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { refsOf, rewrite } from "../scripts/mv.mjs";
+import { refsOf, rewrite, staleRoots } from "../scripts/mv.mjs";
 
 const MV = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "scripts", "mv.mjs");
 const pkgs = { "@novatek/core": "packages/core", "@novatek/pack-water": "packages/packs/water" };
@@ -122,6 +122,78 @@ test("refsOf lists the four kinds in source order", () => {
     ["url", "../t/"],
   ]);
   assert.ok(refs.every((r, i) => r.start < r.end && (i === 0 || refs[i - 1].end <= r.start)));
+});
+
+test("refsOf reads a template import() up to its first ${, and an import after a block comment", () => {
+  const dyn = refsOf("const m = await import(`../src/${n}.mjs`);\n");
+  assert.deepEqual(dyn.map((r) => [r.kind, r.value]), [["dynamic", "../src/"]]);
+  assert.equal(dyn[0].end - dyn[0].start, "../src/".length);
+  assert.deepEqual(refsOf('/* x */ import { y } from "../../src/state.mjs";\n').map((r) => [r.kind, r.value]), [["import", "../../src/state.mjs"]]);
+});
+
+test("refsOf reads import.meta.dirname and a join rooted at a variable that sits one folder up", () => {
+  assert.deepEqual(refsOf('const w = path.join(import.meta.dirname, "..", "web");\n').map((r) => [r.kind, r.value]), [["path", "../web"]]);
+  const named = [
+    'import { join } from "node:path";',
+    'const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");',
+    'const f = join(ROOT, "src", "kg", "tools.mjs");',
+    "",
+  ].join("\n");
+  assert.deepEqual(refsOf(named).filter((r) => r.kind !== "import").map((r) => [r.kind, r.value]), [["path", ".."], ["path", "../src/kg/tools.mjs"]]);
+  const viaUrl = 'import { resolve } from "node:path";\nconst ROOT = fileURLToPath(new URL("..", import.meta.url));\nconst f = resolve(ROOT, "src", "a.mjs");\n';
+  assert.deepEqual(refsOf(viaUrl).filter((r) => r.kind !== "import").map((r) => [r.kind, r.value]), [["url", ".."], ["path", "../src/a.mjs"]]);
+  // a bare join that was not imported from node:path (an array join, say) is not a path
+  assert.deepEqual(refsOf('const s = [a, b].join(","); const t = join(ROOT, "src");\n'), []);
+});
+
+test("a join rooted at ROOT is re-pointed from ROOT, and the ROOT line itself follows the file", () => {
+  const text = [
+    'import { join } from "node:path";',
+    'const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");',
+    'const f = join(ROOT, "src", "kg", "tools.mjs");',
+    "",
+  ].join("\n");
+  const out = run(text, "test/x.test.mjs", { "src/kg": "packages/core/kg", "test/x.test.mjs": "packages/core/test/x.test.mjs" });
+  assert.equal(out.split("\n")[1], 'const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");');
+  assert.equal(out.split("\n")[2], 'const f = join(ROOT, "packages", "core", "kg", "tools.mjs");');
+});
+
+test("a template import() keeps its trailing slash when the folder moves", () => {
+  const out = run("const m = await import(`../src/${n}.mjs`);\n", "test/x.test.mjs", { src: "packages/core/lib" });
+  assert.equal(out, "const m = await import(`@novatek/core/lib/${n}.mjs`);\n");
+});
+
+test("a bare package import stays bare when the importer moves into a pack", () => {
+  const out = run('import { r } from "@novatek/core";\nvoid r;\n', "src/a.mjs", { "src/a.mjs": "packages/packs/water/a.mjs" });
+  assert.equal(out, 'import { r } from "@novatek/core";\nvoid r;\n');
+});
+
+test("staleRoots names a ROOT join of a moved first segment that refsOf cannot follow", () => {
+  assert.deepEqual(staleRoots('const f = join(ROOT, "skills", "a.md");\n', ["skills"]), ['join(ROOT, "skills"']);
+  assert.deepEqual(staleRoots('const f = join(ROOT, "web", "a.md");\n', ["skills"]), []);
+  const known = 'import { join } from "node:path";\nconst ROOT = fileURLToPath(new URL("..", import.meta.url));\nconst f = join(ROOT, "skills");\n';
+  assert.deepEqual(staleRoots(known, ["skills"]), []);
+});
+
+test("the CLI leaves test/mv.test.mjs alone when a folder named in its fixtures moves", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mvtest-"));
+  try {
+    const put = (f, s) => { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), s); };
+    put("package.json", JSON.stringify({ name: "r", private: true, type: "module", workspaces: ["packages/core"] }));
+    put("packages/core/package.json", JSON.stringify({ name: "@novatek/core", type: "module" }));
+    put("skills/s.md", "x\n");
+    const mine = fs.readFileSync(fileURLToPath(import.meta.url), "utf8");
+    put("test/mv.test.mjs", mine);
+    const git = (...a) => execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "-c", "core.autocrlf=false", ...a], { cwd: dir, encoding: "utf8" });
+    git("init", "-q");
+    git("add", ".");
+    git("commit", "-q", "-m", "init");
+    const r = spawnSync(process.execPath, [MV, "skills", "packages/core/skills"], { cwd: dir, encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(fs.readFileSync(path.join(dir, "test/mv.test.mjs"), "utf8") === mine);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("the CLI moves a file with git, rewrites its importers, and refuses a repeat", () => {
