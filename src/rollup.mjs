@@ -3,7 +3,7 @@
 // at that level may see, and topics only: no person id, no name, no question text. Derived and rebuildable, so it is
 // written directly, one id per place, level and day, upserted on every rebuild.
 import { searchWords } from "@novatek/core/ontology.mjs";
-import { unnamer, verifiedNow, withholder } from "./kg/tools.mjs";
+import { unnamer, verifiedNow, withholder } from "@novatek/core/kg/privacy.mjs";
 
 const live = (n) => !["withdrawn", "merged"].includes(n.state) && n.status !== "deprecated"; // a merged duplicate counts once, in the note it went into
 const OPEN_CASE = (i) => !["done", "dropped", "withdrawn"].includes(i.state);

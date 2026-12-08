@@ -1,4 +1,5 @@
 // Wires the works together: ontology, telemetry, audit, actions, agents.
+import "./register.mjs";
 import { generateWorks } from "./generate.mjs";
 import { createOntology } from "@novatek/core/ontology.mjs";
 import { createTelemetry } from "./telemetry.mjs";

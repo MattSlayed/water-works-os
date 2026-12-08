@@ -9,7 +9,7 @@
 // text as the fallback. Items and patterns name assets, steps and agents, never people.
 import { createHash } from "node:crypto";
 import { hashEmbed } from "@novatek/core/kg/embed.mjs";
-import { unnamer } from "./kg/tools.mjs";
+import { unnamer } from "@novatek/core/kg/privacy.mjs";
 import { REASON_LABELS } from "./agent-release.mjs";
 import { askClaude } from "@novatek/core/llm.mjs";
 import { costOf } from "@novatek/core/spend.mjs";

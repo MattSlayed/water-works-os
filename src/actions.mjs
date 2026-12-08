@@ -5,7 +5,7 @@ import { currentProcedure, procedureFor, stepLock, isolationOf, bandCheck, partN
 import { packageHash, currentPlantModel, writePlant } from "./plant.mjs";
 import { specFor, specId, promotionGap, dreamPromotion, DREAM_NEVER, MODES, checkWrite, approvalTerms, expectedEffect, shadowId, APPROVER_ROLES, answersFor } from "./harness.mjs";
 import { REASON_CODES, SETTINGS, V1_SKILL, releaseHash, releasedFor, casesFor, replayCases, skillFor, searchSettings, STALE_SUGGESTION, roleLabel } from "./agent-release.mjs";
-import { unnamer } from "./kg/tools.mjs";
+import { unnamer } from "@novatek/core/kg/privacy.mjs";
 import { digestDoc } from "./digest.mjs";
 import { jobBrief, readingNeed, pastJobs, noteScopeText, roleOf } from "./brief.mjs";
 import { validateStatement, replay } from "./studio.mjs";
