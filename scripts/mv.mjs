@@ -52,7 +52,8 @@ export function refsOf(text) {
   const plain = [...roots.keys()].map(escName);
   for (const m of text.matchAll(aboveVar(["(?:" + DIRNAME + ")", ...plain].join("|")))) {
     const lits = m[2] === undefined ? [m[3] ?? m[4]] : [...m[2].matchAll(/"([^"\n]*)"|'([^'\n]*)'/g)].map((l) => l[1] ?? l[2]);
-    roots.set(m[1], px.normalize(lits.join("/")).replace(/\/$/, "").replace(/^\.$/, ""));
+    // only a climb ("..", "../.."): any other folder name could be moved on its own, and then the join is not ours to re-point
+    if (lits.every((l) => /^(?:\.\.\/?)+$/.test(l))) roots.set(m[1], px.normalize(lits.join("/")).replace(/\/$/, ""));
   }
   const bases = [DIRNAME, ...[...roots.keys()].map(escName)].join("|");
   // path.join/resolve, or a bare join/resolve that this file imports from node:path
@@ -146,9 +147,11 @@ export function rewrite(text, { file, moves, pkgs }) {
     const target = isImport ? resolveSpec(r.value, dir, pkgs) : clean(px.join(dir, r.value));
     if (target === null) continue;
     const newTarget = mapMove(target, moves);
-    // a path rooted at a variable above the file is relative to that folder, which its own definition line keeps pointing at
-    if (newTarget === target && (newFile === file || r.offset)) continue;
-    let rel = relPath(r.offset ? clean(px.join(dir, r.offset)) : px.dirname(newFile), newTarget);
+    // a path rooted at a variable above the file is relative to that folder; the variable's own definition line is re-pointed
+    // at the folder's new place (it moves with its folder), so measure from there
+    const above = r.offset ? clean(px.join(dir, r.offset)) : null;
+    if (newTarget === target && (above === null ? newFile === file : mapMove(above, moves) === above)) continue;
+    let rel = relPath(above === null ? px.dirname(newFile) : mapMove(above, moves), newTarget);
     let value;
     if (r.kind === "path") {
       value = rel || ".";
@@ -159,7 +162,7 @@ export function rewrite(text, { file, moves, pkgs }) {
       else value = !rel || /^\.\.?(\/|$)/.test(rel) ? rel || "." : `./${rel}`;
       if ((r.kind === "url" || r.kind === "dynamic") && r.value.endsWith("/")) value = `${value}/`;
     }
-    if (value === r.value) continue;
+    if (value === (r.offset ? r.value.slice(r.offset.length + 1) : r.value)) continue;
     edits.push({ ...r, text: r.kind === "path" ? value.split("/").map((s) => `"${s}"`).join(", ") : value });
   }
   return edits.reduceRight((out, e) => out.slice(0, e.start) + e.text + out.slice(e.end), text);

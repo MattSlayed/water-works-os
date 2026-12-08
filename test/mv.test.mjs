@@ -158,6 +158,24 @@ test("a join rooted at ROOT is re-pointed from ROOT, and the ROOT line itself fo
   assert.equal(out.split("\n")[2], 'const f = join(ROOT, "packages", "core", "kg", "tools.mjs");');
 });
 
+test("a join rooted at a variable is only followed for a climb, and follows the variable's folder when that folder moves", () => {
+  // case A: WEB is a folder below the file, not a climb: its definition line is re-pointed and the join on it is left alone
+  const a = 'const WEB = path.join(import.meta.dirname, "web");\nconst f = path.join(WEB, "index.html");\n';
+  assert.equal(
+    run(a, "src/s.mjs", { "src/web": "packages/core/web" }),
+    'const WEB = path.join(import.meta.dirname, "..", "packages", "core", "web");\nconst f = path.join(WEB, "index.html");\n',
+  );
+  // case B: UP is src/, which moves: the definition line still says "..", so a join on it stays as it is
+  const b = 'const UP = path.resolve(import.meta.dirname, "..");\nconst f = path.join(UP, "x.mjs");\n';
+  assert.equal(run(b, "src/a/s.mjs", { src: "packages/core/lib" }), b);
+  // and a file in a moved folder that points at something outside it gets the new climb on both lines
+  const c = 'const ROOT = path.resolve(import.meta.dirname, "..");\nconst f = path.join(ROOT, "data", "x.json");\n';
+  assert.equal(
+    run(c, "src/s.mjs", { "src/s.mjs": "packages/core/s.mjs", data: "packages/core/data" }),
+    'const ROOT = path.resolve(import.meta.dirname, "..", "..");\nconst f = path.join(ROOT, "packages", "core", "data", "x.json");\n',
+  );
+});
+
 test("a template import() keeps its trailing slash when the folder moves", () => {
   const out = run("const m = await import(`../src/${n}.mjs`);\n", "test/x.test.mjs", { src: "packages/core/lib" });
   assert.equal(out, "const m = await import(`@novatek/core/lib/${n}.mjs`);\n");
