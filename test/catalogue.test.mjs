@@ -94,3 +94,4 @@ test("importing the legacy extension first, then the shim, yields all 84", () =>
 const BOTH = (entry) => `import("${entry}").then(async () => { const r = await import("@novatek/core/registry.mjs"); console.log(r.AGENT_SPECS.length, Object.keys(r.ACTIONS).length); })`;
 test("importing src/agents.mjs alone yields all 24 agents and 84 actions", () => assert.equal(count(BOTH("./src/agents.mjs")), "24 84"));
 test("importing src/kg/tools.mjs alone yields all 24 agents and 84 actions", () => assert.equal(count(BOTH("./src/kg/tools.mjs")), "24 84"));
+test("the shim's actionIds is the core counter", async () => assert.equal((await import("../src/actions.mjs")).actionIds, (await import("@novatek/core/base-ops/write.mjs")).actionIds));

@@ -4,7 +4,6 @@
 // shortcut: agent logic is deterministic code over the ontology; with ANTHROPIC_API_KEY the Copilot and Ask answers use
 // Claude (src/llm.mjs). Upgrade path: run each spec through the Claude Agent SDK with the same tool wrapper.
 import { runningJobOf } from "./actions-legacy.mjs";
-import { HAZARD_COMPETENCE } from "@novatek/core/registry.mjs"; // shared with the competence gate on assignment and start (G2 review round 2)
 import * as F from "./functions.mjs";
 import { baseline } from "./scenes.mjs";
 import { approverRole, proposalAsks } from "@novatek/core/harness.mjs";
@@ -29,7 +28,6 @@ const SPECS = [
   v({ name: "Scheduler", delegable: true, scopeKeys: ["workOrderId"], whenToUse: "Use it to ask who is competent and free to do a work order, and when.", purpose: "Propose the best competent, available technician and a window", trigger: { kind: "event", on: "Work order requested" }, tools: ["schedule_work"], autonomy: { schedule_work: "propose" } }),
   v({ name: "Technician Copilot", delegable: true, scopeKeys: ["assetId"], whenToUse: "Use it for on-scene insight and troubleshooting steps at one asset.", purpose: "On-scene situational insight and guided troubleshooting at an asset or part", trigger: { kind: "event", on: "Part tagged or selected" }, tools: ["record_reading", "tag_part", "raise_deviation", "reserve_parts"], autonomy: { record_reading: "act", tag_part: "act", raise_deviation: "propose", reserve_parts: "propose" } }),
   v({ name: "Debrief", purpose: "Ask targeted close-out questions and capture findings", trigger: { kind: "event", on: "Work order closing" }, tools: ["draft_document"], autonomy: { draft_document: "act" } }),
-  v({ name: "Permit Guard", scopeKeys: [], whenToUse: "Use it to check who is in a hazardous zone without the competence or permit for it.", purpose: "Check people in hazardous zones against competence and permits", trigger: { kind: "event", on: "Presence or permit change" }, tools: ["raise_alert", "notify"], autonomy: { raise_alert: "act", notify: "act" } }),
   // the plant's front door (floor story design §1): assisted, never delegated to; its Claude loop is src/site-agent.mjs.
   // Its one tool is quality mode's private draft (an NCR, CAPA or report kept as a draft for the asker).
   v({ name: "Site Agent", purpose: "Answer questions about the works from the ontology; for a quality question, keep an NCR, CAPA or report as a draft for the asker", trigger: { kind: "manual" }, tools: ["draft_document"], autonomy: { draft_document: "draft" }, mode: "assisted", delegable: false }),
@@ -581,43 +579,6 @@ const LOGIC = {
     if (manual && manual.faultTree) qs.push(`Which of these did you rule out: ${Object.values(manual.faultTree)[0].join("; ")}?`);
     qs.push("Should the procedure change? If so, which step?");
     ctx.act("draft_document", { kind: "debrief", title: `Debrief ${wo.id}`, body: qs.join("\n"), aboutId: wo.id, assetId: asset.id, minClearance: level, audience });
-  },
-
-  "Permit Guard"(ctx) {
-    const comps = ctx.list("Competency");
-    // a presence that starts after plant now is not yet anyone in the zone (fix wave 1, T4)
-    for (const pr of ctx.list("Presence", (p) => !p.since || Date.parse(p.since) <= Date.parse(ctx.now))) {
-      const zone = ctx.get(pr.zoneId);
-      const needed = zone && HAZARD_COMPETENCE[zone.hazard];
-      if (!needed) continue;
-      const chk = ctx.fn("competenceCheck", { id: pr.personId }, comps, { type: needed, level: 1 }, ctx.today);
-      if (chk.ok) continue;
-      if (ctx.list("Alert", (a) => a.targetId === pr.id && a.state === "active").length) continue;
-      ctx.think(`${pr.personId} in ${zone.id} (${zone.hazard}) without ${needed}: ${chk.reasons.join("; ")}.`);
-      ctx.act("raise_alert", { targetId: pr.id, title: `${pr.personId} in ${zone.name} without ${needed}`, severity: "high", evidence: [pr.id] });
-      const hosts = ctx.list("Person", (p) => p.role === "shift_supervisor" || p.role === "safety_officer").map((p) => p.id);
-      ctx.act("notify", { to: hosts, message: `Escort or remove ${pr.personId} from ${zone.name}.`, aboutId: pr.id });
-    }
-    // an open permit past its expiry covers no work: flagged once, not again while its alert is active or acknowledged (fix wave 2, U0)
-    for (const pt of ctx.list("Permit", (p) => p.state === "open" && ctx.fn("permitExpired", p, ctx.now))) {
-      if (ctx.list("Alert", (a) => a.targetId === pt.id && ["active", "acknowledged"].includes(a.state)).length) continue;
-      const title = `${pt.id} expired ${pt.expires.slice(0, 10)} and is still open: it covers no work until it is renewed or closed`;
-      ctx.think(title);
-      ctx.act("raise_alert", { targetId: pt.id, title, severity: "high", evidence: [pt.id] });
-    }
-    // a running job whose next step takes the isolation needs a complete safety pack (Phase C ruling 6); no person is named
-    const sups = ctx.list("Person", (p) => p.role === "shift_supervisor").map((p) => p.id);
-    for (const ex of ctx.list("Execution", (e) => e.state === "running")) {
-      const wo = ctx.get(ex.workOrderId), asset = ctx.get(ex.assetId), pr = ctx.get(ex.procedureId);
-      const todo = (ex.steps || []).find((s) => s.state === "todo"), st = todo && pr && pr.steps.find((s) => s.step === todo.step);
-      if (!wo || !asset || ["closed", "cancelled"].includes(wo.state) || !st?.requires?.isolation) continue;
-      const pack = safetyPack(ctx, asset, { workOrderId: wo.id, today: ctx.today, now: ctx.now });
-      if (!pack.gaps.length || ctx.list("Alert", (a) => a.targetId === wo.id && a.state === "active" && /safety pack/.test(a.title)).length) continue;
-      const title = `${pack.tag} ${wo.id}: safety pack incomplete before step ${st.step}: ${pack.gaps.join("; ")}`;
-      ctx.think(title);
-      ctx.act("raise_alert", { targetId: wo.id, title, severity: "high", evidence: [wo.id] });
-      if (sups.length) ctx.act("notify", { to: sups, message: title, aboutId: wo.id });
-    }
   },
 
   // the Site Agent's deterministic answer, for its evals and a manual run (an ask goes through src/site-agent.mjs)

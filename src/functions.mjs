@@ -1,7 +1,6 @@
 // Function tools: models and logic exposed to people and agents alike (PRD §6.4).
 // shortcut: transparent heuristics over the synthetic data; upgrade to trained models with a registry and backtests (FR-ANL-006).
 import { toLocal, toLonLat, CAPACITY_MLD } from "./layout.mjs";
-import { rank } from "@novatek/core/ontology.mjs";
 import { HAZARD_COMPETENCE } from "@novatek/core/registry.mjs";
 import { TRADE_FOR } from "@novatek/pack-water/competence.mjs";
 
@@ -67,19 +66,9 @@ export function consequence({ redundancy = 0, storageHours: h = 24, compliance =
   return { score, supply, label };
 }
 
-export function competenceCheck(person, competencies, required, onDate) {
-  const mine = competencies.filter((c) => c.personId === person.id && c.competency === required.type);
-  if (!mine.length) return { ok: false, reasons: [`no ${required.type} competence on record`] };
-  const valid = mine.filter((c) => c.validTo >= onDate);
-  if (!valid.length) {
-    const last = mine.map((c) => c.validTo).sort().pop();
-    return { ok: false, reasons: [`${required.type} lapsed on ${last}`] };
-  }
-  const best = valid.reduce((a, b) => (b.level > a.level ? b : a));
-  if (best.level < (required.level || 0)) return { ok: false, reasons: [`level ${best.level} below required ${required.level}`] };
-  if (required.regClass && (best.regClass || 0) < required.regClass) return { ok: false, reasons: [`process-controller class ${best.regClass} below ${required.regClass}`] };
-  return { ok: true, reasons: [] };
-}
+// The base layer's competence, permit and isolation functions (packages/core/base-ops), and the pack's job trade.
+export { competenceCheck, qualifies, grantable, verifiedIso, pointIso, isolationOf, permitExpired, assetIsolation, projectIsolation, jobIsolation, coveringPermits, expiredPermits } from "@novatek/core/base-ops/functions.mjs";
+export { jobCompetence } from "@novatek/pack-water/competence.mjs";
 
 // OKF v0.2 §5 fields on procedures and notes. `by` holds a role, never a person's id, so a later export names no one (POPIA).
 // shortcut: one 24-month review cycle is a starting guess; set it per procedure once procedures have a named owner.
@@ -114,72 +103,9 @@ export function stepLock(step, { permit, isolated, missing = [], unverified = []
   return { locked: false, reason: null };
 }
 
-// Whether a permit's isolation is in place (Phase C ruling 5): with the asset's isolation list (its IsolationPoints),
-// every point applied, by its id or its text; without one, any applied isolation. Each must also be verified by a second
-// person (Phase G2). missing: the points not applied; unverified: the points (or, with no list, isolations) applied, not verified.
-// Only a point's latest application counts: a re-applied point needs verifying again (G2 review round 2).
-export const verifiedIso = (i) => !!(i.verified || i.verifiedBy);
-export const pointIso = (permit, pt) => (permit?.isolations || []).filter((i) => i.state === "applied" && ((pt.id != null && i.pointId === pt.id) || i.point === pt.point)).at(-1) || null;
-export function isolationOf(permit, points = []) {
-  const on = (permit?.isolations || []).filter((i) => i.state === "applied");
-  const missing = points.filter((pt) => !pointIso(permit, pt)).map((pt) => pt.id);
-  const unverified = points.length ? points.filter((pt) => pointIso(permit, pt) && !verifiedIso(pointIso(permit, pt))).map((pt) => pt.id) : on.filter((i) => !verifiedIso(i)).map((i) => i.isoId ?? i.point);
-  return { permit: permit || null, isolated: !!permit && on.length > 0 && !missing.length && !unverified.length, missing, unverified, listed: points.length };
-}
-// An asset's isolation, from its open permit. Two or more open permits are never read as the first one: nothing unlocks
-// and clash says why (G2 review round 2). src is the ontology or a view.
-// A permit past its expiry covers nothing, though still open (fix wave 2, U0). No now given: expiry is not judged.
-export const permitExpired = (p, now) => !!now && !!p.expires && Date.parse(p.expires) < Date.parse(now);
-// now: the plant time; an open permit past its expiry is not the asset's permit but one of its expired (fix wave 2, U0)
-export function assetIsolation(src, assetId, now = null) {
-  const all = src.list("Permit", (x) => x.assetId === assetId && x.state === "open").sort((a, b) => String(a.id).localeCompare(String(b.id)));
-  const open = all.filter((p) => !permitExpired(p, now)), expired = all.filter((p) => permitExpired(p, now));
-  const iso = { ...isolationOf(open[0], src.list("IsolationPoint", (x) => x.assetId === assetId)), expired };
-  // the clash counts every open permit, expired or not: an expired one still open is unfinished paperwork (U0 fix round 1)
-  if (all.length < 2) return { ...iso, clash: null };
-  return { ...iso, isolated: false, clash: `${all.length} open permits on ${src.get(assetId)?.positionTag || assetId} (${all.map((p) => p.id).join(", ")}): close one` };
-}
-// A project job's isolation (it has no asset): from its project's open zone-bound permits, read as assetIsolation reads
-// an asset's, expiry and clash included (fix wave 3, V1). jobIsolation picks the one a job's steps are locked by.
-export function projectIsolation(src, projectId, now = null) {
-  const all = src.list("Permit", (x) => x.projectId === projectId && !x.assetId && x.state === "open").sort((a, b) => String(a.id).localeCompare(String(b.id)));
-  const iso = { ...isolationOf(all.filter((p) => !permitExpired(p, now))[0]), expired: all.filter((p) => permitExpired(p, now)) };
-  return all.length < 2 ? { ...iso, clash: null } : { ...iso, isolated: false, clash: `${all.length} open permits on ${projectId} (${all.map((p) => p.id).join(", ")}): close one` };
-}
-export const jobIsolation = (src, ex, now = null) => (!ex.assetId && ex.projectId ? projectIsolation(src, ex.projectId, now) : assetIsolation(src, ex.assetId, now));
-// The open permits with no asset that still cover an asset (fix wave 1, T3): a project's permit, zone-bound, on the asset
-// its project targets (covers "project"), or any such permit in the asset's zone (covers "zone"). assetIsolation keeps
-// reading the asset's own permit only, so step locks and write caps keep their meaning.
-// now: the plant time; a permit past its expiry is never cover (fix wave 2, U0). expired: true lists those instead.
-export function coveringPermits(src, asset, now = null, { expired = false } = {}) {
-  const targets = (pid) => [...(src.get(pid)?.assetIds || []), ...(src.links?.(pid, { rel: "TARGETS", dir: "out" }) || []).map((l) => l.to)];
-  return src.list("Permit", (p) => !p.assetId && p.state === "open" && permitExpired(p, now) === expired).map((p) => ({ p, covers: p.projectId && targets(p.projectId).includes(asset.id) ? "project" : asset.zoneId && p.zoneId === asset.zoneId ? "zone" : null }))
-    .filter((x) => x.covers).sort((a, b) => String(a.p.id).localeCompare(String(b.p.id)));
-}
-// The open permits past expiry on an asset or covering it, as { p, covers: "asset" | "project" | "zone" }
-export const expiredPermits = (src, asset, now) => [...assetIsolation(src, asset.id, now).expired.map((p) => ({ p, covers: "asset" })), ...coveringPermits(src, asset, now, { expired: true })];
-
 // The hazard competence a zone asks of anyone working in it (level 1), as the Zone Guard checks presence: the registry's,
 // filled by the core and the pack (packages/packs/water/competence.mjs).
 export { HAZARD_COMPETENCE, TRADE_FOR };
-
-// Whether a person qualifies for a job (G2 review round 3): the job's trade and the zone's hazard competence (level 1).
-// The Scheduler and the action gate both ask this. need: the first competence not held.
-export function qualifies(person, competencies, { asset, zone, wo }, onDate) {
-  const hazard = HAZARD_COMPETENCE[zone?.hazard];
-  for (const need of [jobCompetence(asset, wo), hazard && { type: hazard, level: 1 }].filter(Boolean)) {
-    const chk = competenceCheck(person, competencies, need, onDate);
-    if (!chk.ok) return { ok: false, need, reasons: chk.reasons };
-  }
-  return { ok: true, need: null, reasons: [] };
-}
-// Whether an assignment may grant a person sight of a work order they can't see (G2 review round 3): only the zone is
-// lifted, so the work order's own level and audience must already admit them.
-export const grantable = (person, wo) => rank(wo.minClearance) <= rank(person.clearance) && (!wo.audience || wo.audience.includes(person.id));
-
-// The competence a job asks of its assignee: the asset's trade, level 3 for a P1 (the Scheduler's rule, Phase G2); null
-// for the lab's raw-water sampling round, which is no trade's. Project jobs are seeded, not started from a work order.
-export const jobCompetence = (asset, wo) => (asset?.template === "raw_sampling" ? null : { type: `trade:${TRADE_FOR[asset?.template] || "fitter"}`, level: wo.priority === "P1" ? 3 : 2 });
 
 // An analyser whose calibration certificate the Blue Drop pack checks (REQ-BD-CAL); the job brief uses the same test.
 export const isAnalyser = (s) => !!s.processUnitId && /turb|cl|ph/.test(s.key) && !s.id.startsWith("SEN-RAW");

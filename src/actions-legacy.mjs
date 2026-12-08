@@ -1,7 +1,7 @@
 // Typed ontology actions, shared by people and agents (PRD §6.3, AD-02), and the action service that applies the
 // autonomy dial (BR-04, BR-05, FR-AGT-004) and writes Decisions, Proposals and Feedback (FR-GOV-002).
 import { rank, PEOPLE } from "@novatek/core/ontology.mjs";
-import { currentProcedure, procedureFor, stepLock, isolationOf, bandCheck, partNamesIn, stepRequires, staleAfter, reviewEvent, isStale, stepNamed, verifiedIso, jobIsolation, pointIso, qualifies, grantable } from "./functions.mjs";
+import { currentProcedure, procedureFor, stepLock, bandCheck, partNamesIn, stepRequires, staleAfter, reviewEvent, isStale, stepNamed, jobIsolation } from "./functions.mjs";
 import { packageHash, currentPlantModel, writePlant } from "./plant.mjs";
 import { specFor, specId, promotionGap, dreamPromotion, DREAM_NEVER, MODES, checkWrite, approvalTerms, expectedEffect, shadowId, answersFor } from "@novatek/core/harness.mjs";
 import { REASON_CODES, SETTINGS, V1_SKILL, releaseHash, releasedFor, casesFor, replayCases, skillFor, searchSettings, STALE_SUGGESTION, roleLabel } from "./agent-release.mjs";
@@ -16,29 +16,13 @@ import { packSources, renderPack, packHash, REF_VIEWER, draftHash } from "./cont
 import { transcriptChunk } from "./capture.mjs";
 import { buildRollups } from "./rollup.mjs";
 
-import { ACTIONS, VERIFIERS, LEVELS, def, connectorId, catalogueAllows, catalogueLine } from "@novatek/core/registry.mjs";
+import { ACTIONS, LEVELS, def, connectorId, catalogueAllows, catalogueLine } from "@novatek/core/registry.mjs";
+// the base layer's write helpers: one id counter for every action, core, pack or legacy (platform design §6.3a)
+import { nextId, create, setProps, same, actorId, SYSTEMS, SYSTEM_ACTIONS, permitLeftOpen, woOver, oneJob, cancelJobs, byRight, competent, PENDING, addReason, reconcileGrants, regate, boardAbout, mayHear } from "@novatek/core/base-ops/write.mjs";
 const lv = (l) => LEVELS.indexOf(l);
 
-let seq = 0;
-const nextId = (p) => `${p}-${String(++seq).padStart(5, "0")}`;
-// A restored state carries the counter, so a new id never lands on a saved object (src/state.mjs).
-export const actionIds = { get: () => seq, reserve: (n) => { seq = Math.max(seq, n); } };
 const wallClock = () => new Date().toISOString();
 
-// The revert is relative (agents design §4.6): it restores only the fields that still hold what the patch wrote, so a
-// later edit by someone else is kept; it returns { kept: [fields] }.
-const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-const setProps = (ont, id, patch) => {
-  const prev = ont.get(id);
-  if (!prev) throw new Error(`not found: ${id}`);
-  const old = Object.fromEntries(Object.keys(patch).map((k) => [k, prev[k]]));
-  ont.upsert({ id, type: prev.type, ...patch });
-  return () => {
-    const cur = ont.get(id), kept = Object.keys(patch).filter((k) => !same(cur[k], patch[k]));
-    ont.upsert({ id, type: prev.type, ...Object.fromEntries(Object.entries(old).filter(([k]) => !kept.includes(k))) });
-    return { kept };
-  };
-};
 // a withdrawn note takes the Finding its verify made with it, so nothing passes its words on (Phase E review 2, I-a);
 // the returned undo brings both back
 const withdrawNote = (ont, id) => {
@@ -108,13 +92,6 @@ const DREAM_APPLY = {
   }
 };
 export const DREAM_CATEGORIES = ["contradiction", "retire", "verify-merge", "pattern", "steward"];
-// a new id never lands on an object already there (an id Odoo holds from an earlier boot, A2 review 2): refuse, never merge
-const create = (ont, obj, linksTo = []) => {
-  if (ont.get(obj.id)) throw new Error(`${obj.id} already exists`);
-  const o = ont.upsert(obj);
-  for (const [rel, to] of linksTo) if (to && ont.get(to)) ont.link(o.id, rel, to);
-  return o;
-};
 // A board is ABOUT its origin and every live or archived card ref (plan phase 4, ruling 12), so neighbors finds it by
 // its cards and a deleted card leaves no link. Duplicates go too.
 const syncAbout = (ont, boardId, want = aboutIds(ont.get(boardId))) => {
@@ -125,11 +102,7 @@ const syncAbout = (ont, boardId, want = aboutIds(ont.get(boardId))) => {
 
 // Parameters that name an object: the type it must be. Every named object must also be visible to the actor.
 const TARGET_TYPES = { sceneId: ["Scene"], aoiId: ["Region"], detectionId: ["GeoDetection"], chemicalId: ["Chemical"], modelId: ["PlantModel"], channelId: ["Channel"], messageId: ["Message"], documentId: ["Draft"], onBehalfOf: ["Person", "Project"], procedureId: ["Procedure"], executionId: ["Execution"], issueId: ["Issue"], noteId: ["KnowledgeNote"], personId: ["Person"], projectId: ["Project"], workOrderId: ["WorkOrder"], assetId: ["Asset"], partIds: ["Part"], partId: ["Part"], alertId: ["Alert"], permitId: ["Permit"], isolationPointId: ["IsolationPoint"], assigneeId: ["Person"], holderId: ["Person"], intakeId: ["DocumentIntake"], suggestionId: ["Suggestion"], itemId: ["Part", "Chemical"], targetId: null, boardId: ["Board"], originId: null, commentId: ["BoardComment"], reportId: ["DreamReport"], intoId: ["KnowledgeNote"] };
-const PATCHABLE = ["title", "priority", "state", "planned", "hours", "closed"];
 const ISSUE_STATES = ["open", "triaged", "in_work", "done", "dropped"];
-const PERMIT_KINDS = ["general", "electrical", "chemical", "confined_space"]; // the CMMS's permit kinds
-// The person an action is done by or for: an agent acts for the person who launched it.
-const actorId = (ctx) => ctx.actor.onBehalfOf || ctx.actor.id;
 // A stored Answer or ProjectSnapshot quotes a board when it cites the board or one of its comments (plan phase 4, ruling 15).
 // hit(citedId) says whether a cited id names what is being raised or deleted.
 const named = (ids) => (id) => ids.has(String(id).split(/[@#]/)[0]);
@@ -175,14 +148,6 @@ const boardRedact = (p, res) => { const id = res?.cardId ?? res?.arrowId ?? p.op
 // a comment's text and mentions are content that goes with a delete, so its decision keeps only which board, comment and card
 const keep = (v, re) => (typeof v === "string" && re.test(v) ? v : null);
 const commentRedact = (p, res) => ({ boardId: keep(p.boardId, /^BRD-\d+$/), commentId: keep(res?.commentId ?? p.commentId, /^BCM-\d+$/), cardId: keep(p.cardId, /^c\d{1,6}$/) });
-// The board a notification is about: the board itself, or a comment's board (ruling 8), else null.
-const boardAbout = (ont, id) => { const o = typeof id === "string" ? ont.get(id) : null; return o?.type === "Board" ? o : o?.type === "BoardComment" ? ont.get(o.boardId) : null; };
-// Only people at or above the board's level may be told about it (spec §6.4).
-const mayHear = (ont, board, id) => {
-  const who = ont.get(id);
-  if (who?.type !== "Person") throw new Error(`${id} is not a person`);
-  if (rank(who.clearance) < rank(board.minClearance)) throw new Error(`${who.name} can't see this board; it is ${board.minClearance}`);
-};
 const commentOn = (ont, p) => { const c = ont.get(p.commentId); if (c.boardId !== p.boardId) throw new Error(`commentId ${p.commentId} not found`); return c; };
 // a removed comment takes its notifications with it: its mentions, and any notify about it
 const dropNotes = (ont, ids) => { for (const n of ont.list("Notification", (x) => ids.has(x.commentId) || ids.has(x.aboutId))) ont.remove(n.id); };
@@ -211,121 +176,6 @@ const tellReach = (ont, n, ctx) => {
     const message = `${by} verified a field note for ${noteScopeText(ont.get, n)}: "${text}" (${n.id}${n.assetId ? `, from ${tag(n.assetId)}` : ""}). It applies to your ${mine.map((w) => `${w.id} on ${tag(w.assetId)}`).join(", ")}.`;
     return [create(ont, { id: nextId("NTF"), type: "Notification", to: [pid], audience: [pid], minClearance: level, message, aboutId: n.id, at: ctx.now() }).id];
   });
-};
-// The person holds the job's competence (Phase G2): schedule_work, start_execution and an abandon's undo, as the Scheduler
-// asks, plus the zone's hazard competence, and their own view holds the work order (G2 review round 2). The refusal names
-// the competence or the work order, never the person.
-// Assignment grants sight (product owner ruling, G2 review round 3): a person who can't see the work order only because
-// of its zone may still be given it, by a human at supervisor clearance or above (the actor, or the approver of an
-// agent's proposal), or by the reverser of an undo that brings them back (review round 5). A person already holding a
-// grant on it (a supervisor assigned them) needs no new human to start their own job. Returns whether the person needs a
-// grant (they don't see the work order by right); the caller adds its reason.
-const byRight = (ont, wo, pid) => { const x = ont.get(pid); return x?.type === "Person" && !!ont.view({ id: x.id, clearance: x.clearance }, { grants: false }).get(wo.id); };
-// selfStart: the person starting their own job; only then does a grant they already hold stand in for a supervisor. A
-// grant-holder never authorises sight for an assignment, theirs or anyone's (G2 review round 6).
-const competent = (ont, wo, personId, ctx, who, { selfStart = false } = {}) => {
-  const person = ont.get(personId);
-  if (person?.type !== "Person") throw new Error(`${who} can't see ${wo.id}`);
-  const right = byRight(ont, wo, person.id), held = selfStart && !ctx.reverser && actorId(ctx) === person.id && !!ont.get(`GRT-${wo.id}-${person.id}`);
-  const human = ont.get(ctx.reverser ? ctx.reverser.id : ctx.actor.kind === "person" ? actorId(ctx) : ctx.approvedBy ?? "");
-  if (!right && !(grantable(person, wo) && (held || (human?.type === "Person" && rank(human.clearance) >= rank("supervisor"))))) throw new Error(`${who} can't see ${wo.id}`);
-  const asset = ont.get(wo.assetId), q = qualifies(person, ont.list("Competency"), { asset, zone: ont.get(asset?.zoneId ?? ""), wo }, ctx.now().slice(0, 10));
-  if (!q.ok) throw new Error(`${who} needs ${q.need.type}: ${q.reasons.join("; ")}`);
-  return !right;
-};
-// Grants are private Grant records (people data, audience: the grantee), never fields on plant objects (G2 review round
-// 4). A job grant gives the person a work order, its asset, the asset's zone (for its hazard) and their Briefs on it; the
-// view derives the asset's open permits and isolation points from it. An own grant keeps only their Execution (round 5).
-// A job grant stands on its reasons (round 5): an assignment ("assign") while the person is the assignee, a job ("job")
-// while that Execution runs. A reason made by an action names its Decision (`dec`, filled in by apply) and falls when that
-// decision is reversed; one an undo made names the reverser who passed the gate (`by`, no `dec`). Made only through the gate.
-const PENDING = "PENDING";
-const addReason = (ont, wo, pid, reason, ctx, extra = []) => {
-  const id = `GRT-${wo.id}-${pid}`, cur = ont.get(id);
-  const human = ctx.reverser ? ctx.reverser.id : ctx.actor.kind === "person" ? actorId(ctx) : ctx.approvedBy ?? null;
-  const objects = [...new Set([...(cur?.objects || [wo.id, wo.assetId, ont.get(wo.assetId)?.zoneId].filter((x) => x && ont.get(x))), ...extra])];
-  ont.upsert({ ...(cur || { id, type: "Grant", kind: "job", to: pid, wo: wo.id, audience: [pid], minClearance: null, at: ctx.now() }), objects,
-    by: [...(cur?.by || []), { kind: reason.kind, ...(reason.ex ? { ex: reason.ex } : {}), dec: ctx.reverser ? null : PENDING, by: human, at: ctx.now() }] });
-  return id;
-};
-// Keep each job grant's standing reasons, and drop a grant with none or on an ended work order. Run after every action and
-// inside every undo (apply wraps both; reversing: the decision being undone), and after an Odoo sync. Never adds a grant.
-export const reconcileGrants = (ont, reversing = null) => {
-  for (const g of ont.list("Grant", (x) => x.kind === "job")) {
-    const wo = ont.get(g.wo), live = !!wo && !["closed", "cancelled"].includes(wo.state);
-    const decided = (r) => !r.dec || r.dec === PENDING || (r.dec !== reversing && ont.get(r.dec)?.type === "Decision" && !ont.get(r.dec).reversed);
-    const stands = (r) => decided(r) && (r.kind === "assign" ? wo.assigneeId === g.to : ont.get(r.ex)?.state === "running");
-    const keep = live ? (g.by || []).filter(stands) : [];
-    if (!keep.length) ont.remove(g.id);
-    else if (keep.length < (g.by || []).length) ont.upsert({ id: g.id, type: "Grant", by: keep });
-  }
-};
-// An undo that makes people need sight again (an assignee back, a job running again) runs the gate for each, with the
-// reverser as the human, before it changes anything (it throws to refuse); returns what adds their reasons afterwards.
-const regate = (ont, wo, needs, ctx, by) => {
-  if (!by) return () => {}; // no reverser named: nothing is granted (the safe direction)
-  const rc ={ ...ctx, actor: by, approvedBy: null, reverser: by };
-  const ok = needs.filter((n, i) => n.pid && !byRight(ont, wo, n.pid) && needs.findIndex((m) => m.pid === n.pid && m.kind === n.kind && m.ex === n.ex) === i && competent(ont, wo, n.pid, rc, n.kind === "assign" ? "the assignee" : "the person"));
-  return () => ok.forEach((n) => addReason(ont, ont.get(wo.id), n.pid, n, rc));
-};
-// a notice to one person about a work order they see (by right or a grant), at no level above their own: the audience limits it
-const noticeLevel = (ont, woId, person) => (rank(neededLevel(ont, woId)) > rank(person.clearance) ? person.clearance : neededLevel(ont, woId));
-// An isolation no longer waits: it leaves the "waits for verification" notices of its permit, and one left waiting on
-// nothing goes. Returns the undo.
-const unwait = (ont, ptId, isoId) => {
-  const was = ont.list("Notification", (n) => n.verifyFor === ptId && (n.isoIds || []).includes(isoId)).map((n) => ({ ...n }));
-  for (const n of was) { const left = n.isoIds.filter((i) => i !== isoId); if (left.length) ont.upsert({ id: n.id, type: "Notification", isoIds: left }); else ont.remove(n.id); }
-  // the undo adds only this isolation back: to the notice that waits now for that person, else a fresh copy of the old one
-  return () => { for (const n of was) {
-    const cur = ont.get(n.id) || ont.list("Notification", (m) => m.verifyFor === ptId && m.to.includes(n.to[0]))[0];
-    ont.upsert(cur ? { id: cur.id, type: "Notification", isoIds: [...new Set([...(cur.isoIds || []), isoId])] } : { ...n, isoIds: [isoId] });
-  } };
-};
-// the shift supervisor(s) to tell about an object: the actor's own, if a shift supervisor who can see it, else every one who can
-// (Phase C ruling 7)
-const supervisorsFor = (ont, ctx, ...ids) => {
-  const sees = (x) => { const v = ont.view({ id: x.id, clearance: x.clearance }); return ids.every((id) => v.get(id)); }, own = ont.get(ont.get(actorId(ctx))?.supervisorId ?? "");
-  return own?.role === "shift_supervisor" && sees(own) ? [own] : ont.list("Person", (x) => x.role === "shift_supervisor" && sees(x));
-};
-// the systems of record a system actor names (Phase G1b), and the actions they may run as themselves
-const SYSTEMS = { ODOO: "Odoo" }, SYSTEM_ACTIONS = ["update_work_order", "close_permit"];
-// A work order closed (or cancelled) while an open permit on its asset still has isolations applied: an Alert on the work order, and its
-// shift supervisors who can see both are told to hand the permit back (Phase F re-run). Nothing is blocked. Returns the undo.
-// Only a permit that is this work order's (or no work order's), and never while another work order's job runs on the asset
-// under it (Phase G1b review 2, I-C).
-const LEFT_OPEN = /still open: hand back the permit/;
-// The open-permit alerts on a work order (or naming a permit) that no longer apply: resolved, not removed (G1b review 3).
-const resolveLeftOpen = (ont, pred, ctx) => {
-  const undo = ont.list("Alert", (x) => x.state === "active" && LEFT_OPEN.test(x.title) && pred(x)).map((a) => [a, setProps(ont, a.id, { state: "resolved", resolvedAt: ctx.now() })]);
-  // the undo raises an alert again only while its work order is still ended (one reopened since needs none: G1b review 4)
-  return () => undo.forEach(([a, f]) => { if (ont.get(a.targetId)?.type !== "WorkOrder" || ["closed", "cancelled"].includes(ont.get(a.targetId).state)) f(); });
-};
-// A system of record closing a permit (Odoo, G1b review 3): whoever works under it and its holder are told, and with
-// isolations still applied an alert goes on the permit and its shift supervisors are told. The job is not cancelled:
-// its intrusive steps lock, the safe direction.
-const permitClosedBySystem = (ont, pt, ctx) => {
-  const level = neededLevel(ont, pt.id), by = SYSTEMS[ctx.actor.id] ?? ctx.actor.id, tag = ont.get(pt.assetId)?.positionTag || pt.assetId;
-  const sees = (id) => { const x = ont.get(id); return x?.type === "Person" && !!ont.view({ id, clearance: x.clearance }).get(pt.id); };
-  const tell = (id, message) => create(ont, { id: nextId("NTF"), type: "Notification", to: [id], audience: [id], minClearance: level, message, aboutId: pt.id, at: ctx.now() });
-  const applied = (pt.isolations || []).filter((i) => i.state === "applied").length;
-  const workers = ont.list("Execution", (e) => e.assetId === pt.assetId && e.state === "running" && !woOver(ont, e)).map((e) => e.personId);
-  for (const id of new Set([...workers, pt.holderId].filter(sees))) tell(id, `${by} closed permit ${pt.id} (${tag}): intrusive steps are locked until a new permit is open${applied ? `; ${applied} isolation(s) still applied` : ""}`);
-  if (!applied) return;
-  const title = `${pt.id} closed in ${by} with isolations still applied: remove them, or open a new permit for the work under way`;
-  create(ont, { id: nextId("ALT"), type: "Alert", minClearance: level, targetId: pt.id, assetId: pt.assetId, zoneId: pt.zoneId ?? ont.get(pt.assetId)?.zoneId ?? null, title, severity: "high", evidence: [pt.id], score: null, state: "active", at: ctx.now() }, [["ON", pt.id]]);
-  for (const x of supervisorsFor(ont, ctx, pt.id)) tell(x.id, title);
-};
-const permitLeftOpen = (ont, woId, ctx) => {
-  const wo = ont.get(woId), pt = ont.list("Permit", (x) => x.assetId === wo.assetId && x.state === "open" && (!x.workOrderId || x.workOrderId === wo.id) && (x.isolations || []).some((i) => i.state === "applied"))[0];
-  if (!pt || ont.list("Execution", (e) => e.assetId === wo.assetId && e.state === "running" && e.workOrderId !== wo.id && !woOver(ont, e)).length) return () => {};
-  // one alert per work order and permit: a close after a reopen raises the resolved one again, telling no one twice (G1b review 3)
-  const had = ont.list("Alert", (a) => a.targetId === wo.id && (a.evidence || []).includes(pt.id) && LEFT_OPEN.test(a.title))[0];
-  if (had) return had.state === "active" ? () => {} : setProps(ont, had.id, { state: "active", resolvedAt: null });
-  const title = `${wo.id} ${wo.state} with ${pt.id} still open: hand back the permit and remove the isolations, then close it (close_permit)`;
-  const level = [neededLevel(ont, wo.id), neededLevel(ont, pt.id)].sort((x, y) => rank(y) - rank(x))[0];
-  const ids = [create(ont, { id: nextId("ALT"), type: "Alert", minClearance: level, targetId: wo.id, assetId: wo.assetId, zoneId: ont.get(wo.assetId)?.zoneId ?? null, title, severity: "high", evidence: [wo.id, pt.id], score: null, state: "active", at: ctx.now() }, [["ON", wo.id]]).id,
-    ...supervisorsFor(ont, ctx, wo.id, pt.id).map((x) => create(ont, { id: nextId("NTF"), type: "Notification", to: [x.id], audience: [x.id], minClearance: level, message: title, aboutId: wo.id, at: ctx.now() }).id)];
-  return () => { for (const id of ids) if (ont.get(id)) ont.remove(id); };
 };
 
 const agentSpec = (ont, name) => { const s = specFor(ont, name); if (!s) throw new Error(`unknown agent ${name}`); return s; };
@@ -367,19 +217,6 @@ function canReadSource(ont, c, builderId, source, attachmentId) {
 }
 const notFile = (d) => { if (d.verdict !== "file") throw new Error(d.verdict === "person" ? `${d.id} goes to a person` : `${d.id} needs review`); };
 
-// One job runs on an asset at a time (Phase B ruling 13); a job left running on a closed or cancelled work order holds nothing (review 2, I-1).
-const woOver = (src, e) => ["closed", "cancelled"].includes(src.get(e.workOrderId)?.state);
-function oneJob(ont, asset) {
-  const live = (e) => e.assetId === asset.id && e.state === "running" && !woOver(ont, e);
-  if (ont.list("Execution", live).length) throw new Error(`${asset.positionTag || asset.id} already has a running job; one job runs on an asset at a time`);
-}
-// Cancelling or closing a work order cancels its running job, steps left as they are; returns the undo, which is refused
-// while another job holds the asset (review 3, I-1).
-function cancelJobs(ont, woId) {
-  const exs = ont.list("Execution", (e) => e.workOrderId === woId && e.state === "running");
-  const undo = exs.map((e) => setProps(ont, e.id, { state: "cancelled" }));
-  return () => { exs.forEach((e) => oneJob(ont, ont.get(e.assetId) || { id: e.assetId })); undo.forEach((f) => f()); };
-}
 // The person's running job, the latest started first, so chat intake picks the same one every time (review 2, M-1).
 export const runningJobOf = (src, personId) => src.list("Execution", (e) => e.personId === personId && e.state === "running" && !woOver(src, e))
   .sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)) || String(b.id).localeCompare(String(a.id)))[0] || null;
@@ -627,214 +464,6 @@ export const LEGACY_ACTIONS = {
     if (s.personId !== actorId(ctx)) throw new Error("only the person it was made for answers a suggestion");
     if (s.state !== "open") throw new Error(`${s.id} is ${s.state}`);
     return { objects: [s.id], revert: setProps(ont, s.id, { state: "dismissed", dismissedAt: ctx.now(), dismissReason: p.reason ? String(p.reason) : null }) };
-  }),
-  create_work_order: def("act", "act", ["assetId", "title"], (ont, p, ctx) => {
-    const wo = create(ont, { id: nextId("WO-N"), type: "WorkOrder", assetId: p.assetId, title: p.title, kind: p.kind || "CM", priority: p.priority || "P3", state: "requested", requested: ctx.now(), source: p.source || null }, [["TARGETS", p.assetId]]);
-    return { objects: [wo.id], revert: () => { setProps(ont, wo.id, { state: "cancelled" }); cancelJobs(ont, wo.id); } };
-  }),
-  update_work_order: { ...def("act", "propose", ["workOrderId", "patch"], (ont, p, ctx) => {
-    const keys = Object.keys(p.patch || {});
-    if (!keys.length || keys.some((k) => !PATCHABLE.includes(k))) throw new Error(`patch may only change: ${PATCHABLE.join(", ")}`);
-    if (keys.some((k) => p.patch[k] !== null && !["string", "number"].includes(typeof p.patch[k]))) throw new Error("patch values must be text or numbers");
-    const was = ont.get(p.workOrderId)?.state, ends = ["cancelled", "closed"].includes(p.patch.state), system = ctx.actor.kind === "system";
-    // a system of record's end is final: only that system changes the state again (Phase G1b review 2, M-b)
-    const by = ont.get(p.workOrderId)?.endedBy;
-    if (by && !system && p.patch.state !== undefined && p.patch.state !== was) throw new Error(`${p.workOrderId} was ${was} in ${SYSTEMS[by] ?? by}, its system of record; change its state there`);
-    const jobs = ends ? ont.list("Execution", (e) => e.workOrderId === p.workOrderId && e.state === "running") : [], ended = jobs.length; // only a close or cancel ends a job (review 6)
-    const undoJobs = ends ? cancelJobs(ont, p.workOrderId) : () => {};
-    // a close sets its date when none is given, and the undo restores what was there (Phase C ruling 13)
-    // a system's end marks the work order as its; the same system's reopen clears the mark (Odoo is followed both ways)
-    const reopens = system && p.patch.state !== undefined && !ends && ["closed", "cancelled"].includes(was);
-    const patch = { ...p.patch, ...(p.patch.state === "closed" && p.patch.closed === undefined && was !== "closed" ? { closed: ctx.now().slice(0, 10) } : {}),
-      ...(system && ends ? { endedBy: ctx.actor.id } : {}), ...(reopens ? { endedBy: null } : {}) };
-    const undo = setProps(ont, p.workOrderId, patch); // its end ends the sight it granted: apply's reconcileGrants (G2 review round 4)
-    // a close or cancel from a live state can leave a permit open (Phase G1b review M6), flagged once (review 2, M-d)
-    const undoLeft = ends && !["closed", "cancelled"].includes(was) ? permitLeftOpen(ont, p.workOrderId, ctx) : () => {};
-    // a system of record ending a job tells the job's person, who did not end it (Phase G1b review M2); a system's decision is final
-    if (system) for (const e of jobs) create(ont, { id: nextId("NTF"), type: "Notification", to: [e.personId], audience: [e.personId], minClearance: noticeLevel(ont, p.workOrderId, ont.get(e.personId) || { clearance: "manager" }),
-      message: `${SYSTEMS[ctx.actor.id] ?? ctx.actor.id} ${p.patch.state} ${p.workOrderId}: your job ${e.id} on it has ended`, aboutId: p.workOrderId, at: ctx.now() });
-    // its reopen resolves the open-permit alert its end raised, and tells the assignee and whoever had a job on it (who can
-    // see the work order); an ended job stays ended, a new one is started
-    if (reopens) resolveLeftOpen(ont, (a) => a.targetId === p.workOrderId, ctx);
-    const sees = (id) => { const x = ont.get(id); return x?.type === "Person" && !!ont.view({ id, clearance: x.clearance }).get(p.workOrderId); };
-    if (reopens) for (const id of new Set([ont.get(p.workOrderId).assigneeId, ...ont.list("Execution", (e) => e.workOrderId === p.workOrderId).map((e) => e.personId)].filter(sees))) {
-      create(ont, { id: nextId("NTF"), type: "Notification", to: [id], audience: [id], minClearance: neededLevel(ont, p.workOrderId),
-        message: `${SYSTEMS[ctx.actor.id] ?? ctx.actor.id} reopened ${p.workOrderId} (${String(p.patch.state).replace(/_/g, " ")}); start a new job to work it`, aboutId: p.workOrderId, at: ctx.now() });
-    }
-    return { objects: [p.workOrderId], revert: (rev) => {
-      // a job started since the reopen would be left running on a closed work order (review 5, I-2)
-      if (p.patch.state && ["cancelled", "closed"].includes(was) && ont.list("Execution", (e) => e.workOrderId === p.workOrderId && e.state === "running").length) throw new Error(`a job is running on ${p.workOrderId}; end it first`);
-      // the jobs the close or cancel ended come back only with the work order's old state (setProps keeps a state changed since)
-      if (ended && ont.get(p.workOrderId)?.state !== p.patch.state) throw new Error(`${p.workOrderId} has changed since; its job stays ended`);
-      // the work order lives again: its assignee and the people of the jobs that come back need sight, through the gate (G2 round 5)
-      const regrant = ends && !["closed", "cancelled"].includes(was) && ont.get(p.workOrderId)?.state === p.patch.state
-        ? regate(ont, ont.get(p.workOrderId), [{ pid: ont.get(p.workOrderId).assigneeId, kind: "assign" }, ...jobs.map((e) => ({ pid: e.personId, kind: "job", ex: e.id }))], ctx, rev) : () => {};
-      undoJobs();
-      // the close's unanswered Debrief goes with it; the next close drafts a new one (Phase E review 1)
-      if (p.patch.state === "closed" && was !== "closed") for (const d of ont.list("Draft", (x) => x.kind === "debrief" && x.aboutId === p.workOrderId && x.state === "draft")) setProps(ont, d.id, { state: "withdrawn" });
-      undoLeft();
-      const out = undo(); // undo() reports the fields kept
-      regrant();
-      return out;
-    } };
-  }), effect: "Changes the work order fields shown." },
-  draft_document: def("draft", "act", ["kind", "title", "body"], (ont, p, ctx) => {
-    // an agent's draft sits at its own level, or at one it names: never above its own, nor below what it is about (review 1, I2)
-    const own = ctx.actor.kind === "agent" ? ctx.actor.clearance : null, level = own && p.minClearance != null ? p.minClearance : own;
-    // a level it names needs something it is about that resolves (review 2)
-    if (level !== own && (rank(level) < 0 || rank(level) > rank(own) || !p.aboutId || [p.aboutId, p.assetId].some((id) => id && (!ont.get(id) || rank(level) < rank(neededLevel(ont, id)))))) throw new Error("a draft's level lies between what it is about and the agent's own");
-    // supersede: the open drafts of its kind about the same object, that the actor sees, are withdrawn, so a re-run leaves
-    // one draft, and come back with the undo (fix wave 1, T1)
-    const old = p.supersede === true && p.aboutId ? ont.view({ id: actorId(ctx), clearance: ctx.actor.clearance }).list("Draft", (x) => x.kind === p.kind && x.aboutId === p.aboutId && x.state === "draft") : [];
-    const d = create(ont, { id: nextId("DRF"), type: "Draft", minClearance: level, audience: Array.isArray(p.audience) ? p.audience.map(String) : null, kind: p.kind, title: p.title, body: p.body, data: p.data || null, aboutId: p.aboutId || null, assetId: p.assetId || null, ...(old.length ? { supersedes: old.map((x) => x.id) } : {}), created: ctx.now(), state: "draft" }, [["ABOUT", p.aboutId]]);
-    const undoOld = old.map((x) => setProps(ont, x.id, { state: "withdrawn", supersededBy: d.id }));
-    return { objects: [d.id], revert: () => { setProps(ont, d.id, { state: "withdrawn" }); undoOld.forEach((f) => f()); } };
-  }),
-  reserve_parts: { ...def("act", "act", ["partIds"], (ont, p, ctx) => {
-    // check every part before changing any, so a refusal leaves stock untouched; reverts are relative
-    for (const id of p.partIds) if ((ont.get(id).stock || 0) < 1) throw new Error(`no stock for ${id}`);
-    for (const id of p.partIds) { const part = ont.get(id); ont.upsert({ id, type: "Part", stock: part.stock - 1, reserved: (part.reserved || 0) + 1 }); }
-    const reverts = p.partIds.map((id) => () => { const part = ont.get(id); ont.upsert({ id, type: "Part", stock: (part.stock || 0) + 1, reserved: Math.max(0, (part.reserved || 0) - 1) }); });
-    const r = create(ont, { id: nextId("RSV"), type: "Reservation", partIds: p.partIds, workOrderId: p.workOrderId || null, assetId: ont.get(p.partIds[0]).assetId, at: ctx.now() }, [["FOR", p.workOrderId]]);
-    return { objects: [r.id, ...p.partIds], revert: () => { reverts.forEach((f) => f()); setProps(ont, r.id, { state: "released" }); } };
-  }), effect: "Reserves the parts shown from stock." },
-  raise_purchase_requisition: { ...def("act", "propose", ["itemId", "qty"], (ont, p, ctx) => {
-    const pr = create(ont, { id: nextId("PR"), type: "PurchaseRequisition", itemId: p.itemId, qty: p.qty, reason: p.reason || null, state: "raised", at: ctx.now() });
-    return { objects: [pr.id], revert: () => setProps(ont, pr.id, { state: "cancelled" }) };
-  }), effect: "Raises a purchase requisition for the item and quantity shown." },
-  schedule_work: { ...def("act", "propose", ["workOrderId", "assigneeId"], (ont, p, ctx) => {
-    // the assignee holds the job's competence, as the Scheduler asks (Phase G2); the refusal names the competence, not the person
-    const before = ont.get(p.workOrderId);
-    // an ended work order (closed, cancelled, or ended by Odoo) is not scheduled: that reopened it (G2 review round 4, M-3)
-    if (["closed", "cancelled"].includes(before.state)) throw new Error(`${before.id} is ${before.state}`);
-    // assignment grants sight (review round 3), with the assignment as its reason (round 5)
-    const gid = competent(ont, before, p.assigneeId, ctx, "the assignee") ? addReason(ont, before, p.assigneeId, { kind: "assign" }, ctx) : null;
-    const undo = setProps(ont, p.workOrderId, { assigneeId: p.assigneeId, planned: p.window || null, state: "scheduled" });
-    // the replaced assignee's grant goes before the link to the new one is made, so its event never reaches them (round 5, M-a)
-    reconcileGrants(ont);
-    ont.link(p.workOrderId, "ASSIGNED_TO", p.assigneeId);
-    // the assignee is told, only if their own view holds the work order; the tag only if it holds the asset (Phase F re-run)
-    const wo = ont.get(p.workOrderId), who = ont.get(p.assigneeId), v = who?.type === "Person" ? ont.view({ id: who.id, clearance: who.clearance }) : null;
-    const tag = v?.get(wo.assetId) ? ont.get(wo.assetId).positionTag || wo.assetId : null, by = ont.get(actorId(ctx))?.name || actorId(ctx);
-    // levelled at no more than the assignee's own clearance, so a grantee reads it (review round 4, M-1)
-    const note = v?.get(wo.id) ? create(ont, { id: nextId("NTF"), type: "Notification", to: [who.id], audience: [who.id], minClearance: noticeLevel(ont, wo.id, who), message: `${by} scheduled you on ${wo.id}: ${wo.title}${tag ? ` (${tag})` : ""}${p.window ? `, ${p.window}` : ""}`, aboutId: wo.id, at: ctx.now() }).id : null;
-    // the decision records the grant. Its undo never deletes a grant (apply's wrapper drops what no reason holds); an undo
-    // that brings the earlier assignee back runs the gate for them first, with the reverser as the human (round 5, I-1)
-    return { objects: [p.workOrderId], ...(gid ? { params: { ...p, grantedSight: ont.get(gid).objects } } : {}), revert: (rev) => {
-      const back = before.assigneeId && ont.get(p.workOrderId).assigneeId === p.assigneeId ? before.assigneeId : null;
-      const regrant = back ? regate(ont, ont.get(p.workOrderId), [{ pid: back, kind: "assign" }], ctx, rev) : () => {};
-      if (note && ont.get(note)) ont.remove(note);
-      const out = undo();
-      regrant();
-      return out;
-    } };
-  }), effect: "Assigns the work order to the named person in the window shown." },
-  // A technician asks for a permit (Phase C ruling 7): a request, and the shift supervisor who can see the asset is told
-  request_permit: def("act", "propose", ["assetId"], (ont, p, ctx) => {
-    const a = ont.get(p.assetId), tag = a.positionTag || a.id, kind = p.kind ?? "general", by = actorId(ctx);
-    if (!PERMIT_KINDS.includes(kind)) throw new Error(`kind is one of ${PERMIT_KINDS.join(", ")}`);
-    if (p.workOrderId != null && ont.get(p.workOrderId).assetId !== a.id) throw new Error(`${p.workOrderId} is not on ${tag}`);
-    if (ont.list("PermitRequest", (r) => r.assetId === a.id && r.state === "requested" && (r.workOrderId ?? null) === (p.workOrderId ?? null)).length) throw new Error(`${tag} already has an open permit request${p.workOrderId ? ` for ${p.workOrderId}` : ""}`);
-    const to = supervisorsFor(ont, ctx, a.id);
-    if (!to.length) throw new Error(`no shift supervisor can see ${tag}`);
-    const rq = create(ont, { id: nextId("PRQ"), type: "PermitRequest", assetId: a.id, zoneId: a.zoneId || null, workOrderId: p.workOrderId || null, kind, note: p.note ? (String(p.note).length > 500 ? (() => { throw new Error("a note is at most 500 characters"); })() : String(p.note)) : null, requestedBy: by, state: "requested", at: ctx.now() }, [["COVERS", a.id], ["FOR", p.workOrderId]]);
-    const message = `${ont.get(by)?.name || by} requests a permit to work on ${tag}${rq.workOrderId ? ` for ${rq.workOrderId}` : ""}${rq.note ? `: ${rq.note}` : ""}`;
-    const notes = to.map((x) => create(ont, { id: nextId("NTF"), type: "Notification", to: [x.id], audience: [x.id], minClearance: null, message, aboutId: a.id, requestId: rq.id, at: ctx.now() }).id);
-    return { objects: [rq.id, ...notes], revert: () => {
-      if (ont.get(rq.id).state !== "requested") throw new Error(`${rq.id} is ${ont.get(rq.id).state}`);
-      setProps(ont, rq.id, { state: "withdrawn" });
-      for (const id of notes) if (ont.get(id)) ont.remove(id);
-    } };
-  }),
-  open_permit: def("act", "human", ["assetId", "kind", "holderId"], (ont, p, ctx) => {
-    const a = ont.get(p.assetId);
-    if (p.workOrderId != null && ont.get(p.workOrderId).assetId !== p.assetId) throw new Error(`${p.workOrderId} is not on ${a.positionTag || a.id}`);
-    // one open permit per asset: the step lock and the pack read the asset's open permit (Phase G2 review)
-    const already = ont.list("Permit", (x) => x.assetId === p.assetId && x.state === "open")[0];
-    if (already) throw new Error(`${a.positionTag || a.id} already has an open permit, ${already.id}`);
-    const pt = create(ont, { id: nextId("PTW"), type: "Permit", kind: p.kind, state: "open", assetId: p.assetId, zoneId: a && a.zoneId, holderId: p.holderId, workOrderId: p.workOrderId || null, opened: ctx.now(), isolations: [] }, [["COVERS", p.assetId]]);
-    // the asset's open permit requests are issued with it, and come back with its undo (Phase C ruling 7)
-    const issued = ont.list("PermitRequest", (r) => r.assetId === p.assetId && r.state === "requested").map((r) => setProps(ont, r.id, { state: "issued", permitId: pt.id, issuedAt: ctx.now() }));
-    return { objects: [pt.id], revert: () => { setProps(ont, pt.id, { state: "cancelled" }); issued.forEach((f) => f()); } };
-  }, "supervisor"),
-  // a system of record closes a permit at its own close time (Phase G1b: Odoo's close wins)
-  close_permit: def("act", "human", ["permitId"], (ont, p, ctx) => {
-    const undo = setProps(ont, p.permitId, { state: "closed", closed: (ctx.actor.kind === "system" && typeof p.closed === "string" && p.closed) || ctx.now() });
-    // a handed-back permit settles the open-permit alerts naming it (G1b review 3); a system's close tells its people
-    const undoAlerts = resolveLeftOpen(ont, (a) => (a.evidence || []).includes(p.permitId), ctx);
-    if (ctx.actor.kind === "system") permitClosedBySystem(ont, ont.get(p.permitId), ctx);
-    // a closed permit leaves nothing waiting for verification, and ends a two-permit clash it was in (G2 review round 3)
-    const waits = ont.list("Notification", (n) => n.verifyFor === p.permitId);
-    waits.forEach((n) => ont.remove(n.id));
-    const assetId = ont.get(p.permitId).assetId, clash = assetId && ont.get(`ALT-2PTW-${assetId}`);
-    const undoClash = clash?.state === "active" && ont.list("Permit", (x) => x.assetId === assetId && x.state === "open").length < 2 ? setProps(ont, clash.id, { state: "resolved", resolvedAt: ctx.now() }) : () => {};
-    // a reopen never makes a second open permit on the asset (G2 review round 2)
-    return { objects: [p.permitId], revert: () => {
-      const pt = ont.get(p.permitId), other = pt.assetId && ont.list("Permit", (x) => x.assetId === pt.assetId && x.state === "open" && x.id !== pt.id)[0];
-      if (other) throw new Error(`${ont.get(pt.assetId)?.positionTag || pt.assetId} has another open permit, ${other.id}; close it first`);
-      waits.forEach((n) => { if (!ont.get(n.id)) ont.upsert(n); });
-      undoClash();
-      undoAlerts();
-      return undo();
-    } };
-  }, "supervisor"),
-  record_isolation: def("act", "human", ["permitId", "point"], (ont, p, ctx) => {
-    const pt = ont.get(p.permitId);
-    if (!pt) throw new Error(`permit not found: ${p.permitId}`);
-    // a point on the asset's isolation list is recorded by its id and its own text (Phase C ruling 5)
-    const isp = p.isolationPointId == null ? null : ont.get(p.isolationPointId);
-    if (p.isolationPointId != null && (isp?.type !== "IsolationPoint" || isp.assetId !== pt.assetId)) throw new Error(`${p.isolationPointId} is not on ${ont.get(pt.assetId)?.positionTag || pt.assetId}'s isolation list`);
-    if (pt.state !== "open") throw new Error(`${pt.id} is ${pt.state}`);
-    const isoId = nextId("ISO"), by = actorId(ctx);
-    ont.upsert({ id: pt.id, type: "Permit", isolations: [...(pt.isolations || []), { isoId, point: isp ? isp.point : p.point, ...(isp ? { pointId: isp.id } : {}), state: "applied", appliedBy: by, verifiedBy: null }] });
-    // the other shift supervisors who can see the permit are told it waits for their verification: one notice per permit
-    // each, naming the isolations it waits on (Phase G2 review, round 2)
-    const tag = ont.get(pt.assetId)?.positionTag || pt.assetId || pt.zoneId;
-    for (const x of supervisorsFor(ont, ctx, pt.id).filter((y) => y.id !== by)) {
-      const n = ont.list("Notification", (m) => m.verifyFor === pt.id && m.to.includes(x.id))[0];
-      if (n) ont.upsert({ id: n.id, type: "Notification", isoIds: [...(n.isoIds || []), isoId] });
-      else create(ont, { id: nextId("NTF"), type: "Notification", to: [x.id], audience: [x.id], minClearance: neededLevel(ont, pt.id),
-        message: `Isolation applied on ${pt.id} (${tag}): it waits for a second supervisor's verification before intrusive steps`, aboutId: pt.id, verifyFor: pt.id, isoIds: [isoId], at: ctx.now() });
-    }
-    // relative: the revert removes this isolation only, whatever was recorded after it, and only its part of the notices
-    return { objects: [p.permitId], revert: () => { ont.upsert({ id: pt.id, type: "Permit", isolations: (ont.get(pt.id).isolations || []).filter((i) => i.isoId !== isoId) }); unwait(ont, pt.id, isoId); } };
-  }, "supervisor"),
-  // The second pair of eyes on an isolation (Phase G2): a supervisor or above who did not apply it, by its isoId, its
-  // isolation point or its text. Only a verified isolation unlocks a step (isolationOf). The undo takes back only this verify.
-  verify_isolation: def("act", "human", ["permitId"], (ont, p, ctx) => {
-    const pt = ont.get(p.permitId), by = actorId(ctx);
-    // clearance is not enough: a planner or the finance officer is no verifier (G2 review round 2)
-    if (!VERIFIERS.includes(ont.get(by)?.role)) throw new Error("verifying an isolation needs a shift supervisor, the safety officer, an engineer or the works manager");
-    if (pt.state !== "open") throw new Error(`${pt.id} is ${pt.state}`);
-    // a point is matched by its id or its text, as isolationOf matches it; a point of another asset is refused, as record_isolation does
-    const isp = p.isolationPointId != null ? ont.get(p.isolationPointId) : null;
-    if (isp && isp.assetId !== pt.assetId) throw new Error(`${isp.id} is not on ${ont.get(pt.assetId)?.positionTag || pt.assetId}'s isolation list`);
-    // by its point or text, only the latest application (the one that counts, pointIso) is a target (review round 3, M-1)
-    const i = p.isoId != null ? (pt.isolations || []).find((x) => x.state === "applied" && x.isoId === p.isoId) : pointIso(pt, isp ? { id: isp.id, point: isp.point } : { id: null, point: p.point });
-    if (!i) throw new Error(`no such isolation on ${pt.id}`);
-    if (verifiedIso(i)) throw new Error(`${i.point} is already verified`);
-    if (i.appliedBy === by) throw new Error("the person who applied it can't verify it; a second supervisor does");
-    // one without an isoId (a seeded or older permit's) gets one now, picked by identity, so the verify and its undo touch only it
-    const key = i.isoId ?? nextId("ISO");
-    ont.upsert({ id: pt.id, type: "Permit", isolations: pt.isolations.map((x) => (x === i ? { ...x, isoId: key, verified: true, verifiedBy: by, verifiedAt: ctx.now() } : x)) });
-    const rewait = unwait(ont, pt.id, key); // nothing waits on it now
-    return { objects: [pt.id], revert: () => { ont.upsert({ id: pt.id, type: "Permit", isolations: (ont.get(pt.id).isolations || []).map((x) => (x.isoId === key && x.verifiedBy === by ? { ...x, verified: false, verifiedBy: null, verifiedAt: null } : x)) }); rewait(); } };
-  }, "supervisor"),
-  raise_alert: def("act", "act", ["targetId", "title"], (ont, p, ctx) => {
-    const t = ont.get(p.targetId);
-    // levelled like its target: zone, level and audience (fix wave 2, U0)
-    const al = create(ont, { id: nextId("ALT"), type: "Alert", targetId: p.targetId, assetId: t && t.type === "Asset" ? t.id : t && t.assetId, zoneId: t && t.zoneId, minClearance: t?.minClearance ?? null, audience: t?.audience ?? null, title: p.title, severity: p.severity || "medium", evidence: p.evidence || [], score: p.score ?? null, state: "active", at: ctx.now() }, [["ON", p.targetId]]);
-    return { objects: [al.id], revert: () => setProps(ont, al.id, { state: "withdrawn" }) };
-  }),
-  rank_alert: { ...def("act", "act", ["alertId", "consequence"], (ont, p, ctx) => ({ objects: [p.alertId], revert: setProps(ont, p.alertId, { consequence: p.consequence, priority: p.priority || null, rankedAt: ctx.now() }) })), effect: "Sets the alert's consequence and priority." },
-  acknowledge_alert: def("act", "act", ["alertId"], (ont, p, ctx) => ({ objects: [p.alertId], revert: setProps(ont, p.alertId, { state: "acknowledged" }) })),
-  notify: def("notify", "act", ["to", "message"], (ont, p, ctx) => {
-    const to = [].concat(p.to).map(String), board = boardAbout(ont, p.aboutId);
-    // about a board: levelled like it, told only to people who may open it, and its decision keeps no message (ruling 8)
-    if (board) for (const id of to) mayHear(ont, board, id);
-    const n = create(ont, { id: nextId("NTF"), type: "Notification", audience: to.length ? to : null, minClearance: board ? board.minClearance : !to.length && ctx.actor.kind === "agent" ? ctx.actor.clearance : null, to, message: p.message, aboutId: p.aboutId || null, at: ctx.now() });
-    // its decision repeats the message, so it is seen by the recipients and the actor (and approver) only (fix wave 2, U0)
-    return { objects: [n.id], ...(to.length ? { audience: [...new Set([...to, actorId(ctx)])] } : {}), ...(board ? { minClearance: board.minClearance, params: { aboutId: p.aboutId } } : {}) };
   }),
   record_reading: def("act", "act", ["targetId", "measure", "value"], (ont, p, ctx) => {
     const t = ont.get(p.targetId);
@@ -1293,16 +922,6 @@ export const LEGACY_ACTIONS = {
     if (p.inReplyTo && ont.list("Message", (m) => m.channelId === ch.id && m.direction === "out" && m.inReplyTo === p.inReplyTo).length) throw new Error(`one reply per message: ${p.inReplyTo} already has one`);
     const m = create(ont, { id: nextId("MSG"), type: "Message", channelId: ch.id, direction: "out", from: "WORKS", sentBy: ctx.actor.id, at: ctx.now(), text: String(p.text), media: [], awaiting: p.awaiting || null, inReplyTo: p.inReplyTo || null, audience: ch.audience || null }, [["IN", ch.id]]);
     return { objects: [m.id] };
-  }),
-  // Paperwork: an agent submits on someone's behalf only when that person (or the project) has consented.
-  submit_document: def("act", "act", ["documentId", "onBehalfOf"], (ont, p, ctx) => {
-    const d = ont.get(p.documentId), who = ont.get(p.onBehalfOf);
-    if (d.state !== "draft") throw new Error(`${d.id} is ${d.state}`);
-    if (ctx.actor.kind === "agent" && !who.autoSubmit) throw new Error(`no consent to submit on their behalf: ${who.id} has not turned on agent submission`);
-    const owner = d.data && d.data.onBehalfOf;
-    if (owner && owner !== who.id) throw new Error(`${d.id} belongs to ${owner}`);
-    if (ctx.actor.kind !== "agent" && actorId(ctx) !== who.id && who.ownerId !== actorId(ctx)) throw new Error("a person submits their own paperwork");
-    return { objects: [d.id], revert: setProps(ont, d.id, { state: "submitted", submittedBy: ctx.actor.id, submittedFor: who.id, submittedAt: ctx.now() }) };
   }),
   release_asset_model: def("act", "human", ["assetId", "revision"], (ont, p, ctx) => ({ objects: [p.assetId], revert: setProps(ont, p.assetId, { modelRevision: p.revision }) }), "engineer"),
   // Drawing review (design §4.3 step 4): bulk-accept one sheet's EXTRACTED cells, or mark cells by key, optionally correcting the value.

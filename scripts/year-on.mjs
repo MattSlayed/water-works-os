@@ -121,11 +121,11 @@ export function yearOn(data = generateOdoo(11), A = ASSUMPTIONS) {
   const actuator = M("product.product").find((p) => p.default_code === "STK-4501");
   const refs = {
     note: ["src/actions-legacy.mjs", "verify_knowledge_note"], mined: ["src/odoo-sync.mjs", "mined as candidate notes"], debrief: ["src/agents-legacy.mjs", 'name: "Debrief"'],
-    ctx: ["src/kg/tools.mjs", "asset_context"], stock: ["src/odoo-sync.mjs", "StockItem"], parts: ["src/agents-legacy.mjs", 'name: "Parts Readiness"'], reserve: ["src/actions-legacy.mjs", "reserve_parts"],
-    req: ["src/actions-legacy.mjs", "raise_purchase_requisition"], band: ["src/functions.mjs", "export function bandCheck"], dev: ["src/agents-legacy.mjs", "raise_deviation"],
-    lock: ["src/functions.mjs", "export function stepLock"], iso: ["src/functions.mjs", "export function isolationOf"], pack: ["src/safety.mjs", "export function safetyPack"],
-    guard: ["src/agents-legacy.mjs", '"Permit Guard"(ctx)'], steward: ["src/agents-legacy.mjs", 'name: "Procedure Steward"'], release: ["src/actions-legacy.mjs", "propose_procedure_version"],
-    comp: ["src/functions.mjs", "export function competenceCheck"], cover: ["packages/packs/water/agents.mjs", 'name: "Shift Cover"'], sched: ["src/agents-legacy.mjs", "Scheduler(ctx)"], permit: ["src/actions-legacy.mjs", "request_permit"]
+    ctx: ["src/kg/tools.mjs", "asset_context"], stock: ["src/odoo-sync.mjs", "StockItem"], parts: ["src/agents-legacy.mjs", 'name: "Parts Readiness"'], reserve: ["packages/core/base-ops/actions.mjs", "reserve_parts"],
+    req: ["packages/core/base-ops/actions.mjs", "raise_purchase_requisition"], band: ["src/functions.mjs", "export function bandCheck"], dev: ["src/agents-legacy.mjs", "raise_deviation"],
+    lock: ["src/functions.mjs", "export function stepLock"], iso: ["packages/core/base-ops/functions.mjs", "export function isolationOf"], pack: ["src/safety.mjs", "export function safetyPack"],
+    guard: ["packages/core/base-ops/agents.mjs", '"Permit Guard"(ctx)'], steward: ["src/agents-legacy.mjs", 'name: "Procedure Steward"'], release: ["src/actions-legacy.mjs", "propose_procedure_version"],
+    comp: ["packages/core/base-ops/functions.mjs", "export function competenceCheck"], cover: ["packages/packs/water/agents.mjs", 'name: "Shift Cover"'], sched: ["src/agents-legacy.mjs", "Scheduler(ctx)"], permit: ["packages/core/base-ops/actions.mjs", "request_permit"]
   };
   const events = [
     ev({ key: "repeat_seal_blocked_flush", title: "Repeat seal failure from a blocked flush", records: seal.map((r) => r.name),
