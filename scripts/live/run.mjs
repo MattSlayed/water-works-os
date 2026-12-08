@@ -113,7 +113,7 @@ async function storyOn(inst) {
   L("manager releases with the hash", 20, refused(noHash) && refused(badHash) && !hashSeenBy.length && refused(fdeRelease) && stillDraft && !refused(r) && after?.state === "released" && after.releasedBy === MGR && fourEyes ? 20 : 0,
     `no hash: HTTP ${noHash.status} ${noHash.body?.error || noHash.body?.status}; wrong hash: HTTP ${badHash.status} ${badHash.body?.error || badHash.body?.status}; hash shown to ${hashSeenBy.join(", ") || `neither ${FDE} nor ${ENG}`}; ${FDE} releasing with the real hash: HTTP ${fdeRelease.status} ${fdeRelease.body?.error || fdeRelease.body?.status}; still draft ${stillDraft}; hash ${draft?.hash ? "from adapt" : "MISSING"}; HTTP ${r.status} ${r.body?.status || r.body?.error}; state ${after?.state} released by ${after?.releasedBy}; proposer releasing ${v3 || `(no v3: ${own.body?.error})`}: ${self ? `HTTP ${self.status} ${self.body?.error || self.body?.status}` : "not tried"}`);
   // the F07 alert a person has read is acknowledged first, as on the floor; an acknowledged alert still covers its episode
-  // (until the risk falls below the alert line or rises to high), so this does not unblock the backwash path (src/agents.mjs)
+  // (until the risk falls below the alert line or rises to high), so this does not unblock the backwash path (packages/packs/water/agents.mjs)
   const runPw = async () => {
     for (const a of sys.ont.list("Alert", (x) => x.state === "active" && /^F07/.test(x.title))) await api("POST", "/api/actions/acknowledge_alert", MGR, { params: { alertId: a.id } });
     const run = (await api("POST", "/api/agents/Process%20Watch/run", MGR, { chain: false })).body;

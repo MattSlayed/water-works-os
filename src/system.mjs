@@ -5,7 +5,7 @@ import { createOntology } from "@novatek/core/ontology.mjs";
 import { createTelemetry } from "./telemetry.mjs";
 import { createAudit } from "@novatek/core/audit.mjs";
 import { createActionService, actionIds } from "./actions.mjs";
-import { createRuntime } from "./agents.mjs";
+import { createRuntime, debriefClosed } from "./agents.mjs";
 import { createCopilot } from "./copilot.mjs";
 import { createChannels, channelIds } from "./channels.mjs";
 import { seedPlant, createPlantService } from "./plant.mjs";
@@ -47,6 +47,7 @@ export function createSystem({ seed = 7, state = null, media = createMediaStore(
   trackers.syncTo(ont, tel.cursor(), audit);
   const actions = createActionService({ ont, audit, clock: tel.now, tel, connectors, media });
   const runtime = createRuntime({ ont, tel, actions, audit, connectors, state: state?.runtime, index });
+  runtime.debriefClosed = (ids, user) => debriefClosed(runtime, ont, ids, user); // Debrief on a closed work order (Phase E ruling 8)
   const copilot = createCopilot({ ont, tel, actions, runtime });
   const spend = createSpend({ ont, audit }); // the monthly cap every paid call checks first
   const channels = createChannels({ ont, tel, actions, runtime, copilot, audit, sense: (md) => perceiveMedia({ media, spend, perceive }, md) });

@@ -91,3 +91,6 @@ const SHIM = `import("./src/actions.mjs").then((m) => console.log(Object.keys(m.
 test("importing src/actions.mjs alone yields all 84 actions", () => assert.equal(count(SHIM), "84"));
 test("importing the water pack first, then the shim, yields all 84", () => assert.equal(count(`import("@novatek/pack-water").then(() => ${SHIM})`), "84"));
 test("importing the legacy extension first, then the shim, yields all 84", () => assert.equal(count(`import("./src/legacy-extension.mjs").then(() => ${SHIM})`), "84"));
+const BOTH = (entry) => `import("${entry}").then(async () => { const r = await import("@novatek/core/registry.mjs"); console.log(r.AGENT_SPECS.length, Object.keys(r.ACTIONS).length); })`;
+test("importing src/agents.mjs alone yields all 24 agents and 84 actions", () => assert.equal(count(BOTH("./src/agents.mjs")), "24 84"));
+test("importing src/kg/tools.mjs alone yields all 24 agents and 84 actions", () => assert.equal(count(BOTH("./src/kg/tools.mjs")), "24 84"));

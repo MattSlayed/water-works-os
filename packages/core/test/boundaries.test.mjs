@@ -8,7 +8,7 @@ import { importsOf, refsOf, walkFiles } from "../../../scripts/mv.mjs";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 
 // Direct pack -> src/ imports allowed until Plan 2, each with a `// Plan 2: <module>` comment at the import. Never a shim. Plan 2 must empty it.
-export const PACK_LEGACY_ALLOWED = new Set();
+export const PACK_LEGACY_ALLOWED = new Set(["src/functions.mjs" /* Plan 2: asset-health; Task 10 moves breakthroughRisk */]);
 
 const CORE = "packages/core";
 const files = walkFiles(ROOT, "packages");

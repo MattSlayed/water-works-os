@@ -93,7 +93,7 @@ test("review 2, M-1: a second sampling round on the raw-water point is refused w
 });
 
 test("review 2, M-1: chat intake takes the person's latest running job, whatever the list order", () => {
-  const src = readFileSync(new URL("../src/channels.mjs", import.meta.url), "utf8") + readFileSync(new URL("../src/agents.mjs", import.meta.url), "utf8");
+  const src = readFileSync(new URL("../src/channels.mjs", import.meta.url), "utf8") + readFileSync(new URL("../src/agents-legacy.mjs", import.meta.url), "utf8");
   assert.doesNotMatch(src, /e\.personId === (sender\.id|me) && e\.state === "running"\)\[0\]/, "no first-in-list pick");
   const s = createSystem({ seed: 7 });
   s.ont.upsert({ id: "EXE-T-NEW", type: "Execution", personId: "P-028", assetId: "AST-X", workOrderId: "WO-X", state: "running", startedAt: "2026-11-20T09:00:00Z", steps: [] });

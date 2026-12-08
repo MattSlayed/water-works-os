@@ -36,7 +36,7 @@ const joined = (as, b) => sccs().filter((c) => c.includes(b) && as.some((a) => c
 
 test("no cycle joins actions and context-pack", () => assert.deepEqual(joined(["src/actions.mjs", "src/actions-legacy.mjs"], "src/context-pack.mjs"), []));
 test("no cycle joins actions and the harness", () => assert.deepEqual(joined(["src/actions.mjs", "src/actions-legacy.mjs"], "packages/core/harness.mjs"), []));
-test("no cycle joins agents and kg/tools", { todo: "Task 6" }, () => assert.deepEqual(joined(["src/agents.mjs", "src/agents-legacy.mjs"], "src/kg/tools.mjs"), []));
+test("no cycle joins agents and kg/tools", () => assert.deepEqual(joined(["src/agents.mjs", "src/agents-legacy.mjs"], "src/kg/tools.mjs"), []));
 test("the registration closure holds no shim and no cycle", () => {
   const c = closure("src/register.mjs"); c.delete("src/register.mjs");
   for (const f of ["src/register.mjs", "src/actions.mjs", "src/agents.mjs", "src/kg/tools.mjs", "src/system.mjs", "src/server.mjs", "apps/server/server.mjs"]) assert.ok(!c.has(f), f);

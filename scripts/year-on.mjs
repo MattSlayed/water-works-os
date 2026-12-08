@@ -120,12 +120,12 @@ export function yearOn(data = generateOdoo(11), A = ASSUMPTIONS) {
   const late = planted("competency_lapse_late"), pw = permitOf("permit_waits"), pwJobs = pw.map((p) => mr.find((r) => r.id === p.request_id));
   const actuator = M("product.product").find((p) => p.default_code === "STK-4501");
   const refs = {
-    note: ["src/actions-legacy.mjs", "verify_knowledge_note"], mined: ["src/odoo-sync.mjs", "mined as candidate notes"], debrief: ["src/agents.mjs", 'name: "Debrief"'],
-    ctx: ["src/kg/tools.mjs", "asset_context"], stock: ["src/odoo-sync.mjs", "StockItem"], parts: ["src/agents.mjs", 'name: "Parts Readiness"'], reserve: ["src/actions-legacy.mjs", "reserve_parts"],
-    req: ["src/actions-legacy.mjs", "raise_purchase_requisition"], band: ["src/functions.mjs", "export function bandCheck"], dev: ["src/agents.mjs", "raise_deviation"],
+    note: ["src/actions-legacy.mjs", "verify_knowledge_note"], mined: ["src/odoo-sync.mjs", "mined as candidate notes"], debrief: ["src/agents-legacy.mjs", 'name: "Debrief"'],
+    ctx: ["src/kg/tools.mjs", "asset_context"], stock: ["src/odoo-sync.mjs", "StockItem"], parts: ["src/agents-legacy.mjs", 'name: "Parts Readiness"'], reserve: ["src/actions-legacy.mjs", "reserve_parts"],
+    req: ["src/actions-legacy.mjs", "raise_purchase_requisition"], band: ["src/functions.mjs", "export function bandCheck"], dev: ["src/agents-legacy.mjs", "raise_deviation"],
     lock: ["src/functions.mjs", "export function stepLock"], iso: ["src/functions.mjs", "export function isolationOf"], pack: ["src/safety.mjs", "export function safetyPack"],
-    guard: ["src/agents.mjs", '"Permit Guard"(ctx)'], steward: ["src/agents.mjs", 'name: "Procedure Steward"'], release: ["src/actions-legacy.mjs", "propose_procedure_version"],
-    comp: ["src/functions.mjs", "export function competenceCheck"], cover: ["src/agents.mjs", 'name: "Shift Cover"'], sched: ["src/agents.mjs", "Scheduler(ctx)"], permit: ["src/actions-legacy.mjs", "request_permit"]
+    guard: ["src/agents-legacy.mjs", '"Permit Guard"(ctx)'], steward: ["src/agents-legacy.mjs", 'name: "Procedure Steward"'], release: ["src/actions-legacy.mjs", "propose_procedure_version"],
+    comp: ["src/functions.mjs", "export function competenceCheck"], cover: ["packages/packs/water/agents.mjs", 'name: "Shift Cover"'], sched: ["src/agents-legacy.mjs", "Scheduler(ctx)"], permit: ["src/actions-legacy.mjs", "request_permit"]
   };
   const events = [
     ev({ key: "repeat_seal_blocked_flush", title: "Repeat seal failure from a blocked flush", records: seal.map((r) => r.name),
@@ -171,7 +171,7 @@ export function yearOn(data = generateOdoo(11), A = ASSUMPTIONS) {
       capability: { name: "StockItem on-hand and bin, reserve_parts before the strip, and the \"check stock before you strip\" watch-out", refs: [refs.stock, refs.reserve, refs.parts] },
       mechanism: "A reservation and kit pick before isolation finds the empty bin while the pump is still whole.",
       loss: loss({ rule: "parts wait as downtime, plus the emergency premium", jobs: [sleeve.name], downtimeH: sleeve.x_parts_wait_h, downtimeZar: sleeve.x_parts_wait_h * rate(sleeve.equipment_id), premiumZar: sum(poOf("sleeve_stockout_midstrip"), premiumOf) }),
-      confidence: "low", reason: "WaterOS reads the same wrong Odoo count; only a physical pick catches it, and Parts Readiness auto-reserves bearings only (agents.mjs), so the sleeve pick is a person's step." }),
+      confidence: "low", reason: "WaterOS reads the same wrong Odoo count; only a physical pick catches it, and Parts Readiness auto-reserves bearings only (agents-legacy.mjs), so the sleeve pick is a person's step." }),
     ev({ key: "competency_lapse_late", title: "Work signed off after a competency lapsed", risk: true, records: [...late.map((r) => r.name), ...hseOf("competency_lapse_late")],
       what: `${late.map((r) => `${tagOf(r)} ${r.name}`).join(" and ")} were done after the millwright's trade certificate expired on ${baseline.competency.jobsAfterLapse[0]?.expired}; found by a permit audit (${hseOf("competency_lapse_late").join(", ")}).`,
       capability: { name: "competenceCheck at assignment (Scheduler) and Shift Cover's 30-day lapsing list", refs: [refs.comp, refs.sched, refs.cover] },

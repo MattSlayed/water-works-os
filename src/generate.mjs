@@ -6,9 +6,8 @@ import { ZONES, toLonLat, CAPACITY_MLD } from "./layout.mjs";
 import { assignTags } from "./crosswalk.mjs";
 import { makeScenes } from "./scenes.mjs";
 import { REGION, REMOTE_ZONES, REMOTE_SITES, SITE_XY, PROJECTS, TRACKERS, zoneGeo, zoneAtLocal } from "./region.mjs";
-import { AGENT_SPECS } from "./agents.mjs";
 import { specFromManifest } from "@novatek/core/harness.mjs";
-import { connectorId } from "@novatek/core/registry.mjs";
+import { connectorId, AGENT_SPECS } from "@novatek/core/registry.mjs"; // AGENT_SPECS is read in generateWorks, after registration
 
 export const CLOCK = "2026-10-15T00:00:00Z";
 
