@@ -3,7 +3,7 @@
 # OAuth discovery documents, without IAP, so outside assistants (Claude, ChatGPT, Gemini) can reach the plant tools with
 # a token from your identity provider. See docs/MCP-CONNECT.md. Written for review; run it only when you mean to.
 # Usage: deploy/gcp/mcp-carveout.sh PROJECT REGION MAIN_SERVICE ISSUER OPERATORS
-#   PROJECT       se-project-49281
+#   PROJECT       novatek-wateros-prod
 #   REGION        africa-south1
 #   MAIN_SERVICE  water-works-os (its image and its state bucket are reused)
 #   ISSUER        your identity provider's issuer URL, e.g. https://your-tenant.eu.auth0.com/ (with Auth0's trailing slash)

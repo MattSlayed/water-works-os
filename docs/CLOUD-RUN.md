@@ -1,6 +1,6 @@
 # WaterOS on Cloud Run
 
-Private test deployment in project `se-project-49281`, region `africa-south1`. Service `water-works-os`, at https://water-works-os-426022356353.africa-south1.run.app. [Console](https://console.cloud.google.com/run/detail/africa-south1/water-works-os/metrics?project=se-project-49281).
+Private test deployment in project `novatek-wateros-prod`, region `africa-south1`. Service `water-works-os`, at https://water-works-os-628717288701.africa-south1.run.app. [Console](https://console.cloud.google.com/run/detail/africa-south1/water-works-os/metrics?project=novatek-wateros-prod).
 
 ## What it is
 
@@ -16,35 +16,35 @@ Operators (`WWOS_OPERATORS`) are demo operators: each signed-in address may act 
 
 `WWOS_STATE_FILE` names one JSON file (`src/state.mjs`). It holds what changed after the seed: objects and links, the hash-chained audit log, the agent runs, autonomy settings, the id counters and the plant clock. The server writes it every 30 s and on SIGTERM, which Cloud Run sends before stopping an instance. A start lays the file over a fresh seed, so a redeploy's seed fixes still show, except on objects someone has changed.
 
-- **Where.** Bucket `gs://se-project-49281-water-works-os-state` (`STATE_BUCKET`), in `africa-south1`, mounted at `/state`. Only `wateros-run` may write it. Soft delete keeps overwritten snapshots for 7 days.
+- **Where.** Bucket `gs://novatek-wateros-prod-water-works-os-state` (`STATE_BUCKET`), in `africa-south1`, mounted at `/state`. Only `wateros-run` may write it. Soft delete keeps overwritten snapshots for 7 days.
 - **Limits.**
   - A crash, as opposed to a normal stop, loses up to 30 s.
   - Undo is not available for a decision made before a restart.
   - Copilot chat sessions, "Mark seen" and muster start empty.
   - `--max-instances 1` must stay: a second instance would overwrite the first's saves.
-- **Start over.** Delete the object, then restart: `gcloud storage rm gs://se-project-49281-water-works-os-state/wateros-state.json`.
+- **Start over.** Delete the object, then restart: `gcloud storage rm gs://novatek-wateros-prod-water-works-os-state/wateros-state.json`.
   A state file that cannot be read (cut off, or not JSON) is not a crash loop: the start moves it to `wateros-state.json.corrupt.bak` and starts a fresh demo. To try to recover it, fetch the `.corrupt.bak`, fix it by hand and copy it back as `wateros-state.json` before the next start. A later set-aside overwrites that `.corrupt.bak`.
 - **Release note: context pack shows "behind" once.** The pack hash no longer depends on the order extensions load in, which changes it once. After this deploy the saved context pack shows "behind", so an engineer proposes a new version and the works manager releases it (Agents, then Connect an assistant).
-- **Roll back a bad save.** `gcloud storage ls --soft-deleted gs://se-project-49281-water-works-os-state/`, then `gcloud storage restore` the generation you want.
+- **Roll back a bad save.** `gcloud storage ls --soft-deleted gs://novatek-wateros-prod-water-works-os-state/`, then `gcloud storage restore` the generation you want.
 - **Format 2 (packs), once.** The save now names its pack (format 2). A start that finds a format 1 file moves it to `wateros-state.json.v1.bak` and starts a fresh demo. A later set-aside overwrites that `.v1.bak`.
   - **Deploy order.**
     1. Run `front-door.sh`.
     2. Open the app once. Cloud Run only gives CPU while a request runs, so the 30 s save needs a visit.
-    3. Wait until `wateros-state.json` is format 2 (`gcloud storage cat gs://se-project-49281-water-works-os-state/wateros-state.json | head -c 20` shows `{"v":2`).
+    3. Wait until `wateros-state.json` is format 2 (`gcloud storage cat gs://novatek-wateros-prod-water-works-os-state/wateros-state.json | head -c 20` shows `{"v":2`).
     4. Re-run `deploy/gcp/mcp-carveout.sh` with the same arguments, so the carve-out runs the new image.
 
     Until steps 3 and 4 are done, the carve-out answers `503` on `/mcp`. An old-image carve-out cannot read format 2, and a new-image one refuses a format 1 file ("state format 1, expected 2"). Only the main service sets a format 1 file aside.
   - **Rollback to a revision from before format 2.** That revision cannot read format 2 and crash-loops on start. Do these in this order:
-    1. Move traffic to the old revision (`gcloud run services update-traffic water-works-os --project se-project-49281 --region=africa-south1 --to-revisions=OLD_REVISION=100`), or stop the new one. If you restore the file first, the new revision's 30 s save or its SIGTERM save writes format 2 over it, and the old revision crash-loops again.
+    1. Move traffic to the old revision (`gcloud run services update-traffic water-works-os --project novatek-wateros-prod --region=africa-south1 --to-revisions=OLD_REVISION=100`), or stop the new one. If you restore the file first, the new revision's 30 s save or its SIGTERM save writes format 2 over it, and the old revision crash-loops again.
     2. Wait until the new revision has no running instances (Console: the service's Metrics tab, container instance count by revision). An idle instance can stay up for some minutes after its last request, and its SIGTERM save would write format 2 over the restored file.
-    3. Put the old file back: `gcloud storage mv gs://se-project-49281-water-works-os-state/wateros-state.json.v1.bak gs://se-project-49281-water-works-os-state/wateros-state.json`. Or `gcloud storage rm` the state to start fresh. Either way, every change made since the deploy is lost.
-    4. Move the carve-out's own traffic back to its revision from before the deploy: `gcloud run services update-traffic water-works-os-mcp --project se-project-49281 --region=africa-south1 --to-revisions=OLD_MCP_REVISION=100`. Otherwise it stays on the new image, refuses the format 1 file and answers `503`. Re-running `deploy/gcp/mcp-carveout.sh` does not help after a traffic move: the script deploys the image in the main service's template, and moving traffic leaves that template on the new image. The other route is to roll the main service back with `gcloud run deploy water-works-os --project se-project-49281 --region=africa-south1 --image OLD_IMAGE`, which changes the template; after that, re-running the script picks up the old image.
+    3. Put the old file back: `gcloud storage mv gs://novatek-wateros-prod-water-works-os-state/wateros-state.json.v1.bak gs://novatek-wateros-prod-water-works-os-state/wateros-state.json`. Or `gcloud storage rm` the state to start fresh. Either way, every change made since the deploy is lost.
+    4. Move the carve-out's own traffic back to its revision from before the deploy: `gcloud run services update-traffic water-works-os-mcp --project novatek-wateros-prod --region=africa-south1 --to-revisions=OLD_MCP_REVISION=100`. Otherwise it stays on the new image, refuses the format 1 file and answers `503`. Re-running `deploy/gcp/mcp-carveout.sh` does not help after a traffic move: the script deploys the image in the main service's template, and moving traffic leaves that template on the new image. The other route is to roll the main service back with `gcloud run deploy water-works-os --project novatek-wateros-prod --region=africa-south1 --image OLD_IMAGE`, which changes the template; after that, re-running the script picks up the old image.
   - **Old generations.** A soft-deleted generation saved before this deploy is format 1. The current code sets it aside instead of resuming it, so restore one only on a revision from before format 2.
 - **Locally.** Unset, as before, every start is fresh. `WWOS_STATE_FILE=state.json npm start` keeps state between runs.
 
 ## Open it
 
-Browse to https://water-works-os-426022356353.africa-south1.run.app and sign in with Google. IAP checks the address against `IAP_USERS`, and the app checks IAP's signed token again.
+Browse to https://water-works-os-628717288701.africa-south1.run.app and sign in with Google. IAP checks the address against `IAP_USERS`, and the app checks IAP's signed token again.
 
 ## Set up and redeploy
 
@@ -62,7 +62,7 @@ What a re-run does not change:
 - **Who may sign in, when someone leaves `IAP_USERS`.** The script only adds IAP bindings. Remove the old one by hand:
 
   ```
-  gcloud iap web remove-iam-policy-binding --project se-project-49281 --resource-type=cloud-run --service=water-works-os --region=africa-south1 --member=user:EMAIL --role=roles/iap.httpsResourceAccessor
+  gcloud iap web remove-iam-policy-binding --project novatek-wateros-prod --resource-type=cloud-run --service=water-works-os --region=africa-south1 --member=user:EMAIL --role=roles/iap.httpsResourceAccessor
   ```
 
   Until then IAP still lets that address in. After the re-run the app refuses it anyway, because the address is no longer in `WWOS_OPERATORS`, but the static app shell and figures still load.
@@ -84,19 +84,19 @@ The key reaches Secret Manager on gcloud's standard input. It never appears in t
 **Rotate it.** Export the new key the same way, then add a version and redeploy, so a fresh instance reads `:latest`:
 
 ```
-printf %s "$ANTHROPIC_API_KEY" | gcloud secrets versions add anthropic-api-key --data-file=- --project se-project-49281
+printf %s "$ANTHROPIC_API_KEY" | gcloud secrets versions add anthropic-api-key --data-file=- --project novatek-wateros-prod
 bash deploy/gcp/front-door.sh
-gcloud secrets versions list anthropic-api-key --project se-project-49281      # then disable the old one:
-gcloud secrets versions disable OLD_VERSION --secret anthropic-api-key --project se-project-49281
+gcloud secrets versions list anthropic-api-key --project novatek-wateros-prod      # then disable the old one:
+gcloud secrets versions disable OLD_VERSION --secret anthropic-api-key --project novatek-wateros-prod
 ```
 
 **Spend.** The GCP budget (`BUDGET_USD`) does not see Anthropic's bill, so set a monthly spend limit in the [Anthropic Console](https://console.anthropic.com/settings/limits) as well.
 
-**Switch to Vertex AI** once Claude quota is granted: set `LLM_PROVIDER=vertex` in `front-door.env` and run the script again. It grants `roles/aiplatform.user`, sets the Vertex variables, and redeploys with `--clear-secrets`, so the key is no longer mounted. The secret itself stays until you delete it (`gcloud secrets delete anthropic-api-key --project se-project-49281`). To switch back, set `LLM_PROVIDER=anthropic`. The script then grants no Vertex role, but it does not revoke one granted earlier.
+**Switch to Vertex AI** once Claude quota is granted: set `LLM_PROVIDER=vertex` in `front-door.env` and run the script again. It grants `roles/aiplatform.user`, sets the Vertex variables, and redeploys with `--clear-secrets`, so the key is no longer mounted. The secret itself stays until you delete it (`gcloud secrets delete anthropic-api-key --project novatek-wateros-prod`). To switch back, set `LLM_PROVIDER=anthropic`. The script then grants no Vertex role, but it does not revoke one granted earlier.
 
 ## IAP sign-in without an organisation
 
-`se-project-49281` has no organisation: `gcloud projects get-ancestors se-project-49281` lists only the project. IAP's Google-managed OAuth client admits only users inside an organisation, so without a custom OAuth client neither address in `IAP_USERS` can sign in. A project inside an organisation needs this too if any `IAP_USERS` address is outside it, such as a Gmail address.
+A project with no organisation needs this: `gcloud projects get-ancestors PROJECT` lists only the project. IAP's Google-managed OAuth client admits only users inside an organisation, so without a custom OAuth client no address in `IAP_USERS` can sign in. A project inside an organisation needs this too if any `IAP_USERS` address is outside it, such as a Gmail address. Check yours with that command before you start.
 
 Creating the client is a one-time step, done by hand in the Console; it cannot be scripted. In the project's [Google Auth Platform](https://console.cloud.google.com/auth/overview):
 
@@ -118,5 +118,5 @@ Creating the client is a one-time step, done by hand in the Console; it cannot b
 ## Remove it
 
 ```
-gcloud run services delete water-works-os --region africa-south1 --project se-project-49281
+gcloud run services delete water-works-os --region africa-south1 --project novatek-wateros-prod
 ```

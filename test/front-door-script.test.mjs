@@ -18,7 +18,7 @@ const bashPath = (p) => process.platform === "win32" ? p.replace(/\\/g, "/").rep
 let n = 0;
 const tmpFile = (text) => { const f = path.join(tmp, `${++n}`); writeFileSync(f, text); return bashPath(f); };
 // The committed env file with some values changed. The client file path is set per test, never taken from this machine.
-const envWith = (vals) => tmpFile(Object.entries({ IAP_OAUTH_CLIENT_FILE: "", ...vals }).reduce((t, [k, v]) => t.replace(new RegExp(`^${k}=.*$`, "m"), `${k}=${v}`),
+const envWith = (vals) => tmpFile(Object.entries({ PROJECT: "novatek-wateros-prod", IAP_OAUTH_CLIENT_FILE: "", ...vals }).reduce((t, [k, v]) => t.replace(new RegExp(`^${k}=.*$`, "m"), `${k}=${v}`),
   readFileSync(path.join(root, "deploy/gcp/front-door.env"), "utf8")));
 
 // This project has no organisation, so IAP needs the custom OAuth client; the fixture holds a sentinel secret.
@@ -26,7 +26,7 @@ const envWith = (vals) => tmpFile(Object.entries({ IAP_OAUTH_CLIENT_FILE: "", ..
 const CLIENT_SECRET = "GOCSPX-SENTINEL-456", API_KEY = "sk-test-SENTINEL-123";
 const dry = (env = {}, file = envWith({ IAP_OAUTH_CLIENT_FILE: "test/fixtures/iap-oauth-client.json" }), flags = []) =>
   spawnSync(bash, [...flags, "deploy/gcp/front-door.sh", file], {
-    cwd: root, encoding: "utf8", env: { ...process.env, DRY_RUN: "1", PROJECT_NUMBER: "426022356353", ORG_CHECK: "none", ANTHROPIC_API_KEY: API_KEY, ...env },
+    cwd: root, encoding: "utf8", env: { ...process.env, DRY_RUN: "1", PROJECT_NUMBER: "628717288701", ORG_CHECK: "none", ANTHROPIC_API_KEY: API_KEY, ...env },
   });
 const count = (s, re) => (s.match(re) || []).length;
 
@@ -37,10 +37,10 @@ test("dry run prints the whole front-door plan and runs nothing", { skip }, () =
   for (const line of out.split("\n").filter(Boolean)) assert.match(line, /^\+ /, `every line is a printed command: ${line}`);
 
   assert.match(out, /gcloud run deploy water-works-os\b.*--iap\b.*--no-allow-unauthenticated/);
-  assert.match(out, /--service-account wateros-run@se-project-49281\.iam\.gserviceaccount\.com/);
+  assert.match(out, /--service-account wateros-run@novatek-wateros-prod\.iam\.gserviceaccount\.com/);
   assert.match(out, /--memory 1Gi --cpu 1 --min-instances 0 --max-instances 1/);
   assert.match(out, /WWOS_LLM_MODEL=claude-opus-5-5/);
-  assert.match(out, /WWOS_IAP_AUDIENCE=\/projects\/426022356353\/locations\/africa-south1\/services\/water-works-os/);
+  assert.match(out, /WWOS_IAP_AUDIENCE=\/projects\/628717288701\/locations\/africa-south1\/services\/water-works-os/);
   assert.match(out, /WWOS_OPERATORS=matthewkoeberg13@gmail\.com=\*,matthew@novatekllc\.co\.za=\*/);
 
   // Flag spellings as `gcloud <cmd> --help` shows them (gcloud 581).
@@ -49,19 +49,19 @@ test("dry run prints the whole front-door plan and runs nothing", { skip }, () =
     assert.equal(count(out, new RegExp(re.source, "g")), 1, u);
   }
   assert.equal(count(out, /roles\/iap\.httpsResourceAccessor/g), 2);
-  assert.match(out, /serviceAccount:service-426022356353@gcp-sa-iap\.iam\.gserviceaccount\.com --role=roles\/run\.invoker/);
+  assert.match(out, /serviceAccount:service-628717288701@gcp-sa-iap\.iam\.gserviceaccount\.com --role=roles\/run\.invoker/);
 
   assert.match(out, /gcloud billing budgets create .*--budget-amount=25USD/);
   for (const p of ["0.5", "0.9", "1.0"]) assert.match(out, new RegExp(`--threshold-rule=percent=${p}\\s`));
   assert.equal(count(out, /--threshold-rule=/g), 3);
   assert.match(out, /--billing-account=01B233-16D37B-41FAFF/);
-  assert.match(out, /--display-name=se-project-49281-water-works-os-budget /);
-  assert.match(out, /budgets list .*--filter=displayName=se-project-49281-water-works-os-budget /);
+  assert.match(out, /--display-name=novatek-wateros-prod-water-works-os-budget /);
+  assert.match(out, /budgets list .*--filter=displayName=novatek-wateros-prod-water-works-os-budget /);
 
   assert.match(out, /gcloud beta monitoring channels create .*--type=email .*email_address=/);
   // A check follows IAP's redirect to Google's sign-in page and gets a 200; as an AJAX request it gets IAP's 401 instead.
   assert.match(out, /gcloud monitoring uptime create water-works-os-uptime .*--headers=X-Requested-With=XMLHttpRequest .*--status-codes=401 /);
-  assert.match(out, /--resource-labels=host=water-works-os-426022356353\.africa-south1\.run\.app,project_id=se-project-49281/);
+  assert.match(out, /--resource-labels=host=water-works-os-628717288701\.africa-south1\.run\.app,project_id=novatek-wateros-prod/);
   assert.doesNotMatch(out, /--path=/, "Git Bash would rewrite --path=/; the default path is /");
   assert.match(out, /gcloud monitoring policies create .*--notification-channels=\S+ --combiner=OR /);
 
@@ -69,9 +69,9 @@ test("dry run prints the whole front-door plan and runs nothing", { skip }, () =
   assert.match(out, /gcloud services enable .*cloudresourcemanager\.googleapis\.com/, "step 6 fails without it on a fresh project");
 
   // saved state: a private bucket in the region, mounted where WWOS_STATE_FILE points, writable by the runtime account
-  assert.match(out, /gcloud storage buckets create gs:\/\/se-project-49281-water-works-os-state --project se-project-49281 --location=africa-south1 --uniform-bucket-level-access --public-access-prevention/);
-  assert.match(out, /buckets add-iam-policy-binding gs:\/\/se-project-49281-water-works-os-state --member=serviceAccount:wateros-run@se-project-49281\.iam\.gserviceaccount\.com --role=roles\/storage\.objectUser/);
-  assert.match(out, /--add-volume=name=state,type=cloud-storage,bucket=se-project-49281-water-works-os-state,mount-options=uid=1000;gid=1000/);
+  assert.match(out, /gcloud storage buckets create gs:\/\/novatek-wateros-prod-water-works-os-state --project novatek-wateros-prod --location=africa-south1 --uniform-bucket-level-access --public-access-prevention/);
+  assert.match(out, /buckets add-iam-policy-binding gs:\/\/novatek-wateros-prod-water-works-os-state --member=serviceAccount:wateros-run@novatek-wateros-prod\.iam\.gserviceaccount\.com --role=roles\/storage\.objectUser/);
+  assert.match(out, /--add-volume=name=state,type=cloud-storage,bucket=novatek-wateros-prod-water-works-os-state,mount-options=uid=1000;gid=1000/);
   assert.match(out, /--add-volume-mount=volume=state,mount-path=\/state/);
   assert.match(out, /WWOS_STATE_FILE=\/state\/wateros-state\.json/);
   assert.ok(out.indexOf("buckets create") < out.indexOf("gcloud run deploy"), "the bucket exists before the deploy mounts it");
@@ -83,10 +83,10 @@ test("anthropic: the key goes to Secret Manager, readable by the runtime account
     assert.equal(r.status, 0, r.stderr);
     const out = r.stdout;
     assert.match(out, /gcloud services enable .*secretmanager\.googleapis\.com/);
-    assert.match(out, /gcloud secrets list --project se-project-49281 /);
-    assert.match(out, /gcloud secrets create anthropic-api-key --project se-project-49281 --replication-policy=automatic\n/);
-    assert.match(out, /gcloud secrets versions add anthropic-api-key --project se-project-49281 --data-file=- /);
-    assert.match(out, /gcloud secrets add-iam-policy-binding anthropic-api-key --project se-project-49281 --member=serviceAccount:wateros-run@se-project-49281\.iam\.gserviceaccount\.com --role=roles\/secretmanager\.secretAccessor/);
+    assert.match(out, /gcloud secrets list --project novatek-wateros-prod /);
+    assert.match(out, /gcloud secrets create anthropic-api-key --project novatek-wateros-prod --replication-policy=automatic\n/);
+    assert.match(out, /gcloud secrets versions add anthropic-api-key --project novatek-wateros-prod --data-file=- /);
+    assert.match(out, /gcloud secrets add-iam-policy-binding anthropic-api-key --project novatek-wateros-prod --member=serviceAccount:wateros-run@novatek-wateros-prod\.iam\.gserviceaccount\.com --role=roles\/secretmanager\.secretAccessor/);
     assert.doesNotMatch(out, /projects add-iam-policy-binding .*secretAccessor/, "never project-wide");
     assert.match(out, /gcloud run deploy .*--set-secrets=ANTHROPIC_API_KEY=anthropic-api-key:latest/);
     assert.doesNotMatch(out, /aiplatform/, "least privilege: no Vertex role");
@@ -108,9 +108,9 @@ test("vertex: today's plan, no key mounted (a switch from anthropic drops it)", 
   assert.equal(r.status, 0, r.stderr);
   const out = r.stdout;
   assert.match(out, /gcloud services enable .*aiplatform\.googleapis\.com/);
-  assert.match(out, /gcloud projects add-iam-policy-binding se-project-49281 --member=serviceAccount:wateros-run@se-project-49281\.iam\.gserviceaccount\.com --role=roles\/aiplatform\.user/);
+  assert.match(out, /gcloud projects add-iam-policy-binding novatek-wateros-prod --member=serviceAccount:wateros-run@novatek-wateros-prod\.iam\.gserviceaccount\.com --role=roles\/aiplatform\.user/);
   assert.match(out, /WWOS_LLM_PROVIDER=vertex/);
-  assert.match(out, /WWOS_VERTEX_PROJECT=se-project-49281/);
+  assert.match(out, /WWOS_VERTEX_PROJECT=novatek-wateros-prod/);
   assert.match(out, /WWOS_VERTEX_REGION=global/);
   assert.match(out, /WWOS_LLM_MODEL=claude-opus-5-5/);
   assert.match(out, /gcloud run deploy .*--clear-secrets/);
@@ -139,7 +139,7 @@ test("re-running looks before it creates", { skip }, () => {
 test("a dry run without PROJECT_NUMBER shows the describe command and a placeholder", { skip }, () => {
   const r = dry({ PROJECT_NUMBER: "" });
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, /\+ gcloud projects describe se-project-49281 /);
+  assert.match(r.stdout, /\+ gcloud projects describe novatek-wateros-prod /);
   assert.match(r.stdout, /WWOS_IAP_AUDIENCE=\/projects\/<PROJECT_NUMBER>\/locations\/africa-south1/);
 });
 
@@ -162,7 +162,7 @@ test("no organisation and no OAuth client file stops before anything is planned"
 test("no organisation: the client is applied to IAP before the deploy and its secret is never shown", { skip }, () => {
   const r = dry();
   assert.equal(r.status, 0, r.stderr);
-  const m = r.stdout.match(/^\+ gcloud iap settings set (\S+) --project se-project-49281 --format=none$/m);
+  const m = r.stdout.match(/^\+ gcloud iap settings set (\S+) --project novatek-wateros-prod --format=none$/m);
   assert.ok(m, r.stdout);
   assert.ok(r.stdout.indexOf(m[0]) < r.stdout.indexOf("gcloud run deploy"), "set before --iap is turned on");
   assert.ok(!existsSync(m[1]), "the settings file is deleted on exit");

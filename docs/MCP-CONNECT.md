@@ -65,7 +65,7 @@ An assistant whose user has not bound gets `403` with the message "bind a person
 Auth0 issues the RS256 JWT access tokens WaterOS checks. It supports an API audience equal to the resource, custom scopes, and dynamic client registration.
 
 1. **Create an API** (Applications → APIs):
-   - Identifier: the resource URL exactly, such as `https://water-works-os-mcp-426022356353.africa-south1.run.app/mcp`. `deploy/gcp/mcp-carveout.sh` prints it.
+   - Identifier: the resource URL exactly, such as `https://water-works-os-mcp-628717288701.africa-south1.run.app/mcp`. `deploy/gcp/mcp-carveout.sh` prints it.
    - Signing algorithm: RS256.
    - Permissions: `wateros.read` (the plant tools) and `wateros.private` (chats and jobs, where a client policy allows them).
 2. **Let MCP clients register.** In Settings → Advanced:
@@ -106,7 +106,7 @@ Any other OAuth 2.1 provider that issues JWT access tokens with `aud` set to the
 The main service sits wholly behind IAP, which outside clients cannot pass. `deploy/gcp/mcp-carveout.sh` deploys a second Cloud Run service. It is not run by anything; run it only when you mean to.
 
 ```
-DRY_RUN=1 bash deploy/gcp/mcp-carveout.sh se-project-49281 africa-south1 water-works-os https://<tenant>.<region>.auth0.com/ "a@x.co=*"
+DRY_RUN=1 bash deploy/gcp/mcp-carveout.sh novatek-wateros-prod africa-south1 water-works-os https://<tenant>.<region>.auth0.com/ "a@x.co=*"
 ```
 
 What the second service is:

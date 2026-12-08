@@ -369,7 +369,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 const bash = process.platform === "win32" ? "C:\\Program Files\\Git\\bin\\bash.exe" : "bash";
 const noBash = process.platform === "win32" && !existsSync(bash) ? "Git for Windows bash not found" : false;
-const carve = (args, env = {}) => spawnSync(bash, ["deploy/gcp/mcp-carveout.sh", ...args], { cwd: new URL("..", import.meta.url), encoding: "utf8", env: { ...process.env, PROJECT_NUMBER: "426022356353", ...env } });
+const carve = (args, env = {}) => spawnSync(bash, ["deploy/gcp/mcp-carveout.sh", ...args], { cwd: new URL("..", import.meta.url), encoding: "utf8", env: { ...process.env, PROJECT_NUMBER: "628717288701", ...env } });
 
 test("mcp-carveout.sh: no arguments prints its usage and runs nothing", { skip: noBash }, () => {
   const r = carve([], { DRY_RUN: "1" });
@@ -379,15 +379,15 @@ test("mcp-carveout.sh: no arguments prints its usage and runs nothing", { skip: 
 });
 
 test("mcp-carveout.sh dry run: the main image, public, MCP-only, read-only state, its own read-only account, no Claude key", { skip: noBash }, () => {
-  const r = carve(["se-project-49281", "africa-south1", "water-works-os", "https://tenant.eu.auth0.com/", "a@x.co=*"], { DRY_RUN: "1" });
+  const r = carve(["novatek-wateros-prod", "africa-south1", "water-works-os", "https://tenant.eu.auth0.com/", "a@x.co=*"], { DRY_RUN: "1" });
   assert.equal(r.status, 0, r.stderr);
   for (const line of r.stdout.split("\n").filter(Boolean)) assert.match(line, /^\+ gcloud /, line);
   const deploy = r.stdout.split("\n").find((l) => l.startsWith("+ gcloud run deploy"));
   assert.match(deploy, /run deploy water-works-os-mcp .*--image '<IMAGE>' --allow-unauthenticated --no-iap/);
   assert.match(deploy, /WWOS_MCP_ONLY=1/);
-  assert.match(deploy, /WWOS_MCP_RESOURCE=https:\/\/water-works-os-mcp-426022356353\.africa-south1\.run\.app\/mcp/);
-  assert.match(deploy, /bucket=se-project-49281-water-works-os-state,readonly=true/);
-  assert.match(deploy, /--service-account wateros-mcp@se-project-49281\.iam\.gserviceaccount\.com/);
+  assert.match(deploy, /WWOS_MCP_RESOURCE=https:\/\/water-works-os-mcp-628717288701\.africa-south1\.run\.app\/mcp/);
+  assert.match(deploy, /bucket=novatek-wateros-prod-water-works-os-state,readonly=true/);
+  assert.match(deploy, /--service-account wateros-mcp@novatek-wateros-prod\.iam\.gserviceaccount\.com/);
   assert.match(deploy, /--clear-secrets/);
   assert.doesNotMatch(r.stdout, /ANTHROPIC|objectUser|--iap\b/);
   assert.match(r.stdout, /roles\/storage\.objectViewer/);
@@ -396,7 +396,7 @@ test("mcp-carveout.sh dry run: the main image, public, MCP-only, read-only state
 
 test("mcp-carveout.sh: operators with several personas each stay whole in the env list (review 1, M3)", { skip: noBash }, () => {
   const ops = "a@x.co=P-028|P-002,b@x.co=*";
-  const r = carve(["se-project-49281", "africa-south1", "water-works-os", "https://tenant.eu.auth0.com/", ops], { DRY_RUN: "1" });
+  const r = carve(["novatek-wateros-prod", "africa-south1", "water-works-os", "https://tenant.eu.auth0.com/", ops], { DRY_RUN: "1" });
   assert.equal(r.status, 0, r.stderr);
   const arg = /'--set-env-vars=([^']+)'/.exec(r.stdout.split("\n").find((l) => l.startsWith("+ gcloud run deploy")))[1];
   // gcloud's ^D^ form: the delimiter D splits KEY=VALUE pairs, so it must never occur inside a value
