@@ -60,3 +60,7 @@ test("the escape scan reports a core file that reaches outside core", () => {
   assert.equal(escapes(`${CORE}/cp.mjs`, 'const S = new URL("../skills/", import.meta.url);', CORE).length, 1);
   assert.equal(escapes(`${CORE}/cp.mjs`, 'const S = new URL("./skills/", import.meta.url);', CORE).length, 0);
 });
+
+test("Plan 2 starts from exactly the four Task 10 legacy imports", () => {
+  assert.deepEqual([...PACK_LEGACY_ALLOWED].sort(), ["src/actions-legacy.mjs", "src/functions.mjs", "src/kg/geometry.mjs", "src/scenes.mjs"]);
+});
