@@ -24,7 +24,7 @@ import { currentPlantModel, plantId } from "./plant.mjs";
 import { sheetSvg } from "./drawings/sheet.mjs";
 import { cadSvg } from "./drawings/cad.mjs";
 import { sheetOf } from "./drawings/make.mjs";
-import { siteBounds, toLocal, toLonLat, CAPACITY_MLD } from "./layout.mjs";
+import { siteBounds, toLocal, toLonLat, CAPACITY_MLD } from "@novatek/pack-water/layout.mjs";
 import { regionPayload, sinceYouLeft, supplyRisks, focusOf, projectPanel } from "./regionview.mjs";
 import { sceneGrid } from "./scenes.mjs";
 import { liveStats } from "./geolive.mjs";

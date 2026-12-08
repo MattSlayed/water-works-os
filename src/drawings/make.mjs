@@ -2,7 +2,7 @@
 // DXF R2000 ASCII (GA, hydraulic profile), a DEXPI 1.3 subset (PFD, P&IDs) and CSV lists. Deterministic: no PRNG.
 // Seeded disagreements a reviewer must catch: 17BBB01 on the GA only; RB-L-210 DN400 (LL) vs DN450 (PID-05);
 // instrument 15CQ13 matching no sensor; and in rev B the old washwater outlet RB-L-421X on the GA only.
-import { STRUCTURES, MACHINES, GEOREF, CAPACITY_MLD, siteBounds } from "../layout.mjs";
+import { STRUCTURES, MACHINES, GEOREF, CAPACITY_MLD, siteBounds } from "@novatek/pack-water/layout.mjs";
 
 const S = Object.fromEntries(STRUCTURES.map((s) => [s.tag, s]));
 const pad = (n) => String(n).padStart(2, "0");

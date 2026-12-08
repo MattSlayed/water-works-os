@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ZONES, STRUCTURES, MACHINES, GEOREF, PLAN, LAYOUT_SKIPPED, CAPACITY_MLD, siteBounds, toLonLat } from "../src/layout.mjs";
-import { generateWorks } from "../src/generate.mjs";
+import { ZONES, STRUCTURES, MACHINES, GEOREF, PLAN, LAYOUT_SKIPPED, CAPACITY_MLD, siteBounds, toLonLat } from "@novatek/pack-water/layout.mjs";
+import { generateWorks } from "@novatek/pack-water/generate.mjs";
 
 const zone = (id) => ZONES.find((z) => z[0] === id);
 const inside = ([x, y], [, , zx, zy, w, h]) => x >= zx && x <= zx + w && y >= zy && y <= zy + h;

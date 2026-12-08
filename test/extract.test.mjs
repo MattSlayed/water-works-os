@@ -2,8 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { extractPlant } from "../src/ingest/extract.mjs";
 import { drawingSet, INSTRUMENTS } from "../src/drawings/make.mjs";
-import { generateWorks } from "../src/generate.mjs";
-import { STRUCTURES } from "../src/layout.mjs";
+import { generateWorks } from "@novatek/pack-water/generate.mjs";
+import { STRUCTURES } from "@novatek/pack-water/layout.mjs";
 import { createOntology } from "@novatek/core/ontology.mjs";
 
 const ont = createOntology(generateWorks(7));

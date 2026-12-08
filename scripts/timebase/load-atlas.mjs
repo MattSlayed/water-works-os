@@ -1,10 +1,10 @@
 // Loads the Riverbend physical layer into Timebase Atlas (domain "riverbend") on the given branch, idempotently.
 // Usage: TIMEBASE_CLIENT_ID=WaterOS TIMEBASE_SECRET_FILE=<file> [NODE_EXTRA_CA_CERTS=<pulse-ca.pem>] node scripts/timebase/load-atlas.mjs riverbend [core|full]
 // Branch riverbend-slim always loads the slim model. The default scope, core, fits the free licence (atlas-model.mjs).
-import { generateWorks } from "../../src/generate.mjs";
+import { generateWorks } from "@novatek/pack-water/generate.mjs";
 import { createOntology } from "@novatek/core/ontology.mjs";
 import { seedPlant, currentPlantModel } from "../../src/plant.mjs";
-import { seedKg } from "../../src/kg/seed.mjs";
+import { seedKg } from "@novatek/pack-water/kg/seed.mjs";
 import { pulseToken } from "../../src/timebase/pulse.mjs";
 import { restCall } from "../../src/timebase/rest.mjs";
 import { createAtlasSync } from "../../src/timebase/atlas-sync.mjs";

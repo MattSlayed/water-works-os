@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { assignTags } from "../src/crosswalk.mjs";
+import { assignTags } from "@novatek/pack-water/crosswalk.mjs";
 import { buildCrosswalk } from "../scripts/build-crosswalk.mjs";
-import { generateWorks } from "../src/generate.mjs";
+import { generateWorks } from "@novatek/pack-water/generate.mjs";
 
 // Seven sensors: an override pair, a filter, a numbered on-site sensor, a non-bay Z05 sensor, a remote one.
 const FIX = [

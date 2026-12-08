@@ -216,7 +216,7 @@ const notFile = (d) => { if (d.verdict !== "file") throw new Error(d.verdict ===
 export const runningJobOf = (src, personId) => src.list("Execution", (e) => e.personId === personId && e.state === "running" && !woOver(src, e))
   .sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)) || String(b.id).localeCompare(String(a.id)))[0] || null;
 // A job follows the procedure version released when it starts; shared by start_execution and the sampling round.
-function openExecution(ont, wo, personId, proc, at) {
+export function openExecution(ont, wo, personId, proc, at) {
   // performance data: the person, their own supervisor and the plant's engineers (the manager sees everything); never
   // NOVATEK's forward-deployed engineer: individual usage is visible to adapters only with consent
   const audience = [...new Set([personId, ont.get(personId).supervisorId, ...ont.list("Person", (x) => x.clearance === "engineer" && x.orgId !== "ORG-NOVATEK").map((x) => x.id)].filter(Boolean))];
@@ -225,8 +225,6 @@ function openExecution(ont, wo, personId, proc, at) {
   const undoWo = setProps(ont, wo.id, { state: "in_progress" });
   return { ex, revert: () => { const st = ont.get(ex.id).state; if (st !== "running") throw new Error(`${ex.id} is ${st}`); setProps(ont, ex.id, { state: "cancelled" }); undoWo(); } };
 }
-// The lab analyst who takes raw-water samples: lab analysts work days, so the first on the roster.
-const samplerOf = (ont) => ont.list("Person", (x) => x.role === "lab_analyst").sort((a, b) => a.id.localeCompare(b.id))[0];
 
 export const LEGACY_ACTIONS = {
   // The harness's switches (agents design §4.2, §4.6): people only, engineers and above.
@@ -477,15 +475,6 @@ export const LEGACY_ACTIONS = {
     return { objects: [dv.id], revert: () => setProps(ont, dv.id, { state: "withdrawn" }) };
   }), effect: "Raises a deviation for an engineer to decide." },
   change_asset_state: { ...def("act", "propose", ["assetId", "state"], (ont, p, ctx) => ({ objects: [p.assetId], revert: setProps(ont, p.assetId, { state: p.state }) })), effect: "Changes the asset's state as shown." },
-  // A recorded request for the process controller. Nothing is written to a control system (BR-06).
-  request_setpoint_change: { ...def("act", "propose", ["targetId", "setpoint", "value"], (ont, p, ctx) => {
-    const r = create(ont, { id: nextId("SPR"), type: "SetpointRequest", targetId: p.targetId, setpoint: p.setpoint, value: p.value, unit: p.unit || null, state: "requested", at: ctx.now() });
-    return { objects: [r.id], revert: () => setProps(ont, r.id, { state: "withdrawn" }) };
-  }), effect: "Records a request for the process controller to change the setpoint; nothing is written to the control system.", approverRole: "process controller", answeredBy: ["shift supervisor", "works manager"], approverText: "a process controller, a shift supervisor or the works manager", asks: ["targetId", "setpoint", "value", "unit"] },
-  submit_compliance_pack: def("act", "human", ["framework"], (ont, p, ctx) => {
-    const s = create(ont, { id: nextId("SUB"), type: "Submission", framework: p.framework, state: "submitted", at: ctx.now() });
-    return { objects: [s.id] };
-  }, "manager"),
   // Living SOPs: an author with the c-author competence drafts the next version; the manager releases it.
   propose_procedure_version: def("act", "human", ["procedureId", "steps", "reason"], (ont, p, ctx) => {
     const today = ctx.now().slice(0, 10);
@@ -888,22 +877,6 @@ export const LEGACY_ACTIONS = {
       status: "suggested", reviewedBy: null, reviewedAt: null, sampleIds: [], zoneId: null, at: ctx.now(), note: "index, not calibrated" }, [["SEEN_IN", p.sceneId], ["IN", p.aoiId]]);
     return { objects: [d.id], revert: () => setProps(ont, d.id, { status: "withdrawn" }) };
   }),
-  propose_dose_change: { ...def("act", "propose", ["chemicalId", "change"], (ont, p, ctx) => {
-    const r = create(ont, { id: nextId("DCH"), type: "DoseChange", chemicalId: p.chemicalId, change: String(p.change), reason: p.reason ? String(p.reason) : null, detectionId: p.detectionId || null, state: "requested", at: ctx.now() }, [["FOR", p.chemicalId]]);
-    return { objects: [r.id], revert: () => setProps(ont, r.id, { state: "withdrawn" }) };
-  }), effect: "Records a dosing change for the process controller to make; nothing is written to the control system.", approverRole: "process controller", answeredBy: ["shift supervisor", "works manager"], approverText: "a process controller, a shift supervisor or the works manager", asks: ["chemicalId", "change"] },
-  start_sampling_round: { ...def("act", "propose", ["detectionId"], (ont, p, ctx) => {
-    const det = ont.get(p.detectionId), who = samplerOf(ont), point = ont.get("AST-SMP-RAW");
-    if (det.status !== "suggested") throw new Error(`${det.id} is already ${det.status}; no sampling round needed`);
-    const proc = currentProcedure(ont.list("Procedure"), point && point.template);
-    if (!who || !proc) throw new Error("no lab analyst or no released sampling procedure");
-    oneJob(ont, point); // a sampling point takes one round at a time, like any asset (review 2, M-1)
-    const wo = create(ont, { id: nextId("WO-N"), type: "WorkOrder", assetId: point.id, title: `Raw-water grab sample for ${det.id}`, kind: "sampling", priority: "P2", state: "scheduled", requested: ctx.now(), assigneeId: who.id, source: det.id }, [["TARGETS", point.id], ["ASSIGNED_TO", who.id]]);
-    const { ex, revert } = openExecution(ont, wo, who.id, proc, ctx.now());
-    const st = proc.steps[0], area = ont.get(det.aoiId);
-    const msg = ACTIONS.send_message.apply(ont, { channelId: `CHN-${who.id}`, text: `Sampling round ${wo.id}: satellite ${det.kind} suggested in the ${area ? area.name.toLowerCase() : det.aoiId} (${det.sceneId}, index not calibrated). Step 1/${proc.steps.length}: ${st.text}. Reply with the turbidity in NTU.` }, ctx);
-    return { objects: [wo.id, ex.id, ...msg.objects], audience: [...new Set([...ex.audience, actorId(ctx)])], revert: () => { revert(); setProps(ont, wo.id, { state: "cancelled" }); cancelJobs(ont, wo.id); } };
-  }, "supervisor"), effect: "Sends the lab analyst a raw-water sampling job by chat." },
   review_detection: def("act", "human", ["detectionId", "verdict"], (ont, p, ctx) => {
     const d = ont.get(p.detectionId);
     if (!["confirmed", "rejected"].includes(p.verdict)) throw new Error("verdict must be confirmed or rejected");

@@ -1,4 +1,4 @@
-// The Riverbend Design Basis, generated from the layout (src/layout.mjs) so its numbers cannot drift from the 3D scene.
+// The Riverbend Design Basis, generated from the layout (../layout.mjs) so its numbers cannot drift from the 3D scene.
 // Deterministic: scripts/make-design-basis.mjs writes data/riverbend/design-basis.md and a test pins the bytes.
 import { PLAN, STRUCTURES, CAPACITY_MLD } from "../layout.mjs";
 

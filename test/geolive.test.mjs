@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { liveStats } from "../src/geolive.mjs";
-import { generateWorks } from "../src/generate.mjs";
+import { generateWorks } from "@novatek/pack-water/generate.mjs";
 
 const fx = (name) => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url)));
 const aoi = JSON.parse(readFileSync(new URL("../packages/packs/water/data/geo/live-aoi.geojson", import.meta.url)));

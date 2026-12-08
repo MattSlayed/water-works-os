@@ -8,7 +8,7 @@ import { connectOdoo } from "../src/connectors/odoo.mjs";
 import { syncFromOdoo } from "../src/odoo-sync.mjs";
 import { createSystem } from "../src/system.mjs";
 import { safetyPack } from "../src/safety.mjs";
-import { ZONES } from "../src/layout.mjs";
+import { ZONES } from "@novatek/pack-water/layout.mjs";
 
 for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WWOS_LLM", "WWOS_LLM_PROVIDER"]) delete process.env[k];
 const srv = createOdooServer(generateOdoo());

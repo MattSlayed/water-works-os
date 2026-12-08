@@ -1,10 +1,10 @@
 // Synthetic Riverbend Water Treatment Works (BRD Appendix B). Every name, tag and number is invented.
 // generateWorks(seed) -> { objects, links, clock } — deterministic for a given seed.
 import { createHash } from "node:crypto";
-import { stepRequires, releasedOkf, staleAfter } from "./functions.mjs";
+import { stepRequires, releasedOkf, staleAfter } from "../../../src/functions.mjs"; // Plan 2: asset-health and workforce
 import { ZONES, toLonLat, CAPACITY_MLD } from "./layout.mjs";
 import { assignTags } from "./crosswalk.mjs";
-import { makeScenes } from "./scenes.mjs";
+import { makeScenes } from "../../../src/scenes.mjs"; // Plan 2: field-region
 import { REGION, REMOTE_ZONES, REMOTE_SITES, SITE_XY, PROJECTS, TRACKERS, zoneGeo, zoneAtLocal } from "./region.mjs";
 import { specFromManifest } from "@novatek/core/harness.mjs";
 import { connectorId, AGENT_SPECS } from "@novatek/core/registry.mjs"; // AGENT_SPECS is read in generateWorks, after registration
@@ -25,7 +25,7 @@ export function rng(seed) {
 const prov = (source, uri) => ({ source, source_uri: uri, source_version: "v1", extracted_at: CLOCK, confidence: 1 });
 
 // Zones: x,y,w,h in metres on the site plan. clearance = minimum viewer clearance.
-// Zones come from the physical layout (src/layout.mjs).
+// Zones come from the physical layout (layout.mjs).
 
 const STAGES = [
   ["intake", "Z01", "Raw water intake"], ["inlet", "Z02", "Inlet works"], ["coag", "Z03", "Coagulation"],

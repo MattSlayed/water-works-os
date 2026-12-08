@@ -6,7 +6,9 @@ import water from "../index.mjs";
 
 const ROOT = new URL("../../../../", import.meta.url);
 const gitGrep = (patterns, paths) => {
-  const args = ["grep", "-nE", ...patterns.flatMap((p) => ["-e", p]), "--", ...paths, ":!test/mv.test.mjs", ":!packages/packs/water/test/data.test.mjs"];
+  const args = ["grep", "-nE", ...patterns.flatMap((p) => ["-e", p]), "--", ...paths, ":!test/mv.test.mjs", ":!packages/packs/water/test/data.test.mjs",
+    // the pack's kg seeds read the pack's own data folder as ../data/; boundaries.test.mjs keeps every pack ref inside the pack
+    ":!packages/packs/water/kg/"];
   try { return execFileSync("git", args, { cwd: ROOT, encoding: "utf8" }).split("\n").filter(Boolean); } catch (e) { if (e.status === 1) return []; throw e; }
 };
 

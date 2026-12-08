@@ -1,6 +1,6 @@
 // Read models for the Region view (Region design §6, §9): capacity and supply, since-you-left, risks, focus, project panels.
-import { STAGE_CAPACITY, DESIGN_ML_D } from "./region.mjs";
-import { toLonLat } from "./layout.mjs";
+import { STAGE_CAPACITY, DESIGN_ML_D } from "@novatek/pack-water/region.mjs";
+import { toLonLat } from "@novatek/pack-water/layout.mjs";
 import { within, projectStatus, graphFrom, downstreamOf } from "./functions.mjs";
 import { pingState } from "./trackers.mjs";
 import { baseline, bandOf } from "./scenes.mjs";

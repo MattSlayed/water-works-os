@@ -2,12 +2,12 @@
 // Later tasks add their own seeders here; every step must be safe to run twice.
 import { readFileSync } from "node:fs";
 import { PLAN } from "../layout.mjs";
-import { geometryRefs, ownerResolver } from "./geometry.mjs";
+import { geometryRefs, ownerResolver } from "../../../../src/kg/geometry.mjs"; // Plan 2: drawings-to-twin
 import { chunkByHeading } from "@novatek/core/kg/chunks.mjs";
 import { designBasis } from "./design-basis.mjs";
 import { seedProjects } from "./projects-seed.mjs";
 
-const load = (f) => JSON.parse(readFileSync(new URL(`../../packages/packs/water/data/riverbend/${f}`, import.meta.url), "utf8"));
+const load = (f) => JSON.parse(readFileSync(new URL(`../data/riverbend/${f}`, import.meta.url), "utf8"));
 const prov = { source: "SYNTH-3D", source_uri: "data/riverbend/scene-meta.json", source_version: "v1", extracted_at: "2026-10-15T00:00:00Z", confidence: 1 };
 
 const docProv = { source: "SYNTH-DOC", source_uri: "data/riverbend/design-basis.md", source_version: "v1", extracted_at: "2026-10-15T00:00:00Z", confidence: 1 };

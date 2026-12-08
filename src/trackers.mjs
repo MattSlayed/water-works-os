@@ -1,8 +1,8 @@
 // Synthetic tags on vehicles and portable plant (Region design §4.3): position pings computed from routes and trip
 // schedules, every minute while moving and every five while parked. People are never tracked.
 // shortcut: pings are pure functions of (seed, tracker, minute); a real feed (AVL/GPS connector) would append to a store.
-import { ZONES, toLonLat } from "./layout.mjs";
-import { TRACKERS, zoneAtLocal } from "./region.mjs";
+import { ZONES, toLonLat } from "@novatek/pack-water/layout.mjs";
+import { TRACKERS, zoneAtLocal } from "@novatek/pack-water/region.mjs";
 import { within } from "./functions.mjs";
 
 const MIN = 60000, DAY = 1440;

@@ -1,12 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { generateWorks } from "../src/generate.mjs";
+import { generateWorks } from "@novatek/pack-water/generate.mjs";
 import { createOntology } from "@novatek/core/ontology.mjs";
-import { createTelemetry } from "../src/telemetry.mjs";
+import { createTelemetry } from "@novatek/core/telemetry.mjs";
+import water from "@novatek/pack-water";
 
 const make = (seed = 7) => {
   const ont = createOntology(generateWorks(7));
-  return createTelemetry({ ont, seed, start: "2026-10-01T00:00:00Z" });
+  return createTelemetry({ ont, seed, start: "2026-10-01T00:00:00Z", model: water.telemetry });
 };
 
 test("deterministic by seed", () => {

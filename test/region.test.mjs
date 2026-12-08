@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createSystem } from "../src/system.mjs";
-import { GEOREF, STRUCTURES, toLonLat, toLocal } from "../src/layout.mjs";
-import { REGION } from "../src/region.mjs";
+import { GEOREF, STRUCTURES, toLonLat, toLocal } from "@novatek/pack-water/layout.mjs";
+import { REGION } from "@novatek/pack-water/region.mjs";
 import { within, distanceM, nearestAlong, objectsIn } from "../src/functions.mjs";
 import { createServer } from "../src/server.mjs";
 

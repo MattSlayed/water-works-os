@@ -1,5 +1,5 @@
 // GeometryRefs: one per mesh node in riverbend.glb, linked to the graph object that owns it (Riverbend Atlas, Task 2).
-import { PLAN } from "../layout.mjs";
+import { PLAN } from "@novatek/pack-water/layout.mjs";
 import { currentPlantModel, plantId } from "../plant.mjs";
 
 const r3 = (x) => Math.round(x * 1000) / 1000;

@@ -1,13 +1,23 @@
 import { HARD_CONSTRAINTS_WATER } from "./constraints.mjs";
 import { HAZARD_COMPETENCE_WATER, TRADE_FOR, jobCompetence } from "./competence.mjs";
 import { WATER_AGENTS } from "./agents.mjs";
+import { WATER_ACTIONS } from "./actions.mjs";
+import { breakthroughRisk, storageHours } from "./functions.mjs";
+import { generateWorks } from "./generate.mjs";
+import { seedKg } from "./kg/seed.mjs";
+import { ZONES, GEOREF } from "./layout.mjs";
+import { PROFILE, keyOf, scenario } from "./telemetry.mjs";
 
 export default {
-  id: "water", version: "1.0.0", synthetic: true, provides: [], units: ["ml\/d", "ntu"],
-  site: { name: "Riverbend", title: "Riverbend water works" },
-  hardConstraints: HARD_CONSTRAINTS_WATER, hazardCompetence: HAZARD_COMPETENCE_WATER, tradeFor: TRADE_FOR, agents: WATER_AGENTS,
-  hooks: { jobCompetence },
-  dataDir: new URL("./data/", import.meta.url), drawings: new URL("./data/drawings/", import.meta.url), evalQuestions: new URL("./data/eval-questions.json", import.meta.url),
+  id: "water", version: "1.0.0", synthetic: true,
+  provides: ["processGraph", "layout", "region", "scenes", "procedures", "faultTrees", "designBasis"],
+  site: { name: "Riverbend", title: "Riverbend water works", areas: ZONES, origin: GEOREF.origin },
+  seed: generateWorks, seedKg, functions: { breakthroughRisk, storageHours },
+  tradeFor: TRADE_FOR, hazardCompetence: HAZARD_COMPETENCE_WATER, hooks: { jobCompetence },
+  hardConstraints: HARD_CONSTRAINTS_WATER,
   // who may verify an isolation (G2 review round 2), beside supervisor clearance
-  verifiers: ["shift_supervisor", "safety_officer", "reliability_engineer", "works_manager"]
+  verifiers: ["shift_supervisor", "safety_officer", "reliability_engineer", "works_manager"],
+  units: ["ml\/d", "ntu"], actions: WATER_ACTIONS, agents: WATER_AGENTS,
+  telemetry: { id: "water", profile: PROFILE, keyOf, scenario },
+  dataDir: new URL("./data/", import.meta.url), drawings: new URL("./data/drawings/", import.meta.url), evalQuestions: new URL("./data/eval-questions.json", import.meta.url)
 };

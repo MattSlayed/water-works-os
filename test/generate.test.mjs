@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { generateWorks } from "../src/generate.mjs";
+import { generateWorks } from "@novatek/pack-water/generate.mjs";
 import fs from "node:fs";
 
 const w = generateWorks(7);

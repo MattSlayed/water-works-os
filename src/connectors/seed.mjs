@@ -1,7 +1,7 @@
 // The seeded accounts history behind the synthetic connectors (plan 3b Task 1). Every name and number is invented.
 // The last 14 days hold 25 invoices the clerk filed (a duplicate, a smudged photo and one with no PO among them);
 // days 15-30 hold 13 more: 12 filed (one 6% over its PO) and one with changed bank details, queried instead.
-import { rng } from "../generate.mjs";
+import { rng } from "@novatek/pack-water/generate.mjs";
 
 export const MAILBOX = "accounts@riverbend.example";
 export const CLERK = "P-043";

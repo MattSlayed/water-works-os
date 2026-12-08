@@ -5,7 +5,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { extractPlant } from "./ingest/extract.mjs";
-import { GEOREF, ZONES } from "./layout.mjs";
+import { GEOREF, ZONES } from "@novatek/pack-water/layout.mjs";
 import { DRAWING_META } from "./drawings/make.mjs";
 import { graphFrom } from "./functions.mjs";
 

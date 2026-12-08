@@ -2,9 +2,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { assignTags, RENAMES, RETIRED } from "../src/crosswalk.mjs";
-import { generateWorks } from "../src/generate.mjs";
-import { PLAN } from "../src/layout.mjs";
+import { assignTags, RENAMES, RETIRED } from "@novatek/pack-water/crosswalk.mjs";
+import { generateWorks } from "@novatek/pack-water/generate.mjs";
+import { PLAN } from "@novatek/pack-water/layout.mjs";
 
 export function buildCrosswalk(works) {
   const tags = assignTags(works.objects.filter((o) => o.type === "Sensor"));

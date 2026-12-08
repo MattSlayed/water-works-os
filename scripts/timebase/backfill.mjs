@@ -1,8 +1,9 @@
 // Backfills every ontology sensor into the Timebase Historian dataset "Riverbend". Prints counts only.
 // Usage: TIMEBASE_CLIENT_ID=WaterOS TIMEBASE_SECRET_FILE=<file> [NODE_EXTRA_CA_CERTS=<pulse-ca.pem>] node scripts/timebase/backfill.mjs [--reset]
-import { generateWorks } from "../../src/generate.mjs";
+import { generateWorks } from "@novatek/pack-water/generate.mjs";
 import { createOntology } from "@novatek/core/ontology.mjs";
-import { createTelemetry } from "../../src/telemetry.mjs";
+import { createTelemetry } from "@novatek/core/telemetry.mjs";
+import water from "@novatek/pack-water";
 import { pulseToken } from "../../src/timebase/pulse.mjs";
 import { restCall } from "../../src/timebase/rest.mjs";
 import { historianTags } from "../../src/timebase/historian-tags.mjs";
@@ -23,7 +24,7 @@ const call = async (method, path, body) => {
 const ok = (what, r) => { if (r.status < 200 || r.status > 299) throw new Error(`${what}: HTTP ${r.status}`); return r; };
 
 const ont = createOntology(generateWorks(7));
-const tel = createTelemetry({ ont }); // the window comes from telemetry, never from this script
+const tel = createTelemetry({ ont, model: water.telemetry }); // the window comes from telemetry, never from this script
 const { start, end } = tel;
 const tags = historianTags(ont);
 

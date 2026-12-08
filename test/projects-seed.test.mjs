@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createSystem } from "../src/system.mjs";
-import { seedProjects } from "../src/kg/projects-seed.mjs";
+import { seedProjects } from "@novatek/pack-water/kg/projects-seed.mjs";
 import { atlasModel } from "../src/timebase/atlas-model.mjs";
 
 const ACTIVE = ["PRJ-CL4", "PRJ-RWM", "PRJ-RES2", "PRJ-FMR", "PRJ-INT", "PRJ-SLG", "PRJ-PS2"];

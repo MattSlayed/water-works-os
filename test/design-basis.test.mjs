@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createSystem } from "../src/system.mjs";
 import { chunkByHeading } from "@novatek/core/kg/chunks.mjs";
-import { designBasis } from "../src/kg/design-basis.mjs";
-import { seedKg } from "../src/kg/seed.mjs";
+import { designBasis } from "@novatek/pack-water/kg/design-basis.mjs";
+import { seedKg } from "@novatek/pack-water/kg/seed.mjs";
 
 const words = (n) => Array.from({ length: n }, (_, i) => `w${i}`).join(" ");
 

@@ -6,7 +6,7 @@ import { createServer } from "../src/server.mjs";
 import { parseMessage } from "../src/parse.mjs";
 import { extractPlant } from "../src/ingest/extract.mjs";
 import { drawingSet } from "../src/drawings/make.mjs";
-import { generateWorks } from "../src/generate.mjs";
+import { generateWorks } from "@novatek/pack-water/generate.mjs";
 import { createOntology } from "@novatek/core/ontology.mjs";
 import { projectPanel, supplyRisks, regionPayload } from "../src/regionview.mjs";
 

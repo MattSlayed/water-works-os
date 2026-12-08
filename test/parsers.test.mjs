@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { parseDxf } from "@novatek/core/ingest/dxf.mjs";
 import { parseDexpi } from "../src/ingest/dexpi.mjs";
 import { parseCsv } from "@novatek/core/ingest/csv.mjs";
-import { STRUCTURES, MACHINES } from "../src/layout.mjs";
+import { STRUCTURES, MACHINES } from "@novatek/pack-water/layout.mjs";
 import { LINES, INSTRUMENTS } from "../src/drawings/make.mjs";
 
 const sheet = (f) => readFileSync(new URL(`../packages/packs/water/data/drawings/${f}`, import.meta.url), "utf8");

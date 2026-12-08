@@ -2,6 +2,7 @@
 import { LEGACY_ACTIONS } from "./actions-legacy.mjs";
 import { LEGACY_AGENTS } from "./agents-legacy.mjs";
 import * as F from "./functions.mjs";
+import * as WF from "@novatek/pack-water/functions.mjs";
 import { signalsFor } from "./recommend.mjs";
 import { pastJobs } from "./brief.mjs";
 import { paramOf, closeBrokenSuggestions } from "./agent-release.mjs";
@@ -12,7 +13,8 @@ import { processEdges } from "./plant.mjs";
 
 export default {
   id: "legacy", actions: LEGACY_ACTIONS, agents: LEGACY_AGENTS,
-  functions: Object.fromEntries(Object.entries(F).filter(([, v]) => typeof v === "function")),
+  // the pack registers its own functions (breakthroughRisk, storageHours); src/functions.mjs only re-exports them
+  functions: Object.fromEntries(Object.entries(F).filter(([k, v]) => typeof v === "function" && !(k in WF))),
   // a studio agent is its statement plus its template's logic (agents design §6)
   hooks: { signalsFor, pastJobs, paramOf, safetyPack, afterResolve: closeBrokenSuggestions, processEdges, studioAgent: (hs) => (TEMPLATES[hs.template] ? { spec: manifestFromSpec(hs), logic: TEMPLATES[hs.template].run } : null) }
 };

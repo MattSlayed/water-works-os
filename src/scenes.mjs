@@ -1,8 +1,8 @@
 // Synthetic Sentinel-2 and Sentinel-1 scenes over Riverbend Dam (Region design §5): a year of statistics for baselines,
 // grids for the telemetry window, water indices that are indices — never NTU or µg/L — and the day-10 storm plume.
 // Statistics use the Planetary Computer (titiler) statistics shape, so live mode (src/geolive.mjs) shares the parser.
-import { toLocal, toLonLat } from "./layout.mjs";
-import { REGION } from "./region.mjs";
+import { toLocal, toLonLat } from "@novatek/pack-water/layout.mjs";
+import { REGION } from "@novatek/pack-water/region.mjs";
 import { within } from "./functions.mjs";
 
 const DAY = 86400000;

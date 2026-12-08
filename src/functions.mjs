@@ -1,6 +1,6 @@
 // Function tools: models and logic exposed to people and agents alike (PRD §6.4).
 // shortcut: transparent heuristics over the synthetic data; upgrade to trained models with a registry and backtests (FR-ANL-006).
-import { toLocal, toLonLat, CAPACITY_MLD } from "./layout.mjs";
+import { toLocal, toLonLat, CAPACITY_MLD } from "@novatek/pack-water/layout.mjs";
 import { HAZARD_COMPETENCE } from "@novatek/core/registry.mjs";
 import { TRADE_FOR } from "@novatek/pack-water/competence.mjs";
 
@@ -43,19 +43,8 @@ export function anomaly(values = [], threshold = 4) {
   return { z, flagged: Math.abs(z) > threshold };
 }
 
-export function breakthroughRisk({ turbidity = [], headloss = [] }, limitNtu = 1.0, samplesPerHour = 60) {
-  if (!turbidity.length) return { score: 0, hoursToLimit: null };
-  const tLast = mean(tail(turbidity)), hLast = headloss.length ? mean(tail(headloss)) : 0;
-  const score = Math.round(clamp01(0.6 * clamp01((tLast - 0.2) / 0.4) + 0.4 * clamp01((hLast - 1.8) / 0.8)) * 100) / 100;
-  const s = slope(turbidity) * samplesPerHour;
-  const hoursToLimit = s > 1e-4 ? Math.max(0, Math.round(((limitNtu - tLast) / s) * 10) / 10) : null;
-  return { score, hoursToLimit };
-}
-
-export function storageHours({ levelPct, capacityMl, demandMlPerH }) {
-  if (!demandMlPerH) return Infinity;
-  return Math.round(((levelPct / 100) * capacityMl / demandMlPerH) * 10) / 10;
-}
+// The pack's filter and storage models, kept importable from here for assess, evals and the legacy agents.
+export { breakthroughRisk, storageHours } from "@novatek/pack-water/functions.mjs";
 
 export function consequence({ redundancy = 0, storageHours: h = 24, compliance = false }) {
   const r = redundancy <= 0 ? 1 : redundancy === 1 ? 0.5 : 0.1;

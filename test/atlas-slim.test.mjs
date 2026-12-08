@@ -1,10 +1,10 @@
 // The slim Atlas model fits the unlicensed Instances limit and still holds the whole flow graph between structures.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { generateWorks } from "../src/generate.mjs";
+import { generateWorks } from "@novatek/pack-water/generate.mjs";
 import { createOntology } from "@novatek/core/ontology.mjs";
 import { seedPlant } from "../src/plant.mjs";
-import { seedKg } from "../src/kg/seed.mjs";
+import { seedKg } from "@novatek/pack-water/kg/seed.mjs";
 import { atlasModel, slimModel } from "../src/timebase/atlas-model.mjs";
 
 test("slim model: small enough for the 500 limit, only structures and feeds, every edge end kept", () => {

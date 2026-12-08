@@ -1,15 +1,13 @@
 // Wires the works together: ontology, telemetry, audit, actions, agents.
-import "./register.mjs";
-import { generateWorks } from "./generate.mjs";
+import { PACK } from "./register.mjs";
 import { createOntology } from "@novatek/core/ontology.mjs";
-import { createTelemetry } from "./telemetry.mjs";
+import { createTelemetry } from "@novatek/core/telemetry.mjs";
 import { createAudit } from "@novatek/core/audit.mjs";
 import { createActionService, actionIds } from "./actions.mjs";
 import { createRuntime, debriefClosed } from "./agents.mjs";
 import { createCopilot } from "./copilot.mjs";
 import { createChannels, channelIds } from "./channels.mjs";
 import { seedPlant, createPlantService } from "./plant.mjs";
-import { seedKg } from "./kg/seed.mjs";
 import { seedContextPack } from "./context-pack.mjs";
 import { createTrackers } from "./trackers.mjs";
 import { createConnectors } from "./connectors/index.mjs";
@@ -28,10 +26,12 @@ import { keepRollupsFresh } from "./rollup.mjs";
 // The start-of-shift events at the end are already in it, so they run only on a fresh start.
 // media: where capture bytes are kept (src/media.mjs); perceive: perception.mjs's, a test passes its own.
 // embedder: what the semantic index embeds with (src/kg/embed.mjs: WWOS_EMBED_URL, else the word hash).
-export function createSystem({ seed = 7, state = null, media = createMediaStore(), perceive = geminiPerceive, embedder = createEmbedder() } = {}) {
-  const ont = createOntology(generateWorks(seed));
+// pack: v1 runs exactly one pack per instance, the one src/register.mjs loaded.
+export function createSystem({ pack = PACK, seed = 7, state = null, media = createMediaStore(), perceive = geminiPerceive, embedder = createEmbedder() } = {}) {
+  if (pack !== PACK) throw new Error(`createSystem: pack ${pack?.id} is not the loaded pack ${PACK.id} (one pack per instance)`);
+  const ont = createOntology(pack.seed(seed));
   seedPlant(ont);
-  seedKg(ont);
+  pack.seedKg(ont);
   const changes = trackChanges(ont);
   if (state) { overlay(ont, state.ont, changes); actionIds.reserve(state.ids.actions); channelIds.reserve(state.ids.channels); }
   const index = createIndex({ ont, embedder }); // embeds on the first search, then only what changed
@@ -40,7 +40,7 @@ export function createSystem({ seed = 7, state = null, media = createMediaStore(
   ensureSiteAgentRelease(ont, "2026-10-01T00:00:00Z");
   migrateAskSpec(ont); // the Site Agent replaced Ask (floor story design §1)
   if (!ont.get("CTX-v1")) seedContextPack(ont); // tracked, so it is saved with the hash it was released with
-  const tel = createTelemetry({ ont, seed, start: "2026-10-01T00:00:00Z", startCursorMin: state?.cursor });
+  const tel = createTelemetry({ ont, seed, start: "2026-10-01T00:00:00Z", startCursorMin: state?.cursor, model: pack.telemetry });
   const trackers = createTrackers({ ont, seed, start: "2026-10-01T00:00:00Z", minutes: 14 * 24 * 60 });
   const audit = createAudit(state?.audit);
   const connectors = createConnectors({ seed, nowIso: tel.now, ont });
@@ -53,7 +53,7 @@ export function createSystem({ seed = 7, state = null, media = createMediaStore(
   const channels = createChannels({ ont, tel, actions, runtime, copilot, audit, sense: (md) => perceiveMedia({ media, spend, perceive }, md) });
   const plant = createPlantService({ ont, tel, actions, audit });
   // historian: the Timebase Historian MCP client, set by kgToolsFor when hybrid or atlas mode connects one
-  if (state) return { seed, ont, changes, tel, trackers, connectors, audit, actions, runtime, copilot, channels, plant, spend, media, perceive, index, historian: null };
+  if (state) return { pack, seed, ont, changes, tel, trackers, connectors, audit, actions, runtime, copilot, channels, plant, spend, media, perceive, index, historian: null };
   // the clerk photographed a paper invoice at the stores counter and sent it on the works chat (plan 3b Task 1)
   const cp = connectors.chatPhoto;
   ont.upsert({ id: "MSG-CHAT-PHOTO", type: "Message", channelId: cp.channelId, direction: "in", from: "P-043", at: cp.at, text: "Invoice from the stores counter, photo attached", media: [cp.attachmentId], audience: ont.get(cp.channelId).audience,
@@ -63,5 +63,5 @@ export function createSystem({ seed = 7, state = null, media = createMediaStore(
   actions.invoke({ action: "raise_issue", params: { title: "Liner seam test failed on panel 14: re-weld before the cure", projectId: "PRJ-RES2" }, actor: { kind: "person", id: "P-004", clearance: ont.get("P-004").clearance } });
   // scenes already processed when the shift starts have been through Geo Watch (Region design §5.4)
   runtime.run("Geo Watch", { actingUser: { id: "SYSTEM", kind: "person", clearance: "manager", role: "system" }, trigger: { kind: "event", on: "Scene ingested" }, chain: false });
-  return { seed, ont, changes, tel, trackers, connectors, audit, actions, runtime, copilot, channels, plant, spend, media, perceive, index, historian: null };
+  return { pack, seed, ont, changes, tel, trackers, connectors, audit, actions, runtime, copilot, channels, plant, spend, media, perceive, index, historian: null };
 }

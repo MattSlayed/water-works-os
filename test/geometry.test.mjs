@@ -4,10 +4,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createSystem } from "../src/system.mjs";
 import { createOntology } from "@novatek/core/ontology.mjs";
-import { generateWorks } from "../src/generate.mjs";
+import { generateWorks } from "@novatek/pack-water/generate.mjs";
 import { seedPlant } from "../src/plant.mjs";
 import { geometryRefs } from "../src/kg/geometry.mjs";
-import { seedKg } from "../src/kg/seed.mjs";
+import { seedKg } from "@novatek/pack-water/kg/seed.mjs";
 
 const load = (f) => JSON.parse(readFileSync(new URL(`../packages/packs/water/data/riverbend/${f}`, import.meta.url), "utf8"));
 const scene = load("scene-meta.json"), contract = load("contract.json");

@@ -1,7 +1,7 @@
 // Root cause (agents design §5): deterministic, over the released plant model's process graph, the region's raw-water
 // inputs and the telemetry history. Claude never decides a cause; at most it words the summary.
 import { graphFrom, upstreamOf, processPaths, travelWindow, onsetMinute } from "./functions.mjs";
-import { CAPACITY_MLD } from "./layout.mjs";
+import { CAPACITY_MLD } from "@novatek/pack-water/layout.mjs";
 
 const DAY = 1440;
 // shortcut: a fixed 78 h of history before the symptom's alert (or `at`); an older symptom needs `at`

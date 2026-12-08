@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ZONES, STRUCTURES } from "../src/layout.mjs";
+import { ZONES, STRUCTURES } from "@novatek/pack-water/layout.mjs";
 import { terraces } from "../web/terraces.js";
 
 const zones = ZONES.map(([id, , x, y, w, h]) => ({ id, rect: [x, y, w, h] }));

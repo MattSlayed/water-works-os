@@ -1,5 +1,6 @@
 // The water agents (platform design §6.4): Process Watch, Shift Cover and Drop Pack, with their logic.
-import { breakthroughRisk, isAnalyser } from "../../../src/functions.mjs"; // Plan 2: asset-health; Task 10 moves breakthroughRisk
+import { breakthroughRisk } from "./functions.mjs";
+import { isAnalyser } from "../../../src/functions.mjs"; // Plan 2: asset-health and workforce
 
 const v = (s) => ({ version: "1.0.0", owner: "P-002", ...s }); // P-002, a reliability engineer, owns the default agents (agents design §4.1)
 const SPECS = [
