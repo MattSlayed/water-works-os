@@ -17,9 +17,13 @@ after(() => rmSync(tmp, { recursive: true, force: true }));
 const bashPath = (p) => process.platform === "win32" ? p.replace(/\\/g, "/").replace(/^([A-Za-z]):/, (_, d) => `/${d.toLowerCase()}`) : p;
 let n = 0;
 const tmpFile = (text) => { const f = path.join(tmp, `${++n}`); writeFileSync(f, text); return bashPath(f); };
-// The committed env file with some values changed. The client file path is set per test, never taken from this machine.
-const envWith = (vals) => tmpFile(Object.entries({ PROJECT: "novatek-wateros-prod", IAP_OAUTH_CLIENT_FILE: "", ...vals }).reduce((t, [k, v]) => t.replace(new RegExp(`^${k}=.*$`, "m"), `${k}=${v}`),
-  readFileSync(path.join(root, "deploy/gcp/front-door.env"), "utf8")));
+// The example env with every value pinned to a fake, so the test never reads this machine's live settings, people or accounts.
+// The client file path is set per test.
+const FAKE = { PROJECT: "novatek-wateros-prod", REGION: "africa-south1", SERVICE: "water-works-os", BILLING_ACCOUNT: "000000-000000-000000", BUDGET_USD: "25", BUDGET_CURRENCY: "USD",
+  ALERT_EMAIL: "alerts@example.com", IAP_USERS: "ops@example.com,dev@example.com", LLM_PROVIDER: "anthropic", ANTHROPIC_SECRET: "anthropic-api-key", VERTEX_REGION: "global",
+  LLM_MODEL: "claude-opus-5-5", SERVICE_ACCOUNT_NAME: "wateros-run", STATE_BUCKET: "", IAP_OAUTH_CLIENT_FILE: "" };
+const envWith = (vals) => tmpFile(Object.entries({ ...FAKE, ...vals }).reduce((t, [k, v]) => t.replace(new RegExp(`^${k}=.*$`, "m"), `${k}=${v}`),
+  readFileSync(path.join(root, "deploy/gcp/front-door.env.example"), "utf8")));
 
 // This project has no organisation, so IAP needs the custom OAuth client; the fixture holds a sentinel secret.
 // The Anthropic key comes from the caller's environment: a sentinel here, never a real key from the test runner's shell.
@@ -41,10 +45,10 @@ test("dry run prints the whole front-door plan and runs nothing", { skip }, () =
   assert.match(out, /--memory 1Gi --cpu 1 --min-instances 0 --max-instances 1/);
   assert.match(out, /WWOS_LLM_MODEL=claude-opus-5-5/);
   assert.match(out, /WWOS_IAP_AUDIENCE=\/projects\/628717288701\/locations\/africa-south1\/services\/water-works-os/);
-  assert.match(out, /WWOS_OPERATORS=matthewkoeberg13@gmail\.com=\*,matthew@novatekllc\.co\.za=\*/);
+  assert.match(out, /WWOS_OPERATORS=ops@example\.com=\*,dev@example\.com=\*/);
 
   // Flag spellings as `gcloud <cmd> --help` shows them (gcloud 581).
-  for (const u of ["matthewkoeberg13@gmail.com", "matthew@novatekllc.co.za"]) {
+  for (const u of ["ops@example.com", "dev@example.com"]) {
     const re = new RegExp(`gcloud iap web add-iam-policy-binding .*--resource-type=cloud-run .*--service=water-works-os .*--region=africa-south1 .*--member=user:${u.replace(/\./g, "\\.")} .*--role=roles/iap\\.httpsResourceAccessor`);
     assert.equal(count(out, new RegExp(re.source, "g")), 1, u);
   }
@@ -54,7 +58,7 @@ test("dry run prints the whole front-door plan and runs nothing", { skip }, () =
   assert.match(out, /gcloud billing budgets create .*--budget-amount=25USD/);
   for (const p of ["0.5", "0.9", "1.0"]) assert.match(out, new RegExp(`--threshold-rule=percent=${p}\\s`));
   assert.equal(count(out, /--threshold-rule=/g), 3);
-  assert.match(out, /--billing-account=01B233-16D37B-41FAFF/);
+  assert.match(out, /--billing-account=000000-000000-000000/);
   assert.match(out, /--display-name=novatek-wateros-prod-water-works-os-budget /);
   assert.match(out, /budgets list .*--filter=displayName=novatek-wateros-prod-water-works-os-budget /);
 
