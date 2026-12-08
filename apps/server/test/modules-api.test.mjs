@@ -29,3 +29,23 @@ test("a module's route mounts under /api/m/<id>, and answers 404 once it is gone
   assert.equal(gone.status, 404);
   assert.deepEqual(await gone.json(), { error: "the echo module is not loaded" });
 });
+
+test("a schedule that throws or rejects is logged, and the server keeps serving through start and a plant day", async () => {
+  const noisy = { id: "noisy", version: "1.0.0", core: "^0.1.0", name: "Noisy", painPoint: "a test", requires: [], needs: [], schedules: [
+    { id: "throws", every: "plant-day", atStart: true, run: () => { throw new Error("boom"); } },
+    { id: "rejects", every: "plant-day", atStart: true, run: async () => { throw new Error("nope"); } }] };
+  assert.deepEqual(loadModules([noisy], { pack: { provides: [] } }).loaded, ["noisy"]);
+  const logged = [], error = console.error;
+  console.error = (...a) => logged.push(a.join(" "));
+  try {
+    const srv = createServer(sys); servers.push(srv);
+    await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+    assert.equal((await get(`${base}/api/modules`)).status, 200);
+    srv.tick(24 * 60); // crosses a plant day
+    await new Promise((r) => setImmediate(r));
+    assert.equal((await get(`${base}/api/modules`)).status, 200);
+    const mine = logged.filter((l) => l.startsWith("[modules] noisy"));
+    assert.deepEqual(mine, ["[modules] noisy schedule throws: boom", "[modules] noisy schedule rejects: nope", "[modules] noisy schedule throws: boom", "[modules] noisy schedule rejects: nope"]);
+  } finally { console.error = error; }
+});

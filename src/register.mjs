@@ -6,6 +6,6 @@ import water from "@novatek/pack-water";
 import legacy from "./legacy-extension.mjs";
 
 loadExtensions([coreBaseOps, water]);
-export const MODULES = loadModules([], { pack: water });
+export const MODULE_LOAD = loadModules([], { pack: water });
 loadExtensions([legacy]);
 export const PACK = water;

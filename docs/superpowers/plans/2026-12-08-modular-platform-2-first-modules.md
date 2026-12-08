@@ -180,7 +180,7 @@
 - Route key `"<module> <METHOD> <path>"`; schedule key `"<module> <id>"`.
 - Server: `viaModule(module, method, path)` returns a route handler that finds the module's entry in `ROUTES` at request time and calls it, or throws 404 `the <module> module is not loaded`; Tasks 10–11 use it for the old paths.
 - Server: `GET /api/modules` → `[{ id, name, painPoint, version, status, reason }]` for any signed-in viewer; module routes at `/api/m/<id><path>` (`:name` segments become `params`); schedules run once at `createServer` when `atStart`, and on each plant-day change in `tick`.
-- `src/register.mjs`: `loadExtensions([coreBaseOps, water]); export const MODULES = loadModules([], { pack: water }); loadExtensions([legacy]); export const PACK = water;` (Tasks 10–11 fill the list).
+- `src/register.mjs`: `loadExtensions([coreBaseOps, water]); export const MODULE_LOAD = loadModules([], { pack: water }); loadExtensions([legacy]); export const PACK = water;` (Tasks 10–11 fill the list).
 
 - [ ] **Step 1: Write the failing tests** in `packages/core/test/modules.test.mjs` (each test in a child process, the pattern of `core-alone.test.mjs:10-23`, because registries are process-wide):
   - `satisfies`: `^0.1.0` takes `0.1.0` and `0.1.9`, refuses `0.2.0` and `1.0.0`; `^1.2.0` takes `1.9.0`, refuses `2.0.0` and `1.1.9`; `>=1.0.0` is refused.

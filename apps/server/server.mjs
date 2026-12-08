@@ -1069,8 +1069,13 @@ ${q.trim()}`, out); }
   const recommendAll = () => { for (const p of ont.list("Person")) runtime.run("Recommender", { actingUser: { id: p.id, kind: "person", clearance: p.clearance, role: p.role }, chain: false, audience: [p.id], trigger: { kind: "schedule" } }); };
   recommendAll();
   triageSpecs();
-  // module schedules: once now when atStart, then each plant day; one that throws is logged, not fatal (spec §6.10)
-  const runSchedules = (due) => { for (const s of SCHEDULES) if (due(s)) try { s.run(sys); } catch (e) { console.error(`[modules] ${s.module} schedule ${s.id}: ${e.message}`); } };
+  // module schedules: once now when atStart, then each plant day; one that throws or rejects is logged, not fatal (spec §6.10)
+  const runSchedules = (due) => {
+    for (const s of SCHEDULES) if (due(s)) {
+      const log = (e) => console.error(`[modules] ${s.module} schedule ${s.id}: ${e?.message ?? e}`);
+      try { Promise.resolve(s.run(sys)).catch(log); } catch (e) { log(e); } // a synchronous run still runs now
+    }
+  };
   runSchedules((s) => s.atStart);
   // a scene is processed 3 h after acquisition; Geo Watch runs when one becomes due (Region design §5.4)
   const dueScenes = () => ont.list("Scene", (s) => s.inWindow && Date.parse(s.acquiredAt) + 3 * 3600000 <= Date.parse(tel.now())).length;

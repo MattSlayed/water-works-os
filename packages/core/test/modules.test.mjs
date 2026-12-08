@@ -65,6 +65,16 @@ test("requires orders the load and a cycle fails both", () => {
   assert.deepEqual(o.failed, [{ id: "x", reason: "requires y, which did not load (cycle)" }, { id: "y", reason: "requires x, which did not load (cycle)" }]);
 });
 
+test("a module refused for its shape is shown as failed, unless its id is taken", () => {
+  const o = child(`const { painPoint, ...noPain } = toys.a;
+    const r = loadModules([toys.good, { ...toys.good, painPoint: 1 }, noPain], { pack: toys.pack });
+    console.log(JSON.stringify({ r, a: MODULES.get("a") && { status: MODULES.get("a").status, reason: MODULES.get("a").reason }, good: MODULES.get("good").status }));`);
+  assert.deepEqual(o.r.loaded, ["good"]);
+  assert.deepEqual(o.a, { status: "failed", reason: "painPoint must be a string" });
+  // the refused second "good" never overwrites the first
+  assert.equal(o.good, "loaded");
+});
+
 test("duplicate ids fail the second", () => {
   const o = child(`const r = loadModules([toys.good, toys.goodAgain], { pack: toys.pack }); console.log(JSON.stringify({ r, status: MODULES.get("good").status }));`);
   assert.deepEqual(o.r, { loaded: ["good"], failed: [{ id: "good", reason: "good is listed twice" }] });

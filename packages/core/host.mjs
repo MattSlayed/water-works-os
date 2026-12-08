@@ -78,8 +78,10 @@ export function loadModules(mods, { pack, coreVersion = CORE_VERSION } = {}) {
   };
   for (const m of mods) {
     const bad = shapeOf(m), missing = bad ? null : m.needs.find((n) => !(pack?.provides || []).includes(n));
-    if (bad) fail(m, bad, false);
-    else if (ready.has(m.id) || MODULES.has(m.id)) fail(m, `${m.id} is listed twice`, false);
+    const taken = ready.has(m?.id) || MODULES.has(m?.id);
+    // a refused module shows on the console under its id, unless another entry already holds that id
+    if (bad) fail(m, bad, typeof m?.id === "string" && !taken);
+    else if (taken) fail(m, `${m.id} is listed twice`, false);
     else if (!satisfies(m.core, coreVersion)) fail(m, `core ${m.core} does not match ${coreVersion}`);
     else if (missing) fail(m, `needs ${missing}, which the pack does not provide`);
     else ready.set(m.id, m);
