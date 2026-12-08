@@ -1,7 +1,13 @@
 // Plan 4 Task 3: the pure triage functions (job brief design §5).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { tokens, matchAssets, readValue, authorityOf, rank, decide } from "../src/specs.mjs";
+import { tokens, matchAssets, readValue as read, authorityOf as authority, rank, decide } from "../specs.mjs";
+
+// the module holds no tables of its own: these stand in for a pack's
+const T = { measures: { delivery: { exact: ["delivery", "delivering"], synonyms: ["run at", "run", "output"], units: ["L/h", "mL/min"] } }, units: { "L/h": ["L/h", 1], "mL/min": ["L/h", 0.06], bar: ["bar", 1] } };
+const readValue = (text, opts) => read(text, { ...T, ...opts });
+const SITE = { managerRole: "works_manager", mailOf: (p) => `${p.name.toLowerCase().split(/\s+/).join(".")}@riverbend.example` };
+const authorityOf = (source, people) => authority(source, people, SITE);
 
 const A = [{ id: "A1", positionTag: "DP-1", kks: "13QCA10AP001", name: "Coagulant dosing pump 1" }, { id: "A2", positionTag: "DP-2", kks: "13QCA10AP002", name: "Coagulant dosing pump 2" }];
 const pick = (r) => ({ lo: r.lo, hi: r.hi, target: r.target, unit: r.unit, grade: r.grade, condition: r.condition });

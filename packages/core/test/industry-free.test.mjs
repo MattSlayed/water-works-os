@@ -43,3 +43,11 @@ test("the core carries no water word", () => {
     .flatMap((f) => scan(fs.readFileSync(path.join(ROOT, f), "utf8")).map((h) => `${f}:${h.line}: ${h.term}`));
   assert.deepEqual(hits, []);
 });
+
+// a module runs on any pack (platform design §6.5): its own source names no water fact; its tests may
+test("modules carry no water word", () => {
+  const hits = walkFiles(ROOT, "packages/modules")
+    .filter((f) => !/^packages\/modules\/[^/]+\/test\//.test(f))
+    .flatMap((f) => scan(fs.readFileSync(path.join(ROOT, f), "utf8")).map((h) => `${f}:${h.line}: ${h.term}`));
+  assert.deepEqual(hits, []);
+});

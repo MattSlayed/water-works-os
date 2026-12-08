@@ -2,6 +2,11 @@
 // coagulant dose sheet. Fixed values, no seeded draws, so nothing in the accounts history moves.
 export const WORKS_MAILBOX = "works@riverbend.example";
 export const DOSE_SHEET = "Coagulant dose calc!A1:F20";
+// a person's works mail address: first.last@riverbend.example
+export const mailOf = (p) => `${p.name.toLowerCase().split(/\s+/).join(".")}@riverbend.example`;
+// what the Specs module reads in these sources: unit -> [canonical unit, factor], and each measure's words and units
+export const UNITS = { "L/h": ["L/h", 1], "mL/min": ["L/h", 0.06], mm: ["mm", 1], bar: ["bar", 1], NTU: ["NTU", 1], h: ["h", 1], "%": ["%", 1] };
+export const MEASURES = { delivery: { exact: ["delivery", "delivering"], synonyms: ["run at", "run", "dose rate", "output"], units: ["L/h", "mL/min"] } };
 
 const att = (id, name, contentType, quality, createdDateTime, lines) => ({ id, name, contentType, size: 120000, quality, createdDateTime, textLayer: lines.join("\n") });
 const ATTS = [

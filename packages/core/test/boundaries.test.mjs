@@ -12,6 +12,8 @@ const files = walkFiles(ROOT, "packages");
 const inCore = files.filter((f) => f.startsWith(`${CORE}/`) && !f.startsWith(`${CORE}/test/`));
 const inPacks = files.filter((f) => /^packages\/packs\/[^/]+\//.test(f) && !/^packages\/packs\/[^/]+\/test\//.test(f));
 const packDir = (f) => f.match(/^packages\/packs\/[^/]+/)[0];
+const inModules = files.filter((f) => /^packages\/modules\/[^/]+\//.test(f) && !/^packages\/modules\/[^/]+\/test\//.test(f));
+const moduleDir = (f) => f.match(/^packages\/modules\/[^/]+/)[0];
 const inside = (p, dir) => p === dir || p.startsWith(`${dir}/`);
 const external = (spec) => spec.startsWith("node:") || spec.startsWith("@anthropic-ai/") || spec === "@huggingface/transformers";
 
@@ -29,6 +31,10 @@ export const coreBad = (i) => !(rel(i) ? inside(i.resolved, CORE) : external(i.s
 export const packBad = (f, i) => !(rel(i)
   ? inside(i.resolved, packDir(f))
   : i.spec.startsWith("node:") || i.spec === "@novatek/core" || i.spec.startsWith("@novatek/core/"));
+// a module imports only its own folder, node: and core: never another module, a pack or src (platform design §6.11)
+export const moduleBad = (f, i) => !(rel(i)
+  ? inside(i.resolved, moduleDir(f))
+  : i.spec.startsWith("node:") || i.spec === "@novatek/core" || i.spec.startsWith("@novatek/core/"));
 
 test("core imports only core, node: and the optional SDKs", () => {
   const bad = inCore.flatMap((f) => importsOf(f, ROOT).filter(coreBad).map((i) => `${f}: ${i.spec}`));
@@ -38,6 +44,20 @@ test("core imports only core, node: and the optional SDKs", () => {
 test("packs import nothing outside their folder and core", () => {
   const bad = inPacks.flatMap((f) => importsOf(f, ROOT).filter((i) => packBad(f, i)).map((i) => `${f}: ${i.spec}`));
   assert.deepEqual(bad, []);
+});
+
+test("modules import nothing outside their folder and core", () => {
+  const bad = inModules.flatMap((f) => importsOf(f, ROOT).filter((i) => moduleBad(f, i)).map((i) => `${f}: ${i.spec}`));
+  assert.deepEqual(bad, []);
+});
+
+test("the module rule flags another module, a pack and src, and lets its own folder and core through", () => {
+  const f = "packages/modules/a/x.mjs";
+  assert.ok(moduleBad(f, { spec: "../other/x.mjs", resolved: "packages/modules/other/x.mjs" }));
+  assert.ok(moduleBad(f, { spec: "@novatek/pack-water", resolved: "packages/packs/water/index.mjs" }));
+  assert.ok(moduleBad(f, { spec: "../../../src/x.mjs", resolved: "src/x.mjs" }));
+  assert.ok(!moduleBad(f, { spec: "./y.mjs", resolved: "packages/modules/a/y.mjs" }));
+  assert.ok(!moduleBad(f, { spec: "@novatek/core/registry.mjs", resolved: "packages/core/registry.mjs" }));
 });
 
 test("the import rules flag a core reach into src, a pack reaching another pack, and a pack reaching src", () => {
@@ -55,6 +75,7 @@ test("no url or path reference leaves its package", () => {
   const bad = [
     ...inCore.flatMap((f) => escapes(f, fs.readFileSync(path.join(ROOT, f), "utf8"), CORE)),
     ...inPacks.flatMap((f) => escapes(f, fs.readFileSync(path.join(ROOT, f), "utf8"), packDir(f))),
+    ...inModules.flatMap((f) => escapes(f, fs.readFileSync(path.join(ROOT, f), "utf8"), moduleDir(f))),
   ];
   assert.deepEqual(bad, []);
 });

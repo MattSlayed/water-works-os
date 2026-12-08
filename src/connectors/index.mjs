@@ -4,7 +4,7 @@
 // touches the network.
 // shortcut: in-memory stores; a real tenant swaps each store for its API client behind the same functions.
 import { seedAccounts } from "./seed.mjs";
-import { seedEngineering, WORKS_MAILBOX } from "./engineering.mjs";
+import { seedEngineering, WORKS_MAILBOX } from "@novatek/pack-water/connectors/engineering.mjs";
 
 export const CONNECTOR_KINDS = ["m365.mail", "m365.files", "m365.teams", "google.mail", "google.drive", "google.sheets", "erp", "cmms"];
 const copy = (x) => structuredClone(x);

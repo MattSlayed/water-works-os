@@ -9,9 +9,7 @@ import { PACK } from "../../src/register.mjs";
 import { loadState, saveState } from "../../src/state.mjs";
 import { dropPackEvidence, approverRole, RUN_SCOPE } from "../../src/agents.mjs";
 import { SETTINGS, adaptFor } from "../../src/agent-release.mjs";
-import { catalogueAllows } from "../../src/actions.mjs";
-import { jobBrief, correctionsFor, specsWithLatest, pastJobs, noteScopeText, roleOf } from "../../src/brief.mjs";
-import { WORKS_MAILBOX } from "../../src/connectors/engineering.mjs";
+import { jobBrief, correctionsFor, pastJobs, noteScopeText, roleOf } from "../../src/brief.mjs";
 import { runEvals } from "../../src/evals.mjs";
 import { rank, CLEARANCES } from "@novatek/core/ontology.mjs";
 import { aboutIds, applyOp, freeSpot, neededLevel } from "../../src/boards.mjs";
@@ -295,39 +293,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     };
   }
 
-  // May this viewer read a source's own text? Mail, files and sheets by IT's catalogue for their role; a chat message
-  // or a document by whether they can see it. Anyone who can see a spec sees its citations (job brief design §4.2).
-  const readsSource = (v, src) => {
-    if (!src) return false;
-    if (["m365.mail", "m365.files", "google.sheets"].includes(src.kind)) return catalogueAllows(ont, { kind: src.kind, op: "read", role: (ont.get(v.id) || {}).role }).ok;
-    return !!ont.view(v).get(src.id);
-  };
-  // a candidate stores a citation only; its line is read from the source when someone allowed to read it asks
-  const sourceText = (src) => {
-    const c = sys.connectors;
-    if (!src || !c) return null;
-    if (src.kind === "m365.mail") { const m = c.m365.mail.list(WORKS_MAILBOX).find((x) => x.id === src.id); return m ? String((m.body || {}).content || "").split(/\n/)[src.lineNo || 0] || null : null; }
-    if (src.kind === "m365.files") { const a = c.attachment(src.id); return a && a.textLayer ? a.textLayer.split("\n")[src.lineNo || 0] || null : null; }
-    if (src.kind === "google.sheets") { const [range, row] = String(src.id).split("#"); const r = (c.google.sheets.values(range).values || [])[Number(row) - 1]; return r ? r.join(" · ") : null; }
-    if (src.kind === "chat") { const m = ont.get(src.id); return m ? m.text : null; }
-    return null;
-  };
-  const cite = (v, c) => ({ id: c.id, sourceId: c.source.id, title: c.source.title, kind: c.source.kind, at: c.source.at, authorId: c.source.authorId, authority: c.authority, grade: c.grade, verdict: c.verdict, reason: c.reason,
-    lo: c.lo, hi: c.hi, target: c.target, unit: c.unit, text: readsSource(v, c.source) ? sourceText(c.source) : null });
   const withInherited = (cors, projectId) => cors.map((c) => ({ ...c, inheritedFrom: c.fromId && c.fromId !== projectId && (ont.get(c.fromId) || {}).type === "Project" ? c.fromId : null }));
-  function specsPayload(v, assetId) {
-    const view = ont.view(v), asset = view.get(assetId);
-    if (!asset) throw new HttpError(404, "not found");
-    const specs = specsWithLatest(view, assetId).map((sp) => {
-      const p = ont.list("Proposal", (x) => x.action === "update_spec" && x.state === "open" && x.params.specId === sp.id).sort((a, b) => String(b.created).localeCompare(String(a.created)))[0];
-      const c = p && ont.get(p.params.candidateId);
-      return { ...sp, pending: p ? { proposalId: p.id, lo: p.params.lo, hi: p.params.hi, target: p.params.target, why: p.params.why, flag: p.params.flag || null,
-          sourceTitle: c ? c.source.title : null, at: c ? c.source.at : null, text: c && readsSource(v, c.source) ? sourceText(c.source) : null } : null,
-        sources: ont.list("SpecCandidate", (x) => x.specId === sp.id && x.verdict === "supports" && !(sp.sourceRefs || []).some((r) => r.id === x.source.id)).map((x) => cite(v, x)) };
-    });
-    const open = view.list("WorkOrder", (w) => w.assetId === assetId && !["closed", "cancelled"].includes(w.state)).sort((a, b) => String(b.planned).localeCompare(String(a.planned)))[0];
-    return { asset: { id: asset.id, positionTag: asset.positionTag, template: asset.template || null }, specs, corrections: withInherited(correctionsFor(view, asset), null), candidates: view.list("SpecCandidate", (x) => x.subject === assetId).map((x) => cite(v, x)), workOrderId: open ? open.id : null };
-  }
 
   function mapPayload(v) {
     const view = ont.view(v);
@@ -782,7 +748,9 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       try { return replay(sys, b.spec); } catch (e) { throw new HttpError(403, e.message); }
     }],
     // IT's catalogue: IT administrators edit it (through the action route); the works manager reads it
-    ["GET", /^\/api\/assets\/([^/]+)\/specs$/, (v, m) => specsPayload(v, decodeURIComponent(m[1]))],
+    // the Specs module's routes at their old paths, so the console is unchanged
+    ["GET", /^\/api\/assets\/([^/]+)\/specs$/, viaModule("specs", "GET", "/assets/:id")],
+    ["POST", /^\/api\/assets\/([^/]+)\/recheck-specs$/, viaModule("specs", "POST", "/assets/:id/recheck")],
     // the chips and the procedure card (Phase B rulings 8–9): the asset_context tool itself, so it is read at the caller's
     // view (or ?level) and scrubbed as the agents get it: no person's name or id, not even a brief line's spec confirmer
     ["GET", /^\/api\/assets\/([^/]+)\/context$/, async (v, m) => {
@@ -797,12 +765,6 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       const view = ont.view(v), id = decodeURIComponent(m[1]), b = jobBrief(view, id, { now: tel.now(), jobs: pastJobs(ont, view, view.get(id)?.assetId) });
       if (!b) throw new HttpError(404, "not found");
       return { lines: b.lines, full: b.full };
-    }],
-    ["POST", /^\/api\/assets\/([^/]+)\/recheck-specs$/, (v, m) => {
-      const id = decodeURIComponent(m[1]);
-      if (!ont.view(v).get(id)) throw new HttpError(404, "not found");
-      const r = triageSpecs({ assetId: id }, v.id); // runs as the site manager; the trigger names who asked
-      return { runId: r && r.id, proposals: ont.list("Proposal", (p) => p.action === "update_spec" && p.state === "open" && p.params.assetId === id).map((p) => p.id) };
     }],
     ["GET", /^\/api\/catalogue$/, (v) => {
       const me = ont.get(v.id);
@@ -1061,14 +1023,8 @@ ${q.trim()}`, out); }
   // (it posts the weekly status from Friday 15:00), Procedure Steward each plant day (it notifies once a week).
   let since = 0, hour = tel.now().slice(0, 13), day = tel.now().slice(0, 10);
   // the Recommender, once each plant day, for each person as that person; its runs are theirs alone (agents design §9)
-  // Spec Triage runs as the site manager, the one person who confirms what it proposes (job brief design §5)
-  const triageSpecs = (scope, by = null) => {
-    const sm = ont.list("Person").find((p) => p.role === "works_manager");
-    return sm ? runtime.run("Spec Triage", { actingUser: { id: sm.id, kind: "person", clearance: sm.clearance, role: sm.role }, chain: false, scope, trigger: { kind: scope ? "manual" : "schedule", by } }) : null;
-  };
   const recommendAll = () => { for (const p of ont.list("Person")) runtime.run("Recommender", { actingUser: { id: p.id, kind: "person", clearance: p.clearance, role: p.role }, chain: false, audience: [p.id], trigger: { kind: "schedule" } }); };
   recommendAll();
-  triageSpecs();
   // module schedules: once now when atStart, then each plant day; one that throws or rejects is logged, not fatal (spec §6.10)
   const runSchedules = (due) => {
     for (const s of SCHEDULES) if (due(s)) {
@@ -1093,7 +1049,7 @@ ${q.trim()}`, out); }
     for (const name of dueStudioAgents(ont, tel.now(), last)) runtime.run(name, { actingUser: SYSTEM_USER, trigger: { kind: "schedule" } }); // as their builders
     if (dueScenes() > before) runtime.run("Geo Watch", { actingUser: SYSTEM_USER, trigger: { kind: "event", on: "Scene ingested" } });
     if (tel.now().slice(0, 13) !== hour) { hour = tel.now().slice(0, 13); runtime.run("Project Watch", { actingUser: SYSTEM_USER, trigger: { kind: "schedule" } }); }
-    if (tel.now().slice(0, 10) !== day) { day = tel.now().slice(0, 10); runtime.run("Procedure Steward", { actingUser: SYSTEM_USER, trigger: { kind: "schedule" } }); runtime.run("Agent Steward", { actingUser: SYSTEM_USER, trigger: { kind: "schedule" } }); dreamNight(); recommendAll(); triageSpecs(); runSchedules((s) => s.every === "plant-day"); expireCaptures(ont, tel.now(), audit); }
+    if (tel.now().slice(0, 10) !== day) { day = tel.now().slice(0, 10); runtime.run("Procedure Steward", { actingUser: SYSTEM_USER, trigger: { kind: "schedule" } }); runtime.run("Agent Steward", { actingUser: SYSTEM_USER, trigger: { kind: "schedule" } }); dreamNight(); recommendAll(); runSchedules((s) => s.every === "plant-day"); expireCaptures(ont, tel.now(), audit); }
     since += minutes;
     if (since >= 15) {
       since = 0;

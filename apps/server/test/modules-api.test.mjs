@@ -11,10 +11,27 @@ const boot = async () => { const srv = createServer(sys); servers.push(srv); awa
 const get = (url) => fetch(url, { headers: { "x-acting-user": "P-001" } });
 after(() => { for (const s of servers) s.close(); });
 
-test("GET /api/modules lists no module before one loads", async () => {
+const SPECS = { id: "specs", name: "Specs", painPoint: "Specifications disagree across mail, drawings and sheets", version: "1.0.0", status: "loaded", reason: null };
+
+test("GET /api/modules lists the modules src/register.mjs loads", async () => {
   const r = await get(`${await boot()}/api/modules`);
   assert.equal(r.status, 200);
-  assert.deepEqual(await r.json(), []);
+  assert.deepEqual(await r.json(), [SPECS]);
+});
+
+test("the Specs routes answer at /api/m/specs and at their old paths, which answer 404 once the module is gone", async () => {
+  const base = await boot(), id = sys.ont.list("Asset", (a) => a.positionTag === "DP-2")[0].id;
+  const mounted = await get(`${base}/api/m/specs/assets/${id}`);
+  assert.equal(mounted.status, 200);
+  assert.deepEqual(await mounted.json(), await (await get(`${base}/api/assets/${id}/specs`)).json());
+  const mine = ROUTES.filter((x) => x.module === "specs");
+  assert.equal(mine.length, 2);
+  for (const r of mine) ROUTES.splice(ROUTES.indexOf(r), 1);
+  try {
+    const gone = await get(`${base}/api/assets/${id}/specs`);
+    assert.equal(gone.status, 404);
+    assert.deepEqual(await gone.json(), { error: "the specs module is not loaded" });
+  } finally { ROUTES.push(...mine); }
 });
 
 test("a module's route mounts under /api/m/<id>, and answers 404 once it is gone", async () => {
@@ -22,7 +39,7 @@ test("a module's route mounts under /api/m/<id>, and answers 404 once it is gone
     routes: [{ method: "GET", path: "/things/:id", handler: (req) => ({ id: req.params[0], viewer: req.viewer.id }) }] };
   assert.deepEqual(loadModules([echo], { pack: { provides: [] } }), { loaded: ["echo"], failed: [] });
   const base = await boot();
-  assert.deepEqual(await (await get(`${base}/api/modules`)).json(), [{ id: "echo", name: "Echo", painPoint: "a test", version: "1.0.0", status: "loaded", reason: null }]);
+  assert.deepEqual(await (await get(`${base}/api/modules`)).json(), [SPECS, { id: "echo", name: "Echo", painPoint: "a test", version: "1.0.0", status: "loaded", reason: null }]);
   assert.deepEqual(await (await get(`${base}/api/m/echo/things/a%20b`)).json(), { id: "a b", viewer: "P-001" });
   ROUTES.splice(ROUTES.findIndex((x) => x.module === "echo"), 1);
   const gone = await get(`${base}/api/m/echo/things/a`);

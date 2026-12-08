@@ -22,9 +22,6 @@ export function matchAssets(text, assets) {
   return (close.length > 1 ? close : [scored[0]]).map((x) => ({ assetId: x.a.id, matchedBy: "name", tie: close.length > 1 }));
 }
 
-export const UNITS = { "L/h": ["L/h", 1], "mL/min": ["L/h", 0.06], mm: ["mm", 1], bar: ["bar", 1], NTU: ["NTU", 1], h: ["h", 1], "%": ["%", 1] };
-export const MEASURES = { delivery: { exact: ["delivery", "delivering"], synonyms: ["run at", "run", "dose rate", "output"], units: ["L/h", "mL/min"] } };
-
 const r4 = (n) => (n == null ? null : Math.round(n * 1e4) / 1e4);
 const wordIn = (text, w) => new RegExp(`\\b${w.replace(/ /g, "\\s+")}\\b`, "i").test(text);
 // a number (digits, or digits with "?" where the photo could not be read), an optional range end, a unit, and ± tolerance
@@ -32,7 +29,8 @@ const NUM = /(?<![\w.\-–/±])([\d?]*\d[\d?]*|\d*\?[\d?]*)(?:\.([\d?]+))?(?![A-
 
 // The value a line states for a measure. opts.measure and opts.unit come from a sheet's header; a bare cell then reads
 // as that measure. Grades follow the digester: EXTRACTED, INFERRED (found through a synonym), AMBIGUOUS (unsure).
-export function readValue(text, { measureKeys = Object.keys(MEASURES), measure = null, unit = null } = {}) {
+// The pack's tables: measures { key: { exact, synonyms, units } } and units { unit: [canonical unit, factor] }.
+export function readValue(text, { measures: MEASURES, units: UNITS, measureKeys = Object.keys(MEASURES), measure = null, unit = null }) {
   const s = String(text);
   let key = measure, grade = measure ? "EXTRACTED" : null;
   if (!key) for (const k of measureKeys) {
@@ -63,10 +61,10 @@ export function readValue(text, { measureKeys = Object.keys(MEASURES), measure =
 
 export const AUTHORITY = ["client-spec", "oem", "drawing", "spreadsheet", "report"];
 // Where a source sits on the ladder; the site manager's own word is "manager", ranked by rule 1 of rank().
-export function authorityOf(source, people = []) {
-  const sm = people.find((p) => p.role === "works_manager");
-  const mailOf = (p) => `${p.name.toLowerCase().split(/\s+/).join(".")}@riverbend.example`;
-  if (sm && source.kind === "m365.mail" && String(source.from).toLowerCase() === mailOf(sm)) return "manager";
+// managerRole is the site's (SITE.managerRole); mailOf(person) is the site's mail address for a person.
+export function authorityOf(source, people = [], { managerRole, mailOf }) {
+  const sm = managerRole ? people.find((p) => p.role === managerRole) : null;
+  if (sm && mailOf && source.kind === "m365.mail" && String(source.from).toLowerCase() === mailOf(sm)) return "manager";
   if (sm && source.kind === "chat" && source.from === sm.id) return "manager";
   if (source.kind === "m365.files" && /^Engineering\/Specs/.test(source.path || "") && /^Signed:/m.test(source.text || "")) return "client-spec";
   if (source.kind === "Document" && source.docKind === "manual") return "oem";
