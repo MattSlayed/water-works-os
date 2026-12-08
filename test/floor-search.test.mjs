@@ -8,7 +8,7 @@ import { createServer } from "../src/server.mjs";
 import { createOntology } from "@novatek/core/ontology.mjs";
 import { snapshotOf } from "../src/state.mjs";
 import { createKgTools, viewFor } from "../src/kg/tools.mjs";
-import { createMemoryBackend } from "../src/kg/backend-memory.mjs";
+import { createMemoryBackend } from "@novatek/core/kg/backend-memory.mjs";
 import { createIndex } from "@novatek/core/kg/index.mjs";
 import { createEmbedder, hashEmbed } from "@novatek/core/kg/embed.mjs";
 

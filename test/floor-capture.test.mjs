@@ -13,7 +13,7 @@ import { perceive } from "../src/perception.mjs";
 import { saveState, loadState } from "../src/state.mjs";
 import { jobBrief } from "../src/brief.mjs";
 import { createKgTools } from "../src/kg/tools.mjs";
-import { createMemoryBackend } from "../src/kg/backend-memory.mjs";
+import { createMemoryBackend } from "@novatek/core/kg/backend-memory.mjs";
 import { CAPTURE_NOTICE, transcriptChunk } from "../src/capture.mjs";
 
 for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WWOS_LLM", "WWOS_LLM_PROVIDER", "WWOS_GEMINI_API_KEY", "WWOS_GEMINI_PROVIDER", "WWOS_EMBED_URL"]) delete process.env[k];

@@ -12,7 +12,7 @@ import { createSystem } from "../src/system.mjs";
 import { saveState, loadState } from "../src/state.mjs";
 import { createServer } from "../src/server.mjs";
 import { createKgTools } from "../src/kg/tools.mjs";
-import { createMemoryBackend } from "../src/kg/backend-memory.mjs";
+import { createMemoryBackend } from "@novatek/core/kg/backend-memory.mjs";
 import { ACTIONS } from "../src/actions.mjs";
 import { HARD_CONSTRAINTS } from "@novatek/core/harness.mjs";
 import { buildPack, draftPack, PACK_PATHS, packPaths, packSources, PERSONAS, packStatus, servedPack, contextResources, getContextTool, OPENING, TOOL_ROUTES, DRAFT_HEAD, draftHash, draftView, packControls } from "../src/context-pack.mjs";
@@ -376,7 +376,7 @@ test("the agent file is served over MCP resources and the export script, with th
   assert.ok(res.list(manager).some((x) => x.uri === "wateros://context/agents/process-watch.md" && x.name === "agents/process-watch.md"));
   assert.match(res.read("wateros://context/agents/process-watch.md", manager).contents[0].text, /backwashMinRisk/);
   assert.match((await getContextTool(sys.ont).run({ path: "agents/process-watch.md" }, manager)).files["agents/process-watch.md"], /^Process Watch, release v1/);
-  const { handleMcp, NOTICE } = await import("../src/mcp-server.mjs");
+  const { handleMcp, NOTICE } = await import("@novatek/core/mcp-server.mjs");
   assert.ok(handleMcp && NOTICE, "the outside notice wraps every resource text in mcp-server.mjs, whatever its path");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "wwos-agents-"));
   try {

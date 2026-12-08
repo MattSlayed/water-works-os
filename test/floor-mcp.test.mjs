@@ -6,8 +6,8 @@ import net from "node:net";
 import { createSystem } from "../src/system.mjs";
 import { createServer } from "../src/server.mjs";
 import { createKgTools } from "../src/kg/tools.mjs";
-import { createMemoryBackend } from "../src/kg/backend-memory.mjs";
-import { createMcpAuth } from "../src/mcp-auth.mjs";
+import { createMemoryBackend } from "@novatek/core/kg/backend-memory.mjs";
+import { createMcpAuth } from "@novatek/core/mcp-auth.mjs";
 import { buildRollups } from "../src/rollup.mjs";
 import { createDevIdp } from "../scripts/dev-idp.mjs";
 

@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { createSystem } from "../src/system.mjs";
 import { createSiteAgent, MAX_DELEGATIONS, routeByIds } from "../src/site-agent.mjs";
 import { createKgTools } from "../src/kg/tools.mjs";
-import { createMemoryBackend } from "../src/kg/backend-memory.mjs";
+import { createMemoryBackend } from "@novatek/core/kg/backend-memory.mjs";
 import { audienceOf } from "../src/answer-evidence.mjs";
 import { specId } from "@novatek/core/harness.mjs";
 

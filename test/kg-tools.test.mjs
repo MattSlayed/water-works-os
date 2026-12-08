@@ -5,7 +5,7 @@ import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { createSystem } from "../src/system.mjs";
 import { createServer } from "../src/server.mjs";
 import { createKgTools, toolsFor } from "../src/kg/tools.mjs";
-import { createMemoryBackend } from "../src/kg/backend-memory.mjs";
+import { createMemoryBackend } from "@novatek/core/kg/backend-memory.mjs";
 import { lintCypher } from "@novatek/core/kg/cypher-lint.mjs";
 
 const sys = createSystem({ seed: 7 });
@@ -196,7 +196,7 @@ test("people never touches the backend", async () => {
 test("agents never import REST", () => {
   const dir = new URL("../src/kg/", import.meta.url);
   const files = readdirSync(dir).filter((f) => f.endsWith(".mjs")).map((f) => new URL(f, dir));
-  const mcp = new URL("../src/mcp-server.mjs", import.meta.url);
+  const mcp = new URL("../packages/core/mcp-server.mjs", import.meta.url);
   if (existsSync(mcp)) files.push(mcp);
   assert.ok(files.length >= 4);
   for (const f of files) {

@@ -1,7 +1,7 @@
 // Board presence and the presenter (Industrial Canvas phase 3, §6.6): in memory, on an injected clock, never saved.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createPresence, TTL } from "../src/presence.mjs";
+import { createPresence, TTL } from "@novatek/core/presence.mjs";
 
 let t = 0;
 const p = createPresence({ now: () => t });

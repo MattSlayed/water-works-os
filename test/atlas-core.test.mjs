@@ -7,7 +7,7 @@ import { createServer } from "../src/server.mjs";
 import { atlasModel, coreModel, slimModel, atlasCost, ATLAS_INSTANCE_LIMIT, CORE_TYPES } from "../src/timebase/atlas-model.mjs";
 import { createAtlasSync, atlasWriteThrough } from "../src/timebase/atlas-sync.mjs";
 import { createKgTools } from "../src/kg/tools.mjs";
-import { createMemoryBackend } from "../src/kg/backend-memory.mjs";
+import { createMemoryBackend } from "@novatek/core/kg/backend-memory.mjs";
 import { plantGraph, atlasGraph } from "../web/bloom.js";
 
 const sys = createSystem({ seed: 7 });

@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { createSiteAgent, plantFocus, citationsIn } from "../src/site-agent.mjs";
 import { MODEL } from "@novatek/core/llm.mjs";
 import { createKgTools } from "../src/kg/tools.mjs";
-import { createMemoryBackend } from "../src/kg/backend-memory.mjs";
+import { createMemoryBackend } from "@novatek/core/kg/backend-memory.mjs";
 
 for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WWOS_LLM", "WWOS_LLM_PROVIDER"]) delete process.env[k]; // the alert brief, never a live call
 

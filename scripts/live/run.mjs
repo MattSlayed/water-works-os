@@ -23,7 +23,7 @@ import { boot } from "./boot.mjs";
 import { perceive, geminiProvider } from "../../src/perception.mjs";
 import { createOntology } from "@novatek/core/ontology.mjs";
 import { createKgTools } from "../../src/kg/tools.mjs";
-import { createMemoryBackend } from "../../src/kg/backend-memory.mjs";
+import { createMemoryBackend } from "@novatek/core/kg/backend-memory.mjs";
 import { createIndex, INDEXED } from "@novatek/core/kg/index.mjs";
 import { createEmbedder } from "@novatek/core/kg/embed.mjs";
 import { createMeteredClient, createGeminiMeter } from "./meter.mjs";

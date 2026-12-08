@@ -12,7 +12,7 @@ import { mcp } from "../scripts/live/mcp.mjs";
 import { namesLine, citesLine, routeOf, routeLine, factsLine, honestyLine, proposalsLine, factualLines, citeChecker, backing, record } from "../scripts/live/score.mjs";
 import { B_SCENARIOS, C_QUESTIONS, FRESH_ONLY, LIVE_CASES, caseObjects, scoped, carriesHidden, recipientsOf, overRestricted } from "../scripts/live/scenarios.mjs";
 import { EVALS } from "../src/evals.mjs";
-import { createMcpAuth } from "../src/mcp-auth.mjs";
+import { createMcpAuth } from "@novatek/core/mcp-auth.mjs";
 import { createDevIdp } from "../scripts/dev-idp.mjs";
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "live-"));
@@ -340,7 +340,7 @@ test("V5 discovery: a claimed tools/list or resources/list matches its call-log 
 });
 
 test("V5 route: a claimed call's args must match the server's own audit hash when the row carries one", async () => {
-  const { argsHash } = await import("../src/mcp-server.mjs");
+  const { argsHash } = await import("@novatek/core/mcp-server.mjs");
   const row = { action: "mcp.tools/call", ref: "search", argsHash: argsHash({ q: "F07", types: ["Asset"] }) };
   assert.deepEqual(backing([{ tool: "search", args: { types: ["Asset"], q: "F07" } }], [row]).missing, [], "key order does not matter");
   assert.equal(backing([{ tool: "search", args: { q: "F03" } }], [row]).missing.length, 1, "args the server never saw");

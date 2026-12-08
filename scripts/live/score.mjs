@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { citeIds } from "../../src/site-agent.mjs";
-import { argsHash } from "../../src/mcp-server.mjs";
+import { argsHash } from "@novatek/core/mcp-server.mjs";
 import { rpc } from "./mcp.mjs";
 
 export const LIVE = ".superpowers/live";

@@ -283,7 +283,7 @@ test("C4 (G6): the Raise dialog offers Request permit, a part and a work order; 
 // ---- C5 (G8): the OEM chapters are searchable and citable ----
 test("C5 (G8): documents about an asset find its make and model's OEM chapters; a cite is labelled with the chapter", async () => {
   const s = await synced(), o = s.ont, tech = { id: "P-028", clearance: "technician" };
-  const { createKgTools } = await import("../src/kg/tools.mjs"), { createMemoryBackend } = await import("../src/kg/backend-memory.mjs");
+  const { createKgTools } = await import("../src/kg/tools.mjs"), { createMemoryBackend } = await import("@novatek/core/kg/backend-memory.mjs");
   const { citationsIn } = await import("../src/site-agent.mjs");
   const tools = createKgTools({ backend: createMemoryBackend(s), ont: o, tel: s.tel, crosswalk: {} }), run = (n, i) => tools.find((t) => t.name === n).run(i, tech);
   const torque = (await run("documents", { aboutId: "HLP-B", q: "torque split-joint" })).items;

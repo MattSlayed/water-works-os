@@ -10,7 +10,8 @@ import { pulseToken } from "../src/timebase/pulse.mjs";
 import { restCall } from "../src/timebase/rest.mjs";
 import { connectMcp } from "../src/timebase/mcp.mjs";
 import { historianTags } from "../src/timebase/historian-tags.mjs";
-import { HISTORIAN_READ } from "../src/timebase/historian-read.mjs";
+import { HISTORIAN_READ } from "@novatek/core/timebase/historian-read.mjs";
+import "../src/register.mjs";
 import { readFileSync } from "node:fs";
 
 const SECRET = "s3cret-value-xyz";

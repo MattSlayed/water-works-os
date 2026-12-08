@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createSystem } from "../src/system.mjs";
 import { createKgTools } from "../src/kg/tools.mjs";
-import { createAtlasBackend, createHybridBackend, parseCypherReply } from "../src/kg/backend-atlas.mjs";
-import { createMemoryBackend } from "../src/kg/backend-memory.mjs";
+import { createAtlasBackend, createHybridBackend, parseCypherReply } from "@novatek/core/kg/backend-atlas.mjs";
+import { createMemoryBackend } from "@novatek/core/kg/backend-memory.mjs";
 
 const sys = createSystem({ seed: 7 });
 const crosswalk = JSON.parse(readFileSync(new URL("../data/crosswalk.json", import.meta.url), "utf8"));

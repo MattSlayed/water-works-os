@@ -2,7 +2,7 @@
 import net from "node:net";
 import { createSystem } from "../../src/system.mjs";
 import { createServer, kgToolsFor } from "../../src/server.mjs";
-import { createMcpAuth } from "../../src/mcp-auth.mjs";
+import { createMcpAuth } from "@novatek/core/mcp-auth.mjs";
 import { createDevIdp } from "../dev-idp.mjs";
 
 // As src/server.mjs runs it with no saved state: the server (its first Recommender and Spec Triage runs), the

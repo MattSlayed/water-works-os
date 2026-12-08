@@ -3,10 +3,11 @@
 // Events, documents, geometry and people are WaterOS-only data and are read through ont.view(viewer), never the backend.
 import "../register.mjs";
 import { rank } from "@novatek/core/ontology.mjs";
+import { GRAPH_TOOLS } from "@novatek/core/registry.mjs";
 import { graphFrom, upstreamOf, downstreamOf, processPaths, travelWindow, verifiedIso } from "../functions.mjs";
 import { currentPlantModel } from "../plant.mjs";
 import { lintCypher } from "@novatek/core/kg/cypher-lint.mjs";
-import { labelOf, sameRel } from "./backend-memory.mjs";
+import { labelOf, sameRel } from "@novatek/core/kg/backend-memory.mjs";
 import { projectIndicators } from "../project-indicators.mjs";
 import { aboutIds } from "../boards.mjs";
 import { assetContext } from "../agents-legacy.mjs";
@@ -422,6 +423,12 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
       }
     }
   ];
+  // the graph tools extensions registered, after the built-in ones and pruned and scrubbed like them; a name a built-in
+  // tool holds is refused, so none escapes the scrub as "people" or shadows another
+  for (const t of GRAPH_TOOLS.map((g) => g.make({ backend, ont, tel, crosswalk, env, index, embed }))) {
+    if (tools.some((b) => b.name === t.name)) throw new Error(`graph tool ${t.name} is already a built-in tool`);
+    tools.push(t);
+  }
   // every tool but people (the one door to people data) is scrubbed; cypher drops whole rows instead, below.
   // `read` (a Set, optional) collects each record with an audience the result handed over (a chat, a job, an Issue, a
   // stored answer), by the ids in the result before the scrub, whether or not Claude cites it: what the caller stores

@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createSystem } from "../src/system.mjs";
 import { createKgTools } from "../src/kg/tools.mjs";
-import { createMemoryBackend } from "../src/kg/backend-memory.mjs";
+import { createMemoryBackend } from "@novatek/core/kg/backend-memory.mjs";
 import { rank } from "@novatek/core/ontology.mjs";
 import { neededLevel } from "../src/boards.mjs";
 import { projectIndicators } from "../src/project-indicators.mjs";

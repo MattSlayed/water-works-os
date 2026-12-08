@@ -124,7 +124,7 @@ test("D2 (G13): the bell counts what is newer than its last opening; the toast l
 
 // ---- D3 (G14): parts light on a figure card; a refused card is said, naming nothing ----
 import { createKgTools } from "../src/kg/tools.mjs";
-import { createMemoryBackend } from "../src/kg/backend-memory.mjs";
+import { createMemoryBackend } from "@novatek/core/kg/backend-memory.mjs";
 import { createSiteAgent } from "../src/site-agent.mjs";
 import { createBoardAgent } from "../src/board-agent.mjs";
 import { checkCard } from "../src/boards.mjs";
@@ -375,7 +375,7 @@ test("D6 (G16): the app uses the offline api, registers the worker, shows the ba
 test("D review 1, I-1: no Claude path reads a mention's words: the KG tools never return a Notification, nor does nobody see an audience", async () => {
   const { createSystem } = await import("../src/system.mjs");
   const { createKgTools } = await import("../src/kg/tools.mjs");
-  const { createMemoryBackend } = await import("../src/kg/backend-memory.mjs");
+  const { createMemoryBackend } = await import("@novatek/core/kg/backend-memory.mjs");
   const s = createSystem({ seed: 7 }), o = s.ont;
   const as = (id) => ({ kind: "person", id, clearance: o.get(id).clearance });
   const act = (who, action, params) => s.actions.invoke({ action, params, actor: as(who) });

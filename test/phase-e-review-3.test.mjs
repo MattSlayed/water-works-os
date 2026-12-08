@@ -107,7 +107,7 @@ test("review 7: an invisible character inside a hidden tag, name or id never reb
 
 test("review 8: a hidden tag never reaches Claude as an object key, and a snippet is cut after it is scrubbed", async () => {
   const { createKgTools } = await import("../src/kg/tools.mjs");
-  const { createMemoryBackend } = await import("../src/kg/backend-memory.mjs");
+  const { createMemoryBackend } = await import("@novatek/core/kg/backend-memory.mjs");
   const s = createSystem({ seed: 7 }), o = s.ont, tech = { id: "P-028", clearance: "technician" };
   const tools = createKgTools({ backend: createMemoryBackend(s), ont: o, tel: s.tel, crosswalk: {} }), t = (n) => tools.find((x) => x.name === n);
   const pm = o.list("PlantModel")[0];

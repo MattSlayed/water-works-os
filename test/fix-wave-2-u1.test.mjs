@@ -8,7 +8,7 @@ import { createServer } from "../src/server.mjs";
 import { writeAnswer, audienceOf } from "../src/answer-evidence.mjs";
 import { jobBrief } from "../src/brief.mjs";
 import { createKgTools } from "../src/kg/tools.mjs";
-import { createMemoryBackend } from "../src/kg/backend-memory.mjs";
+import { createMemoryBackend } from "@novatek/core/kg/backend-memory.mjs";
 import { createSiteAgent } from "../src/site-agent.mjs";
 
 for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WWOS_LLM", "WWOS_LLM_PROVIDER"]) delete process.env[k];

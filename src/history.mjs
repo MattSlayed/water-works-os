@@ -1,6 +1,6 @@
 // Where a trend reads from (Industrial Canvas §6.10): the Timebase Historian when one is connected, else the WaterOS store.
 // The Historian is only read. Values come back as numbers, the shape tel.history returns, so the spark code is unchanged.
-import { HISTORIAN_READ } from "./timebase/historian-read.mjs";
+import { HISTORIAN_READ } from "@novatek/core/timebase/historian-read.mjs";
 import { historianTags } from "./timebase/historian-tags.mjs";
 
 export const WINDOWS = { "4h": 240, "24h": 1440, "7d": 10080 }; // minutes

@@ -13,7 +13,7 @@ import { createSystem } from "../src/system.mjs";
 import { createServer, odooFor } from "../src/server.mjs";
 import { saveState, loadState } from "../src/state.mjs";
 import { createKgTools } from "../src/kg/tools.mjs";
-import { createMemoryBackend } from "../src/kg/backend-memory.mjs";
+import { createMemoryBackend } from "@novatek/core/kg/backend-memory.mjs";
 import { specId } from "@novatek/core/harness.mjs";
 
 const servers = [];

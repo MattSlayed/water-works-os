@@ -6,8 +6,8 @@ import { unnamer } from "@novatek/core/kg/privacy.mjs";
 import { releasedFor } from "@novatek/core/harness.mjs";
 
 // The settings a release may adjust, with the bounds a proposal must stay inside. min is today's behaviour: never looser.
-// Why a person overrode a proposal; a fixed list so the replay later can group them.
-export const REASON_CODES = ["already-requested", "not-needed-yet", "sensor-wrong", "other"];
+// Why a person overrode a proposal: the engine's fixed list (core), so the replay later can group them.
+export { REASON_CODES } from "@novatek/core/actions.mjs";
 // a role code as people read it ("works_manager" -> "Works manager"), the same rule as web/adapt.js roleLabel
 export const roleLabel = (r) => { const s = String(r || "person").replace(/_/g, " "); return s[0].toUpperCase() + s.slice(1); };
 export const REASON_LABELS = { "already-requested": "backwash already requested", "not-needed-yet": "not needed yet", "sensor-wrong": "sensor looks wrong", other: "other" };
@@ -84,6 +84,16 @@ export const firesUnder = (agent, snapshot, params) => agent === "Process Watch"
 export function replayCases(cases, agent, params) {
   const failed = cases.filter((c) => firesUnder(agent, c.snapshot, params) !== (c.expect === "fire")).map((c) => c.id);
   return { passed: cases.length - failed.length, failed, total: cases.length };
+}
+
+// a decision the steward's open suggestion now gets wrong closes it, for every holder (fix wave 2, U2); the engine's
+// HOOKS.afterResolve after each answered proposal
+export function closeBrokenSuggestions({ ont, agent, now }) {
+  if (!SETTINGS[agent]) return;
+  const { cases } = casesFor(ont, agent), cur = releasedFor(ont, agent)?.params;
+  for (const x of ont.list("Suggestion", (x) => x.signal === "agent-pattern" && x.state === "open" && String(x.key).startsWith(`${agent}|`))) {
+    if (replayCases(cases, agent, { ...cur, ...x.proposal?.params?.params }).failed.length) ont.upsert({ id: x.id, type: "Suggestion", state: "dismissed", dismissedAt: now, dismissReason: STALE_SUGGESTION });
+  }
 }
 
 // Grid over each setting's bounds in hundredths (no float drift); ascending order with a strict < keeps the lower value on a tie.

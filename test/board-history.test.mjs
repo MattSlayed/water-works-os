@@ -7,7 +7,7 @@ import { createSystem } from "../src/system.mjs";
 import { prefill } from "../src/boards.mjs";
 import { boardPreface } from "../src/board-agent.mjs";
 import { createKgTools } from "../src/kg/tools.mjs";
-import { createMemoryBackend } from "../src/kg/backend-memory.mjs";
+import { createMemoryBackend } from "@novatek/core/kg/backend-memory.mjs";
 import { lastClosed } from "../web/board-agent.js";
 import { recordHtml } from "../web/board.js";
 

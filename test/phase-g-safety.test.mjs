@@ -378,7 +378,7 @@ test("G2 review 3, I-2: a supervisor's assignment grants a qualified fitter sigh
   const ex = act(s, "P-033", "start_execution", { workOrderId: wo, personId: "P-033" }).objects[0];
   assert.equal(s.actions.invoke({ action: "complete_step", params: { executionId: ex, step: 1 }, actor: as(s, "P-033") }).status, "done");
   // the grantee's Claude reads the granted job through the KG tools, people only as labels, and nothing else of Z06
-  const { createKgTools } = await import("../src/kg/tools.mjs"), { createMemoryBackend } = await import("../src/kg/backend-memory.mjs");
+  const { createKgTools } = await import("../src/kg/tools.mjs"), { createMemoryBackend } = await import("@novatek/core/kg/backend-memory.mjs");
   const tools = createKgTools({ backend: createMemoryBackend(s), ont: o, tel: s.tel }), get = (id) => tools.find((t) => t.name === "get").run({ id }, { id: "P-033", clearance: "technician" });
   const got = await get(wo);
   assert.notEqual(got.found, false);

@@ -2,9 +2,10 @@
 // Historian MCP. MCP only, never REST. Atlas has no clearance: it answers every zone, and the tools prune.
 import { HISTORIAN_READ } from "../timebase/historian-read.mjs";
 import { sameRel, createMemoryBackend } from "./backend-memory.mjs";
-import { rankSearch, searchScore, searchWords } from "@novatek/core/ontology.mjs";
+import { rankSearch, searchScore, searchWords } from "../ontology.mjs";
+import { SITE } from "../registry.mjs";
 
-const short = (s) => String(s).split(":").pop(); // urn:atlas:ontology:riverbend:Structure -> Structure
+const short = (s) => String(s).split(":").pop(); // urn:atlas:ontology:<domain>:Structure -> Structure
 
 export const ATLAS_QUERIES = {
   // the far end of a traversal carries no label (Atlas ignores it); type tests go in WHERE
@@ -53,7 +54,7 @@ const historianReadings = (historian) => (sensor, fromIso, toIso) => HISTORIAN_R
 export const createHybridBackend = ({ ont, tel, historian }) => ({ ...createMemoryBackend({ ont, tel }), readings: historianReadings(historian) });
 
 // atlas, historian: connected MCP clients (connectMcp from src/timebase/mcp.mjs) or anything with callTool(name, args)
-export function createAtlasBackend({ atlas, historian, domain = "riverbend", branch = "riverbend" }) {
+export function createAtlasBackend({ atlas, historian, domain = SITE.name?.toLowerCase(), branch = domain }) {
   async function cypher(query, parameters = {}) {
     return parseCypherReply(await atlas.callTool("ExecuteCypherQuery", { domain, branch, cypher: query, parameters }));
   }

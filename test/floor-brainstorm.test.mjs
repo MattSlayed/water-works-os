@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { createSystem } from "../src/system.mjs";
 import { createServer } from "../src/server.mjs";
 import { createKgTools } from "../src/kg/tools.mjs";
-import { createMemoryBackend } from "../src/kg/backend-memory.mjs";
+import { createMemoryBackend } from "@novatek/core/kg/backend-memory.mjs";
 import { createSiteAgent } from "../src/site-agent.mjs";
 import { createBoardAgent, CAP_REFUSAL, ASK_LIMIT } from "../src/board-agent.mjs";
 

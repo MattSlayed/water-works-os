@@ -7,6 +7,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { extractPlant } from "./ingest/extract.mjs";
 import { GEOREF, ZONES } from "./layout.mjs";
 import { DRAWING_META } from "./drawings/make.mjs";
+import { graphFrom } from "./functions.mjs";
 
 const DIR = new URL("../data/drawings/", import.meta.url);
 const read = (file) => readFileSync(new URL(file, DIR), "utf8");
@@ -22,6 +23,11 @@ export function plantModelFrom(x, { rev, id = `PM-RB-${rev}` }) {
 }
 
 export const currentPlantModel = (ont) => ont.list("PlantModel", (m) => m.status === "released")[0] || null;
+// the process edges of the released model, as Atlas holds them (feeds): the memory backend's flowEdges (HOOKS.processEdges)
+export const processEdges = (ont) => {
+  const m = currentPlantModel(ont);
+  return [...graphFrom(ont.list(null, (o) => m && o.modelId === m.id)).out.values()].flat().filter((e) => e.kind !== "contains");
+};
 
 const KIND = { structure: "STR", machine: "MCH", line: "LIN", valve: "VLV", samplepoint: "SPT" };
 export const plantId = (modelId, kind, tag) => `${modelId}:${KIND[kind]}-${tag}`;

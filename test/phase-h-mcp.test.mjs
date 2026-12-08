@@ -12,9 +12,9 @@ import path from "node:path";
 import { createServer, carveoutHandler } from "../src/server.mjs";
 import { saveState } from "../src/state.mjs";
 import { createKgTools } from "../src/kg/tools.mjs";
-import { createMemoryBackend } from "../src/kg/backend-memory.mjs";
-import { createMcpAuth, issuerKeys, verifyAccessToken } from "../src/mcp-auth.mjs";
-import { parseOperators } from "../src/iap.mjs";
+import { createMemoryBackend } from "@novatek/core/kg/backend-memory.mjs";
+import { createMcpAuth, issuerKeys, verifyAccessToken } from "@novatek/core/mcp-auth.mjs";
+import { parseOperators } from "@novatek/core/iap.mjs";
 import { createDevIdp } from "../scripts/dev-idp.mjs";
 
 const MANAGER = "P-001", TECH = "P-028";
