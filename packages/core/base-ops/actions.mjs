@@ -1,6 +1,6 @@
 // The base operations (platform design §6.3a): alerts, notices, work orders, permits and isolations, parts, requisitions
 // and drafts. Every sellable module relies on these, so they come with the core and any one module works alone.
-import { def, VERIFIERS, SYSTEMS } from "../registry.mjs";
+import { def, VERIFIERS, SYSTEMS, SITE } from "../registry.mjs";
 import { rank } from "../ontology.mjs";
 import { neededLevel } from "../roles.mjs";
 import { pointIso, verifiedIso } from "./functions.mjs";
@@ -224,4 +224,17 @@ export const BASE_ACTIONS = {
     if (owner && owner !== who.id) throw new Error(`${d.id} belongs to ${owner}`);
     if (ctx.actor.kind !== "agent" && actorId(ctx) !== who.id && who.ownerId !== actorId(ctx)) throw new Error("a person submits their own paperwork");
     return { objects: [d.id], revert: setProps(ont, d.id, { state: "submitted", submittedBy: ctx.actor.id, submittedFor: who.id, submittedAt: ctx.now() }) };
-  }),};
+  }),
+  record_correction: def("act", "human", ["line", "scope"], (ont, p, ctx) => {
+    const person = ont.get(actorId(ctx));
+    if (!person || !SITE.managerRole || person.role !== SITE.managerRole) throw new Error("only the site manager records a correction");
+    const sc = p.scope || {}, keys = ["assetId", "template", "orgId"].filter((k) => sc[k]);
+    if (keys.length !== 1) throw new Error("a correction needs one scope: an asset, a make and model, or an organisation");
+    const line = String(p.line).trim();
+    if (!line || line.length > 100) throw new Error("the line must be 1 to 100 characters");
+    const c = create(ont, { id: nextId("COR"), type: "Correction", line, text: p.text ? String(p.text) : line, wrongSourceRef: p.wrongSourceRef || null,
+      wrongValue: p.wrongValue == null ? null : Number(p.wrongValue), rightValue: p.rightValue == null ? null : p.rightValue, scope: { [keys[0]]: sc[keys[0]] }, fromId: p.fromId || null, by: person.id, at: ctx.now() },
+      [["FROM", p.fromId]]);
+    return { objects: [c.id], revert: () => ont.remove(c.id) };
+  }, "manager"),
+};

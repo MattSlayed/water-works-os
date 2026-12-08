@@ -11,7 +11,7 @@ import { PROFILE, keyOf, scenario } from "./telemetry.mjs";
 export default {
   id: "water", version: "1.0.0", synthetic: true,
   provides: ["processGraph", "layout", "region", "scenes", "procedures", "faultTrees", "designBasis"],
-  site: { name: "Riverbend", title: "Riverbend water works", areas: ZONES, origin: GEOREF.origin },
+  site: { name: "Riverbend", managerRole: "works_manager", title: "Riverbend water works", areas: ZONES, origin: GEOREF.origin },
   seed: generateWorks, seedKg, functions: { breakthroughRisk, storageHours, isAnalyser, travelWindow },
   tradeFor: TRADE_FOR, hazardCompetence: HAZARD_COMPETENCE_WATER, hooks: { jobCompetence },
   hardConstraints: HARD_CONSTRAINTS_WATER,

@@ -405,18 +405,6 @@ export const LEGACY_ACTIONS = {
     if (!prp || prp.type !== "Proposal" || prp.action !== "update_spec" || prp.state !== "open") throw new Error(`${p.proposalId} is not an open spec change`);
     return { objects: [prp.id], revert: setProps(ont, prp.id, { state: "withdrawn", withdrawnReason: p.reason ? String(p.reason) : null }) };
   }),
-  record_correction: def("act", "human", ["line", "scope"], (ont, p, ctx) => {
-    const person = ont.get(actorId(ctx));
-    if (!person || person.role !== "works_manager") throw new Error("only the site manager records a correction");
-    const sc = p.scope || {}, keys = ["assetId", "template", "orgId"].filter((k) => sc[k]);
-    if (keys.length !== 1) throw new Error("a correction needs one scope: an asset, a make and model, or an organisation");
-    const line = String(p.line).trim();
-    if (!line || line.length > 100) throw new Error("the line must be 1 to 100 characters");
-    const c = create(ont, { id: nextId("COR"), type: "Correction", line, text: p.text ? String(p.text) : line, wrongSourceRef: p.wrongSourceRef || null,
-      wrongValue: p.wrongValue == null ? null : Number(p.wrongValue), rightValue: p.rightValue == null ? null : p.rightValue, scope: { [keys[0]]: sc[keys[0]] }, fromId: p.fromId || null, by: person.id, at: ctx.now() },
-      [["FROM", p.fromId]]);
-    return { objects: [c.id], revert: () => ont.remove(c.id) };
-  }, "manager"),
   record_suggestion: def("draft", "act", ["personId", "signal", "key", "title"], (ont, p, ctx) => {
     // the exceptions: the Procedure Steward puts a verified note's SOP change to a c-author holder (Phase E ruling 9), and the
     // Agent Steward puts a repeated-override change to an agent's settings to one
