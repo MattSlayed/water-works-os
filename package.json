@@ -10,10 +10,11 @@
   "workspaces": [
     "packages/core",
     "packages/packs/*",
+    "packages/modules/*",
     "apps/*"
   ],
   "scripts": {
-    "test": "node --test \"test/*.test.mjs\" \"packages/*/test/*.test.mjs\" \"packages/packs/*/test/*.test.mjs\" \"apps/*/test/*.test.mjs\"",
+    "test": "node --test \"test/*.test.mjs\" \"packages/*/test/*.test.mjs\" \"packages/packs/*/test/*.test.mjs\" \"packages/modules/*/test/*.test.mjs\" \"apps/*/test/*.test.mjs\"",
     "start": "node --env-file-if-exists=.env apps/server/server.mjs"
   },
   "optionalDependencies": {
