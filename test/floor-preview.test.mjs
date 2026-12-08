@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createSystem } from "../src/system.mjs";
 import { AGENT_SPECS } from "../src/agents.mjs";
-import { specId, specFor, demoteIfNeeded } from "../src/harness.mjs";
+import { specId, specFor, demoteIfNeeded } from "@novatek/core/harness.mjs";
 import { boardPrincipal } from "../src/board-agent.mjs";
 
 const person = (s, id) => { const p = s.ont.get(id); return { id: p.id, kind: "person", clearance: p.clearance, role: p.role }; };

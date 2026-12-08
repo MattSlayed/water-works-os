@@ -5,6 +5,7 @@ import { currentPlantModel } from "./plant.mjs";
 import { sheetOf } from "./drawings/make.mjs";
 import { WINDOWS } from "./history.mjs";
 import { figureFor } from "./figures.mjs";
+import { neededLevel, procedureLevel } from "@novatek/core/roles.mjs";
 
 export const KINDS = ["sheet", "model3d", "trend", "record", "note", "spec", "cad", "assessment", "figure", "answer", "chat", "procedure", "safety", "idea"];
 export const SIZE = { sheet: [660, 440], model3d: [660, 440], trend: [340, 200], record: [340, 220], note: [260, 180], spec: [340, 320], cad: [660, 440], assessment: [340, 260], figure: [480, 380], answer: [380, 300], chat: [380, 420], procedure: [440, 480], safety: [440, 480], idea: [340, 260] };
@@ -17,10 +18,7 @@ const PLANT = ["Asset", "Position", "MachinePlacement", "Structure", "Valve"];
 const VIEWS = ["physical", "blueprint"];
 
 export const refIds = (card) => (card.kind === "note" ? [] : card.ref?.ids || []);
-// a record limited to named people is in no one's view without an id; it counts at the manager's level, as before (Phase D review 1)
-export const neededLevel = (ont, id) => CLEARANCES.find((clearance) => ont.view({ id: null, clearance }).get(id)) ?? (Array.isArray(ont.get(id)?.audience) ? "manager" : null); // an empty audience too (review 2, M-2)
-// a procedure is read at the lowest level of itself and its template's assets (Phase E review 1, C1)
-export const procedureLevel = (ont, pr) => [pr.id, ...ont.list("Asset", (a) => a.template === pr.template).map((a) => a.id)].map((id) => neededLevel(ont, id)).reduce((a, c) => (rank(c) < rank(a) ? c : a));
+export { neededLevel, procedureLevel };
 const labelOf = (o) => o.positionTag || o.tag || o.title || o.id;
 const sheets = (ont) => (currentPlantModel(ont)?.sources || []).filter((s) => s.kind === "pid").map((s) => s.number);
 const dxfs = (ont) => (currentPlantModel(ont)?.sources || []).filter((s) => /\.dxf$/i.test(s.file)).map((s) => s.number);

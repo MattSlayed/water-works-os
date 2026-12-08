@@ -3,6 +3,7 @@
 import { createHash } from "node:crypto";
 import { rank } from "@novatek/core/ontology.mjs";
 import { unnamer } from "@novatek/core/kg/privacy.mjs";
+import { releasedFor } from "@novatek/core/harness.mjs";
 
 // The settings a release may adjust, with the bounds a proposal must stay inside. min is today's behaviour: never looser.
 // Why a person overrode a proposal; a fixed list so the replay later can group them.
@@ -42,7 +43,7 @@ ${line}
 const canon = (v) => Array.isArray(v) ? `[${v.map(canon)}]` : v && typeof v === "object" ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canon(v[k])}`)}}` : JSON.stringify(v ?? null);
 export const releaseHash = ({ agent, version, skill, params }) => createHash("sha256").update(canon({ agent, version, skill, params })).digest("hex");
 
-export const releasedFor = (ont, agent) => ont.list("AgentRelease", (r) => r.agent === agent && r.state === "released").sort((a, b) => b.version - a.version)[0] || null;
+export { releasedFor };
 
 export const paramOf = (ont, agent, name) => releasedFor(ont, agent)?.params?.[name] ?? SETTINGS[agent][name].default;
 

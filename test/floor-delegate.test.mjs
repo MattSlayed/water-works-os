@@ -8,7 +8,7 @@ import { createSiteAgent, MAX_DELEGATIONS, routeByIds } from "../src/site-agent.
 import { createKgTools } from "../src/kg/tools.mjs";
 import { createMemoryBackend } from "../src/kg/backend-memory.mjs";
 import { audienceOf } from "../src/answer-evidence.mjs";
-import { specId } from "../src/harness.mjs";
+import { specId } from "@novatek/core/harness.mjs";
 
 for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WWOS_LLM", "WWOS_LLM_PROVIDER"]) delete process.env[k];
 

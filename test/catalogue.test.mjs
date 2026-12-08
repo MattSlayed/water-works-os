@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createSystem } from "../src/system.mjs";
 import { catalogueAllows } from "../src/actions.mjs";
-import { specId } from "../src/harness.mjs";
+import { specId } from "@novatek/core/harness.mjs";
 
 // P-001..P-042 as the generator made them before the accounts and IT people were added: no seeded value may move
 const PEOPLE_42 = [["P-001","Precious Sithole","works_manager","manager"],["P-002","Megan Ismail","reliability_engineer","engineer"],["P-003","Gift Venter","reliability_engineer","engineer"],["P-004","Refilwe Ndlovu","planner","supervisor"],["P-005","Dineo Khumalo","lab_analyst","operator"],["P-006","Tshepo Pretorius","lab_analyst","operator"],["P-007","Zanele Naidoo","lab_analyst","operator"],["P-008","Werner Jacobs","shift_supervisor","supervisor"],["P-009","Dineo Molefe","shift_supervisor","supervisor"],["P-010","Gift Naidoo","shift_supervisor","supervisor"],["P-011","Yusuf Zulu","shift_supervisor","supervisor"],["P-012","Ayanda Pillay","process_controller","operator"],["P-013","Andile Botha","process_controller","operator"],["P-014","Musa Zulu","process_controller","operator"],["P-015","Refilwe Mahlangu","process_controller","operator"],["P-016","Lerato Molefe","process_controller","operator"],["P-017","Hendrik Ndlovu","process_controller","operator"],["P-018","Palesa Pretorius","process_controller","operator"],["P-019","Zanele Coetzee","process_controller","operator"],["P-020","Sipho Ismail","process_controller","operator"],["P-021","Ayanda Naidoo","process_controller","operator"],["P-022","Werner Naidoo","process_controller","operator"],["P-023","Megan Coetzee","process_controller","operator"],["P-024","Musa Mthembu","process_controller","operator"],["P-025","Aisha Smit","process_controller","operator"],["P-026","Pieter Dlamini","process_controller","operator"],["P-027","Gift Ismail","process_controller","operator"],["P-028","Nomsa Dlamini","millwright","technician"],["P-029","Werner Pretorius","millwright","technician"],["P-030","Zanele Zulu","millwright","technician"],["P-031","Hendrik van Wyk","millwright","technician"],["P-032","Musa Pretorius","fitter","technician"],["P-033","Zanele Botha","fitter","technician"],["P-034","Refilwe Botha","fitter","technician"],["P-035","Musa Smit","electrician","technician"],["P-036","Dineo Sithole","electrician","technician"],["P-037","Yusuf Jacobs","electrician","technician"],["P-038","Precious Zulu","instrument_technician","technician"],["P-039","Yusuf Mahlangu","instrument_technician","technician"],["P-040","Lwazi Jacobs","safety_officer","supervisor"],["P-041","Dineo Ismail","contractor","technician"],["P-042","Gift Venter","contractor","technician"]];
@@ -77,3 +77,17 @@ test("record_reading stores who took it", () => {
   const r = act(s, "P-028", "record_reading", { targetId: t.id, measure: "bearing temp", value: 61 });
   assert.equal(s.ont.get(r.decision.objects[0]).by, "P-028");
 });
+
+// Each entry point in a fresh process (Plan 1 review focus 2): the whole catalogue, and never a binding read too early.
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+const REPO = fileURLToPath(new URL("..", import.meta.url));
+const count = (script) => {
+  const r = spawnSync(process.execPath, ["--input-type=module", "-e", script], { cwd: REPO, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  return r.stdout.trim();
+};
+const SHIM = `import("./src/actions.mjs").then((m) => console.log(Object.keys(m.ACTIONS).length))`;
+test("importing src/actions.mjs alone yields all 84 actions", () => assert.equal(count(SHIM), "84"));
+test("importing the water pack first, then the shim, yields all 84", () => assert.equal(count(`import("@novatek/pack-water").then(() => ${SHIM})`), "84"));
+test("importing the legacy extension first, then the shim, yields all 84", () => assert.equal(count(`import("./src/legacy-extension.mjs").then(() => ${SHIM})`), "84"));

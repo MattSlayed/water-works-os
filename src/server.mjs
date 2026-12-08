@@ -45,7 +45,7 @@ import { restCall } from "./timebase/rest.mjs";
 import { profiles, profileOf, peopleFor, resolvePlant } from "./people.mjs";
 import { createAtlasSync, atlasWriteThrough } from "./timebase/atlas-sync.mjs";
 import { readHistory, WINDOWS, SOURCES } from "./history.mjs";
-import { applyTimeouts, matchShadow, specFor, statementSentences, shadowRecord, promotionGap, MODES } from "./harness.mjs";
+import { applyTimeouts, matchShadow, specFor, statementSentences, shadowRecord, promotionGap, MODES } from "@novatek/core/harness.mjs";
 import { verifyIapJwt, googleIapKeys, parseOperators, mayActAs } from "./iap.mjs";
 import { createMcpAuth, policyId } from "./mcp-auth.mjs";
 import { createPresence } from "./presence.mjs";

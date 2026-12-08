@@ -2,6 +2,7 @@
 // their own view. Deterministic; Claude, when on, may only shorten its wording.
 
 import { isAnalyser, isStale, currentProcedure, procedureFor } from "./functions.mjs";
+import { roleOf } from "@novatek/core/roles.mjs";
 // Corrections that reach a job, most specific first (the asset, its make and model, then an organisation), newest first
 // within each. An organisation reaches the asset through any project that touched it or the job's own project; the
 // works' owner reaches every job (design §4.5).
@@ -149,8 +150,7 @@ export function specsWithLatest(view, assetId, { jobs = true } = {}) {
 // value, unit, inBand }] }, from "Execution" (as-left readings) or "AsFound" (as-found readings, synced). A done Execution is people data (src/ontology.mjs PEOPLE), so it never leaves as itself: it is read
 // from the whole ontology and summarised like a synced AsFound, with no person, execution id or free text (plan Phase B,
 // ruling 3). Only for an asset and work orders the view sees; one summary per work order, its newest Execution's (review 6).
-// A person as a label: their role, never a name or id (Phase E ruling 6); null for anything else
-export const roleOf = (ont, id) => { const p = id && ont.get(id); return ["Person", "Participant"].includes(p?.type) ? String(p.role || p.label || p.type).replace(/_/g, " ") : null; };
+export { roleOf };
 // by: who did the job, as their role (fix wave 1, T3): the Execution's person, else the work order's assignee
 export function pastJobs(ont, view, assetId) {
   if (!view.get(assetId)) return [];

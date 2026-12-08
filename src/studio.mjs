@@ -2,8 +2,8 @@
 // person's job), plans it from a template, checks it against IT's catalogue, reads it back, replays it, and starts
 // it in shadow. Without Claude a keyword planner covers the five templates; with Claude, Claude drafts and the same
 // checks decide. Nothing here grants more than the builder already has.
-import { ACTIONS, LEVELS, catalogueAllows, catalogueLine } from "./actions.mjs";
-import { HARD_CONSTRAINTS, specId, statementSentences, shadowId } from "./harness.mjs";
+import { ACTIONS, LEVELS, catalogueAllows, catalogueLine } from "@novatek/core/registry.mjs";
+import { HARD_CONSTRAINTS, specId, statementSentences, shadowId } from "@novatek/core/harness.mjs";
 import { digestDoc, isInvoiceDoc } from "./digest.mjs";
 import { TEMPLATES } from "./templates.mjs";
 import { llmEnabled, askClaude } from "@novatek/core/llm.mjs";

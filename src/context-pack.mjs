@@ -5,14 +5,11 @@
 // only the zones they can see. A ContextPack object holds a released snapshot of the sources; that is what is served.
 // The wording (personas, stages, skills, TOOL_ROUTES, who()) ships with the code, outside the snapshot: a code change that
 // rewords the pack changes the reference hash, so the released pack shows behind and needs a new release.
-// Everything imported is used only inside functions: actions.mjs imports this module (an import cycle).
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { CLEARANCES, rank } from "@novatek/core/ontology.mjs";
-import { HARD_CONSTRAINTS } from "./harness.mjs";
-import { ACTIONS, VERIFIERS } from "./actions.mjs";
-import { HAZARD_COMPETENCE, TRADE_FOR } from "./functions.mjs";
-import { releasedFor } from "./agent-release.mjs";
+import { ACTIONS, VERIFIERS, HARD_CONSTRAINTS, HAZARD_COMPETENCE, TRADE_FOR } from "@novatek/core/registry.mjs";
+import { releasedFor } from "@novatek/core/harness.mjs";
 
 export const OPENING = "A persona is a way of working, not a permission. What you can see is decided by the signed-in person.";
 export const PERSONAS = ["project-manager", "quality", "safety", "risk", "artisan", "operations"];
@@ -148,7 +145,7 @@ export function packSources(ont) {
     // the Site Agent's skill is its own loop's text (delegation, its tools), not for an outside assistant, and stays out of the 4 KB layer 0
     agentSkills: [...new Set(ont.list("AgentRelease", (r) => r.agent !== "Site Agent").map((r) => r.agent))].map((a) => releasedFor(ont, a)).filter(Boolean)
       .map((r) => ({ agent: r.agent, slug: r.agent.toLowerCase().replace(/\W+/g, "-"), version: r.version, skill: r.skill })).sort(sortBy("slug")),
-    constraints: HARD_CONSTRAINTS.map((c) => ({ ...c })),
+    constraints: HARD_CONSTRAINTS.map(({ id, text }) => ({ id, text })),
     verifiers: [...VERIFIERS],
     hazardCompetence: { ...HAZARD_COMPETENCE },
     trades: { ...TRADE_FOR }

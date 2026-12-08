@@ -7,7 +7,7 @@ import { createSystem } from "../src/system.mjs";
 import { buildPack, servedPack, packPaths, packSources, PERSONAS, TOOL_ROUTES } from "../src/context-pack.mjs";
 import { PACK_PERSONAS } from "../web/context-pack.js";
 import { V1_SKILL, skillFor } from "../src/agent-release.mjs";
-import { APPROVER_ROLES } from "../src/harness.mjs";
+import { approverRoleOf } from "@novatek/core/harness.mjs";
 import { createSiteAgent } from "../src/site-agent.mjs";
 
 for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WWOS_LLM", "WWOS_LLM_PROVIDER"]) delete process.env[k];
@@ -18,7 +18,7 @@ const manager = as(sys.ont.list("Person", (p) => p.role === "works_manager")[0].
 const pack = buildPack(sys.ont, manager);
 const toolsOf = (p) => [...pack[`personas/${p}/AGENT.md`].split("## Tools, in this order")[1].split("##")[0].matchAll(/^\d+\. `(\w+)`/gm)].map((m) => m[1]);
 const skillsOf = (p) => [...pack[`personas/${p}/CONTEXT.md`].matchAll(/`skills\/([\w-]+)\.md`/g)].map((m) => m[1]);
-const approver = APPROVER_ROLES.request_setpoint_change;
+const approver = approverRoleOf("request_setpoint_change");
 
 test("cites: square brackets, several ids per bracket, one per bullet and row, summaries and proposals, pack rules by file", () => {
   const l0 = pack["CLAUDE.md"];

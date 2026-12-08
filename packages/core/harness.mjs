@@ -1,18 +1,14 @@
 // The harness around every agent (agents design §4): the decision statement each agent is held to, its modes,
 // evidence freshness, the hard constraints it inherits, and the rules for promoting and demoting it.
-import { ACTIONS, catalogueAllows, catalogueLine } from "./actions.mjs";
-import { rank } from "@novatek/core/ontology.mjs";
-import { releasedFor } from "./agent-release.mjs";
+import { ACTIONS, HARD_CONSTRAINTS, catalogueAllows, catalogueLine } from "./registry.mjs";
+import { rank } from "./ontology.mjs";
+import { roleOf } from "./roles.mjs";
 
-export const HARD_CONSTRAINTS = [
-  { id: "no-control-write", text: "It never writes to the control system." },
-  { id: "chlorine-propose", text: "It only proposes chlorine dosing changes." },
-  { id: "permit-holder", text: "It only proposes changes to an asset under an open permit, unless the person behind it holds the permit or is a supervisor or above." },
-  { id: "reg3630-cover", text: "It keeps to the Reg. 3630 shift-cover rules." },
-  { id: "money-propose", text: "It only proposes anything that moves money." },
-  { id: "human-only-releases", text: "It never confirms a geo detection, releases a plant model, releases a procedure, releases a context pack or releases an agent version." }
-];
-const HARD_IDS = HARD_CONSTRAINTS.map((c) => c.id);
+// The inherited constraints: the core's four, then each extension's, read when a spec is built so a late one still counts.
+export { HARD_CONSTRAINTS };
+export const hardIds = () => HARD_CONSTRAINTS.map((c) => c.id);
+// An agent's released version, the newest; null before its first release (adaptive fleet).
+export const releasedFor = (ont, agent) => ont.list("AgentRelease", (r) => r.agent === agent && r.state === "released").sort((a, b) => b.version - a.version)[0] || null;
 
 const slug = (name) => String(name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 export const specId = (name) => `AGS-${slug(name)}`;
@@ -22,7 +18,7 @@ export function specFromManifest(m) {
     id: specId(m.name), type: "AgentSpec", name: m.name, version: m.version, owner: m.owner, purpose: m.purpose, trigger: m.trigger,
     reads: [{ source: "telemetry", freshnessMin: 30 }, { source: "objects", freshnessMin: null }, ...(m.reads || []).map((r) => ({ freshnessMin: null, ...r }))],
     tools: m.tools.map((action) => ({ action, level: m.autonomy[action], enabled: true })),
-    constraints: [...HARD_IDS], approver: m.approver || { clearanceOf: "action" }, backup: null, escalateAfterMin: null, onTimeout: "hold",
+    constraints: hardIds(), approver: m.approver || { clearanceOf: "action" }, backup: null, escalateAfterMin: null, onTimeout: "hold",
     exclusions: [], mode: m.mode || "bounded", promotion: { minCases: 20, minAgreePct: 90, maxBreaches: 0, maxStalePct: 5 },
     state: "live", killedAt: null, killedBy: null
   };
@@ -31,13 +27,13 @@ export function specFromManifest(m) {
 // The spec as the harness reads it: the inherited constraints are merged back in on every read, so they cannot be removed.
 export function specFor(ont, name) {
   const s = ont.get(specId(name));
-  return s ? { ...s, constraints: [...new Set([...HARD_IDS, ...(s.constraints || [])])] } : null;
+  return s ? { ...s, constraints: [...new Set([...hardIds(), ...(s.constraints || [])])] } : null;
 }
 
 const words = (action) => action.replace(/_/g, " ");
 const whoAnswers = (spec, action, ont) => {
   const a = spec.approver || {};
-  if (a.clearanceOf) return APPROVER_ROLES[action] ? `a ${APPROVER_ROLES[action]}, a shift supervisor or the works manager` : `any ${(ACTIONS[action] || {}).minClearance || "technician"} or above`;
+  if (a.clearanceOf) { const role = approverRoleOf(action); return ACTIONS[action]?.approverText ?? (role ? `a ${role}` : `any ${(ACTIONS[action] || {}).minClearance || "technician"} or above`); }
   const p = ont.get(a.id || a);
   return p ? `${p.name} (${p.id})` : String(a.id || a);
 };
@@ -180,7 +176,6 @@ const assetOf = (ont, p) => {
   }
   return Array.isArray(p.partIds) && p.partIds.length ? (ont.get(p.partIds[0]) || {}).assetId || null : null;
 };
-const inDisinfection = (ont, p) => [p.chemicalId, p.targetId, p.assetId].some((id) => id && (ont.get(id) || {}).zoneId === "Z06");
 
 export function checkWrite({ ont, tel, actor, action, params, evidence, spec, now }) {
   const out = { level: null, refuse: null, checked: [], caps: [], hits: [], ages: [] };
@@ -196,8 +191,8 @@ export function checkWrite({ ont, tel, actor, action, params, evidence, spec, no
   const cap = (id) => { out.level = "propose"; out.caps.push(id); };
   out.checked.push("no-control-write", "human-only-releases");
   if (a.control) return { ...out, refuse: `${action} writes to the control system`, hits: ["no-control-write"] };
-  out.checked.push("chlorine-propose");
-  if (["request_setpoint_change", "propose_dose_change"].includes(action) && inDisinfection(ont, params)) cap("chlorine-propose");
+  // an extension's constraint that caps a write at propose (the pack's own test of action and params)
+  for (const c of HARD_CONSTRAINTS) if (c.caps) { out.checked.push(c.id); if (c.caps({ ont, action, params })) cap(c.id); }
   out.checked.push("money-propose");
   if (a.money) cap("money-propose");
   out.checked.push("permit-holder");
@@ -209,27 +204,16 @@ export function checkWrite({ ont, tel, actor, action, params, evidence, spec, no
 }
 
 // Approval that means something (agents design §4.5): who answers, when the backup may, what happens on silence.
-const EFFECTS = {
-  request_setpoint_change: "Records a request for the process controller to change the setpoint; nothing is written to the control system.",
-  propose_dose_change: "Records a dosing change for the process controller to make; nothing is written to the control system.",
-  start_sampling_round: "Sends the lab analyst a raw-water sampling job by chat.",
-  schedule_work: "Assigns the work order to the named person in the window shown.",
-  update_work_order: "Changes the work order fields shown.",
-  raise_purchase_requisition: "Raises a purchase requisition for the item and quantity shown.",
-  change_asset_state: "Changes the asset's state as shown.",
-  raise_deviation: "Raises a deviation for an engineer to decide.",
-  rank_alert: "Sets the alert's consequence and priority.",
-  reserve_parts: "Reserves the parts shown from stock.",
-  digest_document: "Reads the document into graded fields and matches it to its PO and goods receipt; nothing leaves the works.",
-  file_document: "Copies the document into the folder shown in the files connector.",
-  post_invoice_match: "Posts the invoice against the PO shown in the ERP, which queues it for payment."
-};
-export const expectedEffect = (action) => EFFECTS[action] || `Applies ${words(action)} with the parameters shown.`;
-// the role that approves a proposal of these actions when it names no approver: the one its effect is for (fix wave 1, T3)
-export const APPROVER_ROLES = { request_setpoint_change: "process controller", propose_dose_change: "process controller" };
-// who answers for the process controller (fix wave 2, U1): a process controller, the shift supervisor who leads the
-// controllers on shift (a registered class 5 controller) or the works manager; clearance alone (an accounts clerk) never
-export const answersFor = (role, personRole) => personRole === role || (role === "process controller" && ["shift supervisor", "works manager"].includes(personRole));
+export const expectedEffect = (action) => ACTIONS[action]?.effect ?? `Applies ${words(action)} with the parameters shown.`;
+// the role that approves a proposal of an action when it names no approver: the one its effect is for (fix wave 1, T3)
+export const approverRoleOf = (action) => ACTIONS[action]?.approverRole ?? null;
+// who answers for that role (fix wave 2, U1): the role itself and the action's answeredBy, the people who lead that role;
+// clearance alone (an accounts clerk) never
+export const answersFor = (def, personRole) => personRole === def.approverRole || (def.answeredBy ?? []).includes(personRole);
+// Who approves a proposal, as a role (fix wave 1, T3): its named approver's, else the role its action is for, else the
+// clearance its action needs. And what a proposal asks for: the params its action lists (asks), never a job's inputs.
+export const approverRole = (ont, p) => (typeof p.approver === "string" && roleOf(ont, p.approver)) || approverRoleOf(p.action) || `${ACTIONS[p.action]?.minClearance || "technician"} clearance or above`;
+export const proposalAsks = (p) => { const asks = ACTIONS[p.action]?.asks; return asks ? Object.fromEntries(asks.filter((k) => p.params?.[k] != null).map((k) => [k, p.params[k]])) : null; };
 
 export function approvalTerms(spec, nowIso) {
   const s = spec || {}, win = s.escalateAfterMin || null;

@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { createSystem } from "../src/system.mjs";
 import { createServer } from "../src/server.mjs";
 import { planFromText, validateStatement, replay } from "../src/studio.mjs";
-import { specFor, shadowRecord } from "../src/harness.mjs";
+import { specFor, shadowRecord } from "@novatek/core/harness.mjs";
 import { extractFields, matchInvoice, digestVerdict } from "../src/digest.mjs";
 
 const J25 = "When a supplier invoice comes into the accounts inbox, read it, check it against the PO and file it in the right supplier folder.";

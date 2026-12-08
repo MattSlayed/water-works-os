@@ -141,7 +141,7 @@ test("release_agent_release refuses the person who proposed it (four eyes)", () 
 });
 
 test("a run's source time is the object's plant-time field before its wall-clock extraction stamp", async () => {
-  const { objectTime } = await import("../src/harness.mjs");
+  const { objectTime } = await import("@novatek/core/harness.mjs");
   const prov = { extracted_at: "2026-11-21T16:12:00Z" };
   assert.equal(objectTime({ startedAt: "2026-10-14T07:37:00Z", prov }), "2026-10-14T07:37:00Z");
   assert.equal(objectTime({ created: "2026-10-14T07:00:00Z", prov }), "2026-10-14T07:00:00Z");

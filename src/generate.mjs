@@ -7,8 +7,8 @@ import { assignTags } from "./crosswalk.mjs";
 import { makeScenes } from "./scenes.mjs";
 import { REGION, REMOTE_ZONES, REMOTE_SITES, SITE_XY, PROJECTS, TRACKERS, zoneGeo, zoneAtLocal } from "./region.mjs";
 import { AGENT_SPECS } from "./agents.mjs";
-import { specFromManifest } from "./harness.mjs";
-import { connectorId } from "./actions.mjs";
+import { specFromManifest } from "@novatek/core/harness.mjs";
+import { connectorId } from "@novatek/core/registry.mjs";
 
 export const CLOCK = "2026-10-15T00:00:00Z";
 

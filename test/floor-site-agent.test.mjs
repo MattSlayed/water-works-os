@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { createSystem } from "../src/system.mjs";
 import { createServer } from "../src/server.mjs";
 import { AGENT_SPECS } from "../src/agents.mjs";
-import { specFor } from "../src/harness.mjs";
+import { specFor } from "@novatek/core/harness.mjs";
 import { snapshotOf } from "../src/state.mjs";
 import { SITE_AGENT_DAILY } from "../src/site-agent.mjs";
 

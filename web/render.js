@@ -1,7 +1,7 @@
 // Pure render helpers for object pages, the run log and the Site Agent's answer on the Plant page (fix wave 2, U3).
 // Pure, so node --test can load them; app.js wires the events.
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-// shortcut: a copy of src/harness.mjs ID_LIKE, as the page cannot import src/; keep the two in step.
+// shortcut: a copy of packages/core/harness.mjs ID_LIKE, as the page cannot import src/; keep the two in step.
 const ID_LIKE = /^[A-Z][A-Z0-9]*(-[A-Za-z0-9_.]+)+$/;
 const href = (id) => (/^RUN-/.test(id) ? `#/run/${encodeURIComponent(id)}` : `#/object/${encodeURIComponent(id)}`);
 const idLink = (id) => `<a href="${href(id)}">${esc(id)}</a>`;

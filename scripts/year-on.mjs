@@ -120,12 +120,12 @@ export function yearOn(data = generateOdoo(11), A = ASSUMPTIONS) {
   const late = planted("competency_lapse_late"), pw = permitOf("permit_waits"), pwJobs = pw.map((p) => mr.find((r) => r.id === p.request_id));
   const actuator = M("product.product").find((p) => p.default_code === "STK-4501");
   const refs = {
-    note: ["src/actions.mjs", "verify_knowledge_note"], mined: ["src/odoo-sync.mjs", "mined as candidate notes"], debrief: ["src/agents.mjs", 'name: "Debrief"'],
-    ctx: ["src/kg/tools.mjs", "asset_context"], stock: ["src/odoo-sync.mjs", "StockItem"], parts: ["src/agents.mjs", 'name: "Parts Readiness"'], reserve: ["src/actions.mjs", "reserve_parts"],
-    req: ["src/actions.mjs", "raise_purchase_requisition"], band: ["src/functions.mjs", "export function bandCheck"], dev: ["src/agents.mjs", "raise_deviation"],
+    note: ["src/actions-legacy.mjs", "verify_knowledge_note"], mined: ["src/odoo-sync.mjs", "mined as candidate notes"], debrief: ["src/agents.mjs", 'name: "Debrief"'],
+    ctx: ["src/kg/tools.mjs", "asset_context"], stock: ["src/odoo-sync.mjs", "StockItem"], parts: ["src/agents.mjs", 'name: "Parts Readiness"'], reserve: ["src/actions-legacy.mjs", "reserve_parts"],
+    req: ["src/actions-legacy.mjs", "raise_purchase_requisition"], band: ["src/functions.mjs", "export function bandCheck"], dev: ["src/agents.mjs", "raise_deviation"],
     lock: ["src/functions.mjs", "export function stepLock"], iso: ["src/functions.mjs", "export function isolationOf"], pack: ["src/safety.mjs", "export function safetyPack"],
-    guard: ["src/agents.mjs", '"Permit Guard"(ctx)'], steward: ["src/agents.mjs", 'name: "Procedure Steward"'], release: ["src/actions.mjs", "propose_procedure_version"],
-    comp: ["src/functions.mjs", "export function competenceCheck"], cover: ["src/agents.mjs", 'name: "Shift Cover"'], sched: ["src/agents.mjs", "Scheduler(ctx)"], permit: ["src/actions.mjs", "request_permit"]
+    guard: ["src/agents.mjs", '"Permit Guard"(ctx)'], steward: ["src/agents.mjs", 'name: "Procedure Steward"'], release: ["src/actions-legacy.mjs", "propose_procedure_version"],
+    comp: ["src/functions.mjs", "export function competenceCheck"], cover: ["src/agents.mjs", 'name: "Shift Cover"'], sched: ["src/agents.mjs", "Scheduler(ctx)"], permit: ["src/actions-legacy.mjs", "request_permit"]
   };
   const events = [
     ev({ key: "repeat_seal_blocked_flush", title: "Repeat seal failure from a blocked flush", records: seal.map((r) => r.name),

@@ -5,6 +5,23 @@ export const LEVELS = ["read", "draft", "notify", "propose", "act"];
 // needs: the level an actor must hold to apply the action directly. ceiling: the most an agent may ever hold
 // for it ("human" = never an agent). minClearance: the least clearance of the actor (or the person an agent acts for).
 export const def = (needs, ceiling, required, apply, minClearance = "technician") => ({ needs, ceiling, required, apply, minClearance });
+const lv = (l) => LEVELS.indexOf(l);
+
+// IT's connector catalogue (agents design §7): may this role use this connector operation, at this level?
+// locked: the line needs an IT sign-off for the role and does not have one yet.
+export const connectorId = (kind) => `CON-${String(kind).replace(".", "-")}`;
+export function catalogueAllows(ont, { kind, op, role, level }) {
+  const con = ont.get(connectorId(kind)), line = con && con.lines.find((l) => l.op === op);
+  if (!line) return { ok: false, reason: `${kind} ${op} is not in the catalogue`, locked: false, maxLevel: null };
+  if (!line.roles.includes("*") && !line.roles.includes(role)) return { ok: false, reason: `${kind} ${op} is not allowed for ${role || "this role"}`, locked: false, maxLevel: line.maxLevel };
+  if (level && lv(level) > lv(line.maxLevel)) return { ok: false, reason: `${kind} ${op} for ${role}: ${level} is above ${line.maxLevel}`, locked: false, maxLevel: line.maxLevel };
+  return { ok: true, reason: null, locked: !!line.itSignOff && !(line.signedOff || {})[role], maxLevel: line.maxLevel };
+}
+// The catalogue line an action is bound to (file_document is m365.files write), or null.
+export const catalogueLine = (ont, action) => {
+  for (const con of ont.list("Connector")) { const l = con.lines.find((x) => x.action === action); if (l) return { kind: con.kind, op: l.op }; }
+  return null;
+};
 
 export const ACTIONS = {};
 export const VERIFIERS = [];

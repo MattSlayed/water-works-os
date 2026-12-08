@@ -13,8 +13,8 @@ import { unnamer } from "@novatek/core/kg/privacy.mjs";
 import { REASON_LABELS } from "./agent-release.mjs";
 import { askClaude } from "@novatek/core/llm.mjs";
 import { costOf } from "@novatek/core/spend.mjs";
-import { DREAM_CATEGORIES, awaitingTranscript } from "./actions.mjs";
-import { DREAM_NEVER } from "./harness.mjs";
+import { DREAM_CATEGORIES, awaitingTranscript } from "./actions-legacy.mjs";
+import { DREAM_NEVER } from "@novatek/core/harness.mjs";
 
 export const MAX_ITEMS = 20, SIMILAR = 0.6, WORDING_CAP = 10;
 const DAY = 864e5, WINDOW_DAYS = 7, RECUR = 3;

@@ -105,7 +105,7 @@ const ROUND = ["trigger", "tools", "approver", "backup", "escalateAfterMin", "on
 const pick = (o) => Object.fromEntries(ROUND.map((k) => [k, o[k] ?? null]));
 
 test("read-back round-trips for the J25 digester and for default agents", async () => {
-  const { statementSentences, specFor } = await import("../src/harness.mjs");
+  const { statementSentences, specFor } = await import("@novatek/core/harness.mjs");
   const { statementFromSentences } = await import("../src/studio.mjs");
   const s = createSystem(), j25 = plan(s, J25, "P-043").spec;
   for (const spec of [j25, specFor(s.ont, "Process Watch"), specFor(s.ont, "Scheduler"), specFor(s.ont, "Chat Intake")]) {
@@ -120,7 +120,7 @@ test("read-back round-trips for the J25 digester and for default agents", async 
 });
 
 test("editing a sentence changes the statement: escalation after 2 hours", async () => {
-  const { statementSentences } = await import("../src/harness.mjs");
+  const { statementSentences } = await import("@novatek/core/harness.mjs");
   const { statementFromSentences } = await import("../src/studio.mjs");
   const s = createSystem(), j25 = plan(s, J25, "P-043").spec;
   const edited = statementSentences(j25, s.ont).map((l) => l.replace("does not answer in 4 hours", "does not answer in 2 hours"));
@@ -132,7 +132,7 @@ test("editing a sentence changes the statement: escalation after 2 hours", async
 });
 
 test("Review Focus 3: a sentence edited into something forbidden is refused and the statement stays as it was", async () => {
-  const { statementSentences } = await import("../src/harness.mjs");
+  const { statementSentences } = await import("@novatek/core/harness.mjs");
   const { statementFromSentences } = await import("../src/studio.mjs");
   const s = createSystem(), j25 = plan(s, J25, "P-043").spec;
   const edited = statementSentences(j25, s.ont).map((l) => (/post invoice match/.test(l) ? "It may post invoice match without asking." : l));
@@ -145,7 +145,7 @@ test("Review Focus 3: a sentence edited into something forbidden is refused and 
 });
 
 test("a shadow statement says it changes nothing and never 'without asking'", async () => {
-  const { statementSentences, specFor } = await import("../src/harness.mjs");
+  const { statementSentences, specFor } = await import("@novatek/core/harness.mjs");
   const s = createSystem(), j25 = plan(s, J25, "P-043").spec, text = statementSentences(j25, s.ont).join(" ");
   assert.match(text, /it records what it would do and changes nothing/);
   assert.doesNotMatch(text, /without asking/);
@@ -165,7 +165,7 @@ async function j25Agent(s) {
 }
 
 test("J25: the clerk starts the digester in shadow; replay over 14 days agrees on 23 of 25", async () => {
-  const { specFor, shadowRecord } = await import("../src/harness.mjs");
+  const { specFor, shadowRecord } = await import("@novatek/core/harness.mjs");
   const s = createSystem(), { spec, replay } = await j25Agent(s);
   assert.equal(specFor(s.ont, spec.name).mode, "shadow");
   assert.ok(s.runtime.specs().some((x) => x.name === spec.name));
@@ -204,7 +204,7 @@ test("Review Focus 1: the manager running the clerk's agent gets the clerk's rea
 });
 
 test("create_studio_agent: only for yourself, only a valid statement, always in shadow; reversing it retires the agent", async () => {
-  const { specFor } = await import("../src/harness.mjs");
+  const { specFor } = await import("@novatek/core/harness.mjs");
   const s = createSystem(), spec = plan(s, J25, "P-043").spec;
   assert.match(doAct(s, "P-044", "create_studio_agent", { spec }).reason, /your own/);
   const bad = { ...spec, onTimeout: "apply" };

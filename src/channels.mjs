@@ -3,7 +3,7 @@
 // shortcut: a stub transport (POST /api/channels/:id/inbound); a WhatsApp Business adapter calls inbound() the same way.
 import { parseMessage } from "./parse.mjs";
 import { runningJobOf } from "./actions.mjs";
-import { specFor } from "./harness.mjs";
+import { specFor } from "@novatek/core/harness.mjs";
 import { captureFrom, CAPTURE_NOTICE } from "./capture.mjs";
 
 let seq = 0;

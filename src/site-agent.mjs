@@ -12,7 +12,7 @@ import { writeSnapshot } from "./project-snapshot.mjs";
 import { answerEvidence, writeAnswer, audienceOf } from "./answer-evidence.mjs";
 import { ARTIFACT_KINDS } from "./boards.mjs";
 import { ASSESS_KINDS } from "./assess.mjs";
-import { specFor } from "./harness.mjs";
+import { specFor } from "@novatek/core/harness.mjs";
 import { costOf } from "@novatek/core/spend.mjs";
 
 const MAX_TURNS = 8;

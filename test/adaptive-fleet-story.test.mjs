@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createSystem } from "../src/system.mjs";
 import { createServer } from "../src/server.mjs";
-import { shadowRecord } from "../src/harness.mjs";
+import { shadowRecord } from "@novatek/core/harness.mjs";
 import { packStatus } from "../src/context-pack.mjs";
 
 const SYSU = { kind: "person", id: "SYSTEM", clearance: "manager", role: "system" };

@@ -2,6 +2,8 @@
 // shortcut: transparent heuristics over the synthetic data; upgrade to trained models with a registry and backtests (FR-ANL-006).
 import { toLocal, toLonLat, CAPACITY_MLD } from "./layout.mjs";
 import { rank } from "@novatek/core/ontology.mjs";
+import { HAZARD_COMPETENCE } from "@novatek/core/registry.mjs";
+import { TRADE_FOR } from "@novatek/pack-water/competence.mjs";
 
 const clamp01 = (x) => Math.max(0, Math.min(1, Number.isFinite(x) ? x : 0));
 const mean = (a) => (a.length ? a.reduce((s, x) => s + x, 0) / a.length : 0);
@@ -157,10 +159,9 @@ export function coveringPermits(src, asset, now = null, { expired = false } = {}
 // The open permits past expiry on an asset or covering it, as { p, covers: "asset" | "project" | "zone" }
 export const expiredPermits = (src, asset, now) => [...assetIsolation(src, asset.id, now).expired.map((p) => ({ p, covers: "asset" })), ...coveringPermits(src, asset, now, { expired: true })];
 
-// The hazard competence a zone asks of anyone working in it (level 1), as the Zone Guard checks presence.
-// shortcut: chemical (Z03, Z09) and electrical (Z10) are not gated: the seed holds no competence for them beyond the
-// electrician's trade; add one here when HR records it.
-export const HAZARD_COMPETENCE = { chlorine: "gas-safety:chlorine", "confined-space": "confined-space" };
+// The hazard competence a zone asks of anyone working in it (level 1), as the Zone Guard checks presence: the registry's,
+// filled by the core and the pack (packages/packs/water/competence.mjs).
+export { HAZARD_COMPETENCE, TRADE_FOR };
 
 // Whether a person qualifies for a job (G2 review round 3): the job's trade and the zone's hazard competence (level 1).
 // The Scheduler and the action gate both ask this. need: the first competence not held.
@@ -178,8 +179,6 @@ export const grantable = (person, wo) => rank(wo.minClearance) <= rank(person.cl
 
 // The competence a job asks of its assignee: the asset's trade, level 3 for a P1 (the Scheduler's rule, Phase G2); null
 // for the lab's raw-water sampling round, which is no trade's. Project jobs are seeded, not started from a work order.
-// shortcut: one trade per template; a job of another trade on the same asset needs a field on the work order.
-export const TRADE_FOR = { centrifugal_pump: "millwright", blower: "millwright", clarifier_drive: "millwright", dosing_pump: "fitter" };
 export const jobCompetence = (asset, wo) => (asset?.template === "raw_sampling" ? null : { type: `trade:${TRADE_FOR[asset?.template] || "fitter"}`, level: wo.priority === "P1" ? 3 : 2 });
 
 // An analyser whose calibration certificate the Blue Drop pack checks (REQ-BD-CAL); the job brief uses the same test.

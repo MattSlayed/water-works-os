@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createSystem as createSeeded } from "../src/system.mjs";
 import { SETTINGS, V1_SKILL, REASON_CODES, releasedFor, paramOf, ensureReleases, releaseHash, casesFor, firesUnder, replayCases, searchSettings, skillFor } from "../src/agent-release.mjs";
-import { demoteIfNeeded } from "../src/harness.mjs";
+import { demoteIfNeeded } from "@novatek/core/harness.mjs";
 import { snapshotOf } from "../src/state.mjs";
 import { runEvals } from "../src/evals.mjs";
 import { onShift } from "../src/people.mjs";

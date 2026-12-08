@@ -14,7 +14,7 @@ import { createServer } from "../src/server.mjs";
 import { createKgTools } from "../src/kg/tools.mjs";
 import { createMemoryBackend } from "../src/kg/backend-memory.mjs";
 import { ACTIONS } from "../src/actions.mjs";
-import { HARD_CONSTRAINTS } from "../src/harness.mjs";
+import { HARD_CONSTRAINTS } from "@novatek/core/harness.mjs";
 import { buildPack, draftPack, PACK_PATHS, packPaths, packSources, PERSONAS, packStatus, servedPack, contextResources, getContextTool, OPENING, TOOL_ROUTES, DRAFT_HEAD, draftHash, draftView, packControls } from "../src/context-pack.mjs";
 import { PACK_PERSONAS, packSummary, packGroups } from "../web/context-pack.js";
 

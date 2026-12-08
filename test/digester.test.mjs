@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createSystem } from "../src/system.mjs";
-import { specId } from "../src/harness.mjs";
+import { specId } from "@novatek/core/harness.mjs";
 import { TEMPLATES } from "../src/templates.mjs";
 
 const as = (s, id) => ({ kind: "person", id, clearance: s.ont.get(id).clearance });

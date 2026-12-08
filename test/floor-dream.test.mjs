@@ -8,7 +8,7 @@ import { createSystem } from "../src/system.mjs";
 import { saveState, loadState } from "../src/state.mjs";
 import { createServer } from "../src/server.mjs";
 import { AGENT_SPECS } from "../src/agents.mjs";
-import { dreamPromotion } from "../src/harness.mjs";
+import { dreamPromotion } from "@novatek/core/harness.mjs";
 import { wordDream } from "../src/dream.mjs";
 import { plantDreamWeek } from "../src/evals.mjs";
 

@@ -1,7 +1,7 @@
 // The Recommender's signals (agents design §9): patterns in one person's own work that an agent could take on.
 // It reads only what that person can see, and the connectors their role may read. It never reads what anyone
 // viewed, opened or searched for; none of that is recorded. People are never ranked or compared.
-import { catalogueAllows } from "./actions.mjs";
+import { catalogueAllows } from "@novatek/core/registry.mjs";
 import { draftSpec } from "./studio.mjs";
 
 const DAY = 86400000;

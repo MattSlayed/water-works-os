@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createSystem } from "../src/system.mjs";
 import { createServer } from "../src/server.mjs";
-import { specFor, shadowRecord } from "../src/harness.mjs";
+import { specFor, shadowRecord } from "@novatek/core/harness.mjs";
 
 const SYS = { id: "SYSTEM", kind: "person", clearance: "manager", role: "system" };
 const as = (s, id) => ({ kind: "person", id, clearance: s.ont.get(id).clearance });

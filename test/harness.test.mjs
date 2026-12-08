@@ -2,9 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createSystem } from "../src/system.mjs";
 import { AGENT_SPECS } from "../src/agents.mjs";
-import { HARD_CONSTRAINTS, specFor, specId, specFromManifest, statementSentences, matchShadow, shadowRecord, checkWrite } from "../src/harness.mjs";
+import { HARD_CONSTRAINTS, specFor, specId, specFromManifest, statementSentences, matchShadow, shadowRecord, checkWrite } from "@novatek/core/harness.mjs";
 import { ACTIONS } from "../src/actions.mjs";
-import { applyTimeouts } from "../src/harness.mjs";
+import { applyTimeouts } from "@novatek/core/harness.mjs";
 import { runEvals } from "../src/evals.mjs";
 import { createServer } from "../src/server.mjs";
 

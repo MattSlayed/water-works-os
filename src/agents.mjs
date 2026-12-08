@@ -5,7 +5,7 @@
 import { LEVELS, ACTIONS, catalogueAllows, runningJobOf } from "./actions.mjs";
 import * as F from "./functions.mjs";
 import { baseline } from "./scenes.mjs";
-import { specFor, demoteIfNeeded, objectTime, APPROVER_ROLES } from "./harness.mjs";
+import { specFor, demoteIfNeeded, objectTime, approverRole, proposalAsks } from "@novatek/core/harness.mjs";
 import { rootCause, rcaSummary } from "./rca.mjs";
 import { TEMPLATES } from "./templates.mjs";
 import { manifestFromSpec } from "./studio.mjs";
@@ -95,11 +95,8 @@ export function assetInsight(ctx, assetId, partId) {
   return { asset, part, sensors, alerts, findings, notes, history, deviations, permit, isolated, isolation, hazards: zone ? zone.hazard : null, zone, procedure, allSteps: steps, manual };
 }
 
-// Who approves a proposal, as a role (fix wave 1, T3): its named approver's, else the role its action is for, else the
-// clearance its action needs. And what a process proposal asks for: its target and setpoint or dose, never a job's inputs.
-export const approverRole = (ont, p) => (typeof p.approver === "string" && roleOf(ont, p.approver)) || APPROVER_ROLES[p.action] || `${ACTIONS[p.action]?.minClearance || "technician"} clearance or above`;
-const ASKS = { request_setpoint_change: ["targetId", "setpoint", "value", "unit"], propose_dose_change: ["chemicalId", "change"] };
-export const proposalAsks = (p) => (ASKS[p.action] ? Object.fromEntries(ASKS[p.action].filter((k) => p.params?.[k] != null).map((k) => [k, p.params[k]])) : null);
+// Who approves a proposal, as a role, and what a process proposal asks for (fix wave 1, T3): the core harness's
+export { approverRole, proposalAsks };
 
 // One asset's whole job at a viewer's view (plan Phase B, rulings 1-3), for the asset_context tool and the Copilot's
 // Claude context: specs, stock, issues, sourced notes and findings, past as-found readings, safety, the open job's brief
