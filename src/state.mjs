@@ -68,7 +68,7 @@ export function saveState(file, sys) {
 export function loadState(file, seed, pack = PACK, { setAside = false } = {}) {
   if (!existsSync(file)) return null;
   let s;
-  try { s = JSON.parse(readFileSync(file, "utf8")); if (!s || typeof s !== "object") throw new SyntaxError("not an object"); }
+  try { s = JSON.parse(readFileSync(file, "utf8")); if (!s || typeof s !== "object" || Array.isArray(s)) throw new SyntaxError("not an object"); }
   catch (e) {
     if (!setAside || !(e instanceof SyntaxError)) throw e;
     renameSync(file, `${file}.corrupt.bak`); // kept for hand recovery, replaces an older .bak

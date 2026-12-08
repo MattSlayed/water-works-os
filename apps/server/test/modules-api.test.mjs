@@ -26,6 +26,9 @@ test("the Specs routes answer at /api/m/specs and at their old paths, which answ
   const mounted = await get(`${base}/api/m/specs/assets/${id}`);
   assert.equal(mounted.status, 200);
   assert.deepEqual(await mounted.json(), await (await get(`${base}/api/assets/${id}/specs`)).json());
+  // no x-acting-user: the module route is refused as any /api route is
+  assert.equal((await fetch(`${base}/api/m/specs/assets/${id}`)).status, 401);
+  assert.equal((await fetch(`${base}/api/assets/${id}/specs`)).status, 401);
   const mine = ROUTES.filter((x) => x.module === "specs");
   assert.equal(mine.length, 2);
   for (const r of mine) ROUTES.splice(ROUTES.indexOf(r), 1);

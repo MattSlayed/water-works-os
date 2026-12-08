@@ -75,7 +75,7 @@ test("accepting returns the draft for the studio; only its person may accept or 
   assert.equal(mine(s, "P-028", "repeated-check").length, 1); // not suggested again once accepted
 });
 
-test("the Recommender is agent 21 and its evals pass", async () => {
+test("the Recommender is registered and its evals pass", async () => {
   assert.equal(AGENT_SPECS.length, 24);
   // by name: the registry's order follows load order (modules load before legacy), not the catalogue number
   assert.ok(AGENT_SPECS.some((s) => s.name === "Recommender"));

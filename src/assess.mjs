@@ -100,6 +100,7 @@ async function consequence(d, id) {
 
 // the Root Cause agent as POST /api/rca runs it, as the (capped) actor: it leaves its usual Draft at that level
 async function rca(d, id) {
+  if (!d.runtime.spec("Root Cause")) return notEnough("rca", id, ["the root-cause module is not loaded"]);
   const run = d.runtime.run("Root Cause", { actingUser: d.actor, scope: { targetId: id }, chain: false, trigger: { kind: "board", by: d.actor.id } });
   const out = run.outputs.find((o) => o.action === "draft_document" && o.status === "done");
   const draft = out && d.view.get(d.view.get(out.ref)?.objects?.[0]);

@@ -99,6 +99,10 @@ test("an RCA leaves a Draft at the board's level and the card holds its id", asy
   assert.equal(res.numbers.causes, d.data.causes.length);
   assert.ok(res.evidence.tags.includes("HLP-B") && res.evidence.sensors.includes(d.data.symptom.sensorId));
 });
+test("an RCA with the Root Cause module absent gives a plain reason instead of throwing", async () => {
+  const r = await assess("rca", { ...deps(tech), runtime: { spec: () => null, run: () => { throw new Error("unknown agent Root Cause"); } } }, "AST-85704");
+  assert.deepEqual([r.kind, r.verdict, r.lacking], ["rca", "not enough data", ["the root-cause module is not loaded"]]);
+});
 test("a manager on a technician board gets a result built only from technician-visible inputs", async () => {
   // a supervisor-only work order on HLP-B and a supervisor-only standby peer: a manager running uncapped would cite them
   sys.ont.upsert({ id: "WO-ZZSUP", type: "WorkOrder", assetId: "AST-85704", minClearance: "supervisor", title: "ZZSECRET seal work", state: "closed", kind: "CM" });

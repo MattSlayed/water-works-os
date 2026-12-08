@@ -389,7 +389,9 @@ Plan 2 was the carry-over list, module loading, Specs and Root Cause. Left for P
 - Command Centre's board registrations (Plan 1).
 - "Each pack states the modules it was made for" (§6.10).
 - The manifest's `ontology`, `connectors` and `evals` fields.
-- A generic agent scheduler; only Spec Triage's plant-day schedule moved, and a schedule with any other `every` never runs.
+- A generic agent scheduler; only Spec Triage's plant-day schedule moved. A schedule with `atStart` runs once at start whatever its `every`; only `every: "plant-day"` runs again on each plant day; any other `every` never reruns.
+- Modules are imported statically in `src/register.mjs`, so a module that throws while being imported still stops start-up; the §6.10 isolation covers load-time checks only. Before any optional or third-party module, `register.mjs` moves to dynamic import with try/catch.
+- `releasedOkf` in `packages/core/procedures.mjs` still sets `role: "works_manager"`; take it from `SITE.managerRole` in Plan 3.
 
 Carried to the Mining starter pack:
 
