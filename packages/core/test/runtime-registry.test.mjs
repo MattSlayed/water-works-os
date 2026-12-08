@@ -25,6 +25,7 @@ test("with no hooks the core context answers empty", () => {
 });
 
 test("a saved autonomy for an agent no extension registered is skipped", () => {
-  const rt = createRuntime({ ont: createOntology(), tel, actions: null, audit: null, state: { n: 0, autonomy: { Gone: { x: "act" }, Echo: {} } } });
-  assert.ok(rt.spec("Echo")); assert.equal(rt.spec("Gone"), null);
+  loadExtensions([{ id: "t-saved", agents: [{ spec: { name: "EchoSaved", version: "1", tools: [], autonomy: {} }, logic: () => {} }] }]);
+  const rt = createRuntime({ ont: createOntology(), tel, actions: null, audit: null, state: { n: 0, autonomy: { Gone: { x: "act" }, EchoSaved: {} } } });
+  assert.ok(rt.spec("EchoSaved")); assert.equal(rt.spec("Gone"), null);
 });

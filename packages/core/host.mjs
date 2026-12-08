@@ -13,6 +13,13 @@ export function loadExtensions(exts) {
     }
     for (const [field, kind] of RECORDS) for (const [k, v] of Object.entries(ext[field] || {})) register(kind, k, v, ext.id);
     for (const [field, kind, keyOf, valueOf] of LISTS) for (const x of ext[field] || []) register(kind, keyOf(x), valueOf(x), ext.id);
+    // a unit joins the person-id scrub's regex (kg/privacy.mjs): an empty, broad or invalid one would weaken or break it
+    for (const u of ext.units || []) {
+      if (typeof u !== "string" || !u) throw new Error(`extension ${ext.id}: unit must be a non-empty string`);
+      let re;
+      try { re = new RegExp(`^(?:${u})$`, "iu"); } catch { throw new Error(`extension ${ext.id}: unit ${u} is not a valid pattern`); }
+      if (re.test("") || re.test("about")) throw new Error(`extension ${ext.id}: unit ${u} is too broad`);
+    }
     for (const [field, into] of [["verifiers", VERIFIERS], ["units", UNITS]]) for (const v of ext[field] || []) if (!into.includes(v)) into.push(v);
     loaded.set(ext.id, ext);
   }

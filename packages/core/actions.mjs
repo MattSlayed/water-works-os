@@ -210,8 +210,9 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
     if (verdict === "reject") {
       ont.upsert({ id: proposalId, type: "Proposal", state: "rejected", resolvedBy: by.id, resolvedAt: now() });
       fb("reject");
-      HOOKS.afterResolve?.({ ont, agent: p.actorId, now: now() });
+      // the audit row goes first, so a hook that throws never leaves a rejection with no record of who made it
       log({ actor: by.id, actorKind: "person", signedIn: by?.signedIn ?? null, action: "resolve", outcome: "rejected", ref: proposalId, reason });
+      HOOKS.afterResolve?.({ ont, agent: p.actorId, now: now() });
       return { status: "rejected" };
     }
     const finalParams = verdict === "edit" ? { ...p.params, ...params } : p.params;

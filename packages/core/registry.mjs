@@ -23,7 +23,8 @@ export const catalogueLine = (ont, action) => {
   return null;
 };
 
-export const ACTIONS = {};
+// records have no prototype, so "toString" or "__proto__" never resolves as an entry
+export const ACTIONS = Object.create(null);
 export const VERIFIERS = [];
 // regex alternatives for a reading unit; a pack appends its own
 export const UNITS = ["bar[ag]?", "k?pa", "mpa", "psi[ag]?", "m(?:wc|h2o)?", "mm", "cm", "%", "°", "l\/[sh]", "m3\/h", "m³\/h", "kw", "hz", "rpm", "mg\/l"];
@@ -31,11 +32,11 @@ export const AGENT_SPECS = [];
 export const AGENT_LOGIC = new Map();
 export const GRAPH_TOOLS = [];
 export const HARD_CONSTRAINTS = [];
-export const FUNCTIONS = {};
-export const HOOKS = {};
-export const HAZARD_COMPETENCE = {};
-export const TRADE_FOR = {};
-export const SITE = {};
+export const FUNCTIONS = Object.create(null);
+export const HOOKS = Object.create(null);
+export const HAZARD_COMPETENCE = Object.create(null);
+export const TRADE_FOR = Object.create(null);
+export const SITE = Object.create(null);
 
 // kind -> how one entry lands. Agents are stored as { spec, logic } and compared as a pair.
 const SINKS = {

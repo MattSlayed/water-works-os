@@ -22,3 +22,12 @@ test("a saved v1 chain followed by v2 records verifies; tampering a v1 record fa
   const bad = legacyChainFixture(); bad[0].kind = "edited";
   assert.equal(createAudit(bad).verify(), false);
 });
+test("a null trace gives six null trace fields", () => {
+  const r = createAudit().append({ kind: "z", trace: null });
+  assert.deepEqual(Object.values(r.trace), [null, null, null, null, null, null]);
+});
+test("stripping v or trace, or editing the trace, of a v2 record breaks verify()", () => {
+  const a = createAudit(); a.append({ kind: "x", trace: { action: "notify" } }); a.append({ kind: "y" });
+  const edits = [(r) => delete r[0].v, (r) => delete r[1].trace, (r) => { r[0].trace.action = "z"; }];
+  for (const edit of edits) { const c = structuredClone(a.all()); edit(c); assert.equal(createAudit(c).verify(), false); }
+});

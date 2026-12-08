@@ -17,11 +17,11 @@ export function createAudit(records = []) {
   const log = [...records];
   return {
     append(entry) {
-      const { trace = {}, ...rest } = entry;
+      const { trace, ...rest } = entry;
       const prev = log.length ? log[log.length - 1].hash : GENESIS;
       const body = {
         seq: log.length + 1, at: new Date().toISOString(), ...rest,
-        v: AUDIT_VERSION, trace: Object.fromEntries(TRACE_FIELDS.map((k) => [k, trace[k] ?? null]))
+        v: AUDIT_VERSION, trace: Object.fromEntries(TRACE_FIELDS.map((k) => [k, (trace ?? {})[k] ?? null]))
       };
       const rec = { ...body, prev, hash: digest(prev, body) };
       log.push(rec);

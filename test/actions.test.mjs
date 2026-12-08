@@ -4,6 +4,7 @@ import { generateWorks } from "@novatek/pack-water/generate.mjs";
 import { createOntology } from "@novatek/core/ontology.mjs";
 import { createAudit } from "@novatek/core/audit.mjs";
 import { createActionService, ACTIONS, LEVELS } from "../src/actions.mjs";
+import { HOOKS } from "@novatek/core/registry.mjs";
 
 const setup = () => {
   const ont = createOntology(generateWorks(7));
@@ -30,6 +31,15 @@ test("missing required params are refused", () => {
 test("unknown action is refused", () => {
   const { svc } = setup();
   assert.equal(svc.invoke({ action: "open_valve", params: {}, actor: agent, autonomy: "act" }).status, "refused");
+});
+
+test("an Object.prototype name is an unknown action, refused with an audit row", () => {
+  const { svc, audit } = setup();
+  for (const action of ["toString", "constructor", "__proto__", "hasOwnProperty"]) {
+    const r = svc.invoke({ action, params: {}, actor: agent, autonomy: "act" });
+    assert.equal(r.status, "refused", action);
+    assert.ok(audit.all().some((x) => x.action === action && x.outcome === "refused"), action);
+  }
 });
 
 test("agents can never call human-only actions", () => {
@@ -95,6 +105,16 @@ test("edit applies edited params; reject stores feedback with the reason", () =>
   assert.equal(fb.length, 1);
   assert.equal(fb[0].comment, "already in stores bin");
   assert.equal(ont.get(p2.id).state, "rejected");
+});
+
+test("a reject writes its audit row even when the afterResolve hook throws", () => {
+  const { svc, ont, audit } = setup();
+  const p = svc.invoke({ action: "reserve_parts", params: { partIds: ["PRT-HLP-B-06"] }, actor: agent, autonomy: "propose" }).proposal;
+  const was = HOOKS.afterResolve;
+  HOOKS.afterResolve = () => { throw new Error("bad hook"); };
+  try { assert.throws(() => svc.resolve(p.id, { verdict: "reject", by: planner, reason: "not needed" }), /bad hook/); } finally { HOOKS.afterResolve = was; }
+  assert.equal(ont.get(p.id).state, "rejected");
+  assert.ok(audit.all().some((x) => x.action === "resolve" && x.outcome === "rejected" && x.ref === p.id && x.actor === planner.id));
 });
 
 test("reject without a reason is refused", () => {

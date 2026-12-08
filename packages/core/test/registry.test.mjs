@@ -12,14 +12,23 @@ test("loadExtensions fills every registry kind", () => {
   assert.ok(AGENT_SPECS.some((s) => s.name === "T Echo") && AGENT_LOGIC.has("T Echo")); assert.ok(GRAPH_TOOLS.some((t) => t.name === "t_tool"));
 });
 test("loading the same extension twice is a no-op", () => { const e = { id: "t2", functions: { f: () => 1 } }; loadExtensions([e]); loadExtensions([e]); assert.equal(FUNCTIONS.f(), 1); });
-test("a different extension under a loaded id is refused", () => assert.throws(() => loadExtensions([{ id: "t2" }]), /extension t2 loaded twice/));
+test("a different extension under a loaded id is refused", () => {
+  loadExtensions([{ id: "t2b", functions: { g: () => 1 } }]);
+  assert.throws(() => loadExtensions([{ id: "t2b" }]), /extension t2b loaded twice/);
+});
 test("two extensions claiming one action id fail and name both", () => {
   loadExtensions([{ id: "a", actions: { dup: def("read", "read", [], () => 1) } }]);
   assert.throws(() => loadExtensions([{ id: "b", actions: { dup: def("read", "read", [], () => 2) } }]), /action dup registered by a and b/);
+  assert.equal(ACTIONS.dup.apply(), 1);
 });
 test("two extensions claiming one agent name fail and name both", () => {
   loadExtensions([{ id: "c", agents: [{ spec: { name: "Dup" }, logic: () => 1 }] }]);
   assert.throws(() => loadExtensions([{ id: "d", agents: [{ spec: { name: "Dup" }, logic: () => 2 }] }]), /agent Dup registered by c and d/);
+  assert.equal(AGENT_LOGIC.get("Dup")(), 1);
 });
 test("the identical value from two extensions is a no-op", () => { const f = () => 3; loadExtensions([{ id: "e", functions: { same: f } }, { id: "g", functions: { same: f } }]); assert.equal(FUNCTIONS.same, f); });
 test("verifiers and units append once, in order", () => { loadExtensions([{ id: "v", verifiers: ["x", "y"], units: ["zz"] }, { id: "w", verifiers: ["y", "z"] }]); assert.deepEqual(VERIFIERS, ["x", "y", "z"]); assert.equal(UNITS.at(-1), "zz"); });
+test("a unit that is empty, too broad or not a regex is refused at load", () => {
+  for (const [i, u] of ["", ".*", "a?", "(", 7].entries()) assert.throws(() => loadExtensions([{ id: `bad-unit-${i}`, units: [u] }]), /unit/, String(u));
+  assert.ok(!UNITS.includes("") && !UNITS.includes(".*"));
+});
