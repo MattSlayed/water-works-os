@@ -359,9 +359,40 @@ Each step keeps every test green and is its own plan or plan section:
 - Unplaced agents assigned as listed in §6.4; agents keyed by name.
 - Demo state may be reset; audit records versioned, never rewritten (§6.13).
 
+### Calls made by Claude (Plan 2)
+
+Made while planning and building the first two modules (Specs, Root Cause). The scope call R1 is under §9.
+
+- **R2 Modules pass the water-word test.** §6.11 requires it of the core only, but §6.5's Mining proof needs it and water text left in a module would be moved twice. Industry facts come from the pack's `profiles`, keyed by module id. Cost: about 30 lines of profile per module.
+- **R3 The process graph goes to the core, not to Root Cause** (a deviation from the §6.4 row). Five areas and the server use it and modules may not import each other. The generic walk is `packages/core/process-graph.mjs`; the water-only `travelWindow` and its residence-time table are the Water pack's, registered as a function. The public `mode: "backwash"` value stays, turned into the core's `{ intermittent: true }` by thin wrappers in `src/functions.mjs`.
+- **R4 Corrections go to the core's base operations** (a deviation from the §6.4 row). `correctionsFor`, `specsWithLatest` and `record_correction` are read by Workforce and Specs alike. The site manager's role is `SITE.managerRole` (Water: `works_manager`), not a literal. `record_correction` is now owned by core-base-ops, not legacy.
+- **R5 Evals stay in `src/evals.mjs`**, and the `RUN_SCOPE` entry for Root Cause stays in legacy.
+- **R6 The module matrix checks loading, not agent runs.** A Specs run alone needs Back-office's connectors and a Root Cause run needs a released plant model; agent behaviour is pinned by each module's own tests with stub contexts and by the whole-system tests in `test/`.
+- **R7 The old HTTP paths stay as aliases of the module routes** (`/api/assets/:id/specs`, `/recheck-specs`, `/api/rca`, `/api/rca/:id`) until the console split; the same handlers answer, and a missing module answers 404 `the <module> module is not loaded`. Checked against `main` at `ea93d1f` (same seed, viewer P-001): the agent names, action ids, route table (less `/api/m/…` and `/api/modules`), the DP-2 specs JSON and the F07 root-cause report are identical; the AgentSpec seed order differs, because modules load before legacy.
+- **Execution rulings.** P1: the retired-ids scan covers `packages/modules` only once the folder exists. P2: a test may also change for a path rewrite by `scripts/mv.mjs` or a lookup-by-id fix (the Recommender pin `AGENT_SPECS[20]` became a lookup by name). The `src/register.mjs` export is `MODULE_LOAD`, not `MODULES`, so it never shadows the core's module status map. A module that takes over a legacy agent or action removes it from legacy in the same commit, or start-up throws. The Task 6 test for the front-door script builds from `front-door.env.example` with fake values rather than following the live file. The Task 2 clash test uses ids `t2-first` and `t2-second` because the registry is process-wide.
+
 ## 9. Left to the builder
 
 - The exact split of `actions.mjs`, `agents.mjs`, `functions.mjs` and `kg/tools.mjs` into core and module parts.
 - File-by-file confirmation of the §6.4 mapping.
 - Package names, the job-queue shape in saved state, the worker's polling interval, the gateway's buffer format.
 - How module screens register their routes in the console's hash router.
+
+### Re-deferred by Plan 2 (R1)
+
+Plan 2 was the carry-over list, module loading, Specs and Root Cause. Left for Plan 3 or later, by name:
+
+- The licence (§6.7).
+- Console screens and the manifest's `screens` field (§6.9); module routes sit under `/api/m/<id>/…` and the console still uses the old paths.
+- The other six modules.
+- Moving `state.mjs`, `context-pack.mjs`, `agent-release.mjs`, `answer-evidence.mjs`, `site-agent.mjs` and `createKgTools` into the core (Plan 1).
+- Command Centre's board registrations (Plan 1).
+- "Each pack states the modules it was made for" (§6.10).
+- The manifest's `ontology`, `connectors` and `evals` fields.
+- A generic agent scheduler; only Spec Triage's plant-day schedule moved, and a schedule with any other `every` never runs.
+
+Carried to the Mining starter pack:
+
+- The Specs agent spec keeps the Water pack's person ids as owner (`P-002`) and approver (`P-001`).
+- The "Engineering" folder paths and the sheet's "updated" header are in Specs' code, not its profile.
+- Root Cause's lookback, baseline and plume windows are module constants, and the profile's `source` is required while `cycle` and `plume` are optional.

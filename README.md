@@ -30,17 +30,29 @@ Phase 2, Workforce Intelligence (design: `docs/superpowers/specs/2026-10-23-work
 
 ## Layout
 
-An npm workspace in four parts:
+An npm workspace in five parts:
 
 - `packages/core` (`@novatek/core`): the industry-free core. Ontology, audit log, action service, agent runtime and
   harness, the registries every extension fills (`registry.mjs`) and the loader (`host.mjs`), KG backends, the MCP
   server and the telemetry engine.
 - `packages/packs/water` (`@novatek/pack-water`): the Water pack. Riverbend's generator, layout, region, telemetry
   model, actions, agents and constraints, and its data in `data/` (drawings, geo, crosswalk, eval questions).
+- `packages/modules/*` (`@novatek/module-<id>`): modules, each a folder with an `index.mjs` that default-exports a
+  manifest (`id`, `version`, `core` range, `requires`, `needs`, and the actions, agents, routes and schedules it adds).
+  Two so far: `specs` (Spec Triage and the Specs tab) and `root-cause` (the Root Cause agent and its report routes).
+  The core host loads them after the pack; a module whose `needs` the pack does not `provide`, or that fails to load,
+  is skipped with a reason (`GET /api/modules`) and the rest run. Their routes sit under `/api/m/<id>/…`. A module
+  imports only `@novatek/core`, never `src/` or a pack, and holds no industry words (`packages/core/test/` guards it).
 - `apps/server` (`@novatek/server`): the HTTP server and API. `npm start` runs it.
 - `src/`: code not yet split into the core or the pack; Plan 2 empties it. `src/register.mjs` loads the extensions
   (core base operations, the pack, then `src/legacy-extension.mjs`). `src/actions.mjs` and `src/agents.mjs` re-export
   the core and the `*-legacy.mjs` files.
+
+A pack supplies a module's industry facts as a profile: `profiles: { "<module id>": { … } }` in the pack's
+`index.mjs`, read by the module as `PROFILES["<module id>"]`, with the pack's `provides` list naming what the module
+`needs`. The Water pack gives `specs` its mailbox, dose sheet, measures and units, and `root-cause` what flows, the
+source sensor, the filters' duty cycle and the storm plume (`packages/packs/water/index.mjs`). A second industry
+writes its own profiles and no module changes.
 
 Guards in `packages/core/test/`: `industry-free.test.mjs` keeps water words and ids out of the core;
 `boundaries.test.mjs` stops the core importing `src/` or a pack; `cycles.test.mjs` keeps import cycles out of the
@@ -72,10 +84,10 @@ imports and paths that point at it.
 | Region geography in WGS84 (catchment, Riverbend Dam, river, intake, raw-water main, bulk line, roads, areas of interest), bulk-line zones Z13–Z15, remote pump stations, reservoirs and valve chambers with telemetry; spatial functions (within, distance, along a line, objects in an area) | `packages/packs/water/region.mjs`, `src/functions.mjs` | Region design §4.1–4.2 |
 | Tagged vehicles and portable plant: pings every minute moving and five parked, live/stale/lost by age, allowed areas with geofence events; people are never tracked | `src/trackers.mjs` | Region design §4.3 |
 | Seven projects with footprints, budget and spend, what they take out of service; treatment capacity as the bottleneck stage | `packages/packs/water/region.mjs`, `src/regionview.mjs` | Region design §4.4 |
-| Synthetic Sentinel-2 and Sentinel-1 scenes: a year of statistics in the Planetary Computer shape, 90-day baselines, banded grids (index, not calibrated), the day-10 storm plume reaching the intake as a contributing cause of F07 | `src/scenes.mjs`, `packages/packs/water/telemetry.mjs` | Region design §5.1–5.3 |
+| Synthetic Sentinel-2 and Sentinel-1 scenes: a year of statistics in the Planetary Computer shape, 90-day baselines, banded grids (index, not calibrated), the day-10 storm plume reaching the intake as a contributing cause of F07 | `packages/packs/water/scenes.mjs`, `packages/packs/water/telemetry.mjs` | Region design §5.1–5.3 |
 | Geo Watch (agent 19): suggested detections, alert, coagulant-dose and sampling-round proposals, the round by chat, a Sample, human confirm or reject | `src/agents.mjs`, `src/actions.mjs` | Region design §5.4 |
 | Agent harness: a decision statement per agent read back in plain sentences; shadow, assisted and bounded modes; shadow actions matched to what people did; four-eyes promotion one step at a time, automatic demotion; evidence freshness ("evidence stale"); inherited hard constraints (no control writes, chlorine and money at propose, the permit holder's own); named approvers with a backup after escalation, timeouts that drop or hold and never apply; approval cards; off switches per agent and per tool; relative revert that keeps a later human edit | `packages/core/harness.mjs`, `src/actions.mjs`, `src/agents.mjs` | Agents design §4 |
-| Root Cause (agent 20): symptom onset, upstream candidates on the released model with travel windows, the raw water and the plume, the breadth test, ranked local and contributing causes with evidence and "show me", rejected hypotheses with their timing, "Insufficient evidence" instead of a guess; an outcome check after a fix | `src/rca.mjs`, `src/agents.mjs` | Agents design §5 |
+| Root Cause (agent 20): symptom onset, upstream candidates on the released model with travel windows, the raw water and the plume, the breadth test, ranked local and contributing causes with evidence and "show me", rejected hypotheses with their timing, "Insufficient evidence" instead of a guess; an outcome check after a fix | `packages/modules/root-cause/rca.mjs`, `packages/modules/root-cause/index.mjs` | Agents design §5 |
 | Synthetic connectors in the real APIs' shapes (Microsoft Graph mail and driveItems, Teams, Gmail, Drive, Sheets, an ERP): 30 days of accounts mail with five planted traps (a duplicate, a smudged photo, no PO number, a total 6% over its PO, changed bank details), 40 POs, goods receipts and the clerk's filing log; nothing touches the network | `src/connectors/` | Agents design §7 |
 | IT's connector catalogue: per connector and operation, the roles that may use it, the most an agent may do, and a per-role IT sign-off; studio agents run as their builder, whoever starts them, and read only the connectors their statement lists | `packages/packs/water/generate.mjs`, `src/actions.mjs`, `src/agents.mjs` | Agents design §7 |
 | Document digester: fields graded read clearly / worked out / unsure from the text layer (Claude reads images when it is on), three-way match within a tolerance, duplicates and bank changes, the filing folder learnt from past filings; file only what is clean, post only as a proposal, bank changes to a person, unsure fields to review beside the document | `src/digest.mjs`, `src/templates.mjs`, `src/actions.mjs` | Agents design §8 |
@@ -83,7 +95,7 @@ imports and paths that point at it.
 | Recommender (agent 21): six signals from each person's own work (filings by hand, the same check every morning, slow approvals, repeated overrides, long steps, a pile of one kind of issue); private, with evidence and a basis, dismissed for 30 days | `src/recommend.mjs`, `src/agents.mjs` | Agents design §9 |
 | Studio, Suggested for you, IT catalogue and Documents screens | `web/app.js` | Agents design §10 |
 | Specs per asset and measure, with their sources and every earlier version (seeded from the SOP bands; the coagulant pumps' delivery from the owner's spec); corrections scoped to an asset, a make and model or an organisation, carried from project to project | `packages/packs/water/generate.mjs`, `src/actions.mjs` | Job brief design §4 |
-| Spec Triage (agent 22): reads the works mailbox, the Engineering folders, the dose sheet and the works chat, ties each line to an asset, grades it, ranks by the site manager's newest word then authority and date, and proposes one answer; only the site manager confirms, a rejected value is not proposed again, an unreadable source is never proposed | `src/specs.mjs`, `src/agents.mjs`, `src/connectors/engineering.mjs` | Job brief design §5 |
+| Spec Triage (agent 22): reads the works mailbox, the Engineering folders, the dose sheet and the works chat, ties each line to an asset, grades it, ranks by the site manager's newest word then authority and date, and proposes one answer; only the site manager confirms, a rejected value is not proposed again, an unreadable source is never proposed | `packages/modules/specs/specs.mjs`, `packages/modules/specs/agents.mjs`, `packages/packs/water/connectors/engineering.mjs` | Job brief design §5 |
 | The job brief: at most 8 lines in chat before step 1 (target, waiting change, corrections, last time, open, watch-outs), the full brief one reply away, recorded per job; specs pinned when the job starts and readings tested against them | `src/brief.mjs`, `src/actions.mjs`, `src/agents.mjs` | Job brief design §6 |
 | Brief panel, Specs tab, Spec changes for the site manager (with "this source is wrong" corrections), corrections on asset and project pages | `web/app.js`, `apps/server/server.mjs` | Job brief design §8 |
 | Optional live mode (`GEO_LIVE=1`): Sentinel-2 index statistics from Microsoft Planetary Computer over `packages/packs/water/data/geo/live-aoi.geojson`; tests use captured fixtures | `src/geolive.mjs` | Region design §5.5 |
