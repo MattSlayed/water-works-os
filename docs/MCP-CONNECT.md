@@ -123,7 +123,7 @@ What the second service is:
 
   Revoke at the identity provider as well when it must be immediate.
 - **It fails closed.** If the save cannot be read, it keeps answering from the last good snapshot for at most 90 s. After that, every request gets `503` with `Retry-After` until a readable save appears. A carve-out started before the main service has ever saved answers `503`.
-- **Re-run it after a main deploy that changes the saved-state format.** The carve-out does not follow the main image by itself. For the format 2 change, see the deploy and rollback order in [CLOUD-RUN.md](CLOUD-RUN.md), "Saved state".
+- **Re-run it after a main deploy that changes the saved-state format.** The carve-out does not follow the main image by itself. The script deploys the image in the main service's template, so after a rollback that only moves traffic, re-running it does not help: move the carve-out's own traffic back instead. For the format 2 change, see the deploy and rollback order in [CLOUD-RUN.md](CLOUD-RUN.md), "Saved state".
 - Its audit rows also go to Cloud Logging as `{"mcpAudit": …}` lines, because it keeps no state of its own.
 - Rate limits:
   - The app limits each user and client pair to `WWOS_MCP_RATE` calls a minute, and the script sets `--max-instances 1`.
