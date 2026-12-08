@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { sheetSvg } from "../src/drawings/sheet.mjs";
 import { parseDexpi, parseXml } from "../src/ingest/dexpi.mjs";
 
-const xml = (n, rev = "A") => readFileSync(new URL(`../data/drawings/RB-PID-${n}_${rev}.xml`, import.meta.url), "utf8");
+const xml = (n, rev = "A") => readFileSync(new URL(`../packages/packs/water/data/drawings/RB-PID-${n}_${rev}.xml`, import.meta.url), "utf8");
 const SHEETS = ["01", "02", "03", "04", "05", "06", "07", "08"];
 
 test("every P&ID sheet renders as well-formed SVG with each item tagged for selection", () => {

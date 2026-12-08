@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-const dir = new URL("../data/riverbend/", import.meta.url);
+const dir = new URL("../packages/packs/water/data/riverbend/", import.meta.url);
 const meta = JSON.parse(readFileSync(new URL("scene-meta.json", dir), "utf8"));
 const buf = readFileSync(new URL("riverbend.glb", dir));
 

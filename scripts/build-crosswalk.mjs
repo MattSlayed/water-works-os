@@ -1,4 +1,4 @@
-// Builds data/crosswalk.json from the generated works. Run: node scripts/build-crosswalk.mjs
+// Builds packages/packs/water/data/crosswalk.json from the generated works. Run: node scripts/build-crosswalk.mjs
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,7 +17,7 @@ export function buildCrosswalk(works) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const out = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "data", "crosswalk.json");
+  const out = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "packages", "packs", "water", "data", "crosswalk.json");
   fs.writeFileSync(out, JSON.stringify(buildCrosswalk(generateWorks()), null, 2) + "\n");
   console.log("wrote", out);
 }

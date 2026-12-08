@@ -8,7 +8,7 @@ import { createMemoryBackend } from "@novatek/core/kg/backend-memory.mjs";
 import { createAtlasBackend } from "@novatek/core/kg/backend-atlas.mjs";
 
 const sys = createSystem({ seed: 7 });
-const crosswalk = JSON.parse(readFileSync(new URL("../data/crosswalk.json", import.meta.url), "utf8"));
+const crosswalk = JSON.parse(readFileSync(new URL("../packages/packs/water/data/crosswalk.json", import.meta.url), "utf8"));
 const tools = createKgTools({ backend: createMemoryBackend(sys), ont: sys.ont, tel: sys.tel, crosswalk });
 const run = (name, input, viewer, ts = tools) => ts.find((t) => t.name === name).run(input, viewer);
 const as = (clearance) => ({ id: sys.ont.list("Person", (p) => p.clearance === clearance)[0].id, clearance });

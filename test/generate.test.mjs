@@ -67,7 +67,7 @@ test("canonical plant: 100 ML/d, F01..F08, HLP-A..E, AST-RES-1/2 and no CWR ids"
 });
 
 test("contract tags land on the right sensors", () => {
-  const contract = JSON.parse(fs.readFileSync(new URL("../data/riverbend/contract.json", import.meta.url), "utf8"));
+  const contract = JSON.parse(fs.readFileSync(new URL("../packages/packs/water/data/riverbend/contract.json", import.meta.url), "utf8"));
   const want = {
     "AIT-101": "SEN-RAW-turb", "FIT-102": "SEN-RAW-flow", "FIT-201": "SEN-DP-2-flow", "AIT-301": "SEN-CLR-turb",
     "AIT-157": "SEN-F07-turb", "PDT-157": "SEN-F07-headloss", "AIT-401": "SEN-FIN-cl",

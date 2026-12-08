@@ -15,7 +15,7 @@ import { createEmbedder, hashEmbed } from "@novatek/core/kg/embed.mjs";
 for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WWOS_LLM", "WWOS_LLM_PROVIDER", "WWOS_GEMINI_API_KEY", "WWOS_GEMINI_PROVIDER", "WWOS_EMBED_URL"]) delete process.env[k];
 
 const sys = createSystem({ seed: 7 });
-const crosswalk = JSON.parse(readFileSync(new URL("../data/crosswalk.json", import.meta.url), "utf8"));
+const crosswalk = JSON.parse(readFileSync(new URL("../packages/packs/water/data/crosswalk.json", import.meta.url), "utf8"));
 const kit = (s, index = s.index) => createKgTools({ backend: createMemoryBackend(s), ont: s.ont, tel: s.tel, crosswalk, index });
 const tools = kit(sys);
 const search = (input, viewer, ts = tools) => ts.find((t) => t.name === "search").run(input, viewer);

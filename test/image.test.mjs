@@ -28,7 +28,7 @@ test("every workspace package.json is copied before npm ci", () => {
 });
 
 test("the image and both ignore files carry every runtime folder", () => {
-  const RUNTIME = ["src", "packages", "apps", "data", "web", "skills"];
+  const RUNTIME = ["src", "packages", "apps", "web", "skills"];
   for (const d of RUNTIME) {
     assert.ok(docker.includes(`COPY ${d} ./${d}`), `Dockerfile COPY ${d}`);
     for (const f of [".dockerignore", ".gcloudignore"]) assert.ok(lines(f).includes(`!${d}/`), `${f} !${d}/`);

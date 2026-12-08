@@ -9,7 +9,7 @@ import { seedPlant } from "../src/plant.mjs";
 import { geometryRefs } from "../src/kg/geometry.mjs";
 import { seedKg } from "../src/kg/seed.mjs";
 
-const load = (f) => JSON.parse(readFileSync(new URL(`../data/riverbend/${f}`, import.meta.url), "utf8"));
+const load = (f) => JSON.parse(readFileSync(new URL(`../packages/packs/water/data/riverbend/${f}`, import.meta.url), "utf8"));
 const scene = load("scene-meta.json"), contract = load("contract.json");
 const plantOnly = () => { const o = createOntology(generateWorks(7)); seedPlant(o); return o; };
 

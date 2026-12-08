@@ -52,6 +52,6 @@ test("tags are unique and well-formed", () => {
 });
 
 test("crosswalk file is current", () => {
-  const file = JSON.parse(fs.readFileSync(new URL("../data/crosswalk.json", import.meta.url), "utf8"));
+  const file = JSON.parse(fs.readFileSync(new URL("../packages/packs/water/data/crosswalk.json", import.meta.url), "utf8"));
   assert.deepEqual(file, buildCrosswalk(generateWorks()));
 });

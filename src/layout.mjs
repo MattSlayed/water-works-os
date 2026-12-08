@@ -58,7 +58,7 @@ export const PLAN = {
 // A filter building is its pipe gallery, the contact-tank slab it stands on and its four filter beds.
 const WITH = { "FB-1": ["CCT-1", "F01", "F02", "F03", "F04"], "FB-2": ["CCT-2", "F05", "F06", "F07", "F08"] };
 
-const SCENE = JSON.parse(readFileSync(new URL("../data/riverbend/scene-meta.json", import.meta.url), "utf8")).objects;
+const SCENE = JSON.parse(readFileSync(new URL("../packages/packs/water/data/riverbend/scene-meta.json", import.meta.url), "utf8")).objects;
 const r2 = (v) => Math.round(v * 100) / 100;
 const objectsOf = (assets) => Object.entries(SCENE).filter(([, o]) => assets.includes(o.asset)).map(([name, o]) => ({ name, asset: o.asset, ...o.site }));
 

@@ -81,7 +81,7 @@ test("site agent: the last allowed turn forbids tools, so a long search still en
 });
 
 // project questions: the real KG tools over their own system, so snapshot counts stay out of the other tests
-const crosswalk = JSON.parse(readFileSync(new URL("../data/crosswalk.json", import.meta.url), "utf8"));
+const crosswalk = JSON.parse(readFileSync(new URL("../packages/packs/water/data/crosswalk.json", import.meta.url), "utf8"));
 const projectAgent = (client = null) => {
   const s = createSystem({ seed: 7 });
   const tools = createKgTools({ backend: createMemoryBackend(s), ont: s.ont, tel: s.tel, crosswalk });

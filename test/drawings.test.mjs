@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { drawingSet, DRAWING_META, LINES } from "../src/drawings/make.mjs";
 
-const DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "data", "drawings");
+const DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "packages", "packs", "water", "data", "drawings");
 
 test("rev A is 14 sheets; rev B changes exactly GA, LL and PID-05", () => {
   const a = drawingSet("A"), b = drawingSet("B");

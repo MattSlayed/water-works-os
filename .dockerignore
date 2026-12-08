@@ -7,12 +7,10 @@
 !src/**
 !packages/
 !packages/**
+packages/packs/water/data/geo/
+packages/packs/water/data/geo/**
 !apps/
 !apps/**
-!data/
-!data/**
-data/geo/
-data/geo/**
 !web/
 !web/**
 !skills/

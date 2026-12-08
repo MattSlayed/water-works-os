@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { chunkByHeading } from "@novatek/core/kg/chunks.mjs";
 import { releasedOkf } from "../functions.mjs";
 
-const data = JSON.parse(readFileSync(new URL("../../data/riverbend/projects.json", import.meta.url), "utf8"));
+const data = JSON.parse(readFileSync(new URL("../../packages/packs/water/data/riverbend/projects.json", import.meta.url), "utf8"));
 const prov = { source: "SYNTH-PROJ", source_uri: "data/riverbend/projects.json", source_version: "v1", extracted_at: "2026-10-15T00:00:00Z", confidence: 1 };
 
 const linkOnce = (ont, from, rel, to, props) => { if (!ont.links(from, { rel, dir: "out" }).some((l) => l.to === to)) ont.link(from, rel, to, props, prov); };

@@ -5,7 +5,7 @@ import { liveStats } from "../src/geolive.mjs";
 import { generateWorks } from "../src/generate.mjs";
 
 const fx = (name) => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url)));
-const aoi = JSON.parse(readFileSync(new URL("../data/geo/live-aoi.geojson", import.meta.url)));
+const aoi = JSON.parse(readFileSync(new URL("../packages/packs/water/data/geo/live-aoi.geojson", import.meta.url)));
 const reply = (body, status = 200) => Promise.resolve({ ok: status < 400, status, json: async () => (typeof body === "string" ? JSON.parse(body) : body) });
 const fixtureFetch = (url) => reply(String(url).includes("/stac/v1/search") ? fx("pc-search.json") : fx("pc-stats.json"));
 

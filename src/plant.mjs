@@ -9,7 +9,7 @@ import { GEOREF, ZONES } from "./layout.mjs";
 import { DRAWING_META } from "./drawings/make.mjs";
 import { graphFrom } from "./functions.mjs";
 
-const DIR = new URL("../data/drawings/", import.meta.url);
+const DIR = new URL("../packages/packs/water/data/drawings/", import.meta.url);
 const read = (file) => readFileSync(new URL(file, DIR), "utf8");
 const canon = (v) => (Array.isArray(v) ? `[${v.map(canon).join(",")}]` : v && typeof v === "object" ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canon(v[k])}`).join(",")}}` : JSON.stringify(v ?? null));
 const sha = (s) => createHash("sha256").update(s).digest("hex");

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-const load = (f) => JSON.parse(readFileSync(new URL(`../data/riverbend/${f}`, import.meta.url), "utf8"));
+const load = (f) => JSON.parse(readFileSync(new URL(`../packages/packs/water/data/riverbend/${f}`, import.meta.url), "utf8"));
 const scene = load("scene-meta.json");
 const contract = load("contract.json");
 const objs = Object.entries(scene.objects);

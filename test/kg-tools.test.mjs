@@ -9,7 +9,7 @@ import { createMemoryBackend } from "@novatek/core/kg/backend-memory.mjs";
 import { lintCypher } from "@novatek/core/kg/cypher-lint.mjs";
 
 const sys = createSystem({ seed: 7 });
-const crosswalk = JSON.parse(readFileSync(new URL("../data/crosswalk.json", import.meta.url), "utf8"));
+const crosswalk = JSON.parse(readFileSync(new URL("../packages/packs/water/data/crosswalk.json", import.meta.url), "utf8"));
 const backend = createMemoryBackend(sys);
 const tools = createKgTools({ backend, ont: sys.ont, tel: sys.tel, crosswalk });
 const run = (name, input, viewer, ts = tools) => ts.find((t) => t.name === name).run(input, viewer);

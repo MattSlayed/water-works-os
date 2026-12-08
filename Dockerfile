@@ -12,7 +12,6 @@ ENV WWOS_EMBED=1
 COPY src ./src
 COPY packages ./packages
 COPY apps ./apps
-COPY data ./data
 COPY web ./web
 COPY skills ./skills
 ENV WWOS_HOST=0.0.0.0

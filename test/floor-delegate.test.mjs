@@ -12,7 +12,7 @@ import { specId } from "@novatek/core/harness.mjs";
 
 for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WWOS_LLM", "WWOS_LLM_PROVIDER"]) delete process.env[k];
 
-const crosswalk = JSON.parse(readFileSync(new URL("../data/crosswalk.json", import.meta.url), "utf8"));
+const crosswalk = JSON.parse(readFileSync(new URL("../packages/packs/water/data/crosswalk.json", import.meta.url), "utf8"));
 const person = (s, id) => { const p = s.ont.get(id); return { id, kind: "person", clearance: p.clearance, role: p.role }; };
 const hlpB = (s) => s.ont.list("Asset", (a) => a.positionTag === "HLP-B")[0].id;
 // a scripted Claude: each call answers with the next reply; check(req, n) may throw before it answers

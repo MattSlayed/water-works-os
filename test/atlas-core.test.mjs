@@ -11,7 +11,7 @@ import { createMemoryBackend } from "@novatek/core/kg/backend-memory.mjs";
 import { plantGraph, atlasGraph } from "../web/bloom.js";
 
 const sys = createSystem({ seed: 7 });
-const crosswalk = JSON.parse(fs.readFileSync(new URL("../data/crosswalk.json", import.meta.url), "utf8"));
+const crosswalk = JSON.parse(fs.readFileSync(new URL("../packages/packs/water/data/crosswalk.json", import.meta.url), "utf8"));
 const O = (n) => `urn:atlas:ontology:riverbend:${n}`;
 const full = atlasModel(sys.ont), core = coreModel(full);
 const person = (clearance) => { const p = sys.ont.list("Person", (x) => x.clearance === clearance)[0]; return { id: p.id, kind: "person", clearance: p.clearance }; };

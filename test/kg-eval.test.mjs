@@ -12,9 +12,9 @@ import { grade, citeContext, viewerOf, quantity, fieldMatches, structured, apply
 for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WWOS_LLM", "WWOS_LLM_PROVIDER"]) delete process.env[k];
 
 const sys = createSystem({ seed: 7 });
-const crosswalk = JSON.parse(readFileSync(new URL("../data/crosswalk.json", import.meta.url), "utf8"));
+const crosswalk = JSON.parse(readFileSync(new URL("../packages/packs/water/data/crosswalk.json", import.meta.url), "utf8"));
 // the setup builds the board questions on this file's own system, once, as the paid run does (plan phase 4, ruling 17)
-const bank = JSON.parse(readFileSync(new URL("../data/eval-questions.json", import.meta.url), "utf8")).map((q) => applySetup(sys, q));
+const bank = JSON.parse(readFileSync(new URL("../packages/packs/water/data/eval-questions.json", import.meta.url), "utf8")).map((q) => applySetup(sys, q));
 const tools = createKgTools({ backend: createMemoryBackend(sys), ont: sys.ont, tel: sys.tel, crosswalk });
 const get = (id, asker) => tools.find((t) => t.name === "get").run({ id }, viewerOf(sys.ont, asker));
 const ctx = citeContext(sys.ont, crosswalk);

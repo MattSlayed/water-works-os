@@ -9,7 +9,7 @@ import { createSystem } from "../src/system.mjs";
 import { createServer } from "../src/server.mjs";
 import { currentPlantModel } from "../src/plant.mjs";
 
-const dxf = (file) => readFileSync(new URL(`../data/drawings/${file}`, import.meta.url), "utf8");
+const dxf = (file) => readFileSync(new URL(`../packages/packs/water/data/drawings/${file}`, import.meta.url), "utf8");
 const box = (svg) => svg.match(/viewBox="([^"]+)"/)[1].split(" ").map(Number);
 
 let srv, base, sys;

@@ -59,7 +59,7 @@ test("projects seed: no new permit or isolation on the raw-water pumps", () => {
 
 test("projects seed: projects.json names no person", () => {
   const { ont } = createSystem({ seed: 7 });
-  const text = readFileSync(new URL("../data/riverbend/projects.json", import.meta.url), "utf8");
+  const text = readFileSync(new URL("../packages/packs/water/data/riverbend/projects.json", import.meta.url), "utf8");
   for (const p of ont.list("Person")) assert.ok(!text.includes(p.name), p.name);
   const ids = (s) => s.match(/\bP-\d+/g) || [];
   const crewIds = Object.values(JSON.parse(text).projects).flatMap((p) => p.crew.map((c) => c.personId));

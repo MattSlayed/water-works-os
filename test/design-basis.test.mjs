@@ -22,7 +22,7 @@ test("chunks split per heading", () => {
 
 test("design basis matches the layout", () => {
   const md = designBasis();
-  assert.equal(md, readFileSync(new URL("../data/riverbend/design-basis.md", import.meta.url), "utf8"));
+  assert.equal(md, readFileSync(new URL("../packages/packs/water/data/riverbend/design-basis.md", import.meta.url), "utf8"));
   assert.ok(!md.includes("\r"));
   assert.ok(md.includes("100 ML/d") && md.includes("90 ML/d"));
   const cs = chunkByHeading("DOC-DESIGN-BASIS", md);
