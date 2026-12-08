@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createSystem } from "../../src/system.mjs";
+import { PACK } from "../../src/register.mjs";
 import { loadState, saveState } from "../../src/state.mjs";
 import { dropPackEvidence, approverRole, RUN_SCOPE } from "../../src/agents.mjs";
 import { SETTINGS, adaptFor } from "../../src/agent-release.mjs";
@@ -98,7 +99,7 @@ export function clipPath(path, rects) {
   return parts.filter((p) => p.length >= 2);
 }
 
-const loadCrosswalk = () => JSON.parse(fs.readFileSync(path.resolve(here, "..", "..", "packages", "packs", "water", "data", "crosswalk.json"), "utf8"));
+const loadCrosswalk = () => JSON.parse(fs.readFileSync(new URL("crosswalk.json", PACK.dataDir), "utf8"));
 
 // The KG tools for the MCP endpoint. Memory by default; WWOS_KG_BACKEND=atlas reads Timebase through its MCP, =hybrid keeps
 // the graph in memory and reads readings from Historian, and any failure to connect logs one line (no token, no secret) and falls back to memory. With fallback: false (the eval run,
@@ -452,7 +453,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
   let live = null; // GEO_LIVE=1: real statistics for a user-supplied area, fetched once at start
   if (process.env.GEO_LIVE === "1") {
     let aoi = null;
-    try { aoi = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "packages", "packs", "water", "data", "geo", "live-aoi.geojson"), "utf8")); } catch (e) { live = { ok: false, reason: `live data unavailable: ${e.message}` }; }
+    try { aoi = JSON.parse(fs.readFileSync(new URL("geo/live-aoi.geojson", PACK.dataDir), "utf8")); } catch (e) { live = { ok: false, reason: `live data unavailable: ${e.message}` }; }
     if (aoi) liveStats({ aoi }).then((r) => { live = r; broadcast({ kind: "region.live", ok: r.ok }); });
   }
   const notFound = (x) => { if (!x) throw new HttpError(404, "not found"); return x; };
@@ -654,7 +655,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     ["GET", /^\/api\/plant\/sheets\/([^/]+)$/, (v, m) => {
       const s = pidSheets().find((x) => x.number === decodeURIComponent(m[1])); // matched against the model's own list, never a path
       if (!s) throw new HttpError(404, "no such sheet in the released model");
-      const { drawn, ...sheet } = sheetSvg(fs.readFileSync(new URL(`../../packages/packs/water/data/drawings/${s.file}`, import.meta.url), "utf8"), sheetSeen(v));
+      const { drawn, ...sheet } = sheetSvg(fs.readFileSync(new URL(s.file, PACK.drawings), "utf8"), sheetSeen(v));
       // each drawn tag's 3D id, so the drawer never guesses ids; a tag with no visible object (a typical) has none
       return { ...sheet, tags: Object.fromEntries(drawn.map((t) => [t, tagId(v, t)]).filter(([, id]) => id)) };
     }],
@@ -665,7 +666,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       const s = cadSources().find((x) => x.number === decodeURIComponent(m[1])); // matched against the model's own list, never a path
       if (!s) throw new HttpError(404, "no such drawing in the released model");
       const rects = hiddenRects(v);
-      const { drawn, ...cad } = cadSvg(fs.readFileSync(new URL(`../../packages/packs/water/data/drawings/${s.file}`, import.meta.url), "utf8"), { visible: sheetSeen(v), clip: (pts) => clipPath(pts.map(([x, y]) => [x, y, 0]), rects) });
+      const { drawn, ...cad } = cadSvg(fs.readFileSync(new URL(s.file, PACK.drawings), "utf8"), { visible: sheetSeen(v), clip: (pts) => clipPath(pts.map(([x, y]) => [x, y, 0]), rects) });
       return { ...cad, tags: Object.fromEntries(drawn.map((t) => [t, tagId(v, t)]).filter(([, id]) => id)) };
     }],
     ["GET", /^\/api\/plant\/models$/, () => ont.list("PlantModel").sort((a, b) => a.rev.localeCompare(b.rev)).map(modelSummary)],

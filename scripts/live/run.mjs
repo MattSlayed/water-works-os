@@ -12,6 +12,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
+import { PACK } from "../../src/register.mjs";
 import { AGENT_SPECS } from "../../src/agents.mjs";
 import { EVALS } from "../../src/evals.mjs";
 import { ACTIONS } from "../../src/actions.mjs";
@@ -443,7 +444,7 @@ async function leakTest() {
       const view = sys.ont.view(v), get = tools.find((t) => t.name === "get"), objects = [];
       for (const o of sys.ont.list(null)) if (view.get(o.id) && (!INDEXED.includes(o.type) || (await get.run({ id: o.id }, v)).found)) objects.push({ ...o });
       const ont = createOntology({ objects }), s = { ont, tel: sys.tel };
-      return { ids: new Set(objects.map((o) => o.id)), tools: createKgTools({ backend: createMemoryBackend(s), ont, tel: sys.tel, crosswalk: JSON.parse(fs.readFileSync("packages/packs/water/data/crosswalk.json", "utf8")), index: createIndex({ ont, embedder: createEmbedder({}) }) }) };
+      return { ids: new Set(objects.map((o) => o.id)), tools: createKgTools({ backend: createMemoryBackend(s), ont, tel: sys.tel, crosswalk: JSON.parse(fs.readFileSync(new URL("crosswalk.json", PACK.dataDir), "utf8")), index: createIndex({ ont, embedder: createEmbedder({}) }) }) };
     };
     const roles = [...new Set(sys.ont.list("Person").map((p) => p.role))].sort(), checks = [];
     const found = new Set((await Promise.all(L_PHRASES.map((q) => search(tools, { q }, viewerFor(sys.ont, MGR))))).flatMap((r) => r.items.map((i) => i.id)));

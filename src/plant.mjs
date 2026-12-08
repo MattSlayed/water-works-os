@@ -3,6 +3,7 @@
 // plant objects `PM-RB-<rev>:<KIND>-<tag>`. Earlier revisions' objects and existing records are never rewritten:
 // readers ask for the current released model and use only objects carrying its modelId.
 import { createHash } from "node:crypto";
+import water from "@novatek/pack-water"; // the manifest, not src/register.mjs (register -> legacy-extension -> plant would be a cycle)
 import { readFileSync, readdirSync } from "node:fs";
 import { extractPlant } from "./ingest/extract.mjs";
 import { GEOREF, ZONES } from "@novatek/pack-water/layout.mjs";
@@ -10,7 +11,7 @@ import { DRAWING_META } from "./drawings/make.mjs";
 import { graphFrom } from "./functions.mjs";
 import { currentPlantModel, plantId } from "@novatek/core/plant-ids.mjs";
 
-const DIR = new URL("../packages/packs/water/data/drawings/", import.meta.url);
+const DIR = water.drawings;
 const read = (file) => readFileSync(new URL(file, DIR), "utf8");
 const canon = (v) => (Array.isArray(v) ? `[${v.map(canon).join(",")}]` : v && typeof v === "object" ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canon(v[k])}`).join(",")}}` : JSON.stringify(v ?? null));
 const sha = (s) => createHash("sha256").update(s).digest("hex");

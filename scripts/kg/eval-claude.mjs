@@ -1,4 +1,4 @@
-// Claude over the KG tools on packages/packs/water/data/eval-questions.json, graded by the rule grader (src/kg/grade.mjs).
+// Claude over the KG tools on the pack manifest's eval questions, graded by the rule grader (src/kg/grade.mjs).
 // Usage: node scripts/kg/eval-claude.mjs [--backend memory|hybrid|atlas] [--out file] [--only P1,P3]
 // --only reruns some questions to check a fix; the pass bar is only meaningful over the whole bank.
 // Each question runs as its asker (a Person's clearance), with only the tools that clearance may call, in a manual
@@ -7,6 +7,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { createSystem } from "../../src/system.mjs";
+import { PACK } from "../../src/register.mjs";
 import { kgToolsFor } from "@novatek/server/server.mjs";
 import { toolsFor } from "../../src/kg/tools.mjs";
 import { grade, citeContext, viewerOf, applySetup } from "../../src/kg/grade.mjs";
@@ -21,9 +22,9 @@ let Anthropic;
 try { ({ default: Anthropic } = await import("@anthropic-ai/sdk")); } catch { stop("eval-claude: the optional @anthropic-ai/sdk is not installed (npm install); nothing was run."); }
 
 const sys = createSystem({ seed: 7 });
-const crosswalk = JSON.parse(readFileSync(new URL("../../packages/packs/water/data/crosswalk.json", import.meta.url), "utf8"));
+const crosswalk = JSON.parse(readFileSync(new URL("crosswalk.json", PACK.dataDir), "utf8"));
 const ids = only ? only.split(",").map((s) => s.trim()) : null;
-let bank = JSON.parse(readFileSync(new URL("../../packages/packs/water/data/eval-questions.json", import.meta.url), "utf8")).filter((q) => !ids || ids.includes(q.id));
+let bank = JSON.parse(readFileSync(PACK.evalQuestions, "utf8")).filter((q) => !ids || ids.includes(q.id));
 if (!bank.length) stop(`eval-claude: --only ${only} matches no question; nothing was run.`);
 // a board question's setup builds its board once, before the first question (plan phase 4, ruling 17)
 try { bank = bank.map((q) => applySetup(sys, q)); } catch (e) { stop(`eval-claude: ${e.message}; nothing was run.`); }

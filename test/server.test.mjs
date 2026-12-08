@@ -1,5 +1,6 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createSystem } from "../src/system.mjs";
 import { createServer } from "@novatek/server/server.mjs";
 import { projectIndicators } from "../src/project-indicators.mjs";
@@ -395,4 +396,8 @@ test("sheet tags map to 3D ids for what the viewer may see; walks carry tags and
   // a walk from a machine names the machine's own host, so the drawer can leave out its siblings and its own building
   for (const dir of ["upstream", "downstream"]) assert.equal((await call(`/api/plant/graph/${dir}/POS-RWP-A`)).json.host, `${mid}:STR-10UPA01`, dir);
   assert.equal((await call(`/api/plant/graph/upstream/${encodeURIComponent(`${mid}:STR-10UPA01`)}`)).json.host, null, "a structure has no host");
+});
+
+test("the server, the plant and the scripts name no path under the pack's data: they read it through the manifest", () => {
+  for (const f of ["../apps/server/server.mjs", "../src/plant.mjs", "../scripts/kg/eval-claude.mjs", "../scripts/live/run.mjs"]) assert.doesNotMatch(readFileSync(new URL(f, import.meta.url), "utf8"), /packs\/water\/data|"packs", "water"/, f);
 });
