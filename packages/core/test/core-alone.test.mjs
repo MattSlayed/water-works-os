@@ -20,12 +20,12 @@ test("core boots alone with no water and no legacy", () => {
     const pack = actions.invoke({ action: "request_setpoint_change", params: { targetId: "A-1", setpoint: "sp", value: 1 }, actor: { kind: "person", id: "U-1", clearance: "manager" } });
     console.log(JSON.stringify({ status: r.status, reason: r.reason ?? null, run: run.status, n: audit.all().length, ok: audit.verify(), v: [...new Set(audit.all().map((x) => x.v))],
       extraActions: Object.keys(ACTIONS).filter((k) => !(k in base.actions)), extraAgents: AGENT_SPECS.filter((s) => !base.agents.some((a) => a.spec.name === s.name)).map((s) => s.name),
-      hooks: Object.keys(HOOKS), pack: pack.status }));`], { encoding: "utf8", cwd: ROOT });
+      hooks: Object.keys(HOOKS), pack: pack.status, packReason: pack.reason ?? null }));`], { encoding: "utf8", cwd: ROOT });
   assert.equal(r.status, 0, r.stderr);
   const o = JSON.parse(r.stdout);
   assert.equal(o.status, "done", o.reason); assert.equal(o.run, "completed");
   assert.ok(o.n >= 1); assert.equal(o.ok, true); assert.deepEqual(o.v, [2]);
   // only the base operations are registered, no hook is filled, and a pack action is refused
   assert.deepEqual(o.extraActions, []); assert.deepEqual(o.extraAgents, []); assert.deepEqual(o.hooks, []);
-  assert.equal(o.pack, "refused");
+  assert.equal(o.pack, "refused"); assert.equal(o.packReason, "unknown action request_setpoint_change");
 });

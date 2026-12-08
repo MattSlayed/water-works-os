@@ -9,7 +9,7 @@ const VALID = /^[A-Za-z0-9._-]+$/; // no MQTT wildcards (+ #), separators or spa
 export function unsTopic(ont, sensor) {
   const site = ont.list("Site")[0], asset = sensor.assetId && ont.get(sensor.assetId), owner = asset || ont.get(sensor.processUnitId);
   const unit = asset ? asset.positionTag : sensor.processUnitId;
-  // the area is the unit's, so a unit sits in one place (PS-2's MCC room is its own clearance zone, not its own area)
+  // the area is the unit's, so a unit sits in one place (a unit's MCC room may be its own clearance zone, not its own area)
   const zone = ont.get((owner && owner.zoneId) || sensor.zoneId);
   const parts = [site && site.name.split(" ")[0], zone && zone.code, unit, sensor.tag];
   if (!parts.every((p) => p && VALID.test(p))) throw new Error(`${sensor.id}: no valid UNS path (${parts.join("/")})`);
