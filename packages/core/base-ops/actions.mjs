@@ -1,10 +1,10 @@
 // The base operations (platform design §6.3a): alerts, notices, work orders, permits and isolations, parts, requisitions
 // and drafts. Every sellable module relies on these, so they come with the core and any one module works alone.
-import { def, VERIFIERS } from "../registry.mjs";
+import { def, VERIFIERS, SYSTEMS } from "../registry.mjs";
 import { rank } from "../ontology.mjs";
 import { neededLevel } from "../roles.mjs";
 import { pointIso, verifiedIso } from "./functions.mjs";
-import { nextId, create, setProps, actorId, cancelJobs, PATCHABLE, PERMIT_KINDS, SYSTEMS, noticeLevel, unwait, supervisorsFor, resolveLeftOpen, permitClosedBySystem, permitLeftOpen, competent, addReason, reconcileGrants, regate, boardAbout, mayHear } from "./write.mjs";
+import { nextId, create, setProps, actorId, cancelJobs, PATCHABLE, PERMIT_KINDS, noticeLevel, unwait, supervisorsFor, resolveLeftOpen, permitClosedBySystem, permitLeftOpen, competent, addReason, reconcileGrants, regate, boardAbout, mayHear } from "./write.mjs";
 
 export const BASE_ACTIONS = {
   create_work_order: def("act", "act", ["assetId", "title"], (ont, p, ctx) => {
@@ -22,7 +22,7 @@ export const BASE_ACTIONS = {
     const jobs = ends ? ont.list("Execution", (e) => e.workOrderId === p.workOrderId && e.state === "running") : [], ended = jobs.length; // only a close or cancel ends a job (review 6)
     const undoJobs = ends ? cancelJobs(ont, p.workOrderId) : () => {};
     // a close sets its date when none is given, and the undo restores what was there (Phase C ruling 13)
-    // a system's end marks the work order as its; the same system's reopen clears the mark (Odoo is followed both ways)
+    // a system's end marks the work order as its; the same system's reopen clears the mark (a system of record is followed both ways)
     const reopens = system && p.patch.state !== undefined && !ends && ["closed", "cancelled"].includes(was);
     const patch = { ...p.patch, ...(p.patch.state === "closed" && p.patch.closed === undefined && was !== "closed" ? { closed: ctx.now().slice(0, 10) } : {}),
       ...(system && ends ? { endedBy: ctx.actor.id } : {}), ...(reopens ? { endedBy: null } : {}) };
@@ -84,7 +84,7 @@ export const BASE_ACTIONS = {
   schedule_work: { ...def("act", "propose", ["workOrderId", "assigneeId"], (ont, p, ctx) => {
     // the assignee holds the job's competence, as the Scheduler asks (Phase G2); the refusal names the competence, not the person
     const before = ont.get(p.workOrderId);
-    // an ended work order (closed, cancelled, or ended by Odoo) is not scheduled: that reopened it (G2 review round 4, M-3)
+    // an ended work order (closed, cancelled, or ended by a system of record) is not scheduled: that reopened it (G2 review round 4, M-3)
     if (["closed", "cancelled"].includes(before.state)) throw new Error(`${before.id} is ${before.state}`);
     // assignment grants sight (review round 3), with the assignment as its reason (round 5)
     const gid = competent(ont, before, p.assigneeId, ctx, "the assignee") ? addReason(ont, before, p.assigneeId, { kind: "assign" }, ctx) : null;
@@ -136,7 +136,7 @@ export const BASE_ACTIONS = {
     const issued = ont.list("PermitRequest", (r) => r.assetId === p.assetId && r.state === "requested").map((r) => setProps(ont, r.id, { state: "issued", permitId: pt.id, issuedAt: ctx.now() }));
     return { objects: [pt.id], revert: () => { setProps(ont, pt.id, { state: "cancelled" }); issued.forEach((f) => f()); } };
   }, "supervisor"),
-  // a system of record closes a permit at its own close time (Phase G1b: Odoo's close wins)
+  // a system of record closes a permit at its own close time (Phase G1b: its close wins)
   close_permit: def("act", "human", ["permitId"], (ont, p, ctx) => {
     const undo = setProps(ont, p.permitId, { state: "closed", closed: (ctx.actor.kind === "system" && typeof p.closed === "string" && p.closed) || ctx.now() });
     // a handed-back permit settles the open-permit alerts naming it (G1b review 3); a system's close tells its people

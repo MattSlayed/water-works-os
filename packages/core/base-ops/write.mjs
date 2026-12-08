@@ -3,6 +3,7 @@
 import { rank } from "../ontology.mjs";
 import { neededLevel } from "../roles.mjs";
 import { qualifies, grantable } from "./functions.mjs";
+import { SYSTEMS } from "../registry.mjs";
 
 export let seq = 0;
 export const nextId = (p) => `${p}-${String(++seq).padStart(5, "0")}`;
@@ -22,7 +23,7 @@ export const setProps = (ont, id, patch) => {
     return { kept };
   };
 };
-// a new id never lands on an object already there (an id Odoo holds from an earlier boot, A2 review 2): refuse, never merge
+// a new id never lands on an object already there (an id a system of record holds from an earlier boot, A2 review 2): refuse, never merge
 export const create = (ont, obj, linksTo = []) => {
   if (ont.get(obj.id)) throw new Error(`${obj.id} already exists`);
   const o = ont.upsert(obj);
@@ -78,7 +79,7 @@ export const addReason = (ont, wo, pid, reason, ctx, extra = []) => {
   return id;
 };
 // Keep each job grant's standing reasons, and drop a grant with none or on an ended work order. Run after every action and
-// inside every undo (apply wraps both; reversing: the decision being undone), and after an Odoo sync. Never adds a grant.
+// inside every undo (apply wraps both; reversing: the decision being undone), and after a system of record syncs. Never adds a grant.
 export const reconcileGrants = (ont, reversing = null) => {
   for (const g of ont.list("Grant", (x) => x.kind === "job")) {
     const wo = ont.get(g.wo), live = !!wo && !["closed", "cancelled"].includes(wo.state);
@@ -116,8 +117,8 @@ export const supervisorsFor = (ont, ctx, ...ids) => {
   const sees = (x) => { const v = ont.view({ id: x.id, clearance: x.clearance }); return ids.every((id) => v.get(id)); }, own = ont.get(ont.get(actorId(ctx))?.supervisorId ?? "");
   return own?.role === "shift_supervisor" && sees(own) ? [own] : ont.list("Person", (x) => x.role === "shift_supervisor" && sees(x));
 };
-// the systems of record a system actor names (Phase G1b), and the actions they may run as themselves
-export const SYSTEMS = { ODOO: "Odoo" }, SYSTEM_ACTIONS = ["update_work_order", "close_permit"];
+// the actions a system of record (registry SYSTEMS, Phase G1b) may run as itself
+export const SYSTEM_ACTIONS = ["update_work_order", "close_permit"];
 // A work order closed (or cancelled) while an open permit on its asset still has isolations applied: an Alert on the work order, and its
 // shift supervisors who can see both are told to hand the permit back (Phase F re-run). Nothing is blocked. Returns the undo.
 // Only a permit that is this work order's (or no work order's), and never while another work order's job runs on the asset
@@ -129,7 +130,7 @@ export const resolveLeftOpen = (ont, pred, ctx) => {
   // the undo raises an alert again only while its work order is still ended (one reopened since needs none: G1b review 4)
   return () => undo.forEach(([a, f]) => { if (ont.get(a.targetId)?.type !== "WorkOrder" || ["closed", "cancelled"].includes(ont.get(a.targetId).state)) f(); });
 };
-// A system of record closing a permit (Odoo, G1b review 3): whoever works under it and its holder are told, and with
+// A system of record closing a permit (G1b review 3): whoever works under it and its holder are told, and with
 // isolations still applied an alert goes on the permit and its shift supervisors are told. The job is not cancelled:
 // its intrusive steps lock, the safe direction.
 export const permitClosedBySystem = (ont, pt, ctx) => {

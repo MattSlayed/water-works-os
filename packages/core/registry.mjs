@@ -37,6 +37,8 @@ export const HOOKS = Object.create(null);
 export const HAZARD_COMPETENCE = Object.create(null);
 export const TRADE_FOR = Object.create(null);
 export const SITE = Object.create(null);
+// the systems of record a system actor may name (id -> display name); core knows none, an extension adds its own
+export const SYSTEMS = Object.create(null);
 
 // kind -> how one entry lands. Agents are stored as { spec, logic } and compared as a pair.
 const SINKS = {
@@ -46,12 +48,16 @@ const SINKS = {
   hazard: (k, v) => { HAZARD_COMPETENCE[k] = v; },
   trade: (k, v) => { TRADE_FOR[k] = v; },
   site: (k, v) => { SITE[k] = v; },
+  system: (k, v) => { SYSTEMS[k] = v; },
   agent: (k, v) => { AGENT_SPECS.push(v.spec); AGENT_LOGIC.set(k, v.logic); },
   "graph tool": (k, v) => { GRAPH_TOOLS.push(v); },
   constraint: (k, v) => { HARD_CONSTRAINTS.push(v); }
 };
 const held = new Map(); // `${kind}\0${key}` -> { value, from }
 const sameValue = (a, b) => Object.is(a, b) || (a && b && a.spec !== undefined && a.spec === b.spec && a.logic === b.logic);
+
+// The owner already holding kind/key with a different value, or null: the same rule register applies, so a host can check before it adds.
+export const clash = (kind, key, value) => { const f = held.get(`${kind}\0${key}`); return f && !sameValue(f.value, value) ? f.from : null; };
 
 // Adds one entry. A different value under a held key throws and names both owners; the identical value is a no-op.
 export function register(kind, key, value, from) {

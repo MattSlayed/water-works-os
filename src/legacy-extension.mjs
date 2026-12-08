@@ -12,7 +12,7 @@ import { safetyPack } from "./safety.mjs";
 import { processEdges } from "./plant.mjs";
 
 export default {
-  id: "legacy", actions: LEGACY_ACTIONS, agents: LEGACY_AGENTS,
+  id: "legacy", systems: { ODOO: "Odoo" }, actions: LEGACY_ACTIONS, agents: LEGACY_AGENTS,
   // the pack registers its own functions (breakthroughRisk, storageHours); src/functions.mjs only re-exports them
   functions: Object.fromEntries(Object.entries(F).filter(([k, v]) => typeof v === "function" && !(k in WF))),
   // a studio agent is its statement plus its template's logic (agents design §6)

@@ -1,8 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ACTIONS, FUNCTIONS, HOOKS, AGENT_SPECS, AGENT_LOGIC, GRAPH_TOOLS, HARD_CONSTRAINTS, HAZARD_COMPETENCE, VERIFIERS, UNITS, def } from "../registry.mjs";
+import { ACTIONS, FUNCTIONS, HOOKS, AGENT_SPECS, AGENT_LOGIC, GRAPH_TOOLS, HARD_CONSTRAINTS, HAZARD_COMPETENCE, SYSTEMS, VERIFIERS, UNITS, def } from "../registry.mjs";
 import { loadExtensions } from "../host.mjs";
 
+test("core alone knows no system of record", () => assert.deepEqual(Object.keys(SYSTEMS), []));
 test("hazard competence starts with confined-space only", () => assert.deepEqual(Object.keys(HAZARD_COMPETENCE), ["confined-space"]));
 test("core seeds the four neutral constraints", () => assert.deepEqual(HARD_CONSTRAINTS.map((c) => c.id), ["no-control-write", "permit-holder", "money-propose", "human-only-releases"]));
 test("loadExtensions fills every registry kind", () => {
@@ -31,4 +32,26 @@ test("verifiers and units append once, in order", () => { loadExtensions([{ id: 
 test("a unit that is empty, too broad or not a regex is refused at load", () => {
   for (const [i, u] of ["", ".*", "a?", "(", 7].entries()) assert.throws(() => loadExtensions([{ id: `bad-unit-${i}`, units: [u] }]), /unit/, String(u));
   assert.ok(!UNITS.includes("") && !UNITS.includes(".*"));
+});
+test("an extension with a bad unit registers nothing", () => {
+  assert.throws(() => loadExtensions([{ id: "t2-unit", actions: { t2_ok: def("read", "read", [], () => 1) }, units: [""] }]), /unit/);
+  assert.equal(ACTIONS.t2_ok, undefined);
+});
+test("an extension that clashes on its second entry registers nothing", () => {
+  loadExtensions([{ id: "t2-first", actions: { t2_x: def("read", "read", [], () => 1) } }]);
+  assert.throws(() => loadExtensions([{ id: "t2-second", actions: { t2_y: def("read", "read", [], () => 2), t2_x: def("read", "read", [], () => 3) } }]), /action t2_x registered by t2-first and t2-second/);
+  assert.equal(ACTIONS.t2_y, undefined);
+});
+test("an extension that repeats a key inside itself registers nothing", () => {
+  const dup = { spec: { name: "T2 Twice" }, logic: () => 1 };
+  assert.throws(() => loadExtensions([{ id: "t2-twice", functions: { t2_f: () => 1 }, agents: [dup, dup] }]), /agent T2 Twice twice/);
+  assert.equal(FUNCTIONS.t2_f, undefined);
+});
+test("an extension without a string id is refused", () => {
+  assert.throws(() => loadExtensions([{ actions: {} }]), /id/);
+  assert.throws(() => loadExtensions([{ id: "", actions: {} }]), /id/);
+});
+test("an extension names its own systems of record", () => {
+  loadExtensions([{ id: "t2-sys", systems: { T2SYS: "T2 System" } }]);
+  assert.equal(SYSTEMS.T2SYS, "T2 System");
 });

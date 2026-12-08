@@ -22,3 +22,10 @@ test("a registered graph tool named cypher is refused, so it never hides the man
     assert.throws(() => createKgTools({ backend: createMemoryBackend({ ont: sys.ont, tel: sys.tel }), ont: sys.ont, tel: sys.tel, env: { WWOS_KG_CYPHER: "1" } }), /graph tool cypher is a built-in tool name/);
   } finally { GRAPH_TOOLS.splice(GRAPH_TOOLS.findIndex((t) => t.name === "cypher"), 1); }
 });
+test("a registered graph tool named get_context is refused too", () => {
+  const sys = createSystem({ seed: 7 });
+  loadExtensions([{ id: "t-ctx", graphTools: [{ name: "get_context", make: () => ({ name: "get_context", inputSchema: { type: "object" }, run: async () => ({}) }) }] }]);
+  try {
+    assert.throws(() => createKgTools({ backend: createMemoryBackend({ ont: sys.ont, tel: sys.tel }), ont: sys.ont, tel: sys.tel }), /graph tool get_context is a built-in tool name/);
+  } finally { GRAPH_TOOLS.splice(GRAPH_TOOLS.findIndex((t) => t.name === "get_context"), 1); }
+});

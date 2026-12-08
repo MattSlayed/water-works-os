@@ -1,11 +1,11 @@
 // The action engine (PRD §6.3, AD-02): every action, a person's or an agent's, through one permission check, the autonomy
 // dial (BR-04, BR-05, FR-AGT-004) and the hash-chained audit; it writes Decisions, Proposals and Feedback (FR-GOV-002).
 import { rank } from "./ontology.mjs";
-import { ACTIONS, LEVELS, HOOKS, catalogueAllows, catalogueLine } from "./registry.mjs";
+import { ACTIONS, LEVELS, HOOKS, SYSTEMS, catalogueAllows, catalogueLine } from "./registry.mjs";
 import { specFor, checkWrite, approvalTerms, expectedEffect, shadowId, answersFor } from "./harness.mjs";
 import { roleOf, neededLevel } from "./roles.mjs";
 // the base layer's write helpers: one id counter for every action, core, pack or legacy (platform design §6.3a)
-import { nextId, SYSTEMS, SYSTEM_ACTIONS, PENDING, reconcileGrants, boardAbout } from "./base-ops/write.mjs";
+import { nextId, SYSTEM_ACTIONS, PENDING, reconcileGrants, boardAbout } from "./base-ops/write.mjs";
 const lv = (l) => LEVELS.indexOf(l);
 
 // Why a person overrode a proposal; a fixed list so the replay later can group them.
@@ -256,7 +256,7 @@ export function createActionService({ ont, audit, clock = wallClock, tel = null,
   return {
     invoke, resolve, reverse, whyNotResolve,
     canResolve: (p, by) => !whyNotResolve(p, by), canReverse: (d, by) => !whyNotReverse(d, by),
-    // A system of record whose word is final (Odoo's Done, Phase G1b) runs the action's own handler as itself: no proposal,
+    // A system of record whose word is final (its Done, Phase G1b) runs the action's own handler as itself: no proposal,
     // decided and audited under its name, and not reversible. In-process only: no route reaches it.
     asSystem: (action, params, id) => {
       if (!SYSTEM_ACTIONS.includes(action) || !SYSTEMS[id]) throw new Error(`a system runs only ${SYSTEM_ACTIONS.join(", ")}, as ${Object.keys(SYSTEMS).join(", ")}`);

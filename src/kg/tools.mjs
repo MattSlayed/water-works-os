@@ -426,8 +426,8 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
   // the graph tools extensions registered, after the built-in ones and pruned and scrubbed like them; a name a built-in
   // tool holds is refused, so none escapes the scrub as "people" or shadows another
   for (const t of GRAPH_TOOLS.map((g) => g.make({ backend, ont, tel, crosswalk, env, index, embed }))) {
-    // cypher is pushed below, so its name is reserved here too: a registered "cypher" would hide the manager-only one
-    if (t.name === "cypher" || tools.some((b) => b.name === t.name)) throw new Error(`graph tool ${t.name} is a built-in tool name`);
+    // cypher is pushed below and get_context is the host's own, so their names are reserved here too: a registered one would hide the real tool
+    if (["cypher", "get_context"].includes(t.name) || tools.some((b) => b.name === t.name)) throw new Error(`graph tool ${t.name} is a built-in tool name`);
     tools.push(t);
   }
   // every tool but people (the one door to people data) is scrubbed; cypher drops whole rows instead, below.
