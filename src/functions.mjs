@@ -3,20 +3,9 @@
 import { toLocal, toLonLat, CAPACITY_MLD } from "@novatek/pack-water/layout.mjs";
 import { HAZARD_COMPETENCE } from "@novatek/core/registry.mjs";
 import { TRADE_FOR } from "@novatek/pack-water/competence.mjs";
-
-const clamp01 = (x) => Math.max(0, Math.min(1, Number.isFinite(x) ? x : 0));
-const mean = (a) => (a.length ? a.reduce((s, x) => s + x, 0) / a.length : 0);
-const std = (a) => { const m = mean(a); return Math.sqrt(mean(a.map((x) => (x - m) ** 2))); };
-const tail = (a, f = 0.1) => a.slice(-Math.max(1, Math.floor(a.length * f)));
-const head = (a, f = 0.1) => a.slice(0, Math.max(1, Math.floor(a.length * f)));
-const slope = (a) => {
-  const n = a.length;
-  if (n < 2) return 0;
-  const mx = (n - 1) / 2, my = mean(a);
-  let num = 0, den = 0;
-  for (let i = 0; i < n; i++) { num += (i - mx) * (a[i] - my); den += (i - mx) ** 2; }
-  return num / den;
-};
+// imported, never exported: every export here becomes a FUNCTIONS entry
+import { clamp01, mean, std, tail, head, slope, median } from "@novatek/core/stats.mjs";
+import { currentProcedure } from "@novatek/core/procedures.mjs";
 
 export const VIB_ZONE_D = 7.1; // mm/s, ISO 10816-3 group 1 boundary used as the failure line
 
@@ -43,8 +32,8 @@ export function anomaly(values = [], threshold = 4) {
   return { z, flagged: Math.abs(z) > threshold };
 }
 
-// The pack's filter and storage models, kept importable from here for assess, evals and the legacy agents.
-export { breakthroughRisk, storageHours } from "@novatek/pack-water/functions.mjs";
+// The pack's filter and storage models and its analyser test, kept importable from here for assess, evals, the job brief and the legacy agents.
+export { breakthroughRisk, storageHours, isAnalyser } from "@novatek/pack-water/functions.mjs";
 
 export function consequence({ redundancy = 0, storageHours: h = 24, compliance = false }) {
   const r = redundancy <= 0 ? 1 : redundancy === 1 ? 0.5 : 0.1;
@@ -59,15 +48,8 @@ export function consequence({ redundancy = 0, storageHours: h = 24, compliance =
 export { competenceCheck, qualifies, grantable, verifiedIso, pointIso, isolationOf, permitExpired, assetIsolation, projectIsolation, jobIsolation, coveringPermits, expiredPermits } from "@novatek/core/base-ops/functions.mjs";
 export { jobCompetence } from "@novatek/pack-water/competence.mjs";
 
-// OKF v0.2 §5 fields on procedures and notes. `by` holds a role, never a person's id, so a later export names no one (POPIA).
-// shortcut: one 24-month review cycle is a starting guess; set it per procedure once procedures have a named owner.
-export const staleAfter = (iso) => { const d = new Date(iso); d.setUTCMonth(d.getUTCMonth() + 24); return d.toISOString(); };
-export const isStale = (o, now) => !!o.stale_after && Date.parse(now) >= Date.parse(o.stale_after);
-export const reviewEvent = (person, at) => ({ by: `human:${(person && person.role) || "unknown"}`, at });
-export const releasedOkf = (at, sources) => ({ status: "stable", verified: [reviewEvent({ role: "works_manager" }, at)], stale_after: staleAfter(at), sources });
-
-// The released procedure for an asset template.
-export const currentProcedure = (procedures, template) => procedures.find((p) => p.template === template && p.state === "released") || null;
+// OKF v0.2 §5 freshness fields, the released procedure for an asset template and what a step needs (packages/core/procedures.mjs).
+export { currentProcedure, stepRequires, staleAfter, isStale, reviewEvent, releasedOkf } from "@novatek/core/procedures.mjs";
 // The procedure a work order follows: a survey or inspection round takes only its running checks, the steps that need no
 // permit or isolation, so a vibration survey never runs the strip-down (fix wave 1, T4); null when none fits.
 const SURVEY = /\b(survey|inspection round|condition monitoring)\b/i;
@@ -96,9 +78,6 @@ export function stepLock(step, { permit, isolated, missing = [], unverified = []
 // filled by the core and the pack (packages/packs/water/competence.mjs).
 export { HAZARD_COMPETENCE, TRADE_FOR };
 
-// An analyser whose calibration certificate the Blue Drop pack checks (REQ-BD-CAL); the job brief uses the same test.
-export const isAnalyser = (s) => !!s.processUnitId && /turb|cl|ph/.test(s.key) && !s.id.startsWith("SEN-RAW");
-
 // Where a field reading sits against a part's band; the finding text is what a deviation records.
 export function bandCheck(part, value) {
   const { lo, hi, measure, unit } = part.band;
@@ -108,12 +87,6 @@ export function bandCheck(part, value) {
   const by = inBand ? 0 : Math.round(Math.abs(v - (v > hi ? hi : lo)) * 1000) / 1000;
   return { inBand, side, by, finding: inBand ? `${measure} ${v} ${unit}, within the band ${lo}–${hi}` : `${measure} ${v} ${unit}, ${by} ${unit} ${side} the band ${lo}–${hi}` };
 }
-
-const median = (a) => {
-  if (!a.length) return null;
-  const s = [...a].sort((x, y) => x - y), m = Math.floor(s.length / 2);
-  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
-};
 
 // How work goes per step, for one person or one procedure (design §6.1 Performance). Never ranks people.
 export function performanceFor(scope, executions, procedures, issues, notes) {
@@ -173,13 +146,6 @@ export function stepNamed(proc, parts, text) {
   const st = said || (names.length ? [...proc.steps].sort((a, b) => b.partNames.filter((n) => names.includes(n)).length - a.partNames.filter((n) => names.includes(n)).length || a.step - b.step)[0] : null);
   const name = st && (st.partNames.find((n) => names.includes(n)) || (said && said.partNames[0]));
   return { partId: (name && parts.find((p) => p.name === name)?.id) || null, step: st ? st.step : null };
-}
-// What a step needs before it can be signed off, from its text: a permit and isolation, and a reading for a measured part.
-export function stepRequires(text, intrusive, partNames, bandOf) {
-  const gated = !!intrusive || /permit to work/i.test(text);
-  const banded = /measure/i.test(text) && partNames.find((n) => bandOf(n));
-  const b = banded && bandOf(banded);
-  return { permit: gated, isolation: gated, reading: b ? { partName: banded, measure: b.measure, unit: b.unit } : null };
 }
 
 // ---------- Process graph over the current released plant model (design §4.6) ----------

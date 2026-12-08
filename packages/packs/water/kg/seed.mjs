@@ -2,7 +2,7 @@
 // Later tasks add their own seeders here; every step must be safe to run twice.
 import { readFileSync } from "node:fs";
 import { PLAN } from "../layout.mjs";
-import { geometryRefs, ownerResolver } from "../../../../src/kg/geometry.mjs"; // Plan 2: drawings-to-twin
+import { geometryRefs, ownerResolver } from "./geometry.mjs";
 import { chunkByHeading } from "@novatek/core/kg/chunks.mjs";
 import { designBasis } from "./design-basis.mjs";
 import { seedProjects } from "./projects-seed.mjs";

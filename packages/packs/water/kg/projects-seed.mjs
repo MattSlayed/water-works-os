@@ -3,7 +3,7 @@
 // Safe to run twice: every id is derived from the order in the file.
 import { readFileSync } from "node:fs";
 import { chunkByHeading } from "@novatek/core/kg/chunks.mjs";
-import { releasedOkf } from "../../../../src/functions.mjs"; // Plan 2: asset-health and workforce
+import { releasedOkf } from "@novatek/core/procedures.mjs";
 
 const data = JSON.parse(readFileSync(new URL("../data/riverbend/projects.json", import.meta.url), "utf8"));
 const prov = { source: "SYNTH-PROJ", source_uri: "data/riverbend/projects.json", source_version: "v1", extracted_at: "2026-10-15T00:00:00Z", confidence: 1 };

@@ -1,16 +1,6 @@
-// The Water pack's pure functions, which agents reach through ctx.fn(name): filter breakthrough risk and storage hours.
-
-const clamp01 = (x) => Math.max(0, Math.min(1, Number.isFinite(x) ? x : 0));
-const mean = (a) => (a.length ? a.reduce((s, x) => s + x, 0) / a.length : 0);
-const tail = (a, f = 0.1) => a.slice(-Math.max(1, Math.floor(a.length * f)));
-const slope = (a) => {
-  const n = a.length;
-  if (n < 2) return 0;
-  const mx = (n - 1) / 2, my = mean(a);
-  let num = 0, den = 0;
-  for (let i = 0; i < n; i++) { num += (i - mx) * (a[i] - my); den += (i - mx) ** 2; }
-  return num / den;
-};
+// The Water pack's pure functions, which agents reach through ctx.fn(name): filter breakthrough risk, storage hours and
+// the analyser test.
+import { clamp01, mean, tail, slope } from "@novatek/core/stats.mjs";
 
 export function breakthroughRisk({ turbidity = [], headloss = [] }, limitNtu = 1.0, samplesPerHour = 60) {
   if (!turbidity.length) return { score: 0, hoursToLimit: null };
@@ -25,3 +15,6 @@ export function storageHours({ levelPct, capacityMl, demandMlPerH }) {
   if (!demandMlPerH) return Infinity;
   return Math.round(((levelPct / 100) * capacityMl / demandMlPerH) * 10) / 10;
 }
+
+// An analyser whose calibration certificate the Blue Drop pack checks (REQ-BD-CAL); the job brief uses the same test.
+export const isAnalyser = (s) => !!s.processUnitId && /turb|cl|ph/.test(s.key) && !s.id.startsWith("SEN-RAW");

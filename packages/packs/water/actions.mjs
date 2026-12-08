@@ -1,8 +1,7 @@
 // The Water pack's actions: requests for the process controller, the compliance pack and the raw-water sampling round.
 import { ACTIONS, def } from "@novatek/core/registry.mjs";
-import { create, setProps, nextId, actorId, oneJob, cancelJobs } from "@novatek/core/base-ops/write.mjs";
-import { openExecution } from "../../../src/actions-legacy.mjs"; // Plan 2: workforce (openExecution)
-import { currentProcedure } from "../../../src/functions.mjs"; // Plan 2: asset-health and workforce
+import { create, setProps, nextId, actorId, oneJob, cancelJobs, openExecution } from "@novatek/core/base-ops/write.mjs";
+import { currentProcedure } from "@novatek/core/procedures.mjs";
 
 // The lab analyst who takes raw-water samples: lab analysts work days, so the first on the roster.
 const samplerOf = (ont) => ont.list("Person", (x) => x.role === "lab_analyst").sort((a, b) => a.id.localeCompare(b.id))[0];

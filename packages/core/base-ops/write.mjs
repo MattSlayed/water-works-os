@@ -170,3 +170,13 @@ export function cancelJobs(ont, woId) {
   const undo = exs.map((e) => setProps(ont, e.id, { state: "cancelled" }));
   return () => { exs.forEach((e) => oneJob(ont, ont.get(e.assetId) || { id: e.assetId })); undo.forEach((f) => f()); };
 }
+// A job follows the procedure version released when it starts; shared by start_execution and the sampling round.
+export function openExecution(ont, wo, personId, proc, at) {
+  // performance data: the person, their own supervisor and the plant's engineers (the manager sees everything); never
+  // NOVATEK's forward-deployed engineer: individual usage is visible to adapters only with consent
+  const audience = [...new Set([personId, ont.get(personId).supervisorId, ...ont.list("Person", (x) => x.clearance === "engineer" && x.orgId !== "ORG-NOVATEK").map((x) => x.id)].filter(Boolean))];
+  const ex = create(ont, { id: nextId("EXE"), type: "Execution", workOrderId: wo.id, assetId: wo.assetId, personId, procedureId: proc.id, procedureVersion: proc.version, startedAt: at, finishedAt: null, state: "running", audience,
+    steps: proc.steps.map((s) => ({ step: s.step, state: "todo", at: null, minutes: null, value: null, readingId: null, note: null })) }, [["FOR", wo.id], ["FOLLOWS", proc.id], ["BY", personId]]);
+  const undoWo = setProps(ont, wo.id, { state: "in_progress" });
+  return { ex, revert: () => { const st = ont.get(ex.id).state; if (st !== "running") throw new Error(`${ex.id} is ${st}`); setProps(ont, ex.id, { state: "cancelled" }); undoWo(); } };
+}

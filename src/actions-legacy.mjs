@@ -18,7 +18,7 @@ import { buildRollups } from "./rollup.mjs";
 
 import { ACTIONS, LEVELS, def, connectorId, catalogueAllows } from "@novatek/core/registry.mjs";
 // the base layer's write helpers: one id counter for every action, core, pack or legacy (platform design §6.3a)
-import { nextId, create, setProps, same, actorId, permitLeftOpen, woOver, oneJob, cancelJobs, byRight, competent, addReason, regate, mayHear } from "@novatek/core/base-ops/write.mjs";
+import { nextId, create, setProps, same, actorId, permitLeftOpen, woOver, oneJob, cancelJobs, openExecution, byRight, competent, addReason, regate, mayHear } from "@novatek/core/base-ops/write.mjs";
 
 // a withdrawn note takes the Finding its verify made with it, so nothing passes its words on (Phase E review 2, I-a);
 // the returned undo brings both back
@@ -215,16 +215,8 @@ const notFile = (d) => { if (d.verdict !== "file") throw new Error(d.verdict ===
 // The person's running job, the latest started first, so chat intake picks the same one every time (review 2, M-1).
 export const runningJobOf = (src, personId) => src.list("Execution", (e) => e.personId === personId && e.state === "running" && !woOver(src, e))
   .sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)) || String(b.id).localeCompare(String(a.id)))[0] || null;
-// A job follows the procedure version released when it starts; shared by start_execution and the sampling round.
-export function openExecution(ont, wo, personId, proc, at) {
-  // performance data: the person, their own supervisor and the plant's engineers (the manager sees everything); never
-  // NOVATEK's forward-deployed engineer: individual usage is visible to adapters only with consent
-  const audience = [...new Set([personId, ont.get(personId).supervisorId, ...ont.list("Person", (x) => x.clearance === "engineer" && x.orgId !== "ORG-NOVATEK").map((x) => x.id)].filter(Boolean))];
-  const ex = create(ont, { id: nextId("EXE"), type: "Execution", workOrderId: wo.id, assetId: wo.assetId, personId, procedureId: proc.id, procedureVersion: proc.version, startedAt: at, finishedAt: null, state: "running", audience,
-    steps: proc.steps.map((s) => ({ step: s.step, state: "todo", at: null, minutes: null, value: null, readingId: null, note: null })) }, [["FOR", wo.id], ["FOLLOWS", proc.id], ["BY", personId]]);
-  const undoWo = setProps(ont, wo.id, { state: "in_progress" });
-  return { ex, revert: () => { const st = ont.get(ex.id).state; if (st !== "running") throw new Error(`${ex.id} is ${st}`); setProps(ont, ex.id, { state: "cancelled" }); undoWo(); } };
-}
+// A job follows the procedure version released when it starts (packages/core/base-ops/write.mjs).
+export { openExecution };
 
 export const LEGACY_ACTIONS = {
   // The harness's switches (agents design §4.2, §4.6): people only, engineers and above.

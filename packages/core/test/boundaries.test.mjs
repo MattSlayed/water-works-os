@@ -7,14 +7,6 @@ import { importsOf, refsOf, walkFiles } from "../../../scripts/mv.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 
-// Direct pack -> src/ imports allowed until Plan 2, each with a `// Plan 2: <module>` comment at the import. Never a shim. Plan 2 must empty it.
-export const PACK_LEGACY_ALLOWED = new Set([
-  "src/functions.mjs", // Plan 2: asset-health and workforce
-  "src/scenes.mjs", // Plan 2: field-region
-  "src/kg/geometry.mjs", // Plan 2: drawings-to-twin
-  "src/actions-legacy.mjs", // Plan 2: workforce (openExecution)
-]);
-
 const CORE = "packages/core";
 const files = walkFiles(ROOT, "packages");
 const inCore = files.filter((f) => f.startsWith(`${CORE}/`) && !f.startsWith(`${CORE}/test/`));
@@ -35,7 +27,7 @@ const rel = (i) => i.spec.startsWith(".");
 // the import rules as predicates (true = forbidden), so a self-check can feed them made-up imports
 export const coreBad = (i) => !(rel(i) ? inside(i.resolved, CORE) : external(i.spec));
 export const packBad = (f, i) => !(rel(i)
-  ? inside(i.resolved, packDir(f)) || PACK_LEGACY_ALLOWED.has(i.resolved)
+  ? inside(i.resolved, packDir(f))
   : i.spec.startsWith("node:") || i.spec === "@novatek/core" || i.spec.startsWith("@novatek/core/"));
 
 test("core imports only core, node: and the optional SDKs", () => {
@@ -43,19 +35,20 @@ test("core imports only core, node: and the optional SDKs", () => {
   assert.deepEqual(bad, []);
 });
 
-test("a pack imports only itself, core, node: and the legacy allowlist", () => {
+test("packs import nothing outside their folder and core", () => {
   const bad = inPacks.flatMap((f) => importsOf(f, ROOT).filter((i) => packBad(f, i)).map((i) => `${f}: ${i.spec}`));
   assert.deepEqual(bad, []);
 });
 
-test("the import rules flag a core reach into src, a pack reaching another pack, and a pack reaching a shim", () => {
+test("the import rules flag a core reach into src, a pack reaching another pack, and a pack reaching src", () => {
   assert.ok(coreBad({ spec: "../../src/x.mjs", resolved: "src/x.mjs" }));
   assert.ok(!coreBad({ spec: "./x.mjs", resolved: "packages/core/x.mjs" }));
   const f = "packages/packs/water/a.mjs";
   assert.ok(packBad(f, { spec: "@novatek/pack-other", resolved: "packages/packs/other/index.mjs" }));
   assert.ok(packBad(f, { spec: "../../../src/actions.mjs", resolved: "src/actions.mjs" }));
+  assert.ok(packBad(f, { spec: "../../../src/functions.mjs", resolved: "src/functions.mjs" }));
   assert.ok(!packBad(f, { spec: "@novatek/core/registry.mjs", resolved: "packages/core/registry.mjs" }));
-  assert.ok(!packBad(f, { spec: "../../../src/functions.mjs", resolved: "src/functions.mjs" }));
+  assert.ok(!packBad(f, { spec: "./kg/seed.mjs", resolved: "packages/packs/water/kg/seed.mjs" }));
 });
 
 test("no url or path reference leaves its package", () => {
@@ -69,8 +62,4 @@ test("no url or path reference leaves its package", () => {
 test("the escape scan reports a core file that reaches outside core", () => {
   assert.equal(escapes(`${CORE}/cp.mjs`, 'const S = new URL("../skills/", import.meta.url);', CORE).length, 1);
   assert.equal(escapes(`${CORE}/cp.mjs`, 'const S = new URL("./skills/", import.meta.url);', CORE).length, 0);
-});
-
-test("Plan 2 starts from exactly the four Task 10 legacy imports", () => {
-  assert.deepEqual([...PACK_LEGACY_ALLOWED].sort(), ["src/actions-legacy.mjs", "src/functions.mjs", "src/kg/geometry.mjs", "src/scenes.mjs"]);
 });

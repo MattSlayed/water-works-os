@@ -1,10 +1,10 @@
 // Synthetic Riverbend Water Treatment Works (BRD Appendix B). Every name, tag and number is invented.
 // generateWorks(seed) -> { objects, links, clock } — deterministic for a given seed.
 import { createHash } from "node:crypto";
-import { stepRequires, releasedOkf, staleAfter } from "../../../src/functions.mjs"; // Plan 2: asset-health and workforce
+import { stepRequires, releasedOkf, staleAfter } from "@novatek/core/procedures.mjs";
 import { ZONES, toLonLat, CAPACITY_MLD } from "./layout.mjs";
 import { assignTags } from "./crosswalk.mjs";
-import { makeScenes } from "../../../src/scenes.mjs"; // Plan 2: field-region
+import { makeScenes } from "./scenes.mjs";
 import { REGION, REMOTE_ZONES, REMOTE_SITES, SITE_XY, PROJECTS, TRACKERS, zoneGeo, zoneAtLocal } from "./region.mjs";
 import { specFromManifest } from "@novatek/core/harness.mjs";
 import { connectorId, AGENT_SPECS } from "@novatek/core/registry.mjs"; // AGENT_SPECS is read in generateWorks, after registration

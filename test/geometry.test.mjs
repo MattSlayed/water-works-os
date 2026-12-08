@@ -6,7 +6,7 @@ import { createSystem } from "../src/system.mjs";
 import { createOntology } from "@novatek/core/ontology.mjs";
 import { generateWorks } from "@novatek/pack-water/generate.mjs";
 import { seedPlant } from "../src/plant.mjs";
-import { geometryRefs } from "../src/kg/geometry.mjs";
+import { geometryRefs } from "@novatek/pack-water/kg/geometry.mjs";
 import { seedKg } from "@novatek/pack-water/kg/seed.mjs";
 
 const load = (f) => JSON.parse(readFileSync(new URL(`../packages/packs/water/data/riverbend/${f}`, import.meta.url), "utf8"));

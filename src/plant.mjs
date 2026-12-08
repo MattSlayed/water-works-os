@@ -8,6 +8,7 @@ import { extractPlant } from "./ingest/extract.mjs";
 import { GEOREF, ZONES } from "@novatek/pack-water/layout.mjs";
 import { DRAWING_META } from "./drawings/make.mjs";
 import { graphFrom } from "./functions.mjs";
+import { currentPlantModel, plantId } from "@novatek/core/plant-ids.mjs";
 
 const DIR = new URL("../packages/packs/water/data/drawings/", import.meta.url);
 const read = (file) => readFileSync(new URL(file, DIR), "utf8");
@@ -22,15 +23,14 @@ export function plantModelFrom(x, { rev, id = `PM-RB-${rev}` }) {
   return { ...m, packageHash: packageHash(m) };
 }
 
-export const currentPlantModel = (ont) => ont.list("PlantModel", (m) => m.status === "released")[0] || null;
+// the released model and its revision-scoped ids (packages/core/plant-ids.mjs)
+export { currentPlantModel, plantId };
 // the process edges of the released model, as Atlas holds them (feeds): the memory backend's flowEdges (HOOKS.processEdges)
 export const processEdges = (ont) => {
   const m = currentPlantModel(ont);
   return [...graphFrom(ont.list(null, (o) => m && o.modelId === m.id)).out.values()].flat().filter((e) => e.kind !== "contains");
 };
 
-const KIND = { structure: "STR", machine: "MCH", line: "LIN", valve: "VLV", samplepoint: "SPT" };
-export const plantId = (modelId, kind, tag) => `${modelId}:${KIND[kind]}-${tag}`;
 const zoneAt = ([x, y]) => ZONES.find(([, , zx, zy, w, h]) => x >= zx && x <= zx + w && y >= zy && y <= zy + h)?.[0];
 // shortcut: samples each segment every 0.5 m; zones are at least 50 m across, so none is skipped. Clip exactly if zones get thin.
 const zonesOn = (path) => {
