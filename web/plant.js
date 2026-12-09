@@ -67,7 +67,7 @@ function shell(w, l, h, t = 0.35) {
   return mergeGeometries(parts.map(([a, b, c, x, z]) => new THREE.BoxGeometry(a, b, c).translate(x, h / 2, z)));
 }
 
-export function mountPlant(container, data, { mode = "physical", quality = "medium", onSelect, onSlow, onLost } = {}) {
+export function mountPlant(container, data, { mode = "physical", quality = "medium", onSelect, onSlow, onLost, home = null } = {}) {
   const w = () => container.clientWidth || 800, h = () => container.clientHeight || 500;
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
   renderer.setPixelRatio(Math.min(1.5, devicePixelRatio));
@@ -94,6 +94,7 @@ export function mountPlant(container, data, { mode = "physical", quality = "medi
   camera.position.set(-150, 110, 330);
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.target.set(0, 8, 0);
+  if (home) { camera.position.set(...home.position); controls.target.set(...home.target); } // a wide, short panel wants a closer shot
   controls.saveState(); // home() returns here
   controls.maxPolarAngle = Math.PI * 0.47;
   controls.minDistance = 6;

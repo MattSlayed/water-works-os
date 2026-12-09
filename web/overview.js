@@ -23,7 +23,7 @@ export function kpiHtml(k, esc) {
   const delta = d ? `${dir ? `<span aria-hidden="true">${dir[0]}</span> ${dir[1]} ${Math.abs(d.pct)}%` : "no change"} vs ${esc(d.vs)}` : "";
   return `<article class="kpi b-${esc(k.band || "none")}"><div class="row"><h3>${esc(k.label)}</h3>${k.synthetic ? `<span class="pill noted">synthetic</span>` : ""}</div>
     ${k.value != null ? `<p class="big"><b>${esc(k.value)}</b> ${esc(k.unit)}</p>${gaugeSvg(k, esc)}` : `<p class="big"><b>No data</b></p>`}
-    <p class="row">${bandPill(k.band, esc)}${k.target != null ? `<span class="meta">target ${esc(k.target)} ${esc(k.unit)}${k.better === "lower" ? " or less" : ""}</span>` : ""}</p>
+    <p class="row">${k.band ? bandPill(k.band, esc) : ""}${k.target != null ? `<span class="meta">target ${esc(k.target)} ${esc(k.unit)}${k.better === "lower" ? " or less" : ""}</span>` : ""}</p>
     <p class="meta">${[delta, `updated ${when(k.updatedAt)}`].filter(Boolean).join(" · ")}</p>${k.note ? `<p class="meta">${esc(k.note)}</p>` : ""}</article>`;
 }
 

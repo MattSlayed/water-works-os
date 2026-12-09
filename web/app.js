@@ -415,8 +415,9 @@ const views = {
     const twin = $("#ovtwin");
     // the twin's tints ride on the machine states, so a refresh repaints in place and never remounts the 3D view
     const draw = (no, nd) => {
-      if (!view.contains(twin)) return;
+      if (!view.contains(twin) || no.period !== $("#ovperiod").value) return; // a late reply for another period
       o = no; d = nd || d;
+      if (twin.classList.contains("flat")) { twin.querySelector(".plantsvg").innerHTML = plantSvg(d, m); bindMap(twin); }
       $("#ovkpis").innerHTML = o.kpis.map((k) => kpiHtml(k, esc)).join("");
       $("#ovchain").innerHTML = chainHtml(o.chain, esc);
       $("#ovrecs").innerHTML = recsHtml(o.recommendations, esc);
@@ -459,7 +460,7 @@ const views = {
     if (!webglAvailable()) return flat("3D is not available in this browser.");
     const weak = navigator.deviceMemory && navigator.deviceMemory <= 4;
     try {
-      state.ov = mountPlant(twin, { ...d, zones: m.zones }, { mode: weak ? "blueprint" : "physical", onLost: () => flat("The 3D view lost its graphics context."), onSlow: () => state.ov?.setMode("blueprint") });
+      state.ov = mountPlant(twin, { ...d, zones: m.zones }, { mode: weak ? "blueprint" : "physical", home: { position: [-75, 185, 235], target: [0, 0, 10] }, onLost: () => flat("The 3D view lost its graphics context."), onSlow: () => state.ov?.setMode("blueprint") });
     } catch (e) { return flat(`3D could not start (${e.message}).`); }
     draw(o);
     $("#ovhome").addEventListener("click", () => state.ov?.home());
