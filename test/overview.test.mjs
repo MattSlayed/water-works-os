@@ -84,6 +84,19 @@ test("energy is null when a motor current is hidden from the viewer", () => {
   assert.equal(kpi(o, "energy").value, null); assert.ok(kpi(o, "energy").note);
 });
 
+test("past the historian's end, output and energy read no data, not zero", () => {
+  const s = createSystem({ seed: 7 }), P = PROFILES["command-centre"], c = { train: [], alerts: [], proposals: [] };
+  s.tel.tick((Date.parse(s.tel.end) - Date.parse(s.tel.now())) / 60000 + 8 * 24 * 60);
+  assert.ok(Date.parse(s.tel.now()) - Date.parse(s.tel.end) >= 8 * 864e5, s.tel.now());
+  const view = s.ont.view({ id: "P-001", kind: "person", clearance: s.ont.get("P-001").clearance });
+  for (const period of ["today", "7d"]) {
+    const o = overview({ c, view, tel: s.tel, profile: P, period, sensors: s.ont.list("Sensor") }), out = kpi(o, "output"), en = kpi(o, "energy");
+    assert.equal(out.value, null, period); assert.equal(out.band, null, period); assert.equal(out.delta, null, period);
+    assert.match(out.note, /No readings/, period);
+    assert.equal(en.value, null, period); assert.match(en.note, /No readings/, period);
+  }
+});
+
 test("the route: 400 for an unknown period, 401 with no acting person", async () => {
   assert.equal((await get("/api/overview?period=decade")).status, 400);
   assert.equal((await get("/api/overview", null)).status, 401);

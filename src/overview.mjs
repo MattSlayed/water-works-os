@@ -36,10 +36,13 @@ function sumOver(from, to, histStart, monthly, inHistory) {
   let sum = 0, missing = false;
   eachMonth(from, Math.min(to, histStart), (key, m, part, whole) => { if (monthly?.[key] == null) missing = true; else sum += (monthly[key] * part) / whole; });
   if (missing) return null;
-  return to > histStart ? sum + inHistory(Math.max(from, histStart), to) : sum;
+  if (to <= histStart) return sum;
+  const h = inHistory(Math.max(from, histStart), to);
+  return h == null ? null : sum + h;
 }
 
-const meanOf = (tel, id, a, b) => { const s = tel.series(id, iso(a), iso(b)); return s.length ? s.reduce((x, p) => x + p.v, 0) / s.length : 0; };
+// null when the historian has no reading in the window (e.g. the plant clock has run past its end): no data is not zero
+const meanOf = (tel, id, a, b) => { const s = tel.series(id, iso(a), iso(b)); return s.length ? s.reduce((x, p) => x + p.v, 0) / s.length : null; };
 const deltaOf = (cur, prev, vs) => (cur == null || !prev ? null : { pct: r1(((cur - prev) / prev) * 100), vs });
 const lengthText = (ms) => (ms >= DAY ? `${Math.round(ms / DAY)} days` : `${Math.round(ms / HOUR)} h`);
 const words = (s) => { const t = String(s).replace(/_/g, " "); return t.charAt(0).toUpperCase() + t.slice(1); };
@@ -54,22 +57,22 @@ export function overview({ c, view, tel, profile: P, period = "7d", sensors = []
 
   // output: the meter reads a daily rate, so a window's total is its mean times its length in days
   const O = P.output, outSeen = !!view.get(O.sensorId);
-  const outTotal = (a, b) => sumOver(a, b, histStart, O.actualMl, (x, y) => meanOf(tel, O.sensorId, x, y) * ((y - x) / DAY));
+  const outTotal = (a, b) => sumOver(a, b, histStart, O.actualMl, (x, y) => { const m = meanOf(tel, O.sensorId, x, y); return m == null ? null : m * ((y - x) / DAY); });
   const budget = (a, b) => { let s = 0; eachMonth(a, b, (k, m, part) => { s += (O.budgetPerDay[m] * part) / DAY; }); return s; };
   const out = outSeen && len ? outTotal(from, to) : null, outPrev = outSeen && len ? outTotal(pFrom, from) : null;
   const output = kpi("output", O, out == null ? null : Math.round(out), Math.round(budget(from, to)), {
     delta: deltaOf(out == null ? null : out / days, outPrev == null ? null : outPrev / days, vs), synthetic: true,
-    updatedAt: tel.latest(O.sensorId)?.at ?? at, note: outSeen ? null : "Not shown: the meter is in an area you cannot see." });
+    updatedAt: tel.latest(O.sensorId)?.at ?? at, note: !outSeen ? "Not shown: the meter is in an area you cannot see." : out == null ? "No readings in this period." : null });
 
   // energy: kW = √3 · V · I · pf / 1000 per motor, summed over the currents
   const E = P.energy, meters = sensors.filter((s) => s.key === E.key), hidden = !outSeen || meters.some((s) => !view.get(s.id));
   const kwPerA = (Math.sqrt(3) * E.volts * E.pf) / 1000;
   const kwh = (a, b) => sumOver(a, b, histStart, E.monthlyMwh && Object.fromEntries(Object.entries(E.monthlyMwh).map(([k, v]) => [k, v * 1000])),
-    (x, y) => meters.reduce((s, m) => s + meanOf(tel, m.id, x, y), 0) * kwPerA * ((y - x) / HOUR));
+    (x, y) => { const amps = meters.map((m) => meanOf(tel, m.id, x, y)); return amps.includes(null) ? null : amps.reduce((s, a) => s + a, 0) * kwPerA * ((y - x) / HOUR); });
   const perMl = (e, o) => (e == null || !o ? null : e / o);
   const en = hidden || !len ? null : perMl(kwh(from, to), out), enPrev = hidden || !len ? null : perMl(kwh(pFrom, from), outPrev);
   const energy = kpi("energy", E, en == null ? null : Math.round(en), E.target, { delta: deltaOf(en, enPrev, vs), synthetic: true,
-    note: hidden ? "Not shown: some motors are in areas you cannot see." : E.note });
+    note: hidden ? "Not shown: some motors are in areas you cannot see." : en == null ? "No readings in this period." : E.note });
 
   // quality: the share of lab samples taken in the window that comply
   const Q = P.quality, samples = (a, b) => view.list("Sample", (s) => { const t = Date.parse(s.takenAt); return t >= a && t < b; });
