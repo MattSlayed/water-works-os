@@ -8,6 +8,7 @@ import { seedKg } from "./kg/seed.mjs";
 import { ZONES, GEOREF } from "./layout.mjs";
 import { PROFILE, keyOf, scenario } from "./telemetry.mjs";
 import { WORKS_MAILBOX, DOSE_SHEET, mailOf, MEASURES, UNITS } from "./connectors/engineering.mjs";
+import { EXECUTIVE } from "./executive.mjs";
 
 export default {
   id: "water", version: "1.0.0", synthetic: true,
@@ -26,6 +27,7 @@ export default {
     "root-cause": { carrier: "water", carried: /-(turb|headloss)$/,
       source: { sensorId: "SEN-RAW-turb", label: "Raw-water turbidity", rise: "Raw-water turbidity rise", note: "raw-water turbidity", baselineMin: 1440, periodMin: 1440 },
       cycle: { assetClass: "Rapid gravity filter", sensorOf: (asset) => `SEN-${asset.positionTag}-headloss`, baselineMin: 2880, periodMin: 1800 },
-      plume: { kind: "plume", label: (area, status) => `Storm plume in the ${area} (${status})` } } },
+      plume: { kind: "plume", label: (area, status) => `Storm plume in the ${area} (${status})` } },
+    "command-centre": EXECUTIVE },
   dataDir: new URL("./data/", import.meta.url), drawings: new URL("./data/drawings/", import.meta.url), evalQuestions: new URL("./data/eval-questions.json", import.meta.url)
 };

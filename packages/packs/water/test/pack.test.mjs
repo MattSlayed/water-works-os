@@ -32,6 +32,15 @@ test("water actions and functions come from the pack", () => {
   assert.equal(water.functions.breakthroughRisk, FUNCTIONS.breakthroughRisk);
 });
 
+test("the executive overview's demo data is synthetic, covers the year and names no person", () => {
+  const x = water.profiles["command-centre"];
+  assert.equal(x.synthetic, true); assert.match(x.label, /synthetic/i);
+  assert.equal(x.output.budgetPerDay.length, 12); assert.equal(x.output.budgetPerDay[9], 105);
+  for (const m of ["01", "02", "03", "04", "05", "06", "07", "08", "09"]) { assert.ok(x.output.actualMl[`2026-${m}`] > 0, m); assert.ok(x.energy.monthlyMwh[`2026-${m}`] > 0, m); }
+  assert.ok(x.safety.incidents.length && x.safety.incidents.every((i) => ["lost time", "recordable", "first aid"].includes(i.kind)));
+  assert.doesNotMatch(JSON.stringify(x.safety.incidents), /P-\d{3}/);
+});
+
 test("one pack per instance", () => {
   assert.throws(() => createSystem({ pack: { id: "mining" } }), /one pack per instance/);
   assert.equal(createSystem({ seed: 7 }).pack.id, "water");

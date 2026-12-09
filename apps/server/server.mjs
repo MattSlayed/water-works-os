@@ -51,7 +51,8 @@ import { createPresence } from "@novatek/core/presence.mjs";
 import { connectOdoo } from "../../src/connectors/odoo.mjs";
 import { syncFromOdoo, odooWriteBack } from "../../src/odoo-sync.mjs";
 import { servedPack, packControls, draftView, contextResources, getContextTool } from "../../src/context-pack.mjs";
-import { ROUTES, SCHEDULES, MODULES } from "@novatek/core";
+import { ROUTES, SCHEDULES, MODULES, PROFILES } from "@novatek/core";
+import { overview, PERIODS } from "../../src/overview.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const WEB = path.resolve(here, "..", "..", "web");
@@ -476,6 +477,13 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       return { ...r, labels: Object.fromEntries(r.ids.map((id) => [id, label(id)])), ends: Object.fromEntries(r.ids.filter((id) => view.get(id).type === "Line").map((id) => [id, [view.get(id).fromId, view.get(id).toId]])) };
     }],
     ["GET", /^\/api\/console$/, (v) => consolePayload(v)],
+    // the executive overview, the first screen after sign-in: built from the pruned console payload and the viewer's view
+    ["GET", /^\/api\/overview$/, (v, m, url) => {
+      const period = url.searchParams.get("period") || "7d";
+      if (!Object.hasOwn(PERIODS, period)) throw new HttpError(400, `period must be one of ${Object.keys(PERIODS).join(", ")}`);
+      const profile = notFound(PROFILES["command-centre"]);
+      return overview({ c: consolePayload(v), view: ont.view(v), tel, profile, period, sensors: ont.list("Sensor") });
+    }],
     ["GET", /^\/api\/map$/, (v) => mapPayload(v)],
     ["GET", /^\/api\/plant$/, (v) => plantPayload(v)],
     // boards: thin wrappers over the board actions, which do every check and write (src/actions.mjs)
