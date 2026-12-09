@@ -9,6 +9,7 @@ import { propsHtml, navOf, runCallsHtml, citeHtml, answerHtml, askMemo } from "/
 import { runTree, runTreeHtml } from "/runs.js";
 import { fileToUpload, capturedHtml } from "/capture.js";
 import { dreamReportHtml, rollupHtml } from "/dream.js";
+import { kpiHtml, chainHtml, recsHtml } from "/overview.js";
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 // a citation reads by its label, its id kept for tracing (Phase C review 1)
@@ -394,6 +395,81 @@ const views = {
         </div>
       </div>`;
     bindMap(view);
+  },
+  // ---------- Executive overview: the first screen after sign-in (the twin, the metrics under it, the assistant beside) ----------
+  async overview() {
+    state.ov?.dispose(); state.ov = null; state.ovDraw = null;
+    const kept = store.get("wwos.ovPeriod", "7d"), period = ["today", "7d", "mtd", "ytd"].includes(kept) ? kept : "7d";
+    let [o, d, m] = await Promise.all([api(`/api/overview?period=${period}`), api("/api/plant"), api("/api/map")]);
+    view.innerHTML = `<div class="row"><div><h2>the works at a glance</h2><h1>Riverbend works · Executive overview</h1></div>
+        <span class="btns ovlinks"><a href="#/agents">View agents</a><a href="#/console">Works console</a><a href="#/plant">Plant</a></span></div>
+      ${o.disclosure ? `<p class="meta">${esc(o.disclosure)}</p>` : ""}
+      <div class="ov"><div class="grid">
+          <section class="panel stage3d ovtwin" id="ovtwin" aria-label="Plant twin"><div class="ovbar" role="group" aria-label="Camera"><button class="btn" id="ovhome" aria-label="Default view">Default view</button><button class="btn zin" id="ovin" aria-label="Zoom in">+</button><button class="btn" id="ovout" aria-label="Zoom out">−</button></div></section>
+          <section class="panel" aria-labelledby="ovpm"><div class="row"><h2 id="ovpm">Performance metrics</h2><span><label class="meta" for="ovperiod">Period </label><select id="ovperiod">${o.periods.map((p) => `<option value="${esc(p.id)}"${p.id === o.period ? " selected" : ""}>${esc(p.label)}</option>`).join("")}</select></span></div><div class="kpis" id="ovkpis"></div></section>
+          <section class="panel" aria-label="Value chain"><h2>Value chain</h2><div id="ovchain"></div></section></div>
+        <aside class="side"><section class="panel" id="ovrecs" aria-label="Recommendations"></section>
+          <section class="panel" aria-label="AI assistant"><h2>AI Assistant</h2>
+            <form id="ovask" class="btns" style="flex-wrap:nowrap"><label class="sr" for="ovq">Ask the Site Agent</label><input id="ovq" maxlength="500" placeholder="What needs my attention today?" style="flex:1;min-width:0;background:var(--bg2);border:1px solid var(--line);padding:8px"><button class="btn primary">Ask</button></form>
+            <div id="ovans" aria-live="polite"></div></section></aside></div>`;
+    const twin = $("#ovtwin");
+    // the twin's tints ride on the machine states, so a refresh repaints in place and never remounts the 3D view
+    const draw = (no, nd) => {
+      if (!view.contains(twin)) return;
+      o = no; d = nd || d;
+      $("#ovkpis").innerHTML = o.kpis.map((k) => kpiHtml(k, esc)).join("");
+      $("#ovchain").innerHTML = chainHtml(o.chain, esc);
+      $("#ovrecs").innerHTML = recsHtml(o.recommendations, esc);
+      const s = plantStates(d);
+      for (const mc of d.machines) if (mc.positionId) s[mc.positionId].tint = o.tint[mc.positionId] ?? null;
+      state.ov?.setStates(s);
+    };
+    state.ovDraw = draw;
+    draw(o);
+    $("#ovperiod").addEventListener("change", async (e) => {
+      store.set("wwos.ovPeriod", e.target.value);
+      try { draw(await api(`/api/overview?period=${encodeURIComponent(e.target.value)}`)); } catch (err) { toast(err.message); }
+    });
+    bindWithdraw($("#ovans"));
+    $("#ovask").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const q = $("#ovq").value.trim(), btn = $("#ovask button"), out = $("#ovans");
+      if (!q) return;
+      btn.disabled = true;
+      out.innerHTML = `<div class="msg me">${esc(q)}</div><div class="msg meta">Reading live data and documents…</div>`;
+      try {
+        const r = await api("/api/plant/ask", { method: "POST", body: { question: q } });
+        asks.set(state.user, q, r);
+        out.lastElementChild.outerHTML = `<div class="msg">${answerHtml(r.answer, r.citations)}${r.citations.length ? `<br><span class="cite">${citeHtml(r.citations.map((c) => `[${c.id}]`).join(" · "), r.citations)}</span>` : ""}</div>`;
+        out.insertAdjacentHTML("beforeend", capturedHtml(r.captured, r.notice, esc) + `<div class="btns"><a class="btn" href="#/ask/${encodeURIComponent(q)}">Open in Ask with its evidence</a></div>`);
+        if (r.focus.length && state.ov) { state.ov.highlight(r.focus); state.ov.frame(r.focus, { min: 60, tilt: 0.9 }); }
+      } catch (err) { out.lastElementChild.remove(); toast(err.message); }
+      btn.disabled = false;
+    });
+    // phones and browsers without WebGL get the SVG plan; the camera buttons go with the 3D view
+    const flat = (why) => {
+      state.ov?.dispose(); state.ov = null;
+      twin.classList.add("flat");
+      twin.innerHTML = `<div class="plantsvg">${plantSvg(d, m)}</div>${why ? `<p class="meta" style="padding:0 10px">${esc(why)} Showing the site plan.</p>` : ""}`;
+      bindMap(twin);
+    };
+    if (innerWidth < 720) return flat("");
+    const { mountPlant, webglAvailable } = await import("/plant.js");
+    if (!view.contains(twin)) return; // left the page while three.js loaded
+    if (!webglAvailable()) return flat("3D is not available in this browser.");
+    const weak = navigator.deviceMemory && navigator.deviceMemory <= 4;
+    try {
+      state.ov = mountPlant(twin, { ...d, zones: m.zones }, { mode: weak ? "blueprint" : "physical", onLost: () => flat("The 3D view lost its graphics context."), onSlow: () => state.ov?.setMode("blueprint") });
+    } catch (e) { return flat(`3D could not start (${e.message}).`); }
+    draw(o);
+    $("#ovhome").addEventListener("click", () => state.ov?.home());
+    $("#ovin").addEventListener("click", () => state.ov?.zoom(0.8));
+    $("#ovout").addEventListener("click", () => state.ov?.zoom(1.25));
+  },
+  async refreshOverview() {
+    const period = $("#ovperiod")?.value || "7d";
+    const [o, d] = await Promise.all([api(`/api/overview?period=${encodeURIComponent(period)}`), api("/api/plant")]);
+    state.ovDraw?.(o, d);
   },
 
   async map() {
@@ -1792,7 +1868,7 @@ const views = {
 // The seven menu items. A section's tabs are the pages it groups; every older route still works and lights its section.
 const SECTIONS = [
   { nav: "ask", tabs: [], also: ["ask", "chat"] },
-  { nav: "console", tabs: [], also: ["console"] },
+  { nav: "console", tabs: [["overview", "Overview"], ["console", "Works console"]], also: [] },
   { nav: "plant", tabs: [["plant", "Plant"], ["map", "Site"], ["region", "Region"], ["assets", "Assets"]], also: ["plantmodels", "asset", "board"] },
   { nav: "work", tabs: [["mywork", "Mine"], ["work", "Work orders and issues"], ["proposals", "Approvals"], ["procedures", "Procedures"]], also: ["issues", "procedure"] },
   { nav: "projects", tabs: [], also: ["projects", "project"] },
@@ -1808,9 +1884,10 @@ function lightNav(nav, name) {
   sub.innerHTML = sec?.tabs.map(([r, label]) => `<a href="#/${r}"${r === name ? ' aria-current="page"' : ""}>${esc(label)}</a>`).join("") || "";
 }
 async function route() {
-  const [, name = "console", arg] = location.hash.match(/^#\/([^/]+)\/?(.*)$/) || [];
+  const [, name = "overview", arg] = location.hash.match(/^#\/([^/]+)\/?(.*)$/) || [];
   lightNav(sectionOf(name)?.nav, name);
   if (name !== "asset") { state.twin?.dispose(); state.twin = null; state.copilot = null; }
+  if (name !== "overview") { state.ov?.dispose(); state.ov = null; state.ovDraw = null; }
   if (name !== "plant") { state.plant?.dispose(); state.plant = null; state.bloom?.dispose(); state.bloom = null; }
   if (name !== "board") { state.board?.dispose(); state.board = null; }
   if (name !== "region") { state.region?.dispose(); state.region = null; state.regionRefresh = null; }
@@ -1982,11 +2059,12 @@ function connect() {
     clearTimeout(pending);
     // refresh live views only; forms on other views are left alone
     pending = setTimeout(async () => {
-      const [, name = "console", arg] = location.hash.match(/^#\/([^/]+)\/?(.*)$/) || [];
+      const [, name = "overview", arg] = location.hash.match(/^#\/([^/]+)\/?(.*)$/) || [];
       const live = e.kind === "clock" ? ["console", "map"] : ["console", "map", "chat", "work"];
       const typing = document.activeElement.closest?.("form") || $("#say")?.value || $("#stepval")?.value;
       if (live.includes(name) && !typing) views[name](arg ? decodeURIComponent(arg) : undefined);
       if (name === "plant" && state.plant) views.refreshPlant().catch(() => {});
+      if (name === "overview" && state.ovDraw) views.refreshOverview().catch(() => {});
       if (name === "region" && state.region) views.refreshRegion().catch(() => {});
       if (propsDirty) { propsDirty = false; try { const c = await api("/api/console"); $("#prop-count").textContent = c.proposals.filter((p) => p.canResolve).length + (c.agentDrafts || 0) || ""; } catch {} }
     }, 1500);

@@ -17,7 +17,7 @@ const GROUND = 1448;
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const OPENABLE = new Set(["pump_house", "dosing_house", "chlorine_house", "filter_building"]); // click-down: walls go translucent
 const ROUND = new Set(["clarifier_circular", "thickener"]);
-const STATE_COLOR = { running: 0x4ade80, standby: 0x60a5fa, isolated: 0x94a3b8, fault: 0xf87171, tripped: 0xf87171 };
+const STATE_COLOR = { running: 0x4ade80, standby: 0x60a5fa, isolated: 0x94a3b8, fault: 0xf87171, tripped: 0xf87171, watch: 0xfbbf24 };
 const BAND_COLOR = { in: 0x2b7a83, near: 0x8f8a3c, over: 0x7a4a26, none: 0x2a6b7d };
 // Machine look by position-tag prefix: [length, width, height] of the unit on its plinth.
 const MACHINE = { RWP: [2.2, 1.0, 1.1], BWP: [2.0, 0.9, 1.0], HLP: [2.6, 1.1, 1.2], SLP: [1.2, 0.6, 0.7], DP: [0.9, 0.6, 0.7], BLW: [1.6, 1.0, 1.2], CL: [1.0, 1.0, 0.9], CHL: [0.6, 0.4, 0.9], GEN: [3.2, 1.2, 1.8] };
@@ -94,6 +94,7 @@ export function mountPlant(container, data, { mode = "physical", quality = "medi
   camera.position.set(-150, 110, 330);
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.target.set(0, 8, 0);
+  controls.saveState(); // home() returns here
   controls.maxPolarAngle = Math.PI * 0.47;
   controls.minDistance = 6;
   controls.maxDistance = 1600;
@@ -316,7 +317,7 @@ export function mountPlant(container, data, { mode = "physical", quality = "medi
   const paintMachine = (m) => {
     const i = machineIndex.get(m.positionId || m.id);
     if (i == null) return;
-    const c = new THREE.Color(STATE_COLOR[m.state] ?? 0x64748b);
+    const c = new THREE.Color(STATE_COLOR[m.tint ?? m.state] ?? 0x64748b); // an overview tint wins; the hover label keeps the state
     mPlinth.setColorAt(i, c); mLight.setColorAt(i, c);
     let ring = alertRings.get(m.id);
     if (m.alerts > 0 && !ring) {
@@ -621,6 +622,9 @@ export function mountPlant(container, data, { mode = "physical", quality = "medi
   const api = {
     mode,
     select: (id) => select(id),
+    // Default view and +/- (explicit requests, like flyTo); update() keeps the distance within min/max
+    home() { fly = null; controls.reset(); invalidate(); },
+    zoom(k) { fly = null; camera.position.sub(controls.target).multiplyScalar(k).add(controls.target); controls.update(); invalidate(); },
     flyTo(id) {
       const e = byId.get(id);
       if (!e) return false;

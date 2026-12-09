@@ -605,3 +605,22 @@ button.srcn:hover { border-color: var(--teal); }
 .meta a { white-space: nowrap; }
 .citesep { color: var(--muted); }
 .srcn + .srcn { margin-left: 6px; }
+
+/* ---------- Executive overview (#/overview): the twin two thirds wide, the metrics under it, the AI panel beside ---------- */
+.ov { display: grid; grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr); gap: 14px; margin-top: 12px; align-items: start; }
+@media (max-width: 1100px) { .ov { grid-template-columns: minmax(0, 1fr); } }
+.stage3d.ovtwin { height: 52vh; min-height: 360px; }
+.stage3d.ovtwin.flat { height: auto; min-height: 0; }
+.ovbar { position: absolute; left: 10px; right: 10px; bottom: 10px; display: flex; gap: 6px; z-index: 2; pointer-events: none; }
+.ovbar .btn { pointer-events: auto; } .ovbar .zin { margin-left: auto; }
+.kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; } /* two a row at 390px */
+.ovlinks { gap: 16px; }
+.kpi { background: var(--raise); border: 1px solid var(--line); border-radius: var(--r); padding: 10px; min-width: 0; }
+.kpi h3 { margin: 0; font: 600 12px var(--cond); color: var(--ink); }
+.kpi p { margin: 4px 0 0; }
+.kpi .row { flex-wrap: wrap; }
+.kpi .big { font: 600 12px var(--mono); color: var(--muted); } .kpi .big b { font-size: 24px; color: var(--ink); }
+.gauge { display: block; width: 100%; height: auto; margin-top: 6px; }
+.gauge .b-out { fill: var(--red); } .gauge .b-slight { fill: var(--amber); } .gauge .b-on { fill: var(--green); }
+.gauge .tgt { stroke: var(--muted); stroke-width: 1.5; } .gauge .val { fill: var(--ink); stroke: var(--panel); stroke-width: 1.5; }
+.stage.b-slight { border-color: var(--amber); } .stage.b-out { border-color: var(--red); }

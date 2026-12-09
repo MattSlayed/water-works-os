@@ -42,7 +42,7 @@ test("static files cannot escape the web folder", async () => {
 
 test("every view the app routes to exists in app.js", async () => {
   const js = await (await fetch(base + "/app.js")).text();
-  for (const v of ["console", "map", "assets", "asset", "work", "agents", "run", "proposals", "knowledge", "compliance", "ontology", "search", "object", "audit", "chat", "issues", "projects", "project", "procedures", "procedure", "mywork", "ask", "board"]) assert.ok(js.includes(`async ${v}(`), v);
+  for (const v of ["overview", "console", "map", "assets", "asset", "work", "agents", "run", "proposals", "knowledge", "compliance", "ontology", "search", "object", "audit", "chat", "issues", "projects", "project", "procedures", "procedure", "mywork", "ask", "board"]) assert.ok(js.includes(`async ${v}(`), v);
 });
 
 test("three.js 0.160.0 is vendored: served locally, no CDN in the import map, addon imports resolve", async () => {
@@ -925,4 +925,49 @@ test("the console's site rollup comes from a REST read that writes no audit row,
     const shift = js.slice(js.indexOf("async function shiftHtml"), js.indexOf("// ---------- Ask:"));
     assert.ok(shift.includes("/api/rollup?level=site&id=SITE-RB") && !shift.includes("kg("), "the shift block never goes through /mcp");
   } finally { s2.close(); }
+});
+
+// ---------- executive overview: the first screen after sign-in ----------
+test("the executive overview is the landing page: both defaults, the Console tabs, the links, and a live refresh that never remounts", async () => {
+  const js = await (await fetch(base + "/app.js")).text(), html = await (await fetch(base + "/")).text();
+  const defaults = [...js.matchAll(/const \[, name = "(\w+)", arg\] = location\.hash\.match/g)].map((m) => m[1]);
+  assert.deepEqual(defaults, ["overview", "overview"], "route() and the live refresh both default to the overview");
+  const block = js.slice(js.indexOf("const SECTIONS = ["), js.indexOf("const sectionOf"));
+  const SECTIONS = new Function(`${block}; return SECTIONS;`)();
+  assert.deepEqual(SECTIONS.find((x) => x.nav === "console").tabs, [["overview", "Overview"], ["console", "Works console"]]);
+  assert.ok(html.includes('class="brand" href="#/overview"') && html.includes('<a href="#/overview" data-nav="console">'), "the brand and the Console item open the overview");
+  assert.equal([...html.matchAll(/data-nav="(\w+)"/g)].length, 7);
+  const live = js.match(/const live = e\.kind === "clock" \? (\[[^\]]*\]) : (\[[^\]]*\]);/);
+  for (const l of [live[1], live[2]]) assert.ok(!JSON.parse(l).includes("overview"), "the overview is never redrawn whole on an event");
+  assert.ok(js.includes('if (name === "overview" && state.ovDraw) views.refreshOverview().catch(() => {});'), "an event refills the tiles in place");
+  assert.ok(js.includes('if (name !== "overview") { state.ov?.dispose(); state.ov = null; state.ovDraw = null; }'), "leaving the page frees the 3D view");
+  assert.ok(js.indexOf("  async overview()") > js.indexOf("  async console()"), "the overview sits after the console, outside the ask slice");
+  const ov = js.slice(js.indexOf("  async overview()"), js.indexOf("  async refreshOverview()"));
+  for (const s of ["/api/overview?period=", "/api/plant", "/api/map", "innerWidth < 720", "plantSvg(", "mountPlant(", 'aria-label="Zoom in"', 'aria-label="Zoom out"', 'aria-label="Default view"', 'id="ovans" aria-live="polite"', "answerHtml(", "citeHtml(", "Open in Ask with its evidence", 'for="ovperiod"', "wwos.ovPeriod"]) assert.ok(ov.includes(s), s);
+  const plant = await (await fetch(base + "/plant.js")).text();
+  for (const s of ["STATE_COLOR[m.tint ?? m.state]", "watch: 0xfbbf24", "controls.saveState()", "home()", "zoom(k)"]) assert.ok(plant.includes(s), s);
+  const sw = await (await fetch(base + "/sw.js")).text();
+  assert.ok(sw.includes('"/overview.js"'), "the shell caches the overview helpers");
+  assert.equal((await fetch(base + "/overview.js")).status, 200);
+});
+
+test("overview.js: a gauge speaks a full sentence, a band is a word, a missing value says No data, and nothing is a table", async () => {
+  const { gaugeSvg, kpiHtml, chainHtml, recsHtml } = await import("../web/overview.js");
+  const escT = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const k = { id: "output", label: "Water produced", unit: "ML", value: 756, target: 735, better: "higher", bands: { on: 0.98, slight: 0.92 }, band: "on", delta: { pct: 0.9, vs: "previous 7 days" }, updatedAt: "2026-10-14T06:00:00.000Z", synthetic: true, note: null };
+  assert.match(gaugeSvg(k, escT), /role="img" aria-label="Water produced 756 ML, 103% of target, on target"/);
+  const tile = kpiHtml(k, escT);
+  for (const s of ["On target", ">synthetic<", "up 0.9% vs previous 7 days", "updated 10-14 06:00", "target 735 ML"]) assert.ok(tile.includes(s), s);
+  const e = { ...k, id: "energy", label: "Energy per ML", unit: "kWh/ML", value: 346, target: 340, better: "lower", bands: { on: 0.99, slight: 0.95 }, band: "slight", delta: { pct: -0.1, vs: "previous 7 days" }, note: "Estimate. There is no energy meter." };
+  assert.match(gaugeSvg(e, escT), /aria-label="Energy per ML 346 kWh\/ML, target 340 kWh\/ML or less, slight deviation"/);
+  assert.ok(kpiHtml(e, escT).includes("down 0.1%") && kpiHtml(e, escT).includes("Slight deviation") && kpiHtml(e, escT).includes("There is no energy meter"));
+  const none = kpiHtml({ ...k, value: null, band: null, delta: null, synthetic: false, note: "No samples taken in this period yet." }, escT);
+  assert.ok(none.includes("No data") && !none.includes('role="img"') && !none.includes("synthetic"), "no value: the words No data, no gauge");
+  assert.equal(gaugeSvg({ ...k, target: 0 }, escT), "", "no target, no gauge");
+  const chain = chainHtml([{ id: "S-1", name: "<b>Intake</b>", band: "out", why: "Flow is past its alarm limit" }, { id: "S-2", name: "Inlet", band: "slight", why: "1 active alert" }, { id: "S-3", name: "End", band: "on", why: "All readings in range" }], escT);
+  for (const s of ["Out of spec", "Slight deviation", "On target", "&lt;b&gt;Intake", 'class="train"']) assert.ok(chain.includes(s), s);
+  const recs = recsHtml({ items: [{ kind: "alert", id: "ALT-1", href: "#/object/ALT-1", severity: "high", tag: "PMP-B", title: "Vibration high", line: "Open alert", at: "2026-10-14T06:00:00.000Z" }], counts: { proposals: 0, alerts: 1, mine: 0 } }, escT);
+  for (const s of ['href="#/object/ALT-1"', "PMP-B · Vibration high", ">high<", "1 alert", "0 proposals"]) assert.ok(recs.includes(s), s);
+  assert.match(recsHtml({ items: [], counts: { proposals: 0, alerts: 0, mine: 0 } }, escT), /Nothing needs a decision/);
+  assert.ok(![tile, none, chain, recs].some((h) => h.includes("<table")), "no table anywhere");
 });

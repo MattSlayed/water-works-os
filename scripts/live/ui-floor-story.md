@@ -41,7 +41,7 @@ each step.
 3. **Candidate knowledge** (as P-028, then P-012). The note is a candidate with its media, transcript, model and the
    contributor by role. As P-012 (process controller), the raw recording link is not offered; the transcript line ("needs
    a transcript" here) is.
-4. **Delegation** (as P-028). Ask "Why is HLP-B vibrating?". Then open Console > Agent activity. Pass: the Site Agent run
+4. **Delegation** (as P-028). Ask "Why is HLP-B vibrating?". Then open Console > Works console > Agent activity. Pass: the Site Agent run
    is at the top with Root Cause and Technician Copilot runs indented beneath it, each "· delegated", acting for P-028.
    Open the Site Agent run (`#/run/<id>`): its "Delegated runs" list names them.
 5. **Brainstorm** (as P-002, reliability engineer). Open a board (Plant > a board), comment "@agent brainstorm how to
@@ -51,11 +51,11 @@ each step.
    verified.
 7. **Lesson** (as P-029, another millwright, on an HLP pump job at the matching step). Work > Mine, open the job's
    step view. Pass: "Lesson for this step" shows the note's text and "shared by" its contributor.
-8. **Rollup** (as P-008, shift supervisor, then P-001). Console > Start of shift. Pass: P-008 reads "Z07 today" style
+8. **Rollup** (as P-008, shift supervisor, then P-001). Console > Works console > Start of shift. Pass: P-008 reads "Z07 today" style
    topics by asset (for example "HLP-B: soft foot recurring, 1 capture, 1 verified") and no names; P-001 reads the
    site rollup.
 9. **Dream** (as P-001 run it, as P-002 review it). Agents > Plant Dream, run it (or the day job runs it). As P-002 open
-   Agents > Agents, the `#dream` panel, or Console > Start of shift. Pass: merges are listed with Undo merge; the
+   Agents > Agents, the `#dream` panel, or Console > Works console > Start of shift. Pass: merges are listed with Undo merge; the
    contradiction item says "a person decides" and has no auto action; Accept, Dismiss and Edit work on an open item.
    As P-043 (accounts clerk) the report summary is not shown.
 10. **Record** (as P-001). Agents > Audit log. Pass: rows for upload_media, the capture, the asks, the delegated runs,
