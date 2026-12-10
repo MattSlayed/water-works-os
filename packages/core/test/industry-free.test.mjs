@@ -44,10 +44,12 @@ test("the core carries no water word", () => {
   assert.deepEqual(hits, []);
 });
 
-// the executive overview moves into a module later (packages/modules/command-centre), so it is held to the same rule now
-test("the executive overview carries no water word", () => {
-  const f = "src/overview.mjs";
-  assert.deepEqual(scan(fs.readFileSync(path.join(ROOT, f), "utf8")).map((h) => `${f}:${h.line}: ${h.term}`), []);
+// the executive overview and the twin-view logic move into modules later, so they are held to the same rule now
+test("the overview and twin-view logic carry no water word", () => {
+  for (const f of ["src/overview.mjs", "src/asset-health.mjs", "src/asset-classes.mjs"]) {
+    if (!fs.existsSync(path.join(ROOT, f))) continue; // asset-classes.mjs arrives with the class view
+    assert.deepEqual(scan(fs.readFileSync(path.join(ROOT, f), "utf8")).map((h) => `${f}:${h.line}: ${h.term}`), []);
+  }
 });
 
 // a module runs on any pack (platform design §6.5): its own source names no water fact; its tests may

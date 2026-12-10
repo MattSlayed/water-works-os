@@ -53,6 +53,7 @@ import { syncFromOdoo, odooWriteBack } from "../../src/odoo-sync.mjs";
 import { servedPack, packControls, draftView, contextResources, getContextTool } from "../../src/context-pack.mjs";
 import { ROUTES, SCHEDULES, MODULES, PROFILES } from "@novatek/core";
 import { overview, PERIODS } from "../../src/overview.mjs";
+import { healthOf, worstReading, topAlert, nextDue, faultParts, alertOrder } from "../../src/asset-health.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const WEB = path.resolve(here, "..", "..", "web");
@@ -256,6 +257,13 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     req.on("error", reject);
   });
   const latest = (s) => ({ id: s.id, name: s.name, unit: s.unit, ...(tel.latest(s.id) || {}), alarmHi: s.alarmHi ?? null, alarmLo: s.alarmLo ?? null });
+  // what the viewer sees about one asset: sensors, active alerts and work orders, and the health they give
+  const factsOf = (view, a) => {
+    const sensors = tel.sensorsFor(a.id).filter((s) => view.get(s.id)).map(latest);
+    const alerts = view.list("Alert", (x) => x.assetId === a.id && x.state === "active");
+    const workOrders = view.list("WorkOrder", (w) => w.assetId === a.id);
+    return { sensors, alerts, workOrders, health: healthOf({ asset: a, sensors, alerts, workOrders, today: tel.now().slice(0, 10) }) };
+  };
   const brief = (o) => o && { id: o.id, type: o.type, name: o.name || o.title || o.tag || o.id };
   const ctxFor = (v) => {
     const view = ont.view(v);
@@ -357,7 +365,9 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     }
     const machines = of("MachinePlacement").map((p) => {
       const a = ont.list("Asset", (x) => x.positionId === p.positionId)[0];
-      return { ...p, ...(a && view.get(a.id) ? { assetId: a.id, state: a.state, assetClass: a.assetClass, alerts: view.list("Alert", (al) => al.assetId === a.id && al.state === "active").length } : {}) };
+      if (!a || !view.get(a.id)) return { ...p };
+      const f = factsOf(view, a);
+      return { ...p, assetId: a.id, state: a.state, assetClass: a.assetClass, alerts: f.alerts.length, topAlert: topAlert(f.alerts), worst: worstReading(f.sensors), health: f.health };
     });
     return { model: { id: m.id, rev: m.rev, status: m.status, release: m.release && { ...m.release, byRole: roleOf(ont, m.release.by) }, georef: m.georef, disclosure: disclosureFor(m.rev) }, structures: of("Structure"), machines, lines, valves: of("Valve"),
       samplePoints: of("SamplePoint").map((sp) => { const s = sp.sensorId && view.get(sp.sensorId); return { ...sp, reading: s ? latest(s) : null }; }), bounds: siteBounds() };
@@ -701,7 +711,11 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       const view = ont.view(v);
       const a = view.get(decodeURIComponent(m[1]));
       if (!a || a.type !== "Asset") throw new HttpError(404, "not found");
-      return { asset: a, parts: view.list("Part", (p) => p.assetId === a.id), sensors: tel.sensorsFor(a.id).filter((s) => view.get(s.id)).map(latest), procedure: (currentProcedure(view.list("Procedure"), a.template) || { steps: [] }).steps, procedureId: (currentProcedure(view.list("Procedure"), a.template) || {}).id || null, findings: view.list("Finding", (f) => f.assetId === a.id), figure: figureFor(a.id) };
+      const f = factsOf(view, a), findings = view.list("Finding", (x) => x.assetId === a.id);
+      const alerts = f.alerts.map((x) => ({ ...x, partId: view.get(x.targetId)?.type === "Part" ? x.targetId : null })).sort(alertOrder);
+      return { asset: a, parts: view.list("Part", (p) => p.assetId === a.id), sensors: f.sensors, procedure: (currentProcedure(view.list("Procedure"), a.template) || { steps: [] }).steps, procedureId: (currentProcedure(view.list("Procedure"), a.template) || {}).id || null, findings, figure: figureFor(a.id),
+        alerts, workOrders: [...f.workOrders].sort((x, y) => String(y.closed || y.planned || y.requested).localeCompare(String(x.closed || x.planned || x.requested))),
+        nextDue: nextDue(f.workOrders, tel.now().slice(0, 10)), health: f.health, faultParts: faultParts({ alerts, findings }).filter((x) => view.get(x.partId)) };
     }],
     // ?window=4h|24h|7d&source=auto|historian|wateros reads from the Historian or the store and says which (src/history.mjs)
     ["GET", /^\/api\/telemetry\/([^/]+)$/, async (v, m, url) => {
