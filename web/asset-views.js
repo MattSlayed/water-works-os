@@ -161,3 +161,18 @@ export function placeHtml(p, esc) {
     + list("Downstream", p.downstream, "Nothing downstream in the released plant model.")
     + list("Coupled equipment", p.coupled, "No other machine in the same structure.") + `</div>`;
 }
+
+// Live readings on the 2D figure (R7). A reading is words first: "▲ past limit" is said, never only drawn.
+export function readingText(s) {
+  if (s.value == null) return `${s.name}: no data`;
+  return `${[s.name, fmt(s.value), s.unit].filter(Boolean).join(" ")}${tileState(s) === "issue" ? " ▲ past limit" : ""}`;
+}
+
+// What the figure draws: the sensors the server mapped to a drawn part, in sensor order.
+export const figureBoxes = (sensors, map) => (sensors || []).filter((s) => map?.[s.id]).map((s) => ({ part: map[s.id], sensorId: s.id, text: readingText(s), past: tileState(s) === "issue" }));
+
+// Every reading the figure did not place, as a plain list; "" when all are placed.
+export function figureListHtml(sensors, placedIds, esc) {
+  const rest = (sensors || []).filter((s) => !placedIds.has(s.id));
+  return rest.length ? `<div class="figlist" role="group" aria-label="Readings not drawn on the figure"><b>Not drawn on the figure</b><ul>${rest.map((s) => `<li${tileState(s) === "issue" ? ' class="past"' : ""}>${esc(readingText(s))}</li>`).join("")}</ul></div>` : "";
+}

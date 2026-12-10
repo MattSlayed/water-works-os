@@ -19,6 +19,45 @@ addEventListener("click",anatomyReport);
 addEventListener("keydown",(e)=>{if(e.key==="Enter")anatomyReport()});
 </script>`;
 
+// The Workbench's live readings (R7). On {type:"anatomy:readings", boxes:[{part,text,past}]} from the parent, a box is drawn
+// at the top-left of each named part's bounding box, in the root SVG's own coordinates (nested transforms decide the corner),
+// and the parts found go back as "anatomy:placed". The boxes are text, so a limit is said in words as well as drawn.
+// A page's own authored readout (a station's frozen reading) is labelled "As drawn" once live boxes exist, so two different
+// numbers never both read as live. Kept ASCII and free of template markers: it is inserted into pages verbatim.
+export const READINGS = `<script>
+(()=>{const NS="http://www.w3.org/2000/svg",AS="As drawn: ";
+const st=document.createElement("style");
+st.textContent=".anatomy-reading{pointer-events:none}.anatomy-reading rect{fill:var(--anatomy-halo,#061f42);stroke:var(--anatomy-hi,#eaf4ff);stroke-width:.8}.anatomy-reading text{fill:var(--anatomy-hi,#eaf4ff);font:600 9px system-ui,sans-serif}.anatomy-reading.past rect{stroke:var(--anatomy-red,#ff9d9d);stroke-width:1.8}.anatomy-reading.past text{fill:var(--anatomy-red,#ff9d9d)}[data-readout][data-drawn]::before{content:'"+AS+"'}";
+document.head.appendChild(st);
+const mark=()=>{let drawn=false;
+document.querySelectorAll("[data-readout]:not([hidden])").forEach((n)=>{const on=document.documentElement.hasAttribute("data-live")&&/^[A-Z]{2,4}-\\d+ .*\\d/.test(n.textContent);n.toggleAttribute("data-drawn",on);drawn=drawn||on});
+const s=document.querySelector("[role=slider]"),t=s&&s.getAttribute("aria-valuetext");
+if(drawn&&t&&t.indexOf(AS)!==0)s.setAttribute("aria-valuetext",AS+t)};
+const watch=new MutationObserver(mark);
+document.querySelectorAll("[data-readout]:not([hidden])").forEach((n)=>watch.observe(n,{childList:true,characterData:true,subtree:true}));
+const slider=document.querySelector("[role=slider]");if(slider)watch.observe(slider,{attributes:true,attributeFilter:["aria-valuetext"]});
+addEventListener("message",(e)=>{const d=e.data;
+if(e.source!==parent||!d||d.type!=="anatomy:readings"||!Array.isArray(d.boxes))return;
+document.documentElement.setAttribute("data-live","");
+document.querySelectorAll(".anatomy-reading").forEach((n)=>n.remove());
+const parts=[];
+for(const b of d.boxes){
+const el=document.querySelector('[data-part="'+CSS.escape(String(b.part))+'"]');
+let svg=el&&el.ownerSVGElement;while(svg&&svg.ownerSVGElement)svg=svg.ownerSVGElement;
+if(!svg)continue;
+try{const bb=el.getBBox(),pt=svg.createSVGPoint();pt.x=bb.x;pt.y=bb.y;
+const at=pt.matrixTransform(svg.getScreenCTM().inverse().multiply(el.getScreenCTM()));
+const text=String(b.text),w=text.length*5+10,h=14,vb=svg.viewBox.baseVal;
+const x=vb&&vb.width?Math.min(Math.max(at.x,vb.x),vb.x+vb.width-w):at.x,y=vb&&vb.height?Math.min(Math.max(at.y,vb.y),vb.y+vb.height-h):at.y;
+const g=document.createElementNS(NS,"g"),r=document.createElementNS(NS,"rect"),tx=document.createElementNS(NS,"text");
+g.setAttribute("class","anatomy-reading"+(b.past?" past":""));
+r.setAttribute("x",x);r.setAttribute("y",y);r.setAttribute("width",w);r.setAttribute("height",h);r.setAttribute("rx",2);
+tx.setAttribute("x",x+5);tx.setAttribute("y",y+10);tx.textContent=text;
+g.appendChild(r);g.appendChild(tx);svg.appendChild(g);parts.push(b.part)}catch(_){}}
+mark();
+parent.postMessage({type:"anatomy:placed",parts},"*")})})();
+</script>`;
+
 // Sister pages only: the page's scripts write to a hidden readout, and only a part's name and id reach the visible one,
 // so a failure here shows too little, never the source asset's readings.
 const FIGURE_ONLY = "Readings: Telemetry tab";
@@ -51,8 +90,14 @@ const BLUEPRINT = `<style>
 
 // LF because the repo is, and a figure's sources may not be.
 function withBridge(html, extra = "") {
-  const at = html.lastIndexOf("</body>"), bridge = BLUEPRINT + BRIDGE + extra;
+  const at = html.lastIndexOf("</body>"), bridge = BLUEPRINT + BRIDGE + READINGS + extra;
   return (at < 0 ? html + bridge : html.slice(0, at) + bridge + html.slice(at)).replace(/\r\n/g, "\n");
+}
+
+// A page that already has the bridge, given the readings script too: an exact insert, so a hand-fixed copy is not re-synced (R7).
+export function readingsBridge(html) {
+  const at = html.indexOf(BRIDGE);
+  return html.includes(READINGS) || at < 0 ? html : html.slice(0, at + BRIDGE.length) + READINGS + html.slice(at + BRIDGE.length);
 }
 
 // Only ids the KG holds for this asset count; a sister's come from the source's parts by name. Several drawn pieces can
@@ -152,6 +197,19 @@ export function syncFigures({ from, to = path.join(WEB, "figures"), ont }) {
   }
   fs.writeFileSync(path.join(to, "index.json"), JSON.stringify(index, null, 1) + "\n");
   return { index, skipped };
+}
+
+// Which drawn part each of an asset's sensors reads at (R7). Sensors carry no part link, but a figure draws a transmitter as
+// data-part = the source asset's sensor tag, lower-cased without punctuation, and a sister keeps the source's keys. So the part
+// is the source's sensor of the same key. The source is the figure of the page `/figures/<dir>/<dir>.html`; both ends are read
+// through the viewer's view, so a sensor or a source the viewer cannot see maps nothing.
+export function figureSensors(assetId, view, dir = path.join(WEB, "figures")) {
+  let index;
+  try { index = JSON.parse(fs.readFileSync(path.join(dir, "index.json"), "utf8")); } catch { return {}; }
+  const folder = index[assetId]?.page.split("/")[2], source = Object.keys(index).find((id) => index[id].page === `/figures/${folder}/${folder}.html`);
+  if (!folder || !source) return {};
+  const tags = new Map(view.list("Sensor", (s) => s.assetId === source).map((s) => [s.key, s.tag]));
+  return Object.fromEntries(view.list("Sensor", (s) => s.assetId === assetId).flatMap((s) => tags.get(s.key) ? [[s.id, String(tags.get(s.key)).toLowerCase().replace(/[^a-z0-9]/g, "")]] : []));
 }
 
 // The figure for an asset, or null. Read per call: the index is small and a re-sync shows without a restart.

@@ -33,7 +33,7 @@ import { createKgTools } from "../../src/kg/tools.mjs";
 import { createSiteAgent, SITE_AGENT_DAILY, SITE_AGENT_CAP_REFUSAL } from "../../src/site-agent.mjs";
 import { createBoardAgent, ASK_LIMIT, saToday } from "../../src/board-agent.mjs";
 import { projectIndicators } from "../../src/project-indicators.mjs";
-import { figureFor } from "../../src/figures.mjs";
+import { figureFor, figureSensors } from "../../src/figures.mjs";
 import { nOf, changedAreas } from "../../src/project-snapshot.mjs";
 import { lessonsAt, creditOf } from "../../src/lessons.mjs";
 import { wordDream } from "../../src/dream.mjs";
@@ -734,8 +734,8 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       if (!a || a.type !== "Asset") throw new HttpError(404, "not found");
       const f = factsOf(view, a), findings = view.list("Finding", (x) => x.assetId === a.id);
       const alerts = f.alerts.map((x) => ({ ...x, partId: view.get(x.targetId)?.type === "Part" ? x.targetId : null })).sort(alertOrder);
-      const pm = currentPlantModel(ont), at = tel.now(), cur = tel.sensorsFor(a.id).find((s) => s.key === "current" && view.get(s.id));
-      return { asset: a, parts: view.list("Part", (p) => p.assetId === a.id), sensors: f.sensors, procedure: (currentProcedure(view.list("Procedure"), a.template) || { steps: [] }).steps, procedureId: (currentProcedure(view.list("Procedure"), a.template) || {}).id || null, findings, figure: figureFor(a.id),
+      const pm = currentPlantModel(ont), fig = figureFor(a.id), at = tel.now(), cur = tel.sensorsFor(a.id).find((s) => s.key === "current" && view.get(s.id));
+      return { asset: a, parts: view.list("Part", (p) => p.assetId === a.id), sensors: f.sensors, procedure: (currentProcedure(view.list("Procedure"), a.template) || { steps: [] }).steps, procedureId: (currentProcedure(view.list("Procedure"), a.template) || {}).id || null, findings, figure: fig && { ...fig, sensors: figureSensors(a.id, view) },
         alerts, workOrders: [...f.workOrders].sort((x, y) => String(y.closed || y.planned || y.requested).localeCompare(String(x.closed || x.planned || x.requested))),
         nextDue: nextDue(f.workOrders, at.slice(0, 10)), health: f.health, faultParts: faultParts({ alerts, findings }).filter((x) => view.get(x.partId)),
         lastResolved: lastResolved(view.list("Alert", (x) => x.assetId === a.id), f.workOrders, at), runProfile: cur ? runProfile(tel.series(cur.id, new Date(Date.parse(at) - 1439 * 6e4).toISOString(), at), cur, { at }) : null,

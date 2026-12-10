@@ -188,3 +188,10 @@ test("/api/assets/:id/model: the run profile and the last resolved alert, as the
     assert.deepEqual((await u.get("/api/assets/AST-85704/model", "P-001")).json.runProfile.minutes, { running: 1320, stopped: 0, noReading: 120 });
   } finally { u.close(); }
 });
+test("/api/assets/:id/model: the figure's sensors map to the parts it draws, only for sensors the viewer sees", async () => {
+  const m = (await get("/api/assets/AST-85704/model")).json;
+  assert.deepEqual(m.figure.sensors, { "SEN-HLP-B-vib_de": "vt602", "SEN-HLP-B-temp_de": "tt612", "SEN-HLP-B-current": "it602", "SEN-HLP-B-flow": "fit602" });
+  assert.equal((await get("/api/assets/AST-92504/model")).json.figure.page.includes("hlp-d"), true); // a sister keeps the source's keys
+  const gen = shared.sys.ont.list("Asset", (x) => x.positionTag === "GEN-1")[0];
+  assert.equal((await get(`/api/assets/${gen.id}/model`)).json.figure, null);
+});

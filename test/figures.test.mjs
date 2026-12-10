@@ -7,7 +7,7 @@ import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import { createSystem } from "../src/system.mjs";
 import { rank } from "@novatek/core/ontology.mjs";
-import { syncFigures, figureFor } from "../src/figures.mjs";
+import { syncFigures, figureFor, figureSensors, readingsBridge, READINGS } from "../src/figures.mjs";
 
 const { ont } = createSystem({ seed: 7 });
 const hlpb = ont.list("Asset", (a) => a.positionTag === "HLP-B")[0];
@@ -115,4 +115,25 @@ test("figures: the Workbench frames them sandboxed, so a figure never reaches th
   assert.match(app, /<iframe class="figure"[^>]*sandbox="allow-scripts"/);
   assert.ok(!app.includes("allow-same-origin"));
   assert.match(app, /e\.source === \$\("\.figure"\)\?\.contentWindow/);
+});
+
+test("figureSensors: each sensor to the transmitter its figure draws, by the source's tag for the same key", () => {
+  const v = ont.view({ id: "P-001", clearance: "manager" });
+  assert.deepEqual(figureSensors("AST-85704", v), { "SEN-HLP-B-vib_de": "vt602", "SEN-HLP-B-temp_de": "tt612", "SEN-HLP-B-current": "it602", "SEN-HLP-B-flow": "fit602" });
+  assert.deepEqual(figureSensors("AST-35766", v), { "SEN-HLP-C-vib_de": "vt602", "SEN-HLP-C-temp_de": "tt612", "SEN-HLP-C-current": "it602", "SEN-HLP-C-flow": "fit602" }); // HLP-C, a sister
+  assert.deepEqual(figureSensors("AST-76091", v), { "SEN-CL-4-torque": "wt304", "SEN-CL-4-current": "it304", "SEN-CL-4-temp": "tt304" }); // drawn nowhere: the page will place none
+  assert.deepEqual(figureSensors(ont.list("Asset", (a) => a.positionTag === "GEN-1")[0].id, v), {});
+  const blind = { list: (t, p) => v.list(t, (x) => x.assetId !== "AST-85704" && (!p || p(x))), get: v.get };
+  assert.deepEqual(figureSensors("AST-35766", blind), {}, "a source the viewer cannot see maps nothing");
+});
+
+test("every page in web/figures carries the readings bridge once, after the bridge, and a re-run changes nothing", () => {
+  const web = path.join(fileURLToPath(new URL("../web", import.meta.url)), "figures");
+  const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]);
+  for (const f of walk(web).filter((x) => x.endsWith(".html"))) {
+    const html = fs.readFileSync(f, "utf8");
+    assert.equal(html.split(READINGS).length, 2, f); assert.ok(html.indexOf(READINGS) > html.indexOf("anatomy:pick"), f); assert.equal(readingsBridge(html), html, f);
+  }
+  for (const x of ["anatomy:readings", "anatomy:placed", "getScreenCTM"]) assert.ok(READINGS.includes(x), x);
+  assert.ok(fs.readFileSync(path.join(synced().to, "pump", "pump.html"), "utf8").includes(READINGS), "a new sync writes it too");
 });

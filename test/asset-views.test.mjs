@@ -178,3 +178,16 @@ test("placeHtml: four rows, each link's source in words and a border class", asy
   const app = fs.readFileSync(new URL("../web/app.js", import.meta.url), "utf8"), page = app.slice(app.indexOf("  async asset(arg)"), app.indexOf("  async work()"));
   assert.ok(page.includes("placeHtml(m.place, esc)"));
 });
+test("figureBoxes, readingText and figureListHtml", async () => {
+  const { figureBoxes, figureListHtml, readingText } = await import("../web/asset-views.js");
+  const S = [{ id: "S1", name: "DE vibration", value: 5.891, unit: "mm/s", alarmHi: 4.5, alarmLo: null }, { id: "S2", name: "Flow", value: null, unit: "l/s", alarmHi: null, alarmLo: null }, { id: "S3", name: "Current", value: 290, unit: "A", alarmHi: 330, alarmLo: null }];
+  assert.deepEqual(figureBoxes(S, { S1: "vt602", S2: "fit602" }), [{ part: "vt602", sensorId: "S1", text: "DE vibration 5.89 mm/s ▲ past limit", past: true }, { part: "fit602", sensorId: "S2", text: "Flow: no data", past: false }]);
+  assert.equal(readingText(S[2]), "Current 290 A");
+  const l = figureListHtml(S, new Set(["S1"]), esc);
+  for (const x of ['aria-label="Readings not drawn on the figure"', "Flow: no data", "Current 290 A"]) assert.ok(l.includes(x), x);
+  assert.ok(!l.includes("DE vibration")); assert.equal(figureListHtml(S, new Set(["S1", "S2", "S3"]), esc), "");
+  assert.ok(figureListHtml(S, new Set(), esc).includes("DE vibration 5.89 mm/s ▲ past limit"), "a listed reading past its limit says so in words");
+  const app = fs.readFileSync(new URL("../web/app.js", import.meta.url), "utf8"), page = app.slice(app.indexOf("  async asset(arg)"), app.indexOf("  async work()"));
+  for (const x of ['"anatomy:readings"', '"anatomy:placed"', "figureBoxes(m.sensors, m.figure.sensors)", "figureListHtml(", "state.assetLive"]) assert.ok(page.includes(x), x);
+  assert.ok(app.includes('if (name === "asset" && state.assetLive)'));
+});

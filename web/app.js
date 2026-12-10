@@ -10,7 +10,7 @@ import { runTree, runTreeHtml } from "/runs.js";
 import { fileToUpload, capturedHtml } from "/capture.js";
 import { dreamReportHtml, rollupHtml } from "/dream.js";
 import { kpiHtml, chainHtml, recsHtml } from "/overview.js";
-import { tileHtml, limitSpark, dueText, workHtml, pinsHtml, healthHtml, classHtml, statusHtml, dueHtml, alertLine, profileHtml, placeHtml, HEALTH_TINT, lensSaid, tintWhy } from "/asset-views.js";
+import { tileHtml, limitSpark, dueText, workHtml, pinsHtml, healthHtml, classHtml, statusHtml, dueHtml, alertLine, profileHtml, placeHtml, HEALTH_TINT, lensSaid, tintWhy, figureBoxes, figureListHtml } from "/asset-views.js";
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 // a citation reads by its label, its id kept for tracing (Phase C review 1)
@@ -1084,7 +1084,7 @@ const views = {
       ${m.sensors.length ? `<section class="panel tiles" aria-label="Sensors">${m.sensors.map((x) => tileHtml(x, [], esc)).join("")}</section>` : ""}
       <div class="work">
         <nav class="panel tree" aria-label="Components"><label class="field">Filter components<input id="pf" type="search"></label><div id="tree">${tree || `<p class="empty">No part breakdown for this asset yet.</p>`}</div></nav>
-        <section class="panel stage3d${m.figure ? " fig" : ""}" aria-label="Asset model">${m.figure ? `<iframe class="figure" title="${esc(a.positionTag)} figure. Click a part to open it here." sandbox="allow-scripts" src="${esc(m.figure.page)}"></iframe><button class="btn modesw" id="modesw">3D model</button>` : ""}<div class="disclose">TEMPLATE 3D · built from the released asset model · not the OEM's geometry</div>${pinsHtml(m.alerts, m.faultParts, partById, esc)}
+        <section class="panel stage3d${m.figure ? " fig" : ""}" aria-label="Asset model">${m.figure ? `<iframe class="figure" title="${esc(a.positionTag)} figure. Click a part to open it here." sandbox="allow-scripts" src="${esc(m.figure.page)}"></iframe><button class="btn modesw" id="modesw">3D model</button>` : ""}<div class="disclose">TEMPLATE 3D · built from the released asset model · not the OEM's geometry</div>${pinsHtml(m.alerts, m.faultParts, partById, esc)}${m.figure ? `<div class="figreads" id="figreads">${figureListHtml(m.sensors, new Set(), esc)}</div>` : ""}
           <div class="ctl"><label style="flex:1;display:flex;gap:8px;align-items:center">Explode <input id="ex" type="range" min="0" max="100" value="0" style="flex:1"></label>
           <button class="btn" id="iso">Isolate</button><button class="btn" id="loc">Locate</button><button class="btn" id="reset">Reset</button></div></section>
         <aside class="side">
@@ -1163,9 +1163,21 @@ const views = {
     // a re-render must not leave the last asset's handler listening
     window.removeEventListener("message", state.figureMsg);
     state.figureMsg = (e) => {
-      if (e.source === $(".figure")?.contentWindow && e.data?.type === "anatomy:pick" && partById[m.figure.parts[e.data.part]]) select(m.figure.parts[e.data.part]);
+      const mine = e.source === $(".figure")?.contentWindow;
+      if (mine && e.data?.type === "anatomy:pick" && partById[m.figure.parts[e.data.part]]) select(m.figure.parts[e.data.part]);
+      if (mine && e.data?.type === "anatomy:placed" && Array.isArray(e.data.parts)) drawReads(e.data.parts);
     };
     window.addEventListener("message", state.figureMsg);
+    // live readings: a box on each drawn transmitter, the rest in a list; the figure says which it placed
+    const figFrame = $(".figure");
+    const postReadings = () => figFrame?.contentWindow.postMessage({ type: "anatomy:readings", boxes: figureBoxes(m.sensors, m.figure.sensors) }, "*");
+    const drawReads = (placed) => { const el = $("#figreads"); if (el) el.innerHTML = figureListHtml(m.sensors, new Set(figureBoxes(m.sensors, m.figure.sensors).filter((b) => placed.includes(b.part)).map((b) => b.sensorId)), esc); };
+    figFrame?.addEventListener("load", postReadings);
+    state.assetLive = !figFrame ? null : async () => {
+      const n = await api(`/api/assets/${encodeURIComponent(id)}/model`);
+      if (!figFrame.isConnected || $(".figure") !== figFrame) return; // the page moved on while this was in flight
+      m.sensors = n.sensors; postReadings();
+    };
     // from the figure to the 3D model; the model mounts on first use: a canvas sizes itself when it mounts, and a hidden
     // one would size to nothing
     const show3d = async () => {
@@ -1175,7 +1187,7 @@ const views = {
     };
     if (m.figure) {
       $("#modesw").addEventListener("click", async (e) => {
-        if (!$(".stage3d").classList.contains("fig")) { $(".stage3d").classList.add("fig"); e.currentTarget.textContent = "3D model"; return; }
+        if (!$(".stage3d").classList.contains("fig")) { $(".stage3d").classList.add("fig"); e.currentTarget.textContent = "3D model"; postReadings(); return; }
         await show3d();
       });
     } else await mountModel();
@@ -1909,7 +1921,7 @@ function lightNav(nav, name) {
 async function route() {
   const [, name = "overview", arg] = location.hash.match(/^#\/([^/]+)\/?(.*)$/) || [];
   lightNav(sectionOf(name)?.nav, name);
-  if (name !== "asset") { state.twin?.dispose(); state.twin = null; state.copilot = null; }
+  if (name !== "asset") { state.twin?.dispose(); state.twin = null; state.copilot = null; state.assetLive = null; }
   if (name !== "overview") { state.ov?.dispose(); state.ov = null; state.ovDraw = null; }
   if (name !== "plant") { state.plant?.dispose(); state.plant = null; state.bloom?.dispose(); state.bloom = null; }
   if (name !== "board") { state.board?.dispose(); state.board = null; }
@@ -2088,6 +2100,7 @@ function connect() {
       if (live.includes(name) && !typing) views[name](arg ? decodeURIComponent(arg) : undefined);
       if (name === "plant" && state.plant) views.refreshPlant().catch(() => {});
       if (name === "overview" && state.ovDraw) views.refreshOverview().catch(() => {});
+      if (name === "asset" && state.assetLive) state.assetLive().catch(() => {});
       if (name === "region" && state.region) views.refreshRegion().catch(() => {});
       if (propsDirty) { propsDirty = false; try { const c = await api("/api/console"); $("#prop-count").textContent = c.proposals.filter((p) => p.canResolve).length + (c.agentDrafts || 0) || ""; } catch {} }
     }, 1500);
