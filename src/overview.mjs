@@ -48,6 +48,23 @@ const deltaOf = (cur, prev, vs) => (cur == null || !prev ? null : { pct: r1(((cu
 const lengthText = (ms) => (ms >= DAY ? `${Math.round(ms / DAY)} days` : `${Math.round(ms / HOUR)} h`);
 const words = (s) => { const t = String(s).replace(/_/g, " "); return t.charAt(0).toUpperCase() + t.slice(1); };
 
+// The recommendation strip over [from, to] ms (end inclusive). Seeded demo proposals are left out, as a track record leaves them out.
+// Assigned: a proposal with a named approver, an alert acknowledged or with a work order raised from it. Median hours run from
+// when each was made to when it was resolved. Open: active alerts by severity, and open proposals (they carry no priority).
+export function throughputOf({ proposals, alerts, workOrders, from, to }) {
+  const inWin = (t) => { const x = Date.parse(t); return x >= from && x <= to; };
+  const ps = proposals.filter((p) => !p.seeded), raised = new Set(workOrders.map((w) => w.source));
+  const made = ps.filter((p) => inWin(p.created)), raisedA = alerts.filter((a) => inWin(a.at));
+  const done = [...ps.filter((p) => p.state !== "open" && p.resolvedAt && inWin(p.resolvedAt)).map((p) => [p.created, p.resolvedAt]),
+    ...alerts.filter((a) => a.state === "resolved" && a.resolvedAt && inWin(a.resolvedAt)).map((a) => [a.at, a.resolvedAt])];
+  const hrs = done.map(([a, b]) => (Date.parse(b) - Date.parse(a)) / HOUR).sort((x, y) => x - y), m = hrs.length >> 1;
+  const open = { critical: 0, high: 0, medium: 0, low: 0, proposals: ps.filter((p) => p.state === "open").length };
+  for (const a of alerts) if (a.state === "active" && a.severity in open) open[a.severity]++;
+  return { generated: made.length + raisedA.length,
+    assigned: made.filter((p) => typeof p.approver === "string").length + raisedA.filter((a) => a.state === "acknowledged" || raised.has(a.id)).length,
+    resolved: done.length, medianHours: hrs.length ? r1(hrs.length % 2 ? hrs[m] : (hrs[m - 1] + hrs[m]) / 2) : null, open };
+}
+
 export function overview({ c, view, tel, profile: P, period = "7d", sensors = [], consequences = {} }) {
   const at = tel.now(), { from, to } = windowOf(period, at), len = to - from, pFrom = from - len, vs = `previous ${lengthText(len)}`;
   const histStart = Date.parse(tel.start), days = len / DAY;
@@ -127,7 +144,8 @@ export function overview({ c, view, tel, profile: P, period = "7d", sensors = []
     ...c.alerts.map((a) => ({ kind: "alert", id: a.id, href: `#/object/${encodeURIComponent(a.id)}`, severity: a.severity, tag: tagOf(a.assetId), title: a.title,
       line: a.consequence?.label || "Open alert", at: a.at, ...extra(a) }))
   ].slice(0, 6);
-  const recommendations = { items, counts: { proposals: c.proposals.length, alerts: c.alerts.length, mine: c.proposals.filter((p) => p.canResolve).length } };
+  const recommendations = { items, counts: { proposals: c.proposals.length, alerts: c.alerts.length, mine: c.proposals.filter((p) => p.canResolve).length },
+    throughput: { period, label: PERIODS[period], ...throughputOf({ proposals: view.list("Proposal"), alerts: view.list("Alert"), workOrders: view.list("WorkOrder"), from, to }) } };
 
   // tints for the twin, by position: a high or critical alert is a fault; any other alert, or an open proposal, a watch
   const tint = {}, tintWhy = {}; // tintWhy: the words a hover card gives for the tint

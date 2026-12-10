@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { createSystem } from "../src/system.mjs";
 import { createServer } from "@novatek/server/server.mjs";
 import { PROFILES } from "@novatek/core";
-import { overview, bandFor } from "../src/overview.mjs";
+import { overview, bandFor, throughputOf } from "../src/overview.mjs";
 
 const sys = createSystem({ seed: 7 });
 const asViewer = (id) => { const p = sys.ont.get(id); return { id, kind: "person", clearance: p.clearance }; };
@@ -159,4 +159,40 @@ test("a recommendation whose consequence inputs the viewer cannot see reads null
     for (const i of low) assert.ok(mgr.find((m) => m.id === i.id)?.consequence, `${i.id}: the manager still gets one`);
     assert.deepEqual(mgr.map((i) => i.consequence), before.map((i) => i.consequence), "hiding it from the technician changes nothing for the manager");
   } finally { srv2.close(); }
+});
+
+test("throughputOf: generated, assigned, resolved, the median and open by priority", () => {
+  const from = Date.parse("2026-10-07T06:00:00.000Z"), to = Date.parse("2026-10-14T06:00:00.000Z");
+  assert.deepEqual(throughputOf({ from, to,
+    proposals: [{ id: "P1", created: "2026-10-10T00:00:00Z", state: "approved", resolvedAt: "2026-10-10T02:00:00Z", approver: "P-002" }, { id: "P2", created: "2026-10-13T00:00:00Z", state: "open" },
+      { id: "P3", created: "2026-10-12T00:00:00Z", state: "rejected", resolvedAt: "2026-10-12T01:00:00Z", seeded: true }],
+    alerts: [{ id: "A1", at: "2026-10-14T01:00:00Z", state: "resolved", resolvedAt: "2026-10-14T04:00:00Z", severity: "high" }, { id: "A2", at: "2026-10-13T00:00:00Z", state: "acknowledged", severity: "low" },
+      { id: "A3", at: "2026-10-01T00:00:00Z", state: "active", severity: "critical" }, { id: "A4", at: "2026-10-12T00:00:00Z", state: "active", severity: "medium" }],
+    workOrders: [{ id: "W1", source: "A4" }] }),
+    { generated: 5, assigned: 3, resolved: 2, medianHours: 2.5, open: { critical: 1, high: 0, medium: 1, low: 0, proposals: 1 } });
+});
+test("the strip in the overview, as each viewer sees it", async () => {
+  const t = async (p, as) => (await get(`/api/overview?period=${p}`, as)).json.recommendations.throughput;
+  assert.deepEqual(await t("7d"), { period: "7d", label: "Last 7 days", generated: 7, assigned: 1, resolved: 3, medianHours: 0.7, open: { critical: 0, high: 0, medium: 1, low: 0, proposals: 3 } });
+  assert.deepEqual(await t("today"), { period: "today", label: "Today", generated: 4, assigned: 1, resolved: 0, medianHours: null, open: { critical: 0, high: 0, medium: 1, low: 0, proposals: 3 } });
+  assert.equal((await t("ytd")).medianHours, 2.5); assert.equal((await t("mtd")).resolved, 9);
+  const tech = await t("7d", "P-028"); assert.equal(tech.generated, 6); assert.equal(tech.open.proposals, 2); // PRP-00007 is above a technician
+  // The seed figures include the open update_spec proposal (approver P-001) that Spec Triage raises when the server starts.
+  // a fresh system: the active alert acknowledged and one resolved alert
+  const s2 = createSystem({ seed: 7 }), srv2 = createServer(s2);
+  await new Promise((r) => srv2.listen(0, r));
+  try {
+    s2.ont.upsert({ ...s2.ont.list("Alert").find((a) => a.state === "active"), state: "acknowledged" });
+    s2.ont.upsert({ id: "ALT-T2", type: "Alert", assetId: "AST-85704", targetId: "AST-85704", zoneId: "Z07", title: "T2", severity: "high", evidence: [], score: null, state: "resolved", at: "2026-10-14T01:00:00.000Z", resolvedAt: "2026-10-14T04:00:00.000Z" });
+    const th = (await (await fetch(`http://127.0.0.1:${srv2.address().port}/api/overview?period=7d`, { headers: { "x-acting-user": "P-001" } })).json()).recommendations.throughput;
+    assert.deepEqual([th.generated, th.assigned, th.resolved, th.medianHours, th.open.medium], [8, 2, 4, 1.8, 0]);
+  } finally { srv2.close(); }
+});
+test("recsHtml: the strip in words, with how it is counted", async () => {
+  const { recsHtml } = await import("../web/overview.js");
+  const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  const th = { period: "7d", label: "Last 7 days", generated: 6, assigned: 0, resolved: 3, medianHours: 0.7, open: { critical: 0, high: 0, medium: 1, low: 0, proposals: 2 } };
+  const h = recsHtml({ items: [], counts: { proposals: 2, alerts: 1, mine: 0 }, throughput: th }, esc);
+  for (const x of ["Last 7 days: 6 generated · 0 assigned · 3 resolved · median 0.7 h to resolve", "Open now: 0 critical · 0 high · 1 medium · 0 low alerts · 2 proposals (no priority set)", "How these are counted", "Seeded demo history is left out."]) assert.ok(h.includes(x), x);
+  assert.ok(recsHtml({ items: [], counts: { proposals: 0, alerts: 0, mine: 0 }, throughput: { ...th, resolved: 0, medianHours: null } }, esc).includes("no resolution time yet"));
 });
