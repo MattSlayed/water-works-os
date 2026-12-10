@@ -12,7 +12,11 @@ export function classSummary({ assets, alerts, workOrders, health, today, days }
   const cutoff = new Date(Date.parse(today) - days * 864e5).toISOString().slice(0, 10);
   const byClass = new Map();
   for (const a of assets) byClass.set(a.assetClass || "Unclassified", [...(byClass.get(a.assetClass || "Unclassified") || []), a]);
-  return [...byClass].sort(([x], [y]) => x.localeCompare(y)).map(([assetClass, list]) => {
+  // worst first: poor assets, then open alerts by severity, then fair assets, then name
+  const band = (c, b) => c.rows.filter((r) => r.health?.band === b).length;
+  const rank = (c) => [band(c, "poor"), c.alerts.critical, c.alerts.high, c.alerts.medium, c.alerts.low, band(c, "fair")];
+  const worstFirst = (x, y) => { const a = rank(x), b = rank(y), i = a.findIndex((n, k) => n !== b[k]); return i < 0 ? x.assetClass.localeCompare(y.assetClass) : b[i] - a[i]; };
+  return [...byClass].map(([assetClass, list]) => {
     const ids = new Set(list.map((a) => a.id)), wos = workOrders.filter((w) => ids.has(w.assetId)), als = alerts.filter((x) => ids.has(x.assetId));
     const count = (keys, xs, key) => Object.fromEntries(keys.map((k) => [k, xs.filter((x) => x[key] === k).length]));
     const closed = wos.filter((w) => w.state === "closed" && w.closed && day(w.closed) >= cutoff && (w.requested || w.planned));
@@ -36,5 +40,5 @@ export function classSummary({ assets, alerts, workOrders, health, today, days }
       service: { due: rows.filter((r) => r.next && !r.next.overdue && r.next.days <= DUE_WITHIN).length, overdue: rows.filter((r) => r.next?.overdue).length, dueWithinDays: DUE_WITHIN },
       rows: rows.sort((a, b) => String(a.tag).localeCompare(String(b.tag)))
     };
-  });
+  }).sort(worstFirst);
 }

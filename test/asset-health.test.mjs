@@ -32,6 +32,8 @@ test("healthOf: the formula, the band and no data", () => {
   assert.equal(healthOf({ asset: a, sensors: [s("S1", 5.891, 4.5)], alerts: [{ severity: "critical", state: "active" }], workOrders: [], today }).score, 3);
   assert.equal(healthOf({ asset: { criticality: "B" }, sensors: [s("S1", 5, 4.5)], alerts: [], workOrders: [{ kind: "PM", state: "open", planned: "2026-10-01" }], today }).score, 65);
   assert.equal(healthOf({ asset: a, sensors: [s("S3", 30), s("S4", null, 4)], alerts: [], workOrders: [], today }), null);
+  // an asset out of service is not rated, whatever its readings and alerts say
+  assert.equal(healthOf({ asset: { criticality: "A", state: "out of service" }, sensors: [s("S1", 5, 4.5)], alerts: [{ severity: "high" }], workOrders: [{ state: "open", planned: "2026-10-01" }], today }), null);
   // bands and the floor
   assert.equal(healthOf({ asset: { criticality: "C" }, sensors: [s("S2", 74, 85)], alerts: [], workOrders: [], today }).band, "good");
   assert.equal(healthOf({ asset: { criticality: "A" }, sensors: [s("S1", 5, 4.5)], alerts: [{ severity: "critical" }, { severity: "high" }], workOrders: [], today }).score, 0);

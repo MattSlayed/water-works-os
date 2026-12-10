@@ -52,6 +52,7 @@ test("seed 7, the works manager, last 7 days: the expected figures", async () =>
   assert.deepEqual(kinds, [...kinds].sort((a, b) => (a === b ? 0 : a === "proposal" ? -1 : 1)), "proposals come first");
   assert.ok(Object.keys(o.tint).length, "an open proposal on an asset tints its position");
   for (const [id, t] of Object.entries(o.tint)) { assert.ok(["fault", "watch"].includes(t)); assert.equal(sys.ont.get(id).type, "Position"); }
+  assert.equal(o.tintWhy["POS-DP-2"], "proposal", "the card can say why a machine is tinted");
 });
 
 test("year to date adds the historian to the pack's January to September", () => {
@@ -73,6 +74,7 @@ test("pruned to the lowest clearance: every recommendation and tint is visible t
   const o = (await get("/api/overview", tech.id)).json, view = sys.ont.view(asViewer(tech.id));
   for (const i of o.recommendations.items) assert.ok(view.get(i.id), i.id);
   for (const id of Object.keys(o.tint)) assert.ok(view.get(id), id);
+  assert.deepEqual(Object.keys(o.tintWhy).sort(), Object.keys(o.tint).sort());
   const n = (x) => +kpi(x, "availability").note.match(/of (\d+)/)[1];
   assert.ok(n(o) < n((await get("/api/overview")).json));
 });

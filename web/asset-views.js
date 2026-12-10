@@ -4,11 +4,16 @@
 export const fmt = (v) => { const n = Number(v); return Number.isFinite(n) ? (Math.abs(n) >= 100 ? n.toFixed(0) : Math.abs(n) >= 10 ? n.toFixed(1) : n.toFixed(2)) : String(v); };
 
 // The hover card of a machine: tag and state, its top alert, its worst reading against the limit, its derived health.
+const OOS = "out of service";
+// what the health slot says when there is no score: an asset out of service is not rated, any other has no data
+export const healthText = (h, state) => h ? `Health ${h.score} · ${h.band}` : state === OOS ? "Health: not rated (out of service)" : "Health: no data";
+
 export function cardLines(item) {
   const lines = [`${item.tag}${item.state ? ` · ${item.state}` : ""}`], { topAlert: a, worst: w, health: h } = item;
   if (a) lines.push(`Alert (${a.severity}): ${a.title}`);
   if (w) { const u = w.unit ? ` ${w.unit}` : ""; lines.push(`${w.name} ${fmt(w.value)}${u}, alarm ${w.side === "low" ? "below" : "above"} ${fmt(w.limit)}${u}: ${w.past ? "past the limit" : "within it"}`); }
-  if (h) lines.push(`Health ${h.score} · ${h.band} (derived)`);
+  if (h) lines.push(`${healthText(h)} (derived)`);
+  else if (item.state === OOS) lines.push(healthText(null, OOS));
   return lines;
 }
 
@@ -53,8 +58,8 @@ export function pinsHtml(alerts, faults, partsById, esc) {
   return rows.length ? `<ul class="pins" aria-label="Active alerts on this asset">${rows.join("")}</ul>` : "";
 }
 
-export function healthHtml(h, esc) {
-  if (!h) return `<span class="meta">Health: no data</span>`;
+export function healthHtml(h, esc, state) {
+  if (!h) return `<span class="meta">${healthText(null, state)}</span>`;
   const pts = (n) => `${n} point${n === 1 ? "" : "s"}`;
   return `<span class="pill ${esc(h.band)}">Health ${esc(h.score)} · <b>${esc(h.band)}</b></span> <span class="meta">derived</span><details class="how"><summary>How this is worked out</summary><p class="meta">${esc(h.formula)}</p><ul class="list">${(h.deductions || []).map((d) => `<li>${esc(d.why)} (${pts(d.points)})</li>`).join("")}</ul>${h.weight === 1.5 ? `<p class="meta">Deductions count 1.5 times on a criticality A asset.</p>` : ""}</details>`;
 }
@@ -68,7 +73,7 @@ export function classHtml(c, esc) {
   const a2w = c.cycle.alertToWorkOrder, w2c = c.cycle.workOrderToClosed, sv = c.service;
   const time = (m, unit, n, fromPlanned = 0) => m == null ? "no data" : `median ${plural(m, unit)}<span class="meta"> · ${fromPlanned ? (fromPlanned === n ? `${n} timed from the planned date` : `${n} timed, ${fromPlanned} from the planned date`) : `${n} timed`}</span>`;
   const rows = c.rows.map((r) => `<tr><td><a href="#/asset/${encodeURIComponent(r.id)}"><b>${esc(r.tag)}</b></a></td><td>${esc(r.name)}</td><td>${pill(r.state, r.state)}</td><td>${esc(r.criticality ?? "")}</td>`
-    + `<td>${r.health ? pill(`Health ${r.health.score} · ${r.health.band}`, r.health.band) : `<span class="meta">Health: no data</span>`}</td><td>${r.lastService ? esc(r.lastService) : `<span class="meta">none on record</span>`}</td>`
+    + `<td>${r.health ? pill(`Health ${r.health.score} · ${r.health.band}`, r.health.band) : `<span class="meta">${healthText(null, r.state)}</span>`}</td><td>${r.lastService ? esc(r.lastService) : `<span class="meta">none on record</span>`}</td>`
     + `<td>${r.next?.overdue ? pill(dueText(r.next), "poor") : esc(dueText(r.next))}</td><td>${r.hero ? pill("3D model", "agent") : ""}</td></tr>`).join("");
   return `<section class="panel classview"><h3>${esc(c.assetClass)} <span class="meta">${plural(c.total, "asset")}</span><span class="meta">criticality ${esc(crit || "not set")}</span></h3>`
     + `<ul class="facts"><li>Alerts: ${al.length ? esc(al.join(" · ")) : "no open alerts"}</li><li>Work orders: ${wo.length ? esc(wo.join(" · ")) : "no open work orders"}</li>`
@@ -88,4 +93,16 @@ export function lensSaid(lens, machines, o) {
   }
   const tinted = machines.filter((m) => m.positionId && o.tint?.[m.positionId]).length, c = o.recommendations?.counts ?? {};
   return `Operations view: ${plural(tinted, "machine")} tinted for an alert or a proposal; ${plural(c.proposals ?? 0, "proposal")} and ${plural(c.alerts ?? 0, "alert")} open.`;
+}
+
+// Why a machine carries its tint on the twin, in words for the hover card: by health in the Asset view, else the alert or proposal behind it.
+export const tintWhy = (lens, m, o) => lens === "asset" ? (HEALTH_TINT[m.health?.band] ? `health ${m.health.band}` : null) : o.tintWhy?.[m.positionId] ?? null;
+
+// A closed building takes the worst tint of the machines inside it and its hover card names them. Machines are the viewer's own
+// (the plant payload is pruned to their clearance), so nothing hidden can reach the tint or the card.
+const TINT_RANK = { watch: 1, fault: 2 };
+export function insideSummary(machines) {
+  const flagged = machines.filter((m) => TINT_RANK[m.tint]);
+  return { tint: flagged.reduce((w, m) => (TINT_RANK[m.tint] > (TINT_RANK[w] ?? 0) ? m.tint : w), null),
+    card: flagged.length ? [`Inside: ${flagged.map((m) => `${m.tag}${m.why ? ` · ${m.why}` : ""}`).join(", ")}`, "Click to open"] : [] };
 }

@@ -16,7 +16,7 @@ test("the Overview twin opens the asset on click, and the hover label is the car
   assert.ok(ov.includes("onSelect: (it) => { if (it?.assetId) location.hash = `#/asset/${encodeURIComponent(it.assetId)}`; }"));
   assert.ok(app.includes("topAlert: m.topAlert, worst: m.worst, health: m.health"), "plantStates carries the card");
   const plant = fs.readFileSync(new URL("../web/plant.js", import.meta.url), "utf8");
-  assert.ok(plant.includes('import { cardLines } from "./asset-views.js"') && plant.includes("cardLines(e.item).join(\"\\n\")"));
+  assert.ok(/import \{ cardLines[,} ][^}]*\} from "\.\/asset-views\.js"/.test(plant) && plant.includes("cardLines(e.item).join(\"\\n\")"));
   assert.match(fs.readFileSync(new URL("../web/styles.css", import.meta.url), "utf8"), /\.plabel\.hover \{[^}]*white-space: pre-line/);
   assert.ok(fs.readFileSync(new URL("../web/sw.js", import.meta.url), "utf8").includes('"/asset-views.js"'));
 });
@@ -53,7 +53,7 @@ test("dueText, workHtml, pinsHtml and healthHtml", async () => {
 test("the asset page wires the tiles, the work orders, the pins, the fault tint and health", () => {
   const app = fs.readFileSync("web/app.js", "utf8"), page = app.slice(app.indexOf("  async asset(arg)"), app.indexOf("  async work()"));
   for (const x of ["tileHtml(", "?window=24h", "dueText(m.nextDue)", "workHtml(m.workOrders, m.nextDue, esc)", "pinsHtml(m.alerts, m.faultParts, partById, esc)",
-    "highlight(m.faultParts.map((f) => f.partId), { fault: true })", "healthHtml(m.health, esc)", 'data-tab="tel"']) assert.ok(page.includes(x), x);
+    "highlight(m.faultParts.map((f) => f.partId), { fault: true })", "healthHtml(m.health, esc, a.state)", 'data-tab="tel"']) assert.ok(page.includes(x), x);
   const twin = fs.readFileSync("web/twin.js", "utf8");
   assert.ok(twin.includes("FAULT = 0xf87171") && twin.includes("highlight(ids, { fault } = {})"));
 });
@@ -80,4 +80,43 @@ test("the Overview twin carries the lens and repaints through the tint path", ()
   const app = fs.readFileSync(new URL("../web/app.js", import.meta.url), "utf8"), ov = app.slice(app.indexOf("  async overview()"), app.indexOf("  async refreshOverview()"));
   for (const x of ['data-lens="asset"', 'data-lens="operations"', "aria-pressed", '"wwos.ovLens"', 'id="ovlens" aria-live="polite"',
     'state.ovLens === "asset" ? HEALTH_TINT[mc.health?.band] ?? null : o.tint[mc.positionId] ?? null']) assert.ok(ov.includes(x), x);
+});
+
+test("an out-of-service asset says it is not rated, in the card, the page header and the class table", async () => {
+  const { cardLines, healthHtml, classHtml, healthText } = await import("../web/asset-views.js");
+  const say = "Health: not rated (out of service)";
+  assert.equal(healthText(null, "out of service"), say); assert.equal(healthText(null, "running"), "Health: no data");
+  assert.deepEqual(cardLines({ tag: "CL-4", state: "out of service", health: null }), ["CL-4 · out of service", say]);
+  assert.deepEqual(cardLines({ tag: "GEN-1", state: "running", health: null }), ["GEN-1 · running"]);
+  assert.ok(healthHtml(null, esc, "out of service").includes(say) && !healthHtml(null, esc, "out of service").includes("no data"));
+  assert.ok(healthHtml(null, esc, "running").includes("Health: no data") && healthHtml(null, esc).includes("Health: no data"));
+  const c = { assetClass: "C", total: 2, criticality: { A: 0, B: 2, C: 0 }, alerts: {}, workOrders: {}, cycle: { alertToWorkOrder: { medianHours: null, n: 0 }, workOrderToClosed: { medianDays: null, n: 0, fromPlanned: 0 } }, service: { due: 0, overdue: 0, dueWithinDays: 14 },
+    rows: [{ id: "1", tag: "CL-4", name: "n", state: "out of service", criticality: "B", health: null, next: null }, { id: "2", tag: "GEN-1", name: "n", state: "running", criticality: "B", health: null, next: null }] };
+  const h = classHtml(c, esc);
+  assert.equal(h.split(say).length - 1, 1); assert.equal(h.split("Health: no data").length - 1, 1);
+});
+
+test("insideSummary: a closed building takes the worst tint of the machines inside and names them", async () => {
+  const { insideSummary } = await import("../web/asset-views.js");
+  assert.deepEqual(insideSummary([]), { tint: null, card: [] });
+  assert.deepEqual(insideSummary([{ tag: "DP-1", tint: null }, { tag: "DP-3" }]), { tint: null, card: [] });
+  assert.deepEqual(insideSummary([{ tag: "DP-1", tint: null }, { tag: "DP-2", tint: "watch", why: "alert (medium)" }]), { tint: "watch", card: ["Inside: DP-2 · alert (medium)", "Click to open"] });
+  const both = insideSummary([{ tag: "A", tint: "watch", why: "proposal" }, { tag: "B", tint: "fault", why: "alert (high)" }, { tag: "C", tint: "watch" }]);
+  assert.equal(both.tint, "fault"); assert.equal(both.card[0], "Inside: A · proposal, B · alert (high), C");
+});
+
+test("tintWhy: the reason a machine is tinted, by lens", async () => {
+  const { tintWhy } = await import("../web/asset-views.js");
+  assert.equal(tintWhy("asset", { health: { band: "fair" } }, {}), "health fair");
+  assert.equal(tintWhy("asset", { health: null }, {}), null);
+  assert.equal(tintWhy("operations", { positionId: "POS-DP-2" }, { tintWhy: { "POS-DP-2": "alert (medium)" } }), "alert (medium)");
+  assert.equal(tintWhy("operations", { positionId: "POS-X" }, { tintWhy: {} }), null);
+});
+
+test("plant.js paints a closed building from its machines and puts the same on its hover card", () => {
+  const plant = fs.readFileSync(new URL("../web/plant.js", import.meta.url), "utf8");
+  assert.ok(/import \{[^}]*insideSummary[^}]*\} from "\.\/asset-views\.js"/.test(plant));
+  for (const x of ["const insideOf = (sid) => insideSummary(machines.filter((m) => m.structureId === sid))", "id === open ? null : insideOf(id).tint", "paintBuildings();", "...insideOf(e.item.id).card"]) assert.ok(plant.includes(x), x);
+  const app = fs.readFileSync(new URL("../web/app.js", import.meta.url), "utf8"), ov = app.slice(app.indexOf("  async overview()"), app.indexOf("  async refreshOverview()"));
+  assert.ok(ov.includes("s[mc.positionId].why = tintWhy(state.ovLens, mc, o)"));
 });

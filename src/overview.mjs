@@ -129,12 +129,12 @@ export function overview({ c, view, tel, profile: P, period = "7d", sensors = []
   const recommendations = { items, counts: { proposals: c.proposals.length, alerts: c.alerts.length, mine: c.proposals.filter((p) => p.canResolve).length } };
 
   // tints for the twin, by position: a high or critical alert is a fault; any other alert, or an open proposal, a watch
-  const tint = {};
+  const tint = {}, tintWhy = {}; // tintWhy: the words a hover card gives for the tint
   for (const x of [...c.proposals, ...c.alerts]) {
     const pos = (x.assetId && view.get(x.assetId)?.positionId) || null;
-    if (pos && view.get(pos) && tint[pos] !== "fault") tint[pos] = ["high", "critical"].includes(x.severity) ? "fault" : "watch";
+    if (pos && view.get(pos) && tint[pos] !== "fault") { tint[pos] = ["high", "critical"].includes(x.severity) ? "fault" : "watch"; tintWhy[pos] = c.alerts.includes(x) ? `alert (${x.severity})` : "proposal"; }
   }
 
   return { at, period, periods: Object.entries(PERIODS).map(([id, label]) => ({ id, label })), window: { from: iso(from), to: iso(to) },
-    disclosure: P.synthetic ? P.disclosure || P.label : null, kpis: [output, energy, quality, availability, safety], chain, recommendations, tint };
+    disclosure: P.synthetic ? P.disclosure || P.label : null, kpis: [output, energy, quality, availability, safety], chain, recommendations, tint, tintWhy };
 }

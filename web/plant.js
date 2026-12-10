@@ -11,7 +11,7 @@ import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { BUILDING, terraces, valveSpot } from "./terraces.js";
-import { cardLines } from "./asset-views.js";
+import { cardLines, insideSummary } from "./asset-views.js";
 
 const DATUM = 1450; // level (m) drawn at y = 0
 const GROUND = 1448;
@@ -396,7 +396,12 @@ export function mountPlant(container, data, { mode = "physical", quality = "medi
   const hoverLabel = mkLabel("hover"), selLabel = mkLabel("sel");
   const nameOf = (e) => (e.kind === "machine" ? `${e.item.tag}${e.item.state ? ` · ${e.item.state}` : ""}` : e.kind === "valve" ? `${e.item.tag} · ${e.item.kind}` : `${e.item.tag} · ${e.item.kind.replace(/_/g, " ")}`);
   const dims = (it) => [it.diameter ? `Ø${it.diameter} m` : it.w ? `${it.w} × ${it.l} m` : "", it.baseLevel != null ? `floor ${it.baseLevel}` : "", it.twl != null ? `TWL ${it.twl}` : "", it.height ? `h ${it.height} m` : ""].filter(Boolean).join(" · ");
-  const place = (lab, e) => { lab.element.textContent = lab === hoverLabel && e.kind === "machine" ? cardLines(e.item).join("\n") : nameOf(e) + (lab === selLabel && api.mode === "blueprint" && e.kind === "structure" ? ` · ${dims(e.item)}` : ""); const b = new THREE.Box3().setFromObject(e.proxy); lab.position.set((b.min.x + b.max.x) / 2, b.max.y + 1.5, (b.min.z + b.max.z) / 2); lab.visible = true; };
+  // a closed building: the worst tint of the machines inside it, and the hover card says which (an open one shows its machines' own)
+  const insideOf = (sid) => insideSummary(machines.filter((m) => m.structureId === sid));
+  const paintBuildings = () => {
+    for (const [id, b] of buildings) for (const mesh of [b.walls, b.roof]) { const t = id === open ? null : insideOf(id).tint; mesh.material.emissive.set(t ? STATE_COLOR[t] : 0); mesh.material.emissiveIntensity = t ? 0.5 : 0; }
+  };
+  const place = (lab, e) => { lab.element.textContent = lab === hoverLabel && e.kind === "machine" ? cardLines(e.item).join("\n") : lab === hoverLabel && buildings.has(e.item.id) && e.item.id !== open ? [nameOf(e), ...insideOf(e.item.id).card].join("\n") : nameOf(e) + (lab === selLabel && api.mode === "blueprint" && e.kind === "structure" ? ` · ${dims(e.item)}` : ""); const b = new THREE.Box3().setFromObject(e.proxy); lab.position.set((b.min.x + b.max.x) / 2, b.max.y + 1.5, (b.min.z + b.max.z) / 2); lab.visible = true; };
   let open = null, selected = null, selBox = null;
   const setOpen = (sid) => {
     for (const [id, b] of buildings) for (const mesh of [b.walls, b.roof]) {
@@ -404,6 +409,7 @@ export function mountPlant(container, data, { mode = "physical", quality = "medi
       mesh.material.transparent = see; mesh.material.opacity = see ? 0.16 : 1; mesh.material.depthWrite = !see; mesh.material.needsUpdate = true;
     }
     open = sid;
+    paintBuildings();
   };
   // filter beds stand inside a filter building: selecting one opens the building around it
   const hostOf = (s) => data.structures.find((b) => OPENABLE.has(b.kind) && b.w && Math.abs(s.centre[0] - b.centre[0]) <= b.w / 2 && Math.abs(s.centre[1] - b.centre[1]) <= b.l / 2);
@@ -705,6 +711,7 @@ export function mountPlant(container, data, { mode = "physical", quality = "medi
       }
       mPlinth.instanceColor && (mPlinth.instanceColor.needsUpdate = true);
       mLight.instanceColor && (mLight.instanceColor.needsUpdate = true);
+      paintBuildings();
       invalidate();
     },
     // A JPEG data URL of the view as it stands (the CSS2D labels are DOM, so not in it), at most maxWidth wide, or null if

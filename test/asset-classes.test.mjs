@@ -36,8 +36,8 @@ test("classSummary: severity and state counts, cycle times from requested or pla
     ],
     health: { A1: { score: 63, band: "fair", deductions: [] }, A2: null }, today: "2026-10-14", days: 365
   });
-  assert.deepEqual(out.map((c) => c.assetClass), ["Alpha", "Zed"]);
-  const z = out[1];
+  assert.deepEqual(out.map((c) => c.assetClass), ["Zed", "Alpha"]); // Zed has a fair asset and an alert
+  const z = out[0];
   assert.equal(z.total, 2); assert.deepEqual(z.criticality, { A: 1, B: 1, C: 0 });
   assert.deepEqual(z.alerts, { critical: 0, high: 1, medium: 0, low: 0 });
   assert.deepEqual(z.workOrders, { requested: 1, open: 2, scheduled: 0, in_progress: 0 });
@@ -46,7 +46,7 @@ test("classSummary: severity and state counts, cycle times from requested or pla
   assert.deepEqual(z.service, { due: 1, overdue: 1, dueWithinDays: 14 });
   assert.deepEqual(z.rows.find((r) => r.id === "A1"), { id: "A1", tag: "A1", name: "A1", state: "running", criticality: "A", hero: false, health: { score: 63, band: "fair" }, lastService: "2026-10-04", next: { id: "W5", title: "Inspect", planned: "2026-10-20", days: 6, overdue: false } });
   assert.equal(z.rows.find((r) => r.id === "A2").health, null);
-  assert.equal(out[0].cycle.workOrderToClosed.medianDays, null);
+  assert.equal(out[1].cycle.workOrderToClosed.medianDays, null);
   // a shorter window drops what closed before it
   assert.equal(classSummary({ assets: [a("A2", "Zed", "B")], alerts: [], workOrders: [wo("W4", "A2", { closed: "2026-06-01", planned: "2026-05-30" })], health: {}, today: "2026-10-14", days: 90 })[0].cycle.workOrderToClosed.n, 0);
 });
@@ -88,7 +88,32 @@ test("lensSaid: the counts in words, health said to be derived", async () => {
   const { lensSaid, HEALTH_TINT } = await import("../web/asset-views.js");
   assert.deepEqual(HEALTH_TINT, { poor: "fault", fair: "watch" });
   const d = (await get("/api/plant")).json, o = (await get("/api/overview")).json; // seed 7, P-001
-  assert.ok(lensSaid("asset", d.machines, o).startsWith("Asset view: 0 poor, 1 fair, 20 good, 1 no data."));
+  assert.ok(lensSaid("asset", d.machines, o).startsWith("Asset view: 0 poor, 1 fair, 19 good, 2 no data."));
   assert.ok(lensSaid("asset", d.machines, o).includes("Health is derived"));
   assert.equal(lensSaid("operations", d.machines, o), "Operations view: 1 machine tinted for an alert or a proposal; 3 proposals and 1 alert open.");
+});
+
+test("classSummary sorts worst first: poor assets, then alerts by severity, then fair assets, then name", () => {
+  const a = (id, c) => ({ id, assetClass: c, positionTag: id, name: id, state: "running" });
+  const al = (id, assetId, severity) => ({ id, assetId, severity, state: "active" });
+  const out = classSummary({
+    assets: [a("A1", "Alpha"), a("B1", "Bravo"), a("C1", "Charlie"), a("D1", "Delta"), a("E1", "Echo"), a("F1", "Foxtrot")],
+    alerts: [al("L1", "B1", "medium"), al("L2", "C1", "high"), al("L3", "D1", "high"), al("L4", "D1", "low")],
+    workOrders: [], today: "2026-10-14", days: 90,
+    health: { A1: { score: 90, band: "good" }, B1: { score: 90, band: "good" }, C1: { score: 90, band: "good" }, D1: { score: 90, band: "good" }, E1: { score: 20, band: "poor" }, F1: { score: 60, band: "fair" } }
+  });
+  assert.deepEqual(out.map((c) => c.assetClass), ["Echo", "Delta", "Charlie", "Bravo", "Foxtrot", "Alpha"]);
+});
+
+test("the seed's class view lists the class holding HLP-B first", async () => {
+  const j = (await get("/api/assets/classes")).json;
+  assert.equal(j.classes[0].assetClass, "Horizontal split-case pump");
+  assert.ok(j.classes[0].rows.some((r) => r.tag === "HLP-B"));
+});
+
+test("an out-of-service asset is not rated: CL-4 has no health and the lens counts it with no data", async () => {
+  const cl4 = (await get("/api/assets/classes")).json.classes.flatMap((c) => c.rows).find((r) => r.tag === "CL-4");
+  assert.equal(cl4.state, "out of service"); assert.equal(cl4.health, null);
+  const m = (await get(`/api/assets/${cl4.id}/model`)).json;
+  assert.equal(m.health, null);
 });
