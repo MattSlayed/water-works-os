@@ -2,7 +2,7 @@
 // Pure and industry-free (it moves to packages/modules/command-centre later): it reads only the console payload c (already
 // pruned to the viewer), the viewer's view, the historian, every Sensor (to tell whether some are hidden) and the pack's
 // profiles["command-centre"], which gives the labels, targets and demo figures.
-import { timeToLimit } from "./asset-health.mjs";
+import { timeToLimit, pastLimit } from "./asset-health.mjs";
 const DAY = 864e5, HOUR = 36e5;
 export const PERIODS = { today: "Today", "7d": "Last 7 days", mtd: "Month to date", ytd: "Year to date" };
 const BANDS = { on: 0.98, slight: 0.92 };
@@ -94,10 +94,9 @@ export function overview({ c, view, tel, profile: P, period = "7d", sensors = []
   const safety = kpi("safety", S, lost ? Math.floor((to - Date.parse(lost)) / DAY) : null, S.target, { synthetic: true, note: `${rec} recordable this year` });
 
   // value chain: past an alarm limit is out; an active alert or a reading above 0.7 of its high limit is a slight deviation
-  const over = (s) => s.value != null && ((s.alarmHi != null && s.value > s.alarmHi) || (s.alarmLo != null && s.value < s.alarmLo));
   const near = (s) => s.value != null && s.alarmHi != null && s.value > s.alarmHi * 0.7;
   const chain = c.train.map((s) => {
-    const o = s.values.find(over), n = s.values.find(near);
+    const o = s.values.find(pastLimit), n = s.values.find(near);
     const why = o ? `${o.name} is past its alarm limit` : s.alerts ? `${s.alerts} active alert${s.alerts > 1 ? "s" : ""}` : n ? `${n.name} is near its alarm limit` : "All readings in range";
     return { id: s.id, stage: s.stage, name: s.name, band: o ? "out" : s.alerts || n ? "slight" : "on", why };
   });
@@ -108,12 +107,14 @@ export function overview({ c, view, tel, profile: P, period = "7d", sensors = []
   // the consequence is the alert's own when Triage has ranked it, else the caller's (opaque here); the time to limit is the
   // soonest over the asset's visible sensors, fitted over the last 24 h of the store's readings
   const soon = (id) => {
-    if (!id) return null;
+    if (!id || !view.get(id)) return null;
     const from = iso(Date.parse(at) - 24 * HOUR);
     let best = null;
     for (const s of tel.sensorsFor(id)) {
       if (!view.get(s.id) || (s.alarmHi == null && s.alarmLo == null)) continue;
-      const t = timeToLimit(tel.series(s.id, from, at), s);
+      const pts = tel.series(s.id, from, at);
+      if (!pts.length || Date.parse(at) - Date.parse(pts.at(-1).t) > HOUR) continue; // readings that stopped over an hour ago say nothing about now
+      const t = timeToLimit(pts, s);
       if (t && (!best || t.hours < best.hours)) best = t;
     }
     return best;

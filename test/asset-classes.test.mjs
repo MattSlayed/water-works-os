@@ -88,7 +88,7 @@ test("lensSaid: the counts in words, health said to be derived", async () => {
   const { lensSaid, HEALTH_TINT } = await import("../web/asset-views.js");
   assert.deepEqual(HEALTH_TINT, { poor: "fault", fair: "watch" });
   const d = (await get("/api/plant")).json, o = (await get("/api/overview")).json; // seed 7, P-001
-  assert.ok(lensSaid("asset", d.machines, o).startsWith("Asset view: 0 poor, 1 fair, 19 good, 2 no data."));
+  assert.ok(lensSaid("asset", d.machines, o).startsWith("Asset view: 0 poor, 1 fair, 18 good, 3 not rated or no data."));
   assert.ok(lensSaid("asset", d.machines, o).includes("Health is derived"));
   assert.equal(lensSaid("operations", d.machines, o), "Operations view: 1 machine tinted for an alert or a proposal; 3 proposals and 1 alert open.");
 });

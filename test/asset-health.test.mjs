@@ -34,6 +34,8 @@ test("healthOf: the formula, the band and no data", () => {
   assert.equal(healthOf({ asset: a, sensors: [s("S3", 30), s("S4", null, 4)], alerts: [], workOrders: [], today }), null);
   // an asset out of service is not rated, whatever its readings and alerts say
   assert.equal(healthOf({ asset: { criticality: "A", state: "out of service" }, sensors: [s("S1", 5, 4.5)], alerts: [{ severity: "high" }], workOrders: [{ state: "open", planned: "2026-10-01" }], today }), null);
+  // an isolated asset is not rated either
+  assert.equal(healthOf({ asset: { criticality: "B", state: "isolated" }, sensors: [s("S2", 74, 85)], alerts: [], workOrders: [], today }), null);
   // bands and the floor
   assert.equal(healthOf({ asset: { criticality: "C" }, sensors: [s("S2", 74, 85)], alerts: [], workOrders: [], today }).band, "good");
   assert.equal(healthOf({ asset: { criticality: "A" }, sensors: [s("S1", 5, 4.5)], alerts: [{ severity: "critical" }, { severity: "high" }], workOrders: [], today }).score, 0);
@@ -97,6 +99,18 @@ test("a manager-only alert reaches the manager's card and health, and no one els
     assert.equal(tech.alerts, 0);
     const model = (await t.get("/api/assets/AST-85704/model", "P-028")).json;
     assert.deepEqual(model.alerts, []); assert.equal(model.health.score, 63);
+  } finally { t.close(); }
+});
+
+test("a work order and a sensor hidden from a low-clearance viewer do not touch that viewer's score", async () => {
+  const t = await boot();
+  try {
+    const score = async (as) => (await t.get("/api/assets/AST-85704/model", as)).json.health.score;
+    assert.deepEqual([await score("P-001"), await score("P-028")], [63, 63]);
+    t.sys.ont.upsert({ id: "WO-T-HID", type: "WorkOrder", kind: "PM", assetId: "AST-85704", title: "late, manager only", state: "open", planned: "2026-09-01", minClearance: "manager" });
+    assert.deepEqual([await score("P-001"), await score("P-028")], [48, 63], "the manager loses 15 (10 x 1.5); the technician does not see the job");
+    t.sys.ont.get("SEN-HLP-B-vib_de").minClearance = "manager"; // the one sensor past its limit
+    assert.deepEqual([await score("P-001"), await score("P-028")], [48, 100], "the manager keeps the vibration deduction; the technician cannot see the sensor, so none");
   } finally { t.close(); }
 });
 

@@ -432,7 +432,7 @@ const views = {
       lb("operations").textContent = `Operations view (${c.proposals + c.alerts})`;
       lb("asset").textContent = `Asset view (${d.machines.filter((x) => ["fair", "poor"].includes(x.health?.band)).length})`;
       for (const l of ["operations", "asset"]) lb(l).setAttribute("aria-pressed", String(state.ovLens === l));
-      $("#ovlens").textContent = lensSaid(state.ovLens, d.machines, o);
+      { const s = lensSaid(state.ovLens, d.machines, o), el = $("#ovlens"); if (el.textContent !== s) el.textContent = s; } // a live region: the same text rewritten can be announced again
     };
     state.ovDraw = draw;
     draw(o);

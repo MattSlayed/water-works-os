@@ -4,16 +4,16 @@
 export const fmt = (v) => { const n = Number(v); return Number.isFinite(n) ? (Math.abs(n) >= 100 ? n.toFixed(0) : Math.abs(n) >= 10 ? n.toFixed(1) : n.toFixed(2)) : String(v); };
 
 // The hover card of a machine: tag and state, its top alert, its worst reading against the limit, its derived health.
-const OOS = "out of service";
-// what the health slot says when there is no score: an asset out of service is not rated, any other has no data
-export const healthText = (h, state) => h ? `Health ${h.score} · ${h.band}` : state === OOS ? "Health: not rated (out of service)" : "Health: no data";
+const NOT_RATED = ["out of service", "isolated"]; // same list as src/asset-health.mjs; web is served alone and cannot import src/
+// what the health slot says when there is no score: an asset out of service or isolated is not rated, any other has no data
+export const healthText = (h, state) => h ? `Health ${h.score} · ${h.band}` : NOT_RATED.includes(state) ? `Health: not rated (${state})` : "Health: no data";
 
 export function cardLines(item) {
   const lines = [`${item.tag}${item.state ? ` · ${item.state}` : ""}`], { topAlert: a, worst: w, health: h } = item;
   if (a) lines.push(`Alert (${a.severity}): ${a.title}`);
   if (w) { const u = w.unit ? ` ${w.unit}` : ""; lines.push(`${w.name} ${fmt(w.value)}${u}, alarm ${w.side === "low" ? "below" : "above"} ${fmt(w.limit)}${u}: ${w.past ? "past the limit" : "within it"}`); }
   if (h) lines.push(`${healthText(h)} (derived)`);
-  else if (item.state === OOS) lines.push(healthText(null, OOS));
+  else if (NOT_RATED.includes(item.state)) lines.push(healthText(null, item.state));
   return lines;
 }
 
@@ -55,7 +55,7 @@ export function pinsHtml(alerts, faults, partsById, esc) {
     ...(alerts || []).map((a) => { const body = `<span class="pill ${esc(a.severity)}">${esc(a.severity)}</span> ${esc(a.title)}${a.partId ? ` · ${esc(name(a.partId))}` : ""}`; return `<li>${a.partId ? `<button data-pin="${esc(a.partId)}">${body}</button>` : body}</li>`; }),
     ...(faults || []).filter((f) => !ids.has(f.id)).map((f) => `<li><button data-pin="${esc(f.partId)}">${esc(name(f.partId))} · open finding</button> ${esc(f.text)}</li>`)
   ];
-  return rows.length ? `<ul class="pins" aria-label="Active alerts on this asset">${rows.join("")}</ul>` : "";
+  return rows.length ? `<ul class="pins" aria-label="Alerts and open findings on this asset">${rows.join("")}</ul>` : "";
 }
 
 export function healthHtml(h, esc, state) {
@@ -89,7 +89,7 @@ export function lensSaid(lens, machines, o) {
   const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
   if (lens === "asset") {
     const n = (b) => machines.filter((m) => (m.health?.band ?? null) === b).length;
-    return `Asset view: ${n("poor")} poor, ${n("fair")} fair, ${n("good")} good, ${n(null)} no data. Health is derived from readings, alerts and planned jobs; it is not measured.`;
+    return `Asset view: ${n("poor")} poor, ${n("fair")} fair, ${n("good")} good, ${n(null)} not rated or no data. Health is derived from readings, alerts and planned jobs; it is not measured.`;
   }
   const tinted = machines.filter((m) => m.positionId && o.tint?.[m.positionId]).length, c = o.recommendations?.counts ?? {};
   return `Operations view: ${plural(tinted, "machine")} tinted for an alert or a proposal; ${plural(c.proposals ?? 0, "proposal")} and ${plural(c.alerts ?? 0, "alert")} open.`;

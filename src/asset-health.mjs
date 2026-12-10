@@ -11,8 +11,11 @@ const hasReading = (s) => s.value != null && (s.alarmHi != null || s.alarmLo != 
 
 export const pastLimit = (s) => s.value != null && ((s.alarmHi != null && s.value > s.alarmHi) || (s.alarmLo != null && s.value < s.alarmLo));
 
+// states in which an asset is not running: a score would say good about a thing that is not in use (web/asset-views.js says the same)
+export const NOT_RATED = ["out of service", "isolated"];
+
 export function healthOf({ asset, sensors, alerts, workOrders, today }) {
-  if (asset?.state === "out of service") return null; // drained for work: a score would say good about a thing that is not running
+  if (NOT_RATED.includes(asset?.state)) return null;
   if (!sensors.some(hasReading) && !workOrders.length && !alerts.length) return null;
   const deductions = [
     ...sensors.filter(pastLimit).map((s) => ({ why: `${s.name} is past its alarm limit`, points: 25 })),

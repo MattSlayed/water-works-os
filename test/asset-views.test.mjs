@@ -96,6 +96,16 @@ test("an out-of-service asset says it is not rated, in the card, the page header
   assert.equal(h.split(say).length - 1, 1); assert.equal(h.split("Health: no data").length - 1, 1);
 });
 
+test("an isolated asset is not rated either, and the lens says so", async () => {
+  const { cardLines, healthHtml, healthText, lensSaid, pinsHtml } = await import("../web/asset-views.js");
+  const say = "Health: not rated (isolated)";
+  assert.equal(healthText(null, "isolated"), say);
+  assert.deepEqual(cardLines({ tag: "RWP-C", state: "isolated", health: null }), ["RWP-C · isolated", say]);
+  assert.ok(healthHtml(null, esc, "isolated").includes(say));
+  assert.match(lensSaid("asset", [{ health: null }, { health: { band: "good" } }], {}), /1 good, 1 not rated or no data\./);
+  assert.match(pinsHtml([{ id: "A", severity: "high", title: "t" }], [], {}, esc), /aria-label="Alerts and open findings on this asset"/);
+});
+
 test("insideSummary: a closed building takes the worst tint of the machines inside and names them", async () => {
   const { insideSummary } = await import("../web/asset-views.js");
   assert.deepEqual(insideSummary([]), { tint: null, card: [] });

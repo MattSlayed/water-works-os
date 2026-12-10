@@ -134,6 +134,16 @@ test("past the historian's end, no recommendation shows a time to limit", () => 
   for (const i of items) assert.equal(i.timeToLimit, null, i.id);
 });
 
+test("22 plant hours past the historian's end, readings that stopped long ago give no time to limit", () => {
+  const s = createSystem({ seed: 7 }), P = PROFILES["command-centre"], view = s.ont.view({ id: "P-001", kind: "person", clearance: s.ont.get("P-001").clearance });
+  const c = { train: [], alerts: [{ id: "ALT-X", assetId: "AST-85704", severity: "high", title: "x", at: s.tel.now() }], proposals: [] };
+  assert.equal(overview({ c, view, tel: s.tel, profile: P, sensors: s.ont.list("Sensor") }).recommendations.items[0].timeToLimit.hours, 142);
+  s.tel.tick((Date.parse(s.tel.end) - Date.parse(s.tel.now())) / 60000 + 22 * 60);
+  const items = overview({ c, view, tel: s.tel, profile: P, sensors: s.ont.list("Sensor") }).recommendations.items;
+  assert.ok(items.length);
+  for (const i of items) assert.equal(i.timeToLimit, null, i.id);
+});
+
 test("a recommendation whose consequence inputs the viewer cannot see reads null, never a number built from hidden data", async () => {
   const s2 = createSystem({ seed: 7 }), srv2 = createServer(s2);
   await new Promise((r) => srv2.listen(0, r));
