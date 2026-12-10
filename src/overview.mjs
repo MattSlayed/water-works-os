@@ -57,7 +57,7 @@ export function throughputOf({ proposals, alerts, workOrders, from, to }) {
   const made = ps.filter((p) => inWin(p.created)), raisedA = alerts.filter((a) => inWin(a.at));
   const done = [...ps.filter((p) => p.state !== "open" && p.resolvedAt && inWin(p.resolvedAt)).map((p) => [p.created, p.resolvedAt]),
     ...alerts.filter((a) => a.state === "resolved" && a.resolvedAt && inWin(a.resolvedAt)).map((a) => [a.at, a.resolvedAt])];
-  const hrs = done.map(([a, b]) => (Date.parse(b) - Date.parse(a)) / HOUR).sort((x, y) => x - y), m = hrs.length >> 1;
+  const hrs = done.map(([a, b]) => (Date.parse(b) - Date.parse(a)) / HOUR).filter(Number.isFinite).sort((x, y) => x - y), m = hrs.length >> 1;
   const open = { critical: 0, high: 0, medium: 0, low: 0, proposals: ps.filter((p) => p.state === "open").length };
   for (const a of alerts) if (a.state === "active" && a.severity in open) open[a.severity]++;
   return { generated: made.length + raisedA.length,

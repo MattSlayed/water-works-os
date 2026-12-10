@@ -178,7 +178,7 @@ export function figureListHtml(sensors, placedIds, esc) {
 }
 
 // The initial assessment (GET /api/assets/:id/assessment): the records' own wording on open, sent nowhere. Claude's wording only
-// after a click (?reword=1), with the POPIA s72 notice beside the button and in the footer of the reworded text; every record it rests on is listed.
+// after a click (a POST to the same path; a GET never asks), with the POPIA s72 notice beside the button and in the footer of the reworded text; every record it rests on is listed.
 export const REWORD_NOTICE = "Rewording sends this assessment's text to Claude, outside South Africa (POPIA s72).";
 export const assessmentHtml = (r, esc) => {
   const said = r.model && r.text;

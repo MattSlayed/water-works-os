@@ -211,7 +211,7 @@ test("assessmentHtml: the notice, the headings, the citations, the opt-in button
   for (const x of ["Line one.", "Line two.", "written by Claude from the records cited", "outside South Africa (POPIA s72)", "DE vibration (S1)"]) assert.ok(m.includes(x), x);
   assert.ok(!m.includes("Reword with Claude") && !m.includes("<h3>"));
   const app = fs.readFileSync(new URL("../web/app.js", import.meta.url), "utf8"), page = app.slice(app.indexOf("  async asset(arg)"), app.indexOf("  async work()"));
-  for (const x of ['id="assess"', "/assessment`", "assessmentHtml(", "?reword=1", "box.isConnected"]) assert.ok(page.includes(x), x);
-  // the open call carries no reword flag: only the click does
-  assert.ok(!/api\(aUrl\?reword/.test(page) && page.includes("api(aUrl)"));
+  for (const x of ['id="assess"', "/assessment`", "assessmentHtml(", "box.isConnected"]) assert.ok(page.includes(x), x);
+  // the open call is a plain GET; only the click is a POST, and no URL carries a reword flag
+  assert.ok(!page.includes("?reword") && page.includes("api(aUrl)") && page.includes('api(aUrl, { method: "POST", body: {} })'));
 });

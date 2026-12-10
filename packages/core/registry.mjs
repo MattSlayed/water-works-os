@@ -11,7 +11,7 @@ const lv = (l) => LEVELS.indexOf(l);
 // An action missing from spec.tools, or a null spec, counts as enabled. A run-time hard limit can still lower an act to a proposal.
 export function controlMode(action, level, spec) {
   const a = ACTIONS[action], tool = spec && (spec.tools || []).find((t) => t.action === action);
-  if (!a || a.ceiling === "human" || (tool && !tool.enabled) || (spec && spec.mode === "shadow")) return "decides";
+  if (!a || a.ceiling === "human" || (tool && !tool.enabled) || (spec && (spec.mode === "shadow" || ["paused", "retired"].includes(spec.state)))) return "decides";
   const eff = Math.min(lv(level || "propose"), lv(a.ceiling), spec && spec.mode === "assisted" ? lv("propose") : Infinity);
   return eff >= lv(a.needs) ? "policy" : eff >= lv("propose") ? "approves" : "decides";
 }

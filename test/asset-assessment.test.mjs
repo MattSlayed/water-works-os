@@ -18,7 +18,11 @@ const boot = async (opts) => {
     const res = await fetch(base + path, { headers: as ? { "x-acting-user": as } : {} });
     return { status: res.status, json: await res.json().catch(() => null) };
   };
-  return { sys, get, close: () => srv.close() };
+  const post = async (path, as = "P-001", ct = "application/json") => {
+    const res = await fetch(base + path, { method: "POST", headers: { ...(as ? { "x-acting-user": as } : {}), ...(ct ? { "content-type": ct } : {}) }, body: "{}" });
+    return { status: res.status, json: await res.json().catch(() => null) };
+  };
+  return { sys, get, post, close: () => srv.close() };
 };
 let shared;
 before(async () => { shared = await boot(); });
@@ -70,23 +74,27 @@ test("the model path: opt-in only, gated, cached per viewer, usage recorded, and
     const open = (await t.get(url)).json;
     assert.equal(calls.length, 0); assert.equal(open.text, null); assert.equal(open.model, false); assert.equal(open.canReword, true);
     // the click asks once; usage lands on the meter
-    const a = (await t.get(`${url}?reword=1`)).json;
+    // a GET never calls the model, even with the old query: only the click (a POST) does
+    assert.equal((await t.get(`${url}?reword=1`)).json.text, null); assert.equal(calls.length, 0);
+    assert.equal((await t.post(url, "P-001", "text/plain")).status, 400); assert.equal(calls.length, 0);
+    const a = (await t.post(url)).json;
     assert.equal(calls.length, 1); assert.equal(a.text, "Reworded."); assert.equal(a.model, true); assert.deepEqual(a.sections, open.sections);
     assert.equal(calls[0].system, ASSESS_SYSTEM);
     assert.ok(Math.abs(t.sys.spend.month().usd - 0.014) < 1e-9); assert.equal(t.sys.spend.month().usd > 0, true);
     // the same page for the same viewer is a cache hit: no second call, no second charge
-    assert.equal((await t.get(`${url}?reword=1`)).json.text, "Reworded."); assert.equal(calls.length, 1); assert.ok(Math.abs(t.sys.spend.month().usd - 0.014) < 1e-9);
+    assert.equal((await t.post(url)).json.text, "Reworded."); assert.equal(calls.length, 1); assert.ok(Math.abs(t.sys.spend.month().usd - 0.014) < 1e-9);
     // another viewer has another key, and what is hidden from them is not in what goes to Claude
-    assert.equal((await t.get(`${url}?reword=1`, "P-028")).json.text, "Reworded."); assert.equal(calls.length, 2);
+    assert.equal((await t.post(url, "P-028")).json.text, "Reworded."); assert.equal(calls.length, 2);
     assert.ok(!JSON.stringify(calls[1].context).includes("Manager-only alert"));
+    assert.ok(JSON.stringify(calls[0].context).includes("Manager-only alert")); // the positive control: the manager's own context does carry it
     // no answer: the records' own wording, never cached
     answer = null;
     t.sys.ont.upsert({ id: "ALT-T2", type: "Alert", assetId: "AST-85704", targetId: "AST-85704", zoneId: "Z07", minClearance: "manager", audience: null, title: "Second", severity: "low", evidence: [], score: null, state: "active", at: t.sys.tel.now() });
-    const none = (await t.get(`${url}?reword=1`)).json;
+    const none = (await t.post(url)).json;
     assert.equal(calls.length, 3); assert.equal(none.text, null); assert.equal(none.model, false); assert.ok(none.sections.length === 5);
     // past the cap: the button is gone and the click calls nothing
     t.sys.spend.record({ kind: "claude", usd: 1000 });
-    const capped = (await t.get(`${url}?reword=1`)).json;
+    const capped = (await t.post(url)).json;
     assert.equal(calls.length, 3); assert.equal(capped.canReword, false); assert.equal(capped.text, null);
   } finally { delete process.env.WWOS_LLM; t.close(); }
 });
@@ -99,7 +107,7 @@ test("assessmentOf: not rated, a finding, an overdue job, a low limit, no trend"
     workOrders: [{ id: "W1", state: "open", planned: "2026-10-10" }], today: "2026-10-14" });
   assert.deepEqual(r.sections.map((x) => x.heading), ["Health", "Readings", "Alerts and findings", "Planned work", "Time to limit"]);
   assert.deepEqual(r.sections[0], { heading: "Health", lines: ["Health: not rated (isolated)."], cites: ["W1"] });
-  assert.deepEqual(r.sections[1].lines, ["Worst reading: Level 3.00 m, within its low alarm limit of 2.00 m.", "No readings in the last 24 h to show a trend."]);
+  assert.deepEqual(r.sections[1].lines, ["Worst reading: Level 3.00 m, within its low alarm limit of 2.00 m.", "No recent readings to show a trend."]);
   assert.deepEqual(r.sections[2].lines, ["Open finding on Seal: Seal weeps."]);
   assert.equal(r.sections[3].lines[0], "Next: W1, Overhaul, overdue by 4 days (planned 2026-10-10).");
   const t = assessmentOf({ asset: {}, sensors: [], health: null, alerts: [], findings: [{ id: "F1", text: "Cracked.", verified: false }], partsById: {}, next: { id: "W", title: "T", planned: "2026-10-14", days: 0 },

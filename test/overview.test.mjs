@@ -170,6 +170,8 @@ test("throughputOf: generated, assigned, resolved, the median and open by priori
       { id: "A3", at: "2026-10-01T00:00:00Z", state: "active", severity: "critical" }, { id: "A4", at: "2026-10-12T00:00:00Z", state: "active", severity: "medium" }],
     workOrders: [{ id: "W1", source: "A4" }] }),
     { generated: 5, assigned: 3, resolved: 2, medianHours: 2.5, open: { critical: 1, high: 0, medium: 1, low: 0, proposals: 1 } });
+  // a record with no created/at time has no duration: it must not turn the median into NaN
+  assert.equal(throughputOf({ from, to, proposals: [{ id: "P1", state: "approved", resolvedAt: "2026-10-10T02:00:00Z", approver: "P-002" }], alerts: [], workOrders: [] }).medianHours, null);
 });
 test("the strip in the overview, as each viewer sees it", async () => {
   const t = async (p, as) => (await get(`/api/overview?period=${p}`, as)).json.recommendations.throughput;

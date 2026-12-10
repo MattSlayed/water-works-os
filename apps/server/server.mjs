@@ -467,6 +467,30 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
   // each of an agent's actions as one control word, by the dial as set (the words never change what is set)
   const controlsOf = (s) => Object.fromEntries(s.tools.map((t) => [t, controlMode(t, s.autonomy[t], specFor(ont, s.name))]));
 
+  // the initial assessment: deterministic from the viewer's own records and sent nowhere. Only the POST (the person's click, after the POPIA s72
+  // notice) may ask Claude to reword it, and only with a key and spend left (R8); a GET never calls the model, whatever its query says
+  const assessFor = async (v, m, reword) => {
+    const view = ont.view(v), a = view.get(decodeURIComponent(m[1]));
+    if (!a || a.type !== "Asset") throw new HttpError(404, "not found");
+    const f = factsOf(view, a), at = tel.now(), today = at.slice(0, 10), findings = view.list("Finding", (x) => x.assetId === a.id);
+    const worst = worstReading(f.sensors), sensor = worst && f.sensors.find((s) => s.id === worst.sensorId);
+    const pts = sensor ? tel.series(sensor.id, new Date(Date.parse(at) - 24 * 36e5).toISOString(), at) : [];
+    const trend = pts.length && Date.parse(at) - Date.parse(pts.at(-1).t) <= 36e5 ? trendOf(pts, sensor) : null; // readings that stopped over an hour ago say nothing about now
+    const { sections, citations } = assessmentOf({ asset: a, sensors: f.sensors, health: f.health, alerts: f.alerts, findings, partsById: Object.fromEntries(view.list("Part", (p) => p.assetId === a.id).map((p) => [p.id, p])),
+      next: nextDue(f.workOrders, today), trend, limit: soonestLimit({ view, tel, at }, a.id), workOrders: f.workOrders, today });
+    let text = null;
+    const canReword = llmEnabled() && sys.spend.allow();
+    if (canReword && reword) {
+      const key = `${v.id}|${a.id}|${JSON.stringify(sections)}`;
+      text = assessCache.get(key) ?? null;
+      if (!text) {
+        text = await phraseAssessment({ sections }, { ask, context: forClaude(ont, view)({ notice: ASSESS_NOTICE, sections, citations }), onUsage: (u) => sys.spend.record({ kind: "claude", usd: costOf(u) }) });
+        if (text) { if (assessCache.size > 200) assessCache.clear(); assessCache.set(key, text); }
+      }
+    }
+    return { at, notice: ASSESS_NOTICE, sections, citations, text, model: !!text, canReword };
+  };
+
   const routes = [
     ["GET", /^\/api\/region$/, (v, m, url) => regionPayload(sys, v, { clipLine: clipLineFor(v), trails: (url.searchParams.get("trails") || "").split(",").filter(Boolean), live })],
     ["GET", /^\/api\/region\/since$/, (v) => sinceYouLeft(sys, v, seenOf(v))],
@@ -747,28 +771,10 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
         place: pm ? placeOf({ objects: ont.list(null, (o) => o.modelId === pm.id && view.get(o.id)), cells: pm.cells, rev: pm.rev, positionId: a.positionId,
           assetAt: (pid) => view.list("Asset", (x) => x.positionId === pid)[0]?.id ?? null, roleOf: (id) => view.get(id)?.role ?? null }) : null };
     }],
-    // the initial assessment: deterministic from the viewer's own records and sent nowhere; ?reword=1 (the person's click, after the POPIA s72
-    // notice) asks Claude to reword it, only with a key and spend left (R8)
-    ["GET", /^\/api\/assets\/([^/]+)\/assessment$/, async (v, m, url) => {
-      const view = ont.view(v), a = view.get(decodeURIComponent(m[1]));
-      if (!a || a.type !== "Asset") throw new HttpError(404, "not found");
-      const f = factsOf(view, a), at = tel.now(), today = at.slice(0, 10), findings = view.list("Finding", (x) => x.assetId === a.id);
-      const worst = worstReading(f.sensors), sensor = worst && f.sensors.find((s) => s.id === worst.sensorId);
-      const pts = sensor ? tel.series(sensor.id, new Date(Date.parse(at) - 24 * 36e5).toISOString(), at) : [];
-      const trend = pts.length && Date.parse(at) - Date.parse(pts.at(-1).t) <= 36e5 ? trendOf(pts, sensor) : null; // readings that stopped over an hour ago say nothing about now
-      const { sections, citations } = assessmentOf({ asset: a, sensors: f.sensors, health: f.health, alerts: f.alerts, findings, partsById: Object.fromEntries(view.list("Part", (p) => p.assetId === a.id).map((p) => [p.id, p])),
-        next: nextDue(f.workOrders, today), trend, limit: soonestLimit({ view, tel, at }, a.id), workOrders: f.workOrders, today });
-      let text = null;
-      const canReword = llmEnabled() && sys.spend.allow();
-      if (canReword && url.searchParams.get("reword") === "1") {
-        const key = `${v.id}|${a.id}|${JSON.stringify(sections)}`;
-        text = assessCache.get(key) ?? null;
-        if (!text) {
-          text = await phraseAssessment({ sections }, { ask, context: forClaude(ont, view)({ notice: ASSESS_NOTICE, sections, citations }), onUsage: (u) => sys.spend.record({ kind: "claude", usd: costOf(u) }) });
-          if (text) { if (assessCache.size > 200) assessCache.clear(); assessCache.set(key, text); }
-        }
-      }
-      return { at, notice: ASSESS_NOTICE, sections, citations, text, model: !!text, canReword };
+    ["GET", /^\/api\/assets\/([^/]+)\/assessment$/, (v, m) => assessFor(v, m, false)],
+    ["POST", /^\/api\/assets\/([^/]+)\/assessment$/, async (v, m, url, req) => {
+      if (String(req.headers["content-type"] || "").split(";")[0].trim().toLowerCase() !== "application/json") throw new HttpError(400, "send the reword as application/json");
+      await body(req); return assessFor(v, m, true);
     }],
     // ?window=4h|24h|7d&source=auto|historian|wateros reads from the Historian or the store and says which (src/history.mjs)
     ["GET", /^\/api\/telemetry\/([^/]+)$/, async (v, m, url) => {

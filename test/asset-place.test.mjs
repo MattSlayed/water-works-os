@@ -40,6 +40,7 @@ test("each link says where it came from, and a hidden neighbour is left out", as
     const pm = sys.ont.get("PM-RB-A");
     sys.ont.upsert({ id: pm.id, type: "PlantModel", cells: pm.cells
       .map((c) => c.key === "RB-L-312|from" ? { ...c, reviewed: null } : c.key === "RB-L-311|to" ? { ...c, grade: "INFERRED", reviewed: null } : c)
+      .map((c) => { if (c.key !== "HLP-D|structure") return c; const { grade, ...rest } = c; return { ...rest, reviewed: null }; }) // unreviewed and ungraded: nothing records where it came from
       .filter((c) => c.key !== "HLP-A|structure") });
     sys.ont.upsert({ id: "PM-RB-A:STR-20UBA02", type: "Structure", minClearance: "manager" });
     const p = (await get("/api/assets/AST-85704/model")).json.place;
@@ -47,6 +48,8 @@ test("each link says where it came from, and a hidden neighbour is left out", as
     const a = p.coupled.find((x) => x.tag === "HLP-A"), c = p.coupled.find((x) => x.tag === "HLP-C");
     assert.deepEqual([a.source, a.sheet, a.by, a.at], [null, null, null, null]);
     assert.equal(c.source, "confirmed");
+    const d = p.coupled.find((x) => x.tag === "HLP-D");
+    assert.deepEqual([d.source, d.sheet, d.by, d.at], [null, null, null, null]); // never "found by the platform" without a grade to say so
     assert.deepEqual((await get("/api/assets/AST-85704/model", "P-028")).json.place.upstream.map((x) => x.tag), ["20UBA01"]);
   } finally { close(); }
 });

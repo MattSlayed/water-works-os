@@ -12,7 +12,7 @@ export const CONTROL = {
   approves: { label: "a person approves", why: "The agent proposes; nothing happens until a person approves it." },
   policy: { label: "policy decides", why: "The agent acts on its own within its set limits, and every act is recorded." }
 };
-export const controlPill = (id, esc) => (Object.hasOwn(CONTROL, id) ? `<span class="ctl ctl-${id}" title="${esc(CONTROL[id].why)}">${esc(CONTROL[id].label)}</span>` : "");
+export const controlPill = (id, esc) => (Object.hasOwn(CONTROL, id) ? `<span class="cw cw-${id}" title="${esc(CONTROL[id].why)}">${esc(CONTROL[id].label)}</span>` : "");
 export const controlLegendHtml = (esc) => `<details class="ctlkey"><summary>What the control words mean</summary><ul class="list">${Object.values(CONTROL).map((c) => `<li><b>${esc(c.label)}</b> <span class="meta">${esc(c.why)}</span></li>`).join("")}</ul>
   <p class="meta">The word shown is the mode as set. A hard limit can still turn an act into a proposal; nothing turns a proposal into an act.</p></details>`;
 

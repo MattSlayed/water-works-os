@@ -35,6 +35,8 @@ test("controlMode: the engine's own rule, in three words", () => {
   assert.equal(controlMode("schedule_work", "act", null), "approves"); // its ceiling is propose
   assert.equal(controlMode("open_permit", "act", null), "decides");   // human-only
   assert.equal(controlMode("no_such_action", "act", null), "decides");
+  assert.equal(controlMode("raise_alert", "act", { state: "paused" }), "decides"); // the engine refuses every act of a paused or retired agent
+  assert.equal(controlMode("raise_alert", "act", { state: "retired" }), "decides");
 });
 
 test("/api/agents carries each action's control word, and a dial change returns the new one", async () => {
@@ -57,7 +59,7 @@ test("/api/agents carries each action's control word, and a dial change returns 
 
 test("the words, the legend, and where they show", async () => {
   const { controlPill, controlLegendHtml } = await import("../web/render.js"), { recsHtml } = await import("../web/overview.js");
-  assert.ok(controlPill("policy", esc).includes(">policy decides<") && controlPill("policy", esc).includes('class="ctl ctl-policy"'));
+  assert.ok(controlPill("policy", esc).includes(">policy decides<") && controlPill("policy", esc).includes('class="cw cw-policy"'));
   assert.equal(controlPill("nope", esc), "");
   const key = controlLegendHtml(esc);
   for (const x of ["A person decides and acts; the agent may only point it out.", "The agent proposes; nothing happens until a person approves it.", "The agent acts on its own within its set limits, and every act is recorded.", "nothing turns a proposal into an act"]) assert.ok(key.includes(x), x);

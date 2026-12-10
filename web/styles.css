@@ -651,8 +651,8 @@ button.srcn:hover { border-color: var(--teal); }
 .classview td, .classview th { white-space: nowrap; }
 
 /* the control words: a word first, colour second (policy decides / a person approves / a person decides) */
-.ctl { display: inline-block; font: 600 10px var(--mono); padding: 1px 6px; border-radius: 4px; border: 1px solid currentColor; white-space: nowrap; }
-.ctl-policy { color: var(--green); } .ctl-approves { color: var(--amber); } .ctl-decides { color: var(--muted); }
+.cw { display: inline-block; font: 600 10px var(--mono); padding: 1px 6px; border-radius: 4px; border: 1px solid currentColor; white-space: nowrap; }
+.cw-policy { color: var(--green); } .cw-approves { color: var(--amber); } .cw-decides { color: var(--muted); }
 .ctlkey { margin: 0 0 12px; } .ctlkey summary { cursor: pointer; color: var(--muted); font-size: 12px; } .ctlkey .list { margin: 6px 0; }
 
 .assess { margin: 8px 0; padding-bottom: 6px; border-bottom: 1px solid var(--line); } .assess h3 { margin: 8px 0 2px; font: 600 11px var(--cond); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); } .assess p { margin: 2px 0; } .assess .cite { font: 11px var(--mono); color: var(--violet); }

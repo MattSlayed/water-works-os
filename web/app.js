@@ -1242,7 +1242,7 @@ const views = {
     box.addEventListener("click", async (e) => {
       const b = e.target.closest("#reword"); if (!b) return;
       b.disabled = true; b.textContent = "Rewording…";
-      try { const r = await api(`${aUrl}?reword=1`); put(assessmentHtml(r, esc)); if (!r.model && box.isConnected) box.insertAdjacentHTML("beforeend", `<p class="meta">Claude did not answer; the records' own wording stays.</p>`); }
+      try { const r = await api(aUrl, { method: "POST", body: {} }); put(assessmentHtml(r, esc)); if (!r.model && box.isConnected) box.insertAdjacentHTML("beforeend", `<p class="meta">Claude did not answer; the records' own wording stays.</p>`); }
       catch (err) { if (box.isConnected) { b.disabled = false; b.textContent = "Reword with Claude"; } toast(err.message); }
     });
     $("#permit")?.addEventListener("click", async () => {

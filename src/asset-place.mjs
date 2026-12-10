@@ -14,6 +14,7 @@ function sourceOf(keys, cells, roleOf) {
   if (!cs.length || cs.some((c) => !c)) return NONE;
   const base = { sheet: cs[0].sheet ?? null, by: null, at: null };
   const open = cs.filter((c) => !c.reviewed);
+  if (open.some((c) => !c.grade)) return NONE; // no review and no grade: nothing records where it came from
   if (open.some((c) => c.grade !== "EXTRACTED")) return { ...base, source: "found" };
   if (open.length) return { ...base, source: "system" };
   const last = cs.map((c) => c.reviewed).sort((x, y) => String(y.at).localeCompare(String(x.at)))[0];

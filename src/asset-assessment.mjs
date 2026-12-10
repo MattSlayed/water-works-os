@@ -41,7 +41,7 @@ export function assessmentOf({ asset, sensors = [], health, alerts = [], finding
   else {
     const lim = `${worst.side === "low" ? "low " : ""}alarm limit`;
     rl.push(`Worst reading: ${worst.name} ${withUnit(worst.value, worst.unit)}, ${worst.past ? "past" : "within"} its ${lim} of ${withUnit(worst.limit, worst.unit)}.`);
-    rl.push(!trend ? "No readings in the last 24 h to show a trend." : trend.word === "steady" ? "Steady over the last 24 h." : `${trend.word === "up" ? "Up" : "Down"} ${withUnit(Math.abs(trend.delta), worst.unit)} over the last 24 h.`);
+    rl.push(!trend ? "No recent readings to show a trend." : trend.word === "steady" ? "Steady over the last 24 h." : `${trend.word === "up" ? "Up" : "Down"} ${withUnit(Math.abs(trend.delta), worst.unit)} over the last 24 h.`);
     rc.push(cite(worst.sensorId, worst.name));
   }
 
