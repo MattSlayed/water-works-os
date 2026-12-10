@@ -5,7 +5,7 @@ import { createOfflineApi } from "/offline.js";
 import { PACK_PERSONAS, packSummary, packGroups } from "/context-pack.js";
 import { outsideHtml } from "/mcp-connect.js";
 import { chipsHtml, chipFill, resolveBody, acceptCall, adaptHtml, agentChangesHtml, scopePickerHtml, decisionToast, REASONS } from "/adapt.js";
-import { propsHtml, navOf, runCallsHtml, citeHtml, answerHtml, askMemo } from "/render.js";
+import { propsHtml, navOf, runCallsHtml, citeHtml, answerHtml, askMemo, controlPill, controlLegendHtml } from "/render.js";
 import { runTree, runTreeHtml } from "/runs.js";
 import { fileToUpload, capturedHtml } from "/capture.js";
 import { dreamReportHtml, rollupHtml } from "/dream.js";
@@ -1264,10 +1264,10 @@ const views = {
     if (needs.has("workOrderId")) pick.workOrderId = (await api("/api/objects?type=WorkOrder").catch(() => [])).filter((x) => !["closed", "cancelled"].includes(x.state));
     const canDial = ["engineer", "manager"].includes(state.me?.clearance);
     const lv = ["read", "draft", "notify", "propose", "act"];
-    view.innerHTML = `<h2>agents on the same ontology as people</h2><h1>Agent Hub</h1><p class="meta"><button type="button" class="btn" data-goto="ctxpack">Connect an assistant</button></p><p class="sub">${canDial ? "You can change each agent's autonomy dial." : "Engineer clearance is needed to change the autonomy dial."} The effective level is the lower of the dial and the action's ceiling.</p>
+    view.innerHTML = `<h2>agents on the same ontology as people</h2><h1>Agent Hub</h1><p class="meta"><button type="button" class="btn" data-goto="ctxpack">Connect an assistant</button></p><p class="sub">${canDial ? "You can change each agent's autonomy dial." : "Engineer clearance is needed to change the autonomy dial."} The effective level is the lower of the dial and the action's ceiling.</p>${controlLegendHtml(esc)}
       <section class="panel"><div class="tscroll"><table><thead><tr><th>Agent</th><th>Trigger</th><th>Autonomy per action</th><th>Runs</th><th>Accepted</th><th></th></tr></thead><tbody>
       ${agents.map((a) => `<tr><td><b>${esc(a.name)}</b><div class="meta">${esc(a.purpose)}</div></td><td class="meta">${esc(a.trigger.kind)}${a.trigger.every ? " · " + esc(a.trigger.every) : ""}${a.trigger.on ? " · " + esc(a.trigger.on) : ""}</td>
-        <td class="dial">${a.tools.map((t) => `<label style="display:flex;gap:6px;align-items:center;margin-bottom:4px"><span class="mono" style="font-size:12px;min-width:170px">${esc(t)}</span><select data-agent="${esc(a.name)}" data-action="${esc(t)}" ${canDial ? "" : "disabled"}>${lv.map((l) => `<option ${a.autonomy[t] === l ? "selected" : ""}>${l}</option>`).join("")}</select></label>`).join("") || `<span class="meta">read-only</span>`}</td>
+        <td class="dial">${a.tools.map((t) => `<label style="display:flex;gap:6px;align-items:center;margin-bottom:4px"><span class="mono" style="font-size:12px;min-width:170px">${esc(t)}</span><select data-agent="${esc(a.name)}" data-action="${esc(t)}" ${canDial ? "" : "disabled"}>${lv.map((l) => `<option ${a.autonomy[t] === l ? "selected" : ""}>${l}</option>`).join("")}</select><span data-ctl="${esc(a.name + "|" + t)}">${controlPill(a.control[t], esc)}</span></label>`).join("") || `<span class="meta">read-only</span>`}</td>
         <td class="val">${a.runs}</td><td class="val">${a.acceptance == null ? "—" : a.acceptance + "%"}</td>
         <td>${scopePickerHtml(a, pick[a.scope] || [], scopeKept[a.name])}<div class="btns"><button class="btn primary" data-run="${esc(a.name)}">Run</button><button class="btn" data-evals="${esc(a.name)}">Evals</button></div>${(() => { const last = runs.find((r) => r.agent === a.name); return last ? `<div class="meta">Last run <a href="#/run/${esc(last.id)}">${esc(last.id)}</a></div>` : ""; })()}<div data-evalout="${esc(a.name)}"></div></td></tr>`).join("")}
       </tbody></table></div></section>
@@ -1346,7 +1346,11 @@ const views = {
       (ov.required ? ov : f.querySelector("[data-release-reason]")).focus();
     });
     view.querySelectorAll("select[data-agent]").forEach((s) => s.addEventListener("change", async () => {
-      try { await api(`/api/agents/${encodeURIComponent(s.dataset.agent)}/autonomy`, { method: "PUT", body: { action: s.dataset.action, level: s.value } }); toast(`${s.dataset.agent}: ${s.dataset.action} set to ${s.value}.`); } catch (e) { toast(e.message); }
+      try {
+        const r = await api(`/api/agents/${encodeURIComponent(s.dataset.agent)}/autonomy`, { method: "PUT", body: { action: s.dataset.action, level: s.value } });
+        const word = [...view.querySelectorAll("[data-ctl]")].find((x) => x.dataset.ctl === `${s.dataset.agent}|${s.dataset.action}`);
+        if (word) word.innerHTML = controlPill(r.control[s.dataset.action], esc);
+        toast(`${s.dataset.agent}: ${s.dataset.action} set to ${s.value}.`); } catch (e) { toast(e.message); }
     }));
     const card = (r) => {
       const s = r.spec, sh = r.shadow, c = r.promotion.criteria;
@@ -1435,9 +1439,9 @@ const views = {
     };
     // unsure sources stay listed until someone deals with them, whether or not a change is open
     const unsure = (await api("/api/objects?type=SpecCandidate").catch(() => [])).filter((c) => c.grade === "AMBIGUOUS" && c.status === "suggested");
-    view.innerHTML = `<h2>agents propose, people decide</h2><h1>Approvals</h1>
+    view.innerHTML = `<h2>agents propose, people decide</h2><h1>Approvals</h1>${controlLegendHtml(esc)}
       ${agentChangesHtml(changes)}${specP.length ? `<h2>Spec changes · ${specP.length}</h2>${specP.map(specCard).join("")}` : ""}${unsure.length ? `<section class="panel" style="margin-bottom:12px"><h2>Read these yourself</h2><p class="meta">Triage could not read these, so it proposes nothing from them.</p><ul class="list">${unsure.map((c) => `<li>${esc(c.source.title)} <span class="meta">${link(c.subject)} · ${esc(String(c.source.at || "").slice(0, 10))}</span></li>`).join("")}</ul></section>` : ""}
-      ${open.map((p) => `<section class="panel" style="margin-bottom:12px"><div class="row"><b>${esc(p.action)}</b><span class="meta">${link(p.id)} · ${esc(p.actorId)}${p.runId ? ` · <a href="#/run/${esc(p.runId)}">${esc(p.runId)}</a>` : ""}</span></div>
+      ${open.map((p) => `<section class="panel" style="margin-bottom:12px"><div class="row"><b>${esc(p.action)}</b><span class="meta">${link(p.id)} · ${esc(p.actorId)}${p.runId ? ` · <a href="#/run/${esc(p.runId)}">${esc(p.runId)}</a>` : ""} · ${controlPill("approves", esc)}</span></div>
         <pre>${esc(JSON.stringify(p.params, null, 2))}</pre>${p.evidence?.length ? `<p class="meta">Evidence: ${p.evidence.map((e) => esc(typeof e === "string" ? e : JSON.stringify(e))).join(" · ")}</p>` : ""}
         ${p.card ? `<dl class="kv"><dt>Expected effect</dt><dd>${esc(p.card.expectedEffect)}</dd><dt>Evidence age</dt><dd>${p.card.evidence.map((e) => `${link(e.id)} (${e.ageMin == null ? "time unknown" : `${esc(e.ageMin)} min old`})`).join(" · ") || "none cited"}</dd>
           <dt>Constraints checked</dt><dd>${esc(p.card.constraintsChecked.join(", "))}</dd><dt>Alternatives</dt><dd>${p.card.alternatives.length ? esc(p.card.alternatives.map((x) => (typeof x === "string" ? x : JSON.stringify(x))).join("; ")) : "none given"}</dd>

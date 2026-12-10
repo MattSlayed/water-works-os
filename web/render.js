@@ -6,6 +6,16 @@ const ID_LIKE = /^[A-Z][A-Z0-9]*(-[A-Za-z0-9_.]+)+$/;
 const href = (id) => (/^RUN-/.test(id) ? `#/run/${encodeURIComponent(id)}` : `#/object/${encodeURIComponent(id)}`);
 const idLink = (id) => `<a href="${href(id)}">${esc(id)}</a>`;
 
+// Who decides, in three plain words (the mode as set; the server works it out from the dial, the action's ceiling and the agent's mode).
+export const CONTROL = {
+  decides: { label: "a person decides", why: "A person decides and acts; the agent may only point it out." },
+  approves: { label: "a person approves", why: "The agent proposes; nothing happens until a person approves it." },
+  policy: { label: "policy decides", why: "The agent acts on its own within its set limits, and every act is recorded." }
+};
+export const controlPill = (id, esc) => (Object.hasOwn(CONTROL, id) ? `<span class="ctl ctl-${id}" title="${esc(CONTROL[id].why)}">${esc(CONTROL[id].label)}</span>` : "");
+export const controlLegendHtml = (esc) => `<details class="ctlkey"><summary>What the control words mean</summary><ul class="list">${Object.values(CONTROL).map((c) => `<li><b>${esc(c.label)}</b> <span class="meta">${esc(c.why)}</span></li>`).join("")}</ul>
+  <p class="meta">The word shown is the mode as set. A hard limit can still turn an act into a proposal; nothing turns a proposal into an act.</p></details>`;
+
 // the menu item an object's page belongs under; Records when nothing else fits
 const NAV = { console: ["Alert"], work: ["Proposal", "WorkOrder", "Issue", "Procedure", "Execution", "Decision", "Draft", "Permit"], plant: ["Asset", "Sensor", "Structure", "Position", "Valve", "Line", "Zone", "Part", "MachinePlacement", "SamplePoint", "PlantModel", "Board"],
   projects: ["Project", "ProjectSnapshot"], agents: ["AgentRun", "AgentSpec", "AgentRelease", "LearnedEval", "RootCause"], ask: ["Answer", "Channel", "Message"] };

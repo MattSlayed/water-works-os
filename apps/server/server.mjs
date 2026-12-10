@@ -12,6 +12,7 @@ import { SETTINGS, adaptFor } from "../../src/agent-release.mjs";
 import { jobBrief, correctionsFor, pastJobs, noteScopeText, roleOf } from "../../src/brief.mjs";
 import { runEvals } from "../../src/evals.mjs";
 import { rank, CLEARANCES } from "@novatek/core/ontology.mjs";
+import { controlMode } from "@novatek/core/registry.mjs";
 import { aboutIds, applyOp, freeSpot, neededLevel } from "../../src/boards.mjs";
 import { assess, ASSESS_KINDS } from "../../src/assess.mjs";
 import { llmEnabled } from "@novatek/core/llm.mjs";
@@ -457,6 +458,9 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     return r.handler({ sys, viewer: v, params: m.slice(1).map(decodeURIComponent), url, body: () => body(req) });
   };
 
+  // each of an agent's actions as one control word, by the dial as set (the words never change what is set)
+  const controlsOf = (s) => Object.fromEntries(s.tools.map((t) => [t, controlMode(t, s.autonomy[t], specFor(ont, s.name))]));
+
   const routes = [
     ["GET", /^\/api\/region$/, (v, m, url) => regionPayload(sys, v, { clipLine: clipLineFor(v), trails: (url.searchParams.get("trails") || "").split(",").filter(Boolean), live })],
     ["GET", /^\/api\/region\/since$/, (v) => sinceYouLeft(sys, v, seenOf(v))],
@@ -745,7 +749,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       const props = ont.list("Proposal", (p) => p.actorId === s.name && !p.seeded); // seeded history is evidence, not a track record
       const decided = props.filter((p) => p.state !== "open");
       // runs counted as /api/runs lists them, through the viewer's view (fix wave 2, U2)
-      return { ...s, adjustable: Object.hasOwn(SETTINGS, s.name), scope: RUN_SCOPE[s.name] ?? null, runs: runtime.runs().filter((r) => r.agent === s.name && view.get(r.id) && !r.preview).length, proposals: props.length, acceptance: decided.length ? Math.round((decided.filter((p) => p.state === "approved").length / decided.length) * 100) : null };
+      return { ...s, control: controlsOf(s), adjustable: Object.hasOwn(SETTINGS, s.name), scope: RUN_SCOPE[s.name] ?? null, runs: runtime.runs().filter((r) => r.agent === s.name && view.get(r.id) && !r.preview).length, proposals: props.length, acceptance: decided.length ? Math.round((decided.filter((p) => p.state === "approved").length / decided.length) * 100) : null };
     }); }],
     // what the floor is telling an agent's adapters: engineer and above, roles only (adaptive fleet)
     ["GET", /^\/api\/agents\/([^/]+)\/adapt$/, (v, m) => {
@@ -833,7 +837,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       if (!runtime.spec(name)) throw new HttpError(404, "unknown agent");
       if (rank(v.clearance) < rank("engineer")) throw new HttpError(403, "engineer clearance needed to change the autonomy dial");
       const b = await body(req);
-      try { const s = runtime.setAutonomy(name, b.action, b.level); audit.append({ actor: v.id, actorKind: "person", signedIn: v.signedIn ?? null, action: "set_autonomy", ref: name, detail: `${b.action}=${b.level}` }); return s; } catch (e) { throw new HttpError(400, e.message); }
+      try { const s = runtime.setAutonomy(name, b.action, b.level); audit.append({ actor: v.id, actorKind: "person", signedIn: v.signedIn ?? null, action: "set_autonomy", ref: name, detail: `${b.action}=${b.level}` }); return { ...s, control: controlsOf(s) }; } catch (e) { throw new HttpError(400, e.message); }
     }],
     ["GET", /^\/api\/runs$/, (v) => { const view = ont.view(v); return runtime.runs().filter((r) => view.get(r.id)).slice(-100).reverse(); }],
     ["GET", /^\/api\/runs\/([^/]+)$/, (v, m) => { const id = decodeURIComponent(m[1]); if (!ont.view(v).get(id) || !runtime.getRun(id)) throw new HttpError(404, "not found"); return runtime.getRun(id); }],

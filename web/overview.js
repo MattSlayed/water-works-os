@@ -1,5 +1,6 @@
 // The executive overview's tiles (#/overview): pure render helpers like render.js, so node --test can load them. The
 // page passes esc; app.js wires the period, the twin and the assistant. A band is always a word, never colour alone.
+import { controlPill, controlLegendHtml } from "./render.js";
 export const BAND_WORD = { on: "On target", slight: "Slight deviation", out: "Out of spec" };
 const BAND_PILL = { on: "met", slight: "watch", out: "alarm" };
 const SEV_DOT = { critical: "red", high: "red", medium: "amber", low: "green" };
@@ -32,7 +33,7 @@ export const chainHtml = (chain, esc) => `<div class="train">${chain.map((s) => 
 
 export function recsHtml(r, esc) {
   const c = r.counts, items = r.items.map((x) => `<li><div class="row"><span><span class="dot ${SEV_DOT[x.severity] || ""}" aria-hidden="true"></span><a href="${esc(x.href)}">${x.tag ? `${esc(x.tag)} · ` : ""}${esc(x.title)}</a></span><span class="pill ${x.severity === "critical" ? "high" : esc(x.severity)}">${esc(x.severity)}</span></div>
-    <div class="meta">${x.kind === "proposal" ? "Proposal" : "Alert"} · ${esc(x.line)}${x.at ? ` · ${when(x.at)}` : ""}</div>${x.tag ? `<div class="meta">${x.consequence ? esc(`Consequence ${x.consequence.label} · ${x.consequence.supply} · ${x.consequence.storageHours} h storage`) : "Consequence: not enough data"}</div>` : ""}${x.timeToLimit ? `<div class="meta">${esc(`${x.timeToLimit.hours < 1 ? "Under 1 h" : `About ${x.timeToLimit.hours} h`} to the ${x.timeToLimit.name} limit (${x.timeToLimit.limit} ${x.timeToLimit.unit}): an estimate, a straight line over the last ${x.timeToLimit.windowH} h`)}</div>` : ""}</li>`).join("");
+    <div class="meta">${x.kind === "proposal" ? "Proposal" : "Alert"} · ${esc(x.line)}${x.at ? ` · ${when(x.at)}` : ""} · ${controlPill(x.kind === "proposal" ? "approves" : "decides", esc)}</div>${x.tag ? `<div class="meta">${x.consequence ? esc(`Consequence ${x.consequence.label} · ${x.consequence.supply} · ${x.consequence.storageHours} h storage`) : "Consequence: not enough data"}</div>` : ""}${x.timeToLimit ? `<div class="meta">${esc(`${x.timeToLimit.hours < 1 ? "Under 1 h" : `About ${x.timeToLimit.hours} h`} to the ${x.timeToLimit.name} limit (${x.timeToLimit.limit} ${x.timeToLimit.unit}): an estimate, a straight line over the last ${x.timeToLimit.windowH} h`)}</div>` : ""}</li>`).join("");
   return `<div class="row"><h2>Recommendations</h2><a href="#/proposals">Review all</a></div><p class="meta">${plural(c.proposals, "proposal")} · ${plural(c.alerts, "alert")} · ${c.mine} for you to decide</p>
-    <ul class="list">${items || `<li class="empty">Nothing needs a decision.</li>`}</ul>`;
+    <ul class="list">${items || `<li class="empty">Nothing needs a decision.</li>`}</ul>${controlLegendHtml(esc)}`;
 }

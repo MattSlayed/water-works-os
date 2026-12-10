@@ -7,6 +7,15 @@ export const LEVELS = ["read", "draft", "notify", "propose", "act"];
 export const def = (needs, ceiling, required, apply, minClearance = "technician") => ({ needs, ceiling, required, apply, minClearance });
 const lv = (l) => LEVELS.indexOf(l);
 
+// Who decides, in three words, by the engine's own rule (actions.mjs: min of dial, ceiling and, if assisted, propose).
+// An action missing from spec.tools, or a null spec, counts as enabled. A run-time hard limit can still lower an act to a proposal.
+export function controlMode(action, level, spec) {
+  const a = ACTIONS[action], tool = spec && (spec.tools || []).find((t) => t.action === action);
+  if (!a || a.ceiling === "human" || (tool && !tool.enabled) || (spec && spec.mode === "shadow")) return "decides";
+  const eff = Math.min(lv(level || "propose"), lv(a.ceiling), spec && spec.mode === "assisted" ? lv("propose") : Infinity);
+  return eff >= lv(a.needs) ? "policy" : eff >= lv("propose") ? "approves" : "decides";
+}
+
 // IT's connector catalogue (agents design §7): may this role use this connector operation, at this level?
 // locked: the line needs an IT sign-off for the role and does not have one yet.
 export const connectorId = (kind) => `CON-${String(kind).replace(".", "-")}`;
