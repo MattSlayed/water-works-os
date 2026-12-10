@@ -132,8 +132,19 @@ test("past the historian's end, no recommendation shows a time to limit", () => 
   for (const i of items) assert.equal(i.timeToLimit, null, i.id);
 });
 
-test("a hidden asset gives no consequence: the assessment reads the viewer's view only", async () => {
-  const tech = sys.ont.list("Person", (p) => p.clearance === "technician").sort((a, b) => a.id.localeCompare(b.id))[0];
-  const o = (await get("/api/overview", tech.id)).json;
-  for (const i of o.recommendations.items) if (i.consequence) assert.ok(sys.ont.view(asViewer(tech.id)).get(i.id), i.id);
+test("a recommendation whose consequence inputs the viewer cannot see reads null, never a number built from hidden data", async () => {
+  const s2 = createSystem({ seed: 7 }), srv2 = createServer(s2);
+  await new Promise((r) => srv2.listen(0, r));
+  const b2 = `http://127.0.0.1:${srv2.address().port}`, items = async (as) => (await (await fetch(`${b2}/api/overview`, { headers: { "x-acting-user": as } })).json()).recommendations.items;
+  try {
+    const tech = s2.ont.list("Person", (p) => p.clearance === "technician").sort((a, b) => a.id.localeCompare(b.id))[0].id;
+    const seen = (await items(tech)).filter((i) => i.tag), before = await items("P-001");
+    assert.ok(seen.length && seen.every((i) => i.consequence), "while the outgoing flow is visible the technician gets a consequence too");
+    s2.ont.get("SEN-OUT-flow").minClearance = "manager"; // the works' outgoing flow is an input of every consequence
+    const low = (await items(tech)).filter((i) => i.tag), mgr = await items("P-001");
+    assert.deepEqual(low.map((i) => i.id), seen.map((i) => i.id), "the same items are still visible to the technician");
+    for (const i of low) assert.equal(i.consequence, null, `${i.id}: no number from a hidden input`);
+    for (const i of low) assert.ok(mgr.find((m) => m.id === i.id)?.consequence, `${i.id}: the manager still gets one`);
+    assert.deepEqual(mgr.map((i) => i.consequence), before.map((i) => i.consequence), "hiding it from the technician changes nothing for the manager");
+  } finally { srv2.close(); }
 });

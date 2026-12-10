@@ -973,6 +973,9 @@ test("overview.js: a gauge speaks a full sentence, a band is a word, a missing v
     consequence: { label: "high", supply: "one standby unit", storageHours: 5.3 }, timeToLimit: { name: "DE bearing temperature", unit: "°C", limit: 85, hours: 142, windowH: 24, estimate: true } },
     { kind: "proposal", id: "PRP-7", href: "#/proposals", severity: "medium", tag: null, title: "Raise alert", line: "Proposed by Asset Watch.", at: null, consequence: null, timeToLimit: null }], counts: { proposals: 1, alerts: 1, mine: 0 } }, escT);
   for (const s of ["Consequence high · one standby unit · 5.3 h storage", "About 142 h to the DE bearing temperature limit (85 °C): an estimate, a straight line over the last 24 h"]) assert.ok(rich.includes(s), s);
+  const soon = recsHtml({ items: [{ kind: "alert", id: "ALT-2", href: "#/object/ALT-2", severity: "high", tag: "HLP-B", title: "x", line: "Open alert", at: null, consequence: null,
+    timeToLimit: { name: "DE bearing temperature", unit: "°C", limit: 85, hours: 0, windowH: 24, estimate: true } }], counts: { proposals: 0, alerts: 1, mine: 0 } }, escT);
+  assert.ok(soon.includes("Under 1 h to the DE bearing temperature limit (85 °C): an estimate") && !soon.includes("About 0 h"), "under an hour is never 'About 0 h'");
   assert.equal(rich.split("Consequence").length, 2, "an item with no tag shows no consequence line");
   assert.match(recsHtml({ items: [], counts: { proposals: 0, alerts: 0, mine: 0 } }, escT), /Nothing needs a decision/);
   assert.ok(![tile, none, chain, recs].some((h) => h.includes("<table")), "no table anywhere");
