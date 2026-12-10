@@ -54,6 +54,7 @@ import { servedPack, packControls, draftView, contextResources, getContextTool }
 import { ROUTES, SCHEDULES, MODULES, PROFILES } from "@novatek/core";
 import { overview, PERIODS } from "../../src/overview.mjs";
 import { healthOf, worstReading, topAlert, nextDue, faultParts, alertOrder } from "../../src/asset-health.mjs";
+import { classSummary } from "../../src/asset-classes.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const WEB = path.resolve(here, "..", "..", "web");
@@ -707,6 +708,14 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     ["GET", /^\/api\/objects$/, (v, m, url) => { const view = ont.view(v); const q = url.searchParams.get("q"); const type = url.searchParams.get("type"); return (q ? view.search(q, 50, type ? [type] : null) : view.list(type || null)).filter((o) => !type || o.type === type).slice(0, 500).map(shown); }],
     ["GET", /^\/api\/objects\/([^/]+)$/, (v, m) => objectPayload(v, decodeURIComponent(m[1]))],
     ["GET", /^\/api\/schema$/, (v) => { const view = ont.view(v); const types = {}; for (const o of view.list()) types[o.type] = (types[o.type] || 0) + 1; return { types }; }],
+    // the Assets page: every class the viewer can see, from the facts of each visible asset (Task 4)
+    ["GET", /^\/api\/assets\/classes$/, (v, m, url) => {
+      const raw = url.searchParams.get("days") ?? "365", days = Number(raw);
+      if (!["30", "90", "365"].includes(raw)) throw new HttpError(400, "days is 30, 90 or 365");
+      const view = ont.view(v), assets = view.list("Asset"), facts = assets.map((a) => [a, factsOf(view, a)]), ids = new Set(assets.map((a) => a.id));
+      return { at: tel.now(), days, classes: classSummary({ assets, alerts: view.list("Alert", (x) => ids.has(x.assetId)), workOrders: facts.flatMap(([, f]) => f.workOrders),
+        health: Object.fromEntries(facts.map(([a, f]) => [a.id, f.health])), today: tel.now().slice(0, 10), days }) };
+    }],
     ["GET", /^\/api\/assets\/([^/]+)\/model$/, (v, m) => {
       const view = ont.view(v);
       const a = view.get(decodeURIComponent(m[1]));

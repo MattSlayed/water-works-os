@@ -10,7 +10,7 @@ import { runTree, runTreeHtml } from "/runs.js";
 import { fileToUpload, capturedHtml } from "/capture.js";
 import { dreamReportHtml, rollupHtml } from "/dream.js";
 import { kpiHtml, chainHtml, recsHtml } from "/overview.js";
-import { tileHtml, limitSpark, dueText, workHtml, pinsHtml, healthHtml } from "/asset-views.js";
+import { tileHtml, limitSpark, dueText, workHtml, pinsHtml, healthHtml, classHtml } from "/asset-views.js";
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 // a citation reads by its label, its id kept for tracing (Phase C review 1)
@@ -653,10 +653,9 @@ const views = {
     await state.regionRefresh?.();
   },
   async assets() {
-    const assets = await api("/api/objects?type=Asset");
-    const rows = assets.sort((a, b) => String(a.positionTag).localeCompare(String(b.positionTag))).map((a) => `<tr><td><a href="#/asset/${encodeURIComponent(a.id)}"><b>${esc(a.positionTag || a.name)}</b></a></td><td>${esc(a.name)}</td><td>${esc(a.assetClass)}</td><td>${pill(a.state)}</td><td>${a.hero ? pill("3D model", "agent") : ""}</td><td class="meta">${esc(a.zoneId)}</td></tr>`).join("");
+    const { classes } = await api("/api/assets/classes");
     view.innerHTML = `<h2>every machine, ontologised</h2><h1>Assets and twin</h1><p class="sub">Hero assets open in the Asset Workbench with a 3D breakdown and the Technician Copilot.</p>
-      <section class="panel"><div class="tscroll"><table><thead><tr><th>Tag</th><th>Name</th><th>Class</th><th>State</th><th>Model</th><th>Zone</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
+      ${classes.map((c) => classHtml(c, esc)).join("") || `<p class="empty">No assets you can see.</p>`}`;
   },
 
   async plant(id) {

@@ -58,3 +58,22 @@ export function healthHtml(h, esc) {
   const pts = (n) => `${n} point${n === 1 ? "" : "s"}`;
   return `<span class="pill ${esc(h.band)}">Health ${esc(h.score)} · <b>${esc(h.band)}</b></span> <span class="meta">derived</span><details class="how"><summary>How this is worked out</summary><p class="meta">${esc(h.formula)}</p><ul class="list">${(h.deductions || []).map((d) => `<li>${esc(d.why)} (${pts(d.points)})</li>`).join("")}</ul>${h.weight === 1.5 ? `<p class="meta">Deductions count 1.5 times on a criticality A asset.</p>` : ""}</details>`;
 }
+
+// One panel per asset class on the Assets page: counts in words, the two cycle times with their basis, what is due, and a row per asset.
+export function classHtml(c, esc) {
+  const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`, pill = (text, cls) => `<span class="pill ${esc(String(cls).toLowerCase().replace(/[^a-z0-9]+/g, "-"))}">${esc(text)}</span>`;
+  const words = (o, say = (k) => k) => Object.entries(o).filter(([, n]) => n).map(([k, n]) => `${n} ${say(k)}`);
+  const crit = words(c.criticality, (k) => k).map((x) => x.split(" ").reverse().join(" ")).join(" · "); // "A 8 · B 3"
+  const al = words(c.alerts), wo = words(c.workOrders, (k) => k.replace("_", " "));
+  const a2w = c.cycle.alertToWorkOrder, w2c = c.cycle.workOrderToClosed, sv = c.service;
+  const time = (m, unit, n, fromPlanned = 0) => m == null ? "no data" : `median ${plural(m, unit)}<span class="meta"> · ${fromPlanned ? (fromPlanned === n ? `${n} timed from the planned date` : `${n} timed, ${fromPlanned} from the planned date`) : `${n} timed`}</span>`;
+  const rows = c.rows.map((r) => `<tr><td><a href="#/asset/${encodeURIComponent(r.id)}"><b>${esc(r.tag)}</b></a></td><td>${esc(r.name)}</td><td>${pill(r.state, r.state)}</td><td>${esc(r.criticality ?? "")}</td>`
+    + `<td>${r.health ? pill(`Health ${r.health.score} · ${r.health.band}`, r.health.band) : `<span class="meta">Health: no data</span>`}</td><td>${r.lastService ? esc(r.lastService) : `<span class="meta">none on record</span>`}</td>`
+    + `<td>${r.next?.overdue ? pill(dueText(r.next), "poor") : esc(dueText(r.next))}</td><td>${r.hero ? pill("3D model", "agent") : ""}</td></tr>`).join("");
+  return `<section class="panel classview"><h3>${esc(c.assetClass)} <span class="meta">${plural(c.total, "asset")}</span><span class="meta">criticality ${esc(crit || "not set")}</span></h3>`
+    + `<ul class="facts"><li>Alerts: ${al.length ? esc(al.join(" · ")) : "no open alerts"}</li><li>Work orders: ${wo.length ? esc(wo.join(" · ")) : "no open work orders"}</li>`
+    + `<li>Alert to work order: ${time(a2w.medianHours, "hour", a2w.n)}</li>`
+    + `<li>Work order to closed: ${time(w2c.medianDays, "day", w2c.n, w2c.fromPlanned)}</li>`
+    + `<li>Service: ${sv.due} due within ${sv.dueWithinDays} days · ${sv.overdue} overdue</li></ul>`
+    + `<div class="tscroll"><table><thead><tr><th>Tag</th><th>Name</th><th>State</th><th>Criticality</th><th>Health</th><th>Last service</th><th>Next due</th><th>Model</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
+}

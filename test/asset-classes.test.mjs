@@ -1,0 +1,85 @@
+// The class view (src/asset-classes.mjs, GET /api/assets/classes): per asset class, alerts by severity, work-order states,
+// cycle times, service due and health, through the viewer's clearance-pruned view.
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { createSystem } from "../src/system.mjs";
+import { createServer } from "@novatek/server/server.mjs";
+import { classSummary } from "../src/asset-classes.mjs";
+
+const boot = async () => {
+  const sys = createSystem({ seed: 7 });
+  const srv = createServer(sys);
+  await new Promise((r) => srv.listen(0, r));
+  const base = `http://127.0.0.1:${srv.address().port}`;
+  const call = async (method, path, as, body) => {
+    const res = await fetch(base + path, { method, headers: { ...(as ? { "x-acting-user": as } : {}), ...(body ? { "content-type": "application/json" } : {}) }, body: body && JSON.stringify(body) });
+    return { status: res.status, json: await res.json().catch(() => null) };
+  };
+  return { sys, get: (path, as = "P-001") => call("GET", path, as), post: (path, body, as = "P-001") => call("POST", path, as, body), close: () => srv.close() };
+};
+let shared;
+before(async () => { shared = await boot(); });
+after(() => shared.close());
+const get = (path, as) => shared.get(path, as);
+
+test("classSummary: severity and state counts, cycle times from requested or planned, service due and overdue", () => {
+  const a = (id, c, crit) => ({ id, assetClass: c, positionTag: id, name: id, state: "running", criticality: crit, hero: false });
+  const wo = (id, assetId, o) => ({ id, assetId, kind: "PM", state: "closed", ...o });
+  const out = classSummary({
+    assets: [a("A1", "Zed", "A"), a("A2", "Zed", "B"), a("A3", "Alpha", "C")],
+    alerts: [{ id: "AL1", assetId: "A1", severity: "high", state: "active", at: "2026-10-01T00:00:00Z" }, { id: "AL2", assetId: "A1", severity: "high", state: "resolved", at: "2026-10-01T00:00:00Z" }, { id: "AL3", assetId: "A3", severity: "low", state: "active" }],
+    workOrders: [
+      wo("W1", "A1", { planned: "2026-10-01", closed: "2026-10-04" }), wo("W2", "A1", { planned: "2026-10-01", closed: "2026-10-02" }),
+      wo("W3", "A2", { requested: "2026-09-30T00:00:00Z", closed: "2026-10-02" }),
+      wo("W4", "A2", { closed: "2025-01-01", planned: "2025-01-01" }), // before the window
+      wo("W5", "A1", { state: "open", planned: "2026-10-20", title: "Inspect" }), wo("W6", "A2", { state: "open", planned: "2026-10-10" }), wo("W7", "A2", { state: "requested", kind: "CM", requested: "2026-10-02T00:00:00Z", source: "AL1" })
+    ],
+    health: { A1: { score: 63, band: "fair", deductions: [] }, A2: null }, today: "2026-10-14", days: 365
+  });
+  assert.deepEqual(out.map((c) => c.assetClass), ["Alpha", "Zed"]);
+  const z = out[1];
+  assert.equal(z.total, 2); assert.deepEqual(z.criticality, { A: 1, B: 1, C: 0 });
+  assert.deepEqual(z.alerts, { critical: 0, high: 1, medium: 0, low: 0 });
+  assert.deepEqual(z.workOrders, { requested: 1, open: 2, scheduled: 0, in_progress: 0 });
+  assert.deepEqual(z.cycle.workOrderToClosed, { medianDays: 2, n: 3, fromPlanned: 2 }); // 3 and 1 days from planned, 2 from requested; W4 closed before the window
+  assert.deepEqual(z.cycle.alertToWorkOrder, { medianHours: 24, n: 1 }); // AL1 at 1 Oct, W7 requested 2 Oct
+  assert.deepEqual(z.service, { due: 1, overdue: 1, dueWithinDays: 14 });
+  assert.deepEqual(z.rows.find((r) => r.id === "A1"), { id: "A1", tag: "A1", name: "A1", state: "running", criticality: "A", hero: false, health: { score: 63, band: "fair" }, lastService: "2026-10-04", next: { id: "W5", title: "Inspect", planned: "2026-10-20", days: 6, overdue: false } });
+  assert.equal(z.rows.find((r) => r.id === "A2").health, null);
+  assert.equal(out[0].cycle.workOrderToClosed.medianDays, null);
+  // a shorter window drops what closed before it
+  assert.equal(classSummary({ assets: [a("A2", "Zed", "B")], alerts: [], workOrders: [wo("W4", "A2", { closed: "2026-06-01", planned: "2026-05-30" })], health: {}, today: "2026-10-14", days: 90 })[0].cycle.workOrderToClosed.n, 0);
+});
+
+test("seed 7, the works manager, a year: the pump class", async () => {
+  const r = (await get("/api/assets/classes")).json, c = r.classes.find((x) => x.assetClass === "Horizontal split-case pump");
+  assert.equal(r.days, 365); assert.equal(c.total, 11); assert.deepEqual(c.criticality, { A: 8, B: 3, C: 0 });
+  assert.deepEqual(c.alerts, { critical: 0, high: 0, medium: 0, low: 0 });
+  assert.deepEqual(c.cycle, { alertToWorkOrder: { medianHours: null, n: 0 }, workOrderToClosed: { medianDays: 3, n: 24, fromPlanned: 24 } });
+  assert.deepEqual(c.service, { due: 1, overdue: 0, dueWithinDays: 14 });
+  const hlpB = c.rows.find((x) => x.tag === "HLP-B");
+  assert.deepEqual(hlpB.health, { score: 63, band: "fair" }); assert.equal(hlpB.lastService, null); assert.equal(hlpB.next.days, 6);
+  const dosing = r.classes.find((x) => x.assetClass === "Diaphragm dosing pump");
+  assert.equal(dosing.workOrders.in_progress, 1); assert.equal(dosing.cycle.workOrderToClosed.medianDays, 6);
+  assert.equal(r.classes.find((x) => x.assetClass === "Clarifier scraper drive").rows.find((x) => x.tag === "CL-3").lastService, "2026-08-10");
+});
+
+test("a raised alert counts in its class; hidden classes never appear", async () => {
+  const t = await boot();
+  try {
+    const raised = await t.post("/api/actions/raise_alert", { params: { targetId: "AST-85704", title: "HLP-B vibration high", severity: "high" } });
+    assert.equal(raised.status, 200, JSON.stringify(raised.json));
+    const pumps = (await t.get("/api/assets/classes")).json.classes.find((x) => x.assetClass === "Horizontal split-case pump");
+    assert.equal(pumps.alerts.high, 1);
+    const hidden = (await t.get("/api/assets/classes", "P-028")).json, names = hidden.classes.map((x) => x.assetClass);
+    assert.ok(!names.includes("Chlorinator") && !names.includes("Diesel generator"), names.join());
+    const visible = (await t.get("/api/objects?type=Asset", "P-028")).json.map((x) => x.id);
+    for (const c of hidden.classes) for (const row of c.rows) assert.ok(visible.includes(row.id), row.id);
+  } finally { t.close(); }
+});
+
+test("the route: 400 for a bad window, 401 with no acting person", async () => {
+  for (const d of ["7", "abc", "-1", ""]) assert.equal((await get(`/api/assets/classes?days=${d}`)).status, 400, d);
+  for (const d of [30, 90, 365]) assert.equal((await get(`/api/assets/classes?days=${d}`)).json.days, d);
+  assert.equal((await get("/api/assets/classes", null)).status, 401);
+});

@@ -57,3 +57,22 @@ test("the asset page wires the tiles, the work orders, the pins, the fault tint 
   const twin = fs.readFileSync("web/twin.js", "utf8");
   assert.ok(twin.includes("FAULT = 0xf87171") && twin.includes("highlight(ids, { fault } = {})"));
 });
+test("classHtml: counts in words, cycle times with their basis, service badges", async () => {
+  const { classHtml } = await import("../web/asset-views.js");
+  const c = { assetClass: "Horizontal split-case pump", total: 11, criticality: { A: 8, B: 3, C: 0 }, alerts: { critical: 0, high: 1, medium: 0, low: 0 }, workOrders: { requested: 0, open: 1, scheduled: 0, in_progress: 0 },
+    cycle: { alertToWorkOrder: { medianHours: null, n: 0 }, workOrderToClosed: { medianDays: 3, n: 24, fromPlanned: 24 } }, service: { due: 1, overdue: 0, dueWithinDays: 14 },
+    rows: [{ id: "AST-85704", tag: "HLP-B", name: "Horizontal pump B", state: "running", criticality: "A", hero: true, health: { score: 63, band: "fair" }, lastService: null, next: { id: "WO-26043", planned: "2026-10-20", days: 6, overdue: false } },
+      { id: "AST-1", tag: "X<1>", name: "n", state: "idle", criticality: "B", hero: false, health: null, lastService: "2026-08-10", next: null }] };
+  const h = classHtml(c, esc);
+  for (const x of ["11 assets", "criticality A 8 · B 3", "Work order to closed: median 3 days", "24 timed from the planned date", "Alert to work order: no data", "1 due within 14 days · 0 overdue", "Due in 6 days",
+    'href="#/asset/AST-85704"', "Health 63 · fair", "none on record", "1 high", "1 open", "3D model", "Health: no data", "2026-08-10", "No planned job booked", "X&lt;1&gt;"]) assert.ok(h.includes(x), x);
+  assert.ok(h.includes('class="tscroll"') && !h.includes("X<1>"));
+  const solo = classHtml({ ...c, total: 1, alerts: { critical: 0, high: 0, medium: 0, low: 0 }, workOrders: { requested: 0, open: 0, scheduled: 0, in_progress: 0 }, cycle: { alertToWorkOrder: { medianHours: 36, n: 2 }, workOrderToClosed: { medianDays: 1, n: 1, fromPlanned: 0 } }, rows: [] }, esc);
+  for (const x of ["1 asset<", "no open alerts", "no open work orders", "median 1 day<", "Alert to work order: median 36 hours<"]) assert.ok(solo.includes(x), x);
+});
+test("the Assets page renders the class view in place of the bare table", () => {
+  const app = fs.readFileSync("web/app.js", "utf8"), page = app.slice(app.indexOf("  async assets()"), app.indexOf("  async plant(id)"));
+  for (const x of ["/api/assets/classes", "classHtml(", "<h1>Assets and twin</h1>", 'class="sub"']) assert.ok(page.includes(x), x);
+  assert.ok(app.includes("classHtml") && /import \{[^}]*classHtml[^}]*\} from "\/asset-views.js"/.test(app));
+  assert.match(fs.readFileSync("web/styles.css", "utf8"), /\.classview/);
+});
