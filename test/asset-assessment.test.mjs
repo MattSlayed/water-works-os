@@ -1,0 +1,89 @@
+// The initial assessment on the asset page (src/asset-assessment.mjs, GET /api/assets/:id/assessment): deterministic text from
+// the records the viewer can see; Claude may reword it only with a key and spend left. No test reaches a real model.
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { createSystem } from "../src/system.mjs";
+import { createServer } from "@novatek/server/server.mjs";
+import { ASSESS_NOTICE, ASSESS_SYSTEM, trendOf, assessmentOf, phraseAssessment } from "../src/asset-assessment.mjs";
+
+for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WWOS_LLM", "WWOS_LLM_PROVIDER"]) delete process.env[k];
+
+const boot = async () => {
+  const sys = createSystem({ seed: 7 });
+  const srv = createServer(sys);
+  await new Promise((r) => srv.listen(0, r));
+  const base = `http://127.0.0.1:${srv.address().port}`;
+  const get = async (path, as = "P-001") => {
+    const res = await fetch(base + path, { headers: as ? { "x-acting-user": as } : {} });
+    return { status: res.status, json: await res.json().catch(() => null) };
+  };
+  return { sys, get, close: () => srv.close() };
+};
+let shared;
+before(async () => { shared = await boot(); });
+after(() => shared.close());
+const get = (path, as) => shared.get(path, as);
+
+const SEED = [
+  { heading: "Health", lines: ["Health 63, fair (derived from the records you can see).", "DE vibration is past its alarm limit: 25 points.", "Deductions count 1.5 times on a criticality A asset."], cites: ["SEN-HLP-B-vib_de"] },
+  { heading: "Readings", lines: ["Worst reading: DE vibration 5.89 mm/s, past its alarm limit of 4.50 mm/s.", "Up 1.48 mm/s over the last 24 h."], cites: ["SEN-HLP-B-vib_de"] },
+  { heading: "Alerts and findings", lines: ["No open alert or finding."], cites: [] },
+  { heading: "Planned work", lines: ["Next: WO-26043, HLP-B: 6-monthly inspection and overhaul, due in 6 days (2026-10-20)."], cites: ["WO-26043"] },
+  { heading: "Time to limit", lines: ["DE bearing temperature: about 142 h to its 85.0 °C limit. An estimate from a straight line over the last 24 h."], cites: ["SEN-HLP-B-temp_de"] }];
+
+test("the seed's HLP-B: five headings from its records, cited", async () => {
+  const r = (await get("/api/assets/AST-85704/assessment")).json;
+  assert.equal(r.notice, ASSESS_NOTICE); assert.equal(r.model, false); assert.equal(r.text, null);
+  assert.deepEqual(r.sections, SEED);
+  assert.deepEqual(r.citations, [{ id: "SEN-HLP-B-vib_de", label: "DE vibration" }, { id: "WO-26043", label: "HLP-B: 6-monthly inspection and overhaul" }, { id: "SEN-HLP-B-temp_de", label: "DE bearing temperature" }]);
+  assert.deepEqual((await get("/api/assets/AST-85704/assessment", "P-028")).json.sections, r.sections);
+  const gen = (await get(`/api/assets/${shared.sys.ont.list("Asset", (a) => a.positionTag === "GEN-1")[0].id}/assessment`)).json.sections.map((s) => s.lines[0]);
+  assert.deepEqual(gen, ["Health: no data.", "No reading with an alarm limit to compare.", "No open alert or finding.", "No planned job booked.", "No reading is trending toward its limit within a week."]);
+  assert.equal((await get("/api/assets/NOPE/assessment")).status, 404);
+  assert.equal((await get("/api/assets/AST-85704/assessment", null)).status, 401);
+});
+
+test("a manager-only alert reaches the manager's assessment and no one else's", async () => {
+  const t = await boot();
+  try {
+    t.sys.ont.upsert({ id: "ALT-T1", type: "Alert", assetId: "AST-85704", targetId: "AST-85704", zoneId: "Z07", minClearance: "manager",
+      audience: null, title: "Manager-only alert", severity: "critical", evidence: [], score: null, state: "active", at: t.sys.tel.now() });
+    const mgr = (await t.get("/api/assets/AST-85704/assessment", "P-001")).json.sections;
+    assert.equal(mgr[0].lines[0], "Health 3, poor (derived from the records you can see).");
+    assert.deepEqual(mgr[2], { heading: "Alerts and findings", lines: ["Alert (critical): Manager-only alert."], cites: ["ALT-T1"] });
+    assert.deepEqual((await t.get("/api/assets/AST-85704/assessment", "P-028")).json.sections, SEED);
+  } finally { t.close(); }
+});
+
+test("assessmentOf: not rated, a finding, an overdue job, a low limit, no trend", () => {
+  const s = (o) => ({ id: "S", name: "Level", unit: "m", value: 3, alarmHi: null, alarmLo: 2, ...o });
+  const r = assessmentOf({ asset: { state: "isolated", criticality: "B" }, sensors: [s()], health: null, alerts: [],
+    findings: [{ id: "F1", partId: "PT1", text: "Seal weeps", verified: false }, { id: "F2", text: "Old", verified: false, state: "withdrawn" }, { id: "F3", text: "Done", verified: true }],
+    partsById: { PT1: { name: "Seal" } }, next: { id: "W1", title: "Overhaul", planned: "2026-10-10", days: -4, overdue: true }, trend: null, limit: null,
+    workOrders: [{ id: "W1", state: "open", planned: "2026-10-10" }], today: "2026-10-14" });
+  assert.deepEqual(r.sections.map((x) => x.heading), ["Health", "Readings", "Alerts and findings", "Planned work", "Time to limit"]);
+  assert.deepEqual(r.sections[0], { heading: "Health", lines: ["Health: not rated (isolated)."], cites: ["W1"] });
+  assert.deepEqual(r.sections[1].lines, ["Worst reading: Level 3.00 m, within its low alarm limit of 2.00 m.", "No readings in the last 24 h to show a trend."]);
+  assert.deepEqual(r.sections[2].lines, ["Open finding on Seal: Seal weeps."]);
+  assert.equal(r.sections[3].lines[0], "Next: W1, Overhaul, overdue by 4 days (planned 2026-10-10).");
+  const t = assessmentOf({ asset: {}, sensors: [], health: null, alerts: [], findings: [{ id: "F1", text: "Cracked.", verified: false }], partsById: {}, next: { id: "W", title: "T", planned: "2026-10-14", days: 0 },
+    trend: { delta: 0, word: "steady" }, limit: { sensorId: "S", name: "Temp", unit: "C", limit: 9, side: "high", hours: 0, windowH: 24 } });
+  assert.equal(t.sections[2].lines[0], "Open finding on this asset: Cracked.");
+  assert.equal(t.sections[3].lines[0], "Next: W, T, due today (2026-10-14).");
+  assert.match(t.sections[4].lines[0], /^Temp: under 1 h to its 9\.00 C limit\./);
+});
+
+test("trendOf and phraseAssessment", async () => {
+  assert.deepEqual(trendOf([{ v: 4.41 }, { v: 5.891 }], { alarmHi: 4.5 }), { delta: 1.481, word: "up" });
+  assert.deepEqual(trendOf([{ v: 70 }, { v: 70.5 }], { alarmHi: 85 }), { delta: 0.5, word: "steady" });
+  assert.deepEqual(trendOf([{ v: 5 }, { v: 3 }], { alarmLo: 2 }), { delta: -2, word: "down" });
+  assert.equal(trendOf([{ v: 1 }], { alarmHi: 2 }), null);
+  const seen = [], ask = async (x) => { seen.push(x); return " Phrased. "; };
+  assert.equal(await phraseAssessment({ sections: [] }, { ask, context: { a: 1 } }), "Phrased.");
+  assert.equal(seen[0].system, ASSESS_SYSTEM); assert.deepEqual(seen[0].context, { a: 1 });
+  assert.equal(await phraseAssessment({}, { ask: async () => null, context: {} }), null);
+  assert.equal(await phraseAssessment({}, { ask: async () => { throw new Error("x"); }, context: {} }), null);
+  const src = fs.readFileSync(new URL("../apps/server/server.mjs", import.meta.url), "utf8");
+  for (const x of ["llmEnabled() && sys.spend.allow()", "forClaude(ont, view)", 'kind: "claude"']) assert.ok(src.includes(x), x);
+});

@@ -196,3 +196,13 @@ test("figureBoxes, readingText and figureListHtml", async () => {
   for (const x of ['id="sensortiles"', 'id="alarmpill"', "tileHtml(x, [], esc)", "m.sensors.some(isAlarm)"]) assert.ok(page.includes(x) , x);
   assert.ok(draw.includes("#sensortiles") && draw.includes("#alarmpill"));
 });
+
+test("assessmentHtml: the notice, the headings, the citations, and who wrote it", async () => {
+  const { assessmentHtml } = await import("../web/asset-views.js");
+  const r = { notice: "N.", sections: [{ heading: "Health", lines: ["Health 63, fair (derived from the records you can see)."], cites: ["S1"] }], citations: [{ id: "S1", label: "DE vibration" }], text: null, model: false };
+  for (const x of ["Initial assessment", "N.", "<h3>Health</h3>", "from the records, not Claude", "DE vibration (S1)"]) assert.ok(assessmentHtml(r, esc).includes(x), x);
+  const m = assessmentHtml({ ...r, text: "Line one.\nLine two.", model: true }, esc);
+  for (const x of ["Line one.", "Line two.", "written by Claude from the records cited", "DE vibration (S1)"]) assert.ok(m.includes(x), x);
+  const app = fs.readFileSync(new URL("../web/app.js", import.meta.url), "utf8"), page = app.slice(app.indexOf("  async asset(arg)"), app.indexOf("  async work()"));
+  for (const x of ['id="assess"', "/assessment`", "assessmentHtml("]) assert.ok(page.includes(x), x);
+});

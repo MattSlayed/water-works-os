@@ -65,6 +65,21 @@ export function throughputOf({ proposals, alerts, workOrders, from, to }) {
     resolved: done.length, medianHours: hrs.length ? r1(hrs.length % 2 ? hrs[m] : (hrs[m - 1] + hrs[m]) / 2) : null, open };
 }
 
+// the soonest time to a limit over an asset's visible sensors, fitted over the last 24 h of the store's readings (null: none)
+export function soonestLimit({ view, tel, at }, id) {
+  if (!id || !view.get(id)) return null;
+  const from = iso(Date.parse(at) - 24 * HOUR);
+  let best = null;
+  for (const s of tel.sensorsFor(id)) {
+    if (!view.get(s.id) || (s.alarmHi == null && s.alarmLo == null)) continue;
+    const pts = tel.series(s.id, from, at);
+    if (!pts.length || Date.parse(at) - Date.parse(pts.at(-1).t) > HOUR) continue; // readings that stopped over an hour ago say nothing about now
+    const t = timeToLimit(pts, s);
+    if (t && (!best || t.hours < best.hours)) best = t;
+  }
+  return best;
+}
+
 export function overview({ c, view, tel, profile: P, period = "7d", sensors = [], consequences = {} }) {
   const at = tel.now(), { from, to } = windowOf(period, at), len = to - from, pFrom = from - len, vs = `previous ${lengthText(len)}`;
   const histStart = Date.parse(tel.start), days = len / DAY;
@@ -123,19 +138,7 @@ export function overview({ c, view, tel, profile: P, period = "7d", sensors = []
   const byName = (p) => (p.actorKind === "agent" ? p.actorId : view.get(p.actorId)?.name || "a person");
   // the consequence is the alert's own when Triage has ranked it, else the caller's (opaque here); the time to limit is the
   // soonest over the asset's visible sensors, fitted over the last 24 h of the store's readings
-  const soon = (id) => {
-    if (!id || !view.get(id)) return null;
-    const from = iso(Date.parse(at) - 24 * HOUR);
-    let best = null;
-    for (const s of tel.sensorsFor(id)) {
-      if (!view.get(s.id) || (s.alarmHi == null && s.alarmLo == null)) continue;
-      const pts = tel.series(s.id, from, at);
-      if (!pts.length || Date.parse(at) - Date.parse(pts.at(-1).t) > HOUR) continue; // readings that stopped over an hour ago say nothing about now
-      const t = timeToLimit(pts, s);
-      if (t && (!best || t.hours < best.hours)) best = t;
-    }
-    return best;
-  };
+  const soon = (id) => soonestLimit({ view, tel, at }, id);
   const extra = (x) => ({ consequence: x.consequence ?? (x.assetId && consequences[x.assetId]) ?? null, timeToLimit: soon(x.assetId) });
   const items = [
     ...[...c.proposals].sort((a, b) => String(b.created).localeCompare(String(a.created))).map((p) => ({

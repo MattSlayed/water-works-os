@@ -10,7 +10,7 @@ import { runTree, runTreeHtml } from "/runs.js";
 import { fileToUpload, capturedHtml } from "/capture.js";
 import { dreamReportHtml, rollupHtml } from "/dream.js";
 import { kpiHtml, chainHtml, recsHtml } from "/overview.js";
-import { tileHtml, limitSpark, dueText, workHtml, pinsHtml, healthHtml, classHtml, statusHtml, dueHtml, alertLine, profileHtml, placeHtml, HEALTH_TINT, lensSaid, tintWhy, figureBoxes, figureListHtml } from "/asset-views.js";
+import { tileHtml, limitSpark, dueText, workHtml, pinsHtml, healthHtml, classHtml, statusHtml, dueHtml, alertLine, profileHtml, placeHtml, HEALTH_TINT, lensSaid, tintWhy, figureBoxes, figureListHtml, assessmentHtml } from "/asset-views.js";
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 // a citation reads by its label, its id kept for tracing (Phase C review 1)
@@ -1089,7 +1089,7 @@ const views = {
           <button class="btn" id="iso">Isolate</button><button class="btn" id="loc">Locate</button><button class="btn" id="reset">Reset</button></div></section>
         <aside class="side">
           <section class="panel"><div class="tabs" role="tablist"><button class="on" data-tab="part" role="tab">Part</button><button data-tab="tel" role="tab">Telemetry</button><button data-tab="proc" role="tab">Procedure</button><button data-tab="brief" role="tab">Brief</button><button data-tab="specs" role="tab">Specs</button></div><div id="tab"></div></section>
-          <section class="panel" aria-label="Technician Copilot"><h2 style="color:var(--violet)">Technician Copilot</h2><div id="chips"></div><div id="chipout" aria-live="polite"></div><div class="chat" id="chat"><div class="msg">Select a part or ask what to check next.</div></div>
+          <section class="panel" aria-label="Technician Copilot"><h2 style="color:var(--violet)">Technician Copilot</h2><div id="chips"></div><div id="chipout" aria-live="polite"></div><div id="assess" aria-live="polite"><p class="meta">Writing an initial assessment…</p></div><div class="chat" id="chat"><div class="msg">Select a part or ask what to check next.</div></div>
             <form id="ask" class="btns" style="flex-wrap:nowrap"><label class="sr" for="q">Ask the Copilot</label><input id="q" placeholder="What should I check next?" style="flex:1;background:var(--bg2);border:1px solid var(--line);padding:8px"><button class="btn primary">Ask</button></form></section>
         </aside>
       </div>`;
@@ -1235,6 +1235,9 @@ const views = {
       catch (err) { toast(err.message); }
     });
     drawTab();
+    // the initial assessment fills in when it is ready; the page does not wait for it
+    api(`/api/assets/${encodeURIComponent(id)}/assessment`).then((r) => { $("#assess").innerHTML = assessmentHtml(r, esc); })
+      .catch(() => { const el = $("#assess"); if (el) el.innerHTML = `<p class="meta">The initial assessment could not be loaded.</p>`; });
     $("#permit")?.addEventListener("click", async () => {
       try {
         const p = await api("/api/actions/open_permit", { method: "POST", body: { params: { assetId: a.id, kind: "general", holderId: state.user } } });

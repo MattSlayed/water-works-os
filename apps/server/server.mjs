@@ -15,7 +15,9 @@ import { rank, CLEARANCES } from "@novatek/core/ontology.mjs";
 import { controlMode } from "@novatek/core/registry.mjs";
 import { aboutIds, applyOp, freeSpot, neededLevel } from "../../src/boards.mjs";
 import { assess, ASSESS_KINDS } from "../../src/assess.mjs";
-import { llmEnabled } from "@novatek/core/llm.mjs";
+import { llmEnabled, askClaude } from "@novatek/core/llm.mjs";
+import { costOf } from "@novatek/core/spend.mjs";
+import { forClaude } from "@novatek/core/kg/privacy.mjs";
 import { createMediaStore } from "../../src/media.mjs";
 import { perceiveMedia, captureFrom, expireCaptures, CAPTURE_NOTICE } from "../../src/capture.mjs";
 import { dueStudioAgents, screen, planFromText, composeWithClaude, validateStatement, statementFromSentences, replay } from "../../src/studio.mjs";
@@ -53,10 +55,11 @@ import { connectOdoo } from "../../src/connectors/odoo.mjs";
 import { syncFromOdoo, odooWriteBack } from "../../src/odoo-sync.mjs";
 import { servedPack, packControls, draftView, contextResources, getContextTool } from "../../src/context-pack.mjs";
 import { ROUTES, SCHEDULES, MODULES, PROFILES } from "@novatek/core";
-import { overview, PERIODS } from "../../src/overview.mjs";
+import { overview, PERIODS, soonestLimit } from "../../src/overview.mjs";
 import { healthOf, worstReading, topAlert, nextDue, faultParts, alertOrder, lastResolved, runProfile } from "../../src/asset-health.mjs";
 import { classSummary, statusByClass, dueSoon, DUE_WITHIN } from "../../src/asset-classes.mjs";
 import { placeOf } from "../../src/asset-place.mjs";
+import { ASSESS_NOTICE, assessmentOf, trendOf, phraseAssessment } from "../../src/asset-assessment.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const WEB = path.resolve(here, "..", "..", "web");
@@ -267,6 +270,8 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     const workOrders = view.list("WorkOrder", (w) => w.assetId === a.id);
     return { sensors, alerts, workOrders, health: healthOf({ asset: a, sensors, alerts, workOrders, today: tel.now().slice(0, 10) }) };
   };
+  // shortcut: an in-memory cache, lost on restart; persist it if reopen costs matter
+  const assessCache = new Map();
   const brief = (o) => o && { id: o.id, type: o.type, name: o.name || o.title || o.tag || o.id };
   const ctxFor = (v) => {
     const view = ont.view(v);
@@ -741,6 +746,27 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
         lastResolved: lastResolved(view.list("Alert", (x) => x.assetId === a.id), f.workOrders, at), runProfile: cur ? runProfile(tel.series(cur.id, new Date(Date.parse(at) - 1439 * 6e4).toISOString(), at), cur, { at }) : null,
         place: pm ? placeOf({ objects: ont.list(null, (o) => o.modelId === pm.id && view.get(o.id)), cells: pm.cells, rev: pm.rev, positionId: a.positionId,
           assetAt: (pid) => view.list("Asset", (x) => x.positionId === pid)[0]?.id ?? null, roleOf: (id) => view.get(id)?.role ?? null }) : null };
+    }],
+    // the initial assessment: deterministic from the viewer's own records; Claude rewords it only with a key and spend left (R8)
+    ["GET", /^\/api\/assets\/([^/]+)\/assessment$/, async (v, m) => {
+      const view = ont.view(v), a = view.get(decodeURIComponent(m[1]));
+      if (!a || a.type !== "Asset") throw new HttpError(404, "not found");
+      const f = factsOf(view, a), at = tel.now(), today = at.slice(0, 10), findings = view.list("Finding", (x) => x.assetId === a.id);
+      const worst = worstReading(f.sensors), sensor = worst && f.sensors.find((s) => s.id === worst.sensorId);
+      const pts = sensor ? tel.series(sensor.id, new Date(Date.parse(at) - 24 * 36e5).toISOString(), at) : [];
+      const trend = pts.length && Date.parse(at) - Date.parse(pts.at(-1).t) <= 36e5 ? trendOf(pts, sensor) : null; // readings that stopped over an hour ago say nothing about now
+      const { sections, citations } = assessmentOf({ asset: a, sensors: f.sensors, health: f.health, alerts: f.alerts, findings, partsById: Object.fromEntries(view.list("Part", (p) => p.assetId === a.id).map((p) => [p.id, p])),
+        next: nextDue(f.workOrders, today), trend, limit: soonestLimit({ view, tel, at }, a.id), workOrders: f.workOrders, today });
+      let text = null;
+      if (llmEnabled() && sys.spend.allow()) {
+        const key = `${v.id}|${a.id}|${JSON.stringify(sections)}`;
+        text = assessCache.get(key) ?? null;
+        if (!text) {
+          text = await phraseAssessment({ sections }, { ask: askClaude, context: forClaude(ont, view)({ notice: ASSESS_NOTICE, sections, citations }), onUsage: (u) => sys.spend.record({ kind: "claude", usd: costOf(u) }) });
+          if (text) { if (assessCache.size > 200) assessCache.clear(); assessCache.set(key, text); }
+        }
+      }
+      return { at, notice: ASSESS_NOTICE, sections, citations, text, model: !!text };
     }],
     // ?window=4h|24h|7d&source=auto|historian|wateros reads from the Historian or the store and says which (src/history.mjs)
     ["GET", /^\/api\/telemetry\/([^/]+)$/, async (v, m, url) => {

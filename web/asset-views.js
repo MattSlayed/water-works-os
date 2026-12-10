@@ -176,3 +176,12 @@ export function figureListHtml(sensors, placedIds, esc) {
   const rest = (sensors || []).filter((s) => !placedIds.has(s.id));
   return rest.length ? `<div class="figlist" role="group" aria-label="Readings not drawn on the figure"><b>Not drawn on the figure</b><ul>${rest.map((s) => `<li${tileState(s) === "issue" ? ' class="past"' : ""}>${esc(readingText(s))}</li>`).join("")}</ul></div>` : "";
 }
+
+// The initial assessment (GET /api/assets/:id/assessment): Claude's wording when it answered, else the deterministic sections;
+// the notice and who wrote it are always said, and every record it rests on is listed.
+export const assessmentHtml = (r, esc) => {
+  const body = r.model && r.text ? r.text.split("\n").filter((l) => l.trim()).map((l) => `<p>${esc(l)}</p>`).join("")
+    : r.sections.map((s) => `<h3>${esc(s.heading)}</h3>${s.lines.map((l) => `<p>${esc(l)}</p>`).join("")}`).join("");
+  const cites = r.citations.length ? `<p class="meta">Records: ${r.citations.map((c) => `<a href="#/object/${encodeURIComponent(c.id)}">${esc(c.label)} (${esc(c.id)})</a>`).join(", ")}</p>` : "";
+  return `<div class="assess"><b>Initial assessment</b><p class="meta">${esc(r.notice)}</p>${body}${cites}<span class="cite">${r.model && r.text ? "written by Claude from the records cited" : "from the records, not Claude"}</span></div>`;
+};
