@@ -58,6 +58,29 @@ export function pinsHtml(alerts, faults, partsById, esc) {
   return rows.length ? `<ul class="pins" aria-label="Alerts and open findings on this asset">${rows.join("")}</ul>` : "";
 }
 
+// The asset header's alert line: open alerts, or "No alert", then the alert resolved in the last 7 days and what closed it (R4)
+export function alertLine(alerts, last) {
+  const n = (alerts || []).length, open = n ? `${n} open alert${n === 1 ? "" : "s"}` : "No alert";
+  return last ? `${open} · Resolved ${last.resolvedAt.slice(0, 10)} ${last.resolvedAt.slice(11, 16)}: ${last.title}, ${last.workOrder ? `closed by ${last.workOrder.id}` : "no work order recorded against it"}` : open;
+}
+
+export const hm = (m) => m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
+
+// The running and stopped ribbon (R5): derived from motor current, never a record of states; the asset's recorded state is said beside it
+export function profileHtml(p, state, esc) {
+  if (!p) return `<div class="profile"><p class="empty">No state history: there is no motor current reading you can see, and the platform keeps no record of when this asset started or stopped.</p><p class="meta">The record says: ${esc(state)}.</p></div>`;
+  const m = p.minutes, u = p.unit ? ` ${p.unit}` : "", win = `${p.windowH} h`, cls = { running: "r-running", stopped: "r-stopped", "no reading": "r-none" };
+  const said = `running ${hm(m.running)}, stopped ${hm(m.stopped)}, no reading ${hm(m.noReading)}`;
+  let x = 0;
+  const rects = p.segments.map((g) => { const w = (Date.parse(g.to) - Date.parse(g.from)) / 6e4 + 1 || 1440, r = `<rect class="${cls[g.state]}" x="${x}" y="0" width="${w}" height="12"/>`; x += w; return r; }).join("");
+  const off = ["standby", "isolated", "out of service"].includes(state);
+  const clash = off && m.running > 0 ? `The record says ${esc(state)}, but ${esc(p.name)} shows it running for ${hm(m.running)} in the last ${win}: one of the two is wrong.`
+    : state === "running" && !m.running && m.stopped ? `The record says running, but ${esc(p.name)} shows no running in the last ${win}: one of the two is wrong.` : "";
+  return `<div class="profile"><svg class="ribbon" viewBox="0 0 1440 12" preserveAspectRatio="none" role="img" aria-label="${esc(`Last ${win}, derived from ${p.name}: ${said}`)}">${rects}</svg>`
+    + `<p>Last ${win}: ${said.replace(/, /g, " · ")}</p><p class="meta">Derived from ${esc(p.name)}: running when above ${fmt(p.threshold)}${esc(u)}, a tenth of its ${fmt(p.threshold * 10)}${esc(u)} alarm limit. Idle and down cannot be told apart from current alone, so both show as stopped.</p>`
+    + (clash ? `<p><b>${clash}</b></p>` : `<p class="meta">The record says: ${esc(state)}.</p>`) + `</div>`;
+}
+
 export function healthHtml(h, esc, state) {
   if (!h) return `<span class="meta">${healthText(null, state)}</span>`;
   const pts = (n) => `${n} point${n === 1 ? "" : "s"}`;

@@ -82,3 +82,27 @@ export function timeToLimit(points, sensor, { windowH = 24, maxHours = 168, minP
   const hours = Math.round((limit - last) / slope);
   return hours > maxHours ? null : { sensorId: sensor.id, name: sensor.name, unit: sensor.unit, limit, side, hours, windowH, estimate: true };
 }
+
+// R4: the latest alert resolved within withinH hours, and the latest closed job raised from it; inputs are already pruned to the viewer
+export function lastResolved(alerts, workOrders, at, withinH = 168) {
+  const from = Date.parse(at) - withinH * 36e5;
+  const a = alerts.filter((x) => x.state === "resolved" && Date.parse(x.resolvedAt) >= from).sort((x, y) => String(y.resolvedAt).localeCompare(String(x.resolvedAt)))[0];
+  if (!a) return null;
+  const w = workOrders.filter((x) => x.source === a.id && x.state === "closed").sort((x, y) => String(y.closed).localeCompare(String(x.closed)))[0];
+  return { id: a.id, title: a.title, severity: a.severity, resolvedAt: a.resolvedAt, workOrder: w ? { id: w.id, title: w.title, closed: w.closed } : null };
+}
+
+// R5: there is no state history, so what a motor-current series says: one slot a minute for windowH hours ending at `at`, running
+// above a tenth of the alarm limit, stopped at or below it, "no reading" where there is no point. Idle and down look the same.
+export function runProfile(points, sensor, { at, windowH = 24 } = {}) {
+  if (!sensor || sensor.alarmHi == null) return null;
+  const n = windowH * 60, end = Math.floor(Date.parse(at) / 6e4) * 6e4, threshold = sensor.alarmHi / 10;
+  const seen = new Map((points || []).map((p) => [Date.parse(p.t), p.v]));
+  const minutes = { running: 0, stopped: 0, noReading: 0 }, key = { running: "running", stopped: "stopped", "no reading": "noReading" }, segments = [];
+  for (let i = 0; i < n; i++) {
+    const ms = end - (n - 1 - i) * 6e4, v = seen.get(ms), state = v == null ? "no reading" : v > threshold ? "running" : "stopped", iso = new Date(ms).toISOString();
+    minutes[key[state]]++;
+    if (segments.at(-1)?.state === state) segments.at(-1).to = iso; else segments.push({ state, from: iso, to: iso });
+  }
+  return { sensorId: sensor.id, name: sensor.name, unit: sensor.unit, threshold, windowH, minutes, segments };
+}

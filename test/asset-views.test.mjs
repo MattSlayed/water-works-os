@@ -141,3 +141,21 @@ test("statusHtml and dueHtml: counts and due dates in words", async () => {
   const app = fs.readFileSync(new URL("../web/app.js", import.meta.url), "utf8"), ov = app.slice(app.indexOf("  async overview()"), app.indexOf("  async refreshOverview()"));
   for (const x of ['id="ovstatus"', 'id="ovdue"', "statusHtml(o.assets.byClass, esc)", "dueHtml(o.assets.due, o.assets.dueWithinDays, esc)"]) assert.ok(ov.includes(x), x);
 });
+test("alertLine, hm and profileHtml", async () => {
+  const { alertLine, hm, profileHtml } = await import("../web/asset-views.js");
+  assert.equal(alertLine([], null), "No alert"); assert.equal(alertLine([{ id: "A" }], null), "1 open alert"); assert.equal(alertLine([{}, {}], null), "2 open alerts");
+  const last = { id: "ALT-R1", title: "HLP-B vibration high", severity: "high", resolvedAt: "2026-10-14T03:00:00.000Z", workOrder: { id: "WO-R1", title: "Realign HLP-B", closed: "2026-10-14" } };
+  assert.equal(alertLine([], last), "No alert · Resolved 2026-10-14 03:00: HLP-B vibration high, closed by WO-R1");
+  assert.equal(alertLine([], { ...last, workOrder: null }), "No alert · Resolved 2026-10-14 03:00: HLP-B vibration high, no work order recorded against it");
+  assert.equal(hm(1440), "24 h 0 min"); assert.equal(hm(61), "1 h 1 min"); assert.equal(hm(0), "0 min");
+  const p = { sensorId: "S", name: "Motor current", unit: "A", threshold: 33, windowH: 24, minutes: { running: 1440, stopped: 0, noReading: 0 }, segments: [{ state: "running", from: "a", to: "b" }] };
+  const h = profileHtml(p, "running", esc);
+  for (const x of ['role="img"', "Last 24 h: running 24 h 0 min · stopped 0 min · no reading 0 min", "Derived from Motor current: running when above 33.0 A, a tenth of its 330 A alarm limit.",
+    "Idle and down cannot be told apart from current alone, so both show as stopped.", "The record says: running."]) assert.ok(h.includes(x), x);
+  assert.ok(!h.includes("one of the two is wrong"));
+  assert.ok(profileHtml(p, "out of service", esc).includes("The record says out of service, but Motor current shows it running for 24 h 0 min in the last 24 h: one of the two is wrong."));
+  assert.ok(profileHtml({ ...p, minutes: { running: 0, stopped: 1440, noReading: 0 } }, "running", esc).includes("The record says running, but Motor current shows no running in the last 24 h: one of the two is wrong."));
+  assert.ok(profileHtml(null, "running", esc).includes("No state history: there is no motor current reading you can see, and the platform keeps no record of when this asset started or stopped."));
+  const app = fs.readFileSync(new URL("../web/app.js", import.meta.url), "utf8"), page = app.slice(app.indexOf("  async asset(arg)"), app.indexOf("  async work()"));
+  for (const x of ['id="alertline"', "alertLine(m.alerts, m.lastResolved)", "profileHtml(m.runProfile, a.state, esc)"]) assert.ok(page.includes(x), x);
+});

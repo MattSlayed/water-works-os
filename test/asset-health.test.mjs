@@ -4,7 +4,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createSystem } from "../src/system.mjs";
 import { createServer } from "@novatek/server/server.mjs";
-import { HEALTH_FORMULA, timeToLimit, pastLimit, healthOf, worstReading, topAlert, nextDue, faultParts } from "../src/asset-health.mjs";
+import { HEALTH_FORMULA, timeToLimit, pastLimit, healthOf, worstReading, topAlert, nextDue, faultParts, runProfile, lastResolved } from "../src/asset-health.mjs";
 
 // a fresh system and server per mutating test; the read-only tests share one
 const boot = async () => {
@@ -146,4 +146,45 @@ test("timeToLimit: a straight line to the limit, or nothing", () => {
   assert.equal(timeToLimit(pts(241, (i) => 70 + i / 6000), s), null, "beyond a week");
   assert.equal(timeToLimit(pts(241, () => 70), s), null, "flat");
   assert.equal(timeToLimit([], s), null, "no readings");
+});
+
+test("runProfile: running and stopped against a tenth of the alarm limit, and no reading where the store has none", () => {
+  const at = "2026-10-14T06:00:00.000Z", t = (i) => new Date(Date.parse(at) - (1439 - i) * 60000).toISOString();
+  const s = { id: "S", name: "Motor current", unit: "A", alarmHi: 330 }, pts = Array.from({ length: 1440 }, (_, i) => ({ t: t(i), v: i < 600 ? 290 : 0 }));
+  assert.deepEqual(runProfile(pts, s, { at }), { sensorId: "S", name: "Motor current", unit: "A", threshold: 33, windowH: 24, minutes: { running: 600, stopped: 840, noReading: 0 },
+    segments: [{ state: "running", from: t(0), to: t(599) }, { state: "stopped", from: t(600), to: t(1439) }] });
+  const gap = runProfile(pts.slice(0, 1320), s, { at });
+  assert.deepEqual(gap.minutes, { running: 600, stopped: 720, noReading: 120 }); assert.deepEqual(gap.segments.at(-1), { state: "no reading", from: t(1320), to: t(1439) });
+  assert.equal(runProfile(pts, { ...s, alarmHi: null }, { at }), null); assert.equal(runProfile([], null, { at }), null);
+});
+test("lastResolved: the latest alert resolved in the last 7 days and the work order raised from it", () => {
+  const at = "2026-10-14T06:00:00.000Z", a1 = { id: "A1", title: "Vibration high", severity: "high", state: "resolved", at: "2026-10-12T00:00:00Z", resolvedAt: "2026-10-13T14:30:00.000Z" };
+  const old = { id: "A0", title: "old", severity: "low", state: "resolved", resolvedAt: "2026-10-01T00:00:00Z" }, wo = { id: "WO-N0001", title: "Fix", source: "A1", state: "closed", closed: "2026-10-13" };
+  assert.deepEqual(lastResolved([a1, old, { id: "A2", state: "active" }], [wo], at), { id: "A1", title: "Vibration high", severity: "high", resolvedAt: "2026-10-13T14:30:00.000Z", workOrder: { id: "WO-N0001", title: "Fix", closed: "2026-10-13" } });
+  assert.equal(lastResolved([a1], [{ ...wo, state: "in_progress" }], at).workOrder, null);
+  assert.equal(lastResolved([old], [], at), null);
+});
+test("/api/assets/:id/model: the run profile and the last resolved alert, as the viewer sees them", async () => {
+  const m = (await get("/api/assets/AST-85704/model")).json;
+  assert.deepEqual(m.runProfile, { sensorId: "SEN-HLP-B-current", name: "Motor current", unit: "A", threshold: 33, windowH: 24, minutes: { running: 1440, stopped: 0, noReading: 0 },
+    segments: [{ state: "running", from: "2026-10-13T06:01:00.000Z", to: "2026-10-14T06:00:00.000Z" }] });
+  assert.equal(m.lastResolved, null);
+  assert.deepEqual((await get("/api/assets/AST-92504/model")).json.runProfile.minutes, { running: 0, stopped: 1440, noReading: 0 }); // HLP-D, standby
+  assert.deepEqual((await get("/api/assets/AST-76091/model")).json.runProfile.minutes, { running: 1440, stopped: 0, noReading: 0 }); // CL-4, recorded out of service
+  const gen = shared.sys.ont.list("Asset", (x) => x.positionTag === "GEN-1")[0];
+  assert.equal((await get(`/api/assets/${gen.id}/model`)).json.runProfile, null);
+  const t = await boot();
+  try {
+    t.sys.ont.upsert({ id: "ALT-R1", type: "Alert", assetId: "AST-85704", targetId: "AST-85704", zoneId: "Z07", title: "HLP-B vibration high", severity: "high", evidence: [], score: null,
+      state: "resolved", at: "2026-10-13T00:00:00.000Z", resolvedAt: "2026-10-14T03:00:00.000Z" });
+    t.sys.ont.upsert({ id: "WO-R1", type: "WorkOrder", assetId: "AST-85704", zoneId: "Z07", title: "Realign HLP-B", kind: "CM", state: "closed", closed: "2026-10-14", source: "ALT-R1" });
+    assert.deepEqual((await t.get("/api/assets/AST-85704/model", "P-001")).json.lastResolved, { id: "ALT-R1", title: "HLP-B vibration high", severity: "high", resolvedAt: "2026-10-14T03:00:00.000Z", workOrder: { id: "WO-R1", title: "Realign HLP-B", closed: "2026-10-14" } });
+    t.sys.ont.upsert({ id: "ALT-R1", type: "Alert", minClearance: "manager" });
+    assert.equal((await t.get("/api/assets/AST-85704/model", "P-028")).json.lastResolved, null);
+  } finally { t.close(); }
+  const u = await boot();
+  try {
+    u.sys.tel.tick(20 * 60);
+    assert.deepEqual((await u.get("/api/assets/AST-85704/model", "P-001")).json.runProfile.minutes, { running: 1320, stopped: 0, noReading: 120 });
+  } finally { u.close(); }
 });

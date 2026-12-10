@@ -54,7 +54,7 @@ import { syncFromOdoo, odooWriteBack } from "../../src/odoo-sync.mjs";
 import { servedPack, packControls, draftView, contextResources, getContextTool } from "../../src/context-pack.mjs";
 import { ROUTES, SCHEDULES, MODULES, PROFILES } from "@novatek/core";
 import { overview, PERIODS } from "../../src/overview.mjs";
-import { healthOf, worstReading, topAlert, nextDue, faultParts, alertOrder } from "../../src/asset-health.mjs";
+import { healthOf, worstReading, topAlert, nextDue, faultParts, alertOrder, lastResolved, runProfile } from "../../src/asset-health.mjs";
 import { classSummary, statusByClass, dueSoon, DUE_WITHIN } from "../../src/asset-classes.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -733,9 +733,11 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       if (!a || a.type !== "Asset") throw new HttpError(404, "not found");
       const f = factsOf(view, a), findings = view.list("Finding", (x) => x.assetId === a.id);
       const alerts = f.alerts.map((x) => ({ ...x, partId: view.get(x.targetId)?.type === "Part" ? x.targetId : null })).sort(alertOrder);
+      const at = tel.now(), cur = tel.sensorsFor(a.id).find((s) => s.key === "current" && view.get(s.id));
       return { asset: a, parts: view.list("Part", (p) => p.assetId === a.id), sensors: f.sensors, procedure: (currentProcedure(view.list("Procedure"), a.template) || { steps: [] }).steps, procedureId: (currentProcedure(view.list("Procedure"), a.template) || {}).id || null, findings, figure: figureFor(a.id),
         alerts, workOrders: [...f.workOrders].sort((x, y) => String(y.closed || y.planned || y.requested).localeCompare(String(x.closed || x.planned || x.requested))),
-        nextDue: nextDue(f.workOrders, tel.now().slice(0, 10)), health: f.health, faultParts: faultParts({ alerts, findings }).filter((x) => view.get(x.partId)) };
+        nextDue: nextDue(f.workOrders, at.slice(0, 10)), health: f.health, faultParts: faultParts({ alerts, findings }).filter((x) => view.get(x.partId)),
+        lastResolved: lastResolved(view.list("Alert", (x) => x.assetId === a.id), f.workOrders, at), runProfile: cur ? runProfile(tel.series(cur.id, new Date(Date.parse(at) - 1439 * 6e4).toISOString(), at), cur, { at }) : null };
     }],
     // ?window=4h|24h|7d&source=auto|historian|wateros reads from the Historian or the store and says which (src/history.mjs)
     ["GET", /^\/api\/telemetry\/([^/]+)$/, async (v, m, url) => {
