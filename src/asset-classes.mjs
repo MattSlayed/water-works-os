@@ -42,3 +42,21 @@ export function classSummary({ assets, alerts, workOrders, health, today, days }
     };
   }).sort(worstFirst);
 }
+
+// the recorded state of each class's assets, a snapshot; a class with no visible asset is absent
+export function statusByClass(assets) {
+  const by = new Map();
+  for (const a of assets) {
+    const c = by.get(a.assetClass || "Unclassified") || { total: 0, states: {} };
+    c.total++; c.states[a.state] = (c.states[a.state] || 0) + 1; by.set(a.assetClass || "Unclassified", c);
+  }
+  return [...by].map(([assetClass, c]) => ({ assetClass, ...c })).sort((x, y) => x.assetClass.localeCompare(y.assetClass));
+}
+
+// R3: one item per asset, its earliest open planned job, kept when overdue or due within `within` days, soonest first
+export function dueSoon(assets, workOrders, today, within = DUE_WITHIN) {
+  return assets.flatMap((a) => {
+    const n = nextDue(workOrders.filter((w) => w.assetId === a.id), today);
+    return n && n.days <= within ? [{ assetId: a.id, tag: a.positionTag || a.name, id: n.id, title: n.title, planned: n.planned, days: n.days, overdue: n.overdue }] : [];
+  }).sort((x, y) => x.days - y.days);
+}

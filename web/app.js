@@ -10,7 +10,7 @@ import { runTree, runTreeHtml } from "/runs.js";
 import { fileToUpload, capturedHtml } from "/capture.js";
 import { dreamReportHtml, rollupHtml } from "/dream.js";
 import { kpiHtml, chainHtml, recsHtml } from "/overview.js";
-import { tileHtml, limitSpark, dueText, workHtml, pinsHtml, healthHtml, classHtml, HEALTH_TINT, lensSaid, tintWhy } from "/asset-views.js";
+import { tileHtml, limitSpark, dueText, workHtml, pinsHtml, healthHtml, classHtml, statusHtml, dueHtml, HEALTH_TINT, lensSaid, tintWhy } from "/asset-views.js";
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 // a citation reads by its label, its id kept for tracing (Phase C review 1)
@@ -407,9 +407,11 @@ const views = {
       ${o.disclosure ? `<p class="meta">${esc(o.disclosure)}</p>` : ""}
       <div class="ov"><div class="grid">
           <section class="panel stage3d ovtwin" id="ovtwin" aria-label="Plant twin"><p class="meta ovlens" id="ovlens" aria-live="polite"></p><div class="ovbar"><span role="group" aria-label="Lens" class="btns"><button class="btn" data-lens="operations" aria-pressed="false" type="button"></button><button class="btn" data-lens="asset" aria-pressed="false" type="button"></button></span><span role="group" aria-label="Camera" class="btns"><button class="btn" id="ovhome" aria-label="Default view">Default view</button><button class="btn zin" id="ovin" aria-label="Zoom in">+</button><button class="btn" id="ovout" aria-label="Zoom out">−</button></span></div></section>
+          <section class="panel" id="ovstatus" aria-label="Assets by class"></section>
           <section class="panel" aria-labelledby="ovpm"><div class="row"><h2 id="ovpm">Performance metrics</h2><span><label class="meta" for="ovperiod">Period </label><select id="ovperiod">${o.periods.map((p) => `<option value="${esc(p.id)}"${p.id === o.period ? " selected" : ""}>${esc(p.label)}</option>`).join("")}</select></span></div><div class="kpis" id="ovkpis"></div></section>
           <section class="panel" aria-label="Value chain"><h2>Value chain</h2><div id="ovchain"></div></section></div>
         <aside class="side"><section class="panel" id="ovrecs" aria-label="Recommendations"></section>
+          <section class="panel" id="ovdue" aria-label="Maintenance due"></section>
           <section class="panel" aria-label="AI assistant"><h2>AI Assistant</h2>
             <form id="ovask" class="btns" style="flex-wrap:nowrap"><label class="sr" for="ovq">Ask the Site Agent</label><input id="ovq" maxlength="500" placeholder="What needs my attention today?" style="flex:1;min-width:0;background:var(--bg2);border:1px solid var(--line);padding:8px"><button class="btn primary">Ask</button></form>
             <div id="ovans" aria-live="polite"></div></section></aside></div>`;
@@ -423,6 +425,8 @@ const views = {
       $("#ovkpis").innerHTML = o.kpis.map((k) => kpiHtml(k, esc)).join("");
       $("#ovchain").innerHTML = chainHtml(o.chain, esc);
       $("#ovrecs").innerHTML = recsHtml(o.recommendations, esc);
+      $("#ovstatus").innerHTML = statusHtml(o.assets.byClass, esc);
+      $("#ovdue").innerHTML = dueHtml(o.assets.due, o.assets.dueWithinDays, esc);
       const s = plantStates(d);
       for (const mc of d.machines) if (mc.positionId) s[mc.positionId].tint = state.ovLens === "asset" ? HEALTH_TINT[mc.health?.band] ?? null : o.tint[mc.positionId] ?? null;
       for (const mc of d.machines) if (mc.positionId) s[mc.positionId].why = tintWhy(state.ovLens, mc, o);

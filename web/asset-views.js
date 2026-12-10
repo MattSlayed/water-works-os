@@ -64,6 +64,17 @@ export function healthHtml(h, esc, state) {
   return `<span class="pill ${esc(h.band)}">Health ${esc(h.score)} · <b>${esc(h.band)}</b></span> <span class="meta">derived</span><details class="how"><summary>How this is worked out</summary><p class="meta">${esc(h.formula)}</p><ul class="list">${(h.deductions || []).map((d) => `<li>${esc(d.why)} (${pts(d.points)})</li>`).join("")}</ul>${h.weight === 1.5 ? `<p class="meta">Deductions count 1.5 times on a criticality A asset.</p>` : ""}</details>`;
 }
 
+// Overview panels (Task 3): the recorded state of every visible asset by class, and the planned jobs coming due. Counts and dates in words.
+export function statusHtml(rows, esc) {
+  const say = (states) => Object.entries(states).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([k, n]) => `${n} ${k}`).join(" · ");
+  const body = (rows || []).map((c) => `<tr><td>${esc(c.assetClass)}</td><td>${esc(c.total)}</td><td>${esc(say(c.states))}</td></tr>`).join("");
+  return `<h2>Assets by class</h2><p class="meta">The state each asset's record gives it now.</p>${body ? `<div class="tscroll"><table><thead><tr><th>Class</th><th>Assets</th><th>State</th></tr></thead><tbody>${body}</tbody></table></div>` : `<p class="empty">No assets on record.</p>`}<p><a href="#/assets">Open the class view</a></p>`;
+}
+
+export function dueHtml(items, within, esc) {
+  const rows = (items || []).map((i) => `<li><a href="#/asset/${encodeURIComponent(i.assetId)}">${esc(i.tag)}</a> · ${esc(i.id)} ${esc(i.title)} · ${i.overdue ? `<b>${esc(dueText(i))}</b>` : esc(dueText(i))}</li>`).join("");
+  return `<h2>Maintenance due</h2><p class="meta">Planned jobs due within ${within} days or overdue.</p>${rows ? `<ul class="list">${rows}</ul>` : `<p class="empty">Nothing due within ${within} days.</p>`}`;
+}
 // One panel per asset class on the Assets page: counts in words, the two cycle times with their basis, what is due, and a row per asset.
 export function classHtml(c, esc) {
   const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`, pill = (text, cls) => `<span class="pill ${esc(String(cls).toLowerCase().replace(/[^a-z0-9]+/g, "-"))}">${esc(text)}</span>`;

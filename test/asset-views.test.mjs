@@ -130,3 +130,14 @@ test("plant.js paints a closed building from its machines and puts the same on i
   const app = fs.readFileSync(new URL("../web/app.js", import.meta.url), "utf8"), ov = app.slice(app.indexOf("  async overview()"), app.indexOf("  async refreshOverview()"));
   assert.ok(ov.includes("s[mc.positionId].why = tintWhy(state.ovLens, mc, o)"));
 });
+
+test("statusHtml and dueHtml: counts and due dates in words", async () => {
+  const { statusHtml, dueHtml } = await import("../web/asset-views.js");
+  const s = statusHtml([{ assetClass: "Horizontal split-case pump", total: 11, states: { running: 9, isolated: 1, standby: 1 } }], esc);
+  for (const x of ["Assets by class", "Horizontal split-case pump", ">11<", "9 running · 1 isolated · 1 standby", 'href="#/assets"']) assert.ok(s.includes(x), x);
+  const d = dueHtml([{ assetId: "AST-85704", tag: "HLP-B", id: "WO-26043", title: "HLP-B: 6-monthly inspection and overhaul", planned: "2026-10-20", days: 6, overdue: false }], 14, esc);
+  for (const x of ["Maintenance due", 'href="#/asset/AST-85704"', "WO-26043", "Due in 6 days", "within 14 days or overdue"]) assert.ok(d.includes(x), x);
+  assert.ok(dueHtml([], 14, esc).includes("Nothing due within 14 days."));
+  const app = fs.readFileSync(new URL("../web/app.js", import.meta.url), "utf8"), ov = app.slice(app.indexOf("  async overview()"), app.indexOf("  async refreshOverview()"));
+  for (const x of ['id="ovstatus"', 'id="ovdue"', "statusHtml(o.assets.byClass, esc)", "dueHtml(o.assets.due, o.assets.dueWithinDays, esc)"]) assert.ok(ov.includes(x), x);
+});
