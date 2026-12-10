@@ -1235,9 +1235,16 @@ const views = {
       catch (err) { toast(err.message); }
     });
     drawTab();
-    // the initial assessment fills in when it is ready; the page does not wait for it
-    api(`/api/assets/${encodeURIComponent(id)}/assessment`).then((r) => { $("#assess").innerHTML = assessmentHtml(r, esc); })
-      .catch(() => { const el = $("#assess"); if (el) el.innerHTML = `<p class="meta">The initial assessment could not be loaded.</p>`; });
+    // the initial assessment fills in when it is ready; the page does not wait for it. Each answer lands only if the box it was asked
+    // for is still on the page (going to another asset replaces it). Reworded text is the person's click, never sent on open.
+    const box = $("#assess"), put = (html) => { if (box.isConnected) box.innerHTML = html; }, aUrl = `/api/assets/${encodeURIComponent(id)}/assessment`;
+    api(aUrl).then((r) => put(assessmentHtml(r, esc))).catch(() => put(`<p class="meta">The initial assessment could not be loaded.</p>`));
+    box.addEventListener("click", async (e) => {
+      const b = e.target.closest("#reword"); if (!b) return;
+      b.disabled = true; b.textContent = "Rewording…";
+      try { const r = await api(`${aUrl}?reword=1`); put(assessmentHtml(r, esc)); if (!r.model && box.isConnected) box.insertAdjacentHTML("beforeend", `<p class="meta">Claude did not answer; the records' own wording stays.</p>`); }
+      catch (err) { if (box.isConnected) { b.disabled = false; b.textContent = "Reword with Claude"; } toast(err.message); }
+    });
     $("#permit")?.addEventListener("click", async () => {
       try {
         const p = await api("/api/actions/open_permit", { method: "POST", body: { params: { assetId: a.id, kind: "general", holderId: state.user } } });

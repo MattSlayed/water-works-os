@@ -9,9 +9,9 @@ import { ASSESS_NOTICE, ASSESS_SYSTEM, trendOf, assessmentOf, phraseAssessment }
 
 for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WWOS_LLM", "WWOS_LLM_PROVIDER"]) delete process.env[k];
 
-const boot = async () => {
+const boot = async (opts) => {
   const sys = createSystem({ seed: 7 });
-  const srv = createServer(sys);
+  const srv = createServer(sys, opts);
   await new Promise((r) => srv.listen(0, r));
   const base = `http://127.0.0.1:${srv.address().port}`;
   const get = async (path, as = "P-001") => {
@@ -34,7 +34,7 @@ const SEED = [
 
 test("the seed's HLP-B: five headings from its records, cited", async () => {
   const r = (await get("/api/assets/AST-85704/assessment")).json;
-  assert.equal(r.notice, ASSESS_NOTICE); assert.equal(r.model, false); assert.equal(r.text, null);
+  assert.equal(r.notice, ASSESS_NOTICE); assert.equal(r.model, false); assert.equal(r.text, null); assert.equal(r.canReword, false);
   assert.deepEqual(r.sections, SEED);
   assert.deepEqual(r.citations, [{ id: "SEN-HLP-B-vib_de", label: "DE vibration" }, { id: "WO-26043", label: "HLP-B: 6-monthly inspection and overhaul" }, { id: "SEN-HLP-B-temp_de", label: "DE bearing temperature" }]);
   assert.deepEqual((await get("/api/assets/AST-85704/assessment", "P-028")).json.sections, r.sections);
@@ -54,6 +54,41 @@ test("a manager-only alert reaches the manager's assessment and no one else's", 
     assert.deepEqual(mgr[2], { heading: "Alerts and findings", lines: ["Alert (critical): Manager-only alert."], cites: ["ALT-T1"] });
     assert.deepEqual((await t.get("/api/assets/AST-85704/assessment", "P-028")).json.sections, SEED);
   } finally { t.close(); }
+});
+
+test("the model path: opt-in only, gated, cached per viewer, usage recorded, and nothing hidden goes to Claude", async () => {
+  const calls = [];
+  let answer = " Reworded. ";
+  const ask = async (x) => { calls.push(x); x.onUsage?.({ input_tokens: 1000, output_tokens: 500 }); return answer; };
+  const t = await boot({ ask });
+  process.env.WWOS_LLM = "1"; // the on-switch only: the injected ask stands in for the model, so nothing is sent anywhere
+  try {
+    t.sys.ont.upsert({ id: "ALT-T1", type: "Alert", assetId: "AST-85704", targetId: "AST-85704", zoneId: "Z07", minClearance: "manager",
+      audience: null, title: "Manager-only alert", severity: "critical", evidence: [], score: null, state: "active", at: t.sys.tel.now() });
+    const url = "/api/assets/AST-85704/assessment";
+    // opening the page never calls the model; it only says the model path is there
+    const open = (await t.get(url)).json;
+    assert.equal(calls.length, 0); assert.equal(open.text, null); assert.equal(open.model, false); assert.equal(open.canReword, true);
+    // the click asks once; usage lands on the meter
+    const a = (await t.get(`${url}?reword=1`)).json;
+    assert.equal(calls.length, 1); assert.equal(a.text, "Reworded."); assert.equal(a.model, true); assert.deepEqual(a.sections, open.sections);
+    assert.equal(calls[0].system, ASSESS_SYSTEM);
+    assert.ok(Math.abs(t.sys.spend.month().usd - 0.014) < 1e-9); assert.equal(t.sys.spend.month().usd > 0, true);
+    // the same page for the same viewer is a cache hit: no second call, no second charge
+    assert.equal((await t.get(`${url}?reword=1`)).json.text, "Reworded."); assert.equal(calls.length, 1); assert.ok(Math.abs(t.sys.spend.month().usd - 0.014) < 1e-9);
+    // another viewer has another key, and what is hidden from them is not in what goes to Claude
+    assert.equal((await t.get(`${url}?reword=1`, "P-028")).json.text, "Reworded."); assert.equal(calls.length, 2);
+    assert.ok(!JSON.stringify(calls[1].context).includes("Manager-only alert"));
+    // no answer: the records' own wording, never cached
+    answer = null;
+    t.sys.ont.upsert({ id: "ALT-T2", type: "Alert", assetId: "AST-85704", targetId: "AST-85704", zoneId: "Z07", minClearance: "manager", audience: null, title: "Second", severity: "low", evidence: [], score: null, state: "active", at: t.sys.tel.now() });
+    const none = (await t.get(`${url}?reword=1`)).json;
+    assert.equal(calls.length, 3); assert.equal(none.text, null); assert.equal(none.model, false); assert.ok(none.sections.length === 5);
+    // past the cap: the button is gone and the click calls nothing
+    t.sys.spend.record({ kind: "claude", usd: 1000 });
+    const capped = (await t.get(`${url}?reword=1`)).json;
+    assert.equal(calls.length, 3); assert.equal(capped.canReword, false); assert.equal(capped.text, null);
+  } finally { delete process.env.WWOS_LLM; t.close(); }
 });
 
 test("assessmentOf: not rated, a finding, an overdue job, a low limit, no trend", () => {

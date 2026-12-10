@@ -177,11 +177,14 @@ export function figureListHtml(sensors, placedIds, esc) {
   return rest.length ? `<div class="figlist" role="group" aria-label="Readings not drawn on the figure"><b>Not drawn on the figure</b><ul>${rest.map((s) => `<li${tileState(s) === "issue" ? ' class="past"' : ""}>${esc(readingText(s))}</li>`).join("")}</ul></div>` : "";
 }
 
-// The initial assessment (GET /api/assets/:id/assessment): Claude's wording when it answered, else the deterministic sections;
-// the notice and who wrote it are always said, and every record it rests on is listed.
+// The initial assessment (GET /api/assets/:id/assessment): the records' own wording on open, sent nowhere. Claude's wording only
+// after a click (?reword=1), with the POPIA s72 notice beside the button and in the footer of the reworded text; every record it rests on is listed.
+export const REWORD_NOTICE = "Rewording sends this assessment's text to Claude, outside South Africa (POPIA s72).";
 export const assessmentHtml = (r, esc) => {
-  const body = r.model && r.text ? r.text.split("\n").filter((l) => l.trim()).map((l) => `<p>${esc(l)}</p>`).join("")
+  const said = r.model && r.text;
+  const body = said ? r.text.split("\n").filter((l) => l.trim()).map((l) => `<p>${esc(l)}</p>`).join("")
     : r.sections.map((s) => `<h3>${esc(s.heading)}</h3>${s.lines.map((l) => `<p>${esc(l)}</p>`).join("")}`).join("");
   const cites = r.citations.length ? `<p class="meta">Records: ${r.citations.map((c) => `<a href="#/object/${encodeURIComponent(c.id)}">${esc(c.label)} (${esc(c.id)})</a>`).join(", ")}</p>` : "";
-  return `<div class="assess"><b>Initial assessment</b><p class="meta">${esc(r.notice)}</p>${body}${cites}<span class="cite">${r.model && r.text ? "written by Claude from the records cited" : "from the records, not Claude"}</span></div>`;
+  const reword = !said && r.canReword ? `<p><button class="btn" id="reword">Reword with Claude</button> <span class="meta">${esc(REWORD_NOTICE)}</span></p>` : "";
+  return `<div class="assess"><b>Initial assessment</b><p class="meta">${esc(r.notice)}</p>${body}${cites}${reword}<span class="cite">${said ? `written by Claude from the records cited. Sent to Claude, outside South Africa (POPIA s72).` : "from the records, not Claude"}</span></div>`;
 };

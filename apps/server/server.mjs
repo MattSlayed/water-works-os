@@ -184,7 +184,7 @@ export async function odooFor(sys, env = process.env, { log: log0 = console.log,
 // every mode (local, IAP, OAuth and the carve-out), with its get_context tool beside the KG tools on /mcp.
 // mcpResource: the outside /mcp URL (WWOS_MCP_RESOURCE) when another service verifies its tokens (the main service behind
 // IAP, with the carve-out outside it): the Agents panel then offers binding. With mcpAuth it is that resource.
-export function createServer(sys, { kgTools = createKgTools({ backend: createMemoryBackend(sys), ont: sys.ont, tel: sys.tel, crosswalk: loadCrosswalk(), index: sys.index }), iap, now = Date.now, siteAgentClient = null, mcpAuth = null, mcpOnly = false, mcpResources = contextResources(sys.ont), mcpResource = null, media = sys.media || createMediaStore() } = {}) {
+export function createServer(sys, { kgTools = createKgTools({ backend: createMemoryBackend(sys), ont: sys.ont, tel: sys.tel, crosswalk: loadCrosswalk(), index: sys.index }), iap, now = Date.now, siteAgentClient = null, mcpAuth = null, mcpOnly = false, mcpResources = contextResources(sys.ont), mcpResource = null, media = sys.media || createMediaStore(), ask = askClaude } = {}) {
   const { ont, tel, actions, runtime, copilot, audit, channels } = sys;
   const mcpTools = [...kgTools, getContextTool(ont)];
   // The panel's "Outside assistants": whether MCP sign-in is set up, my own active binding (ids and dates only: the
@@ -747,8 +747,9 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
         place: pm ? placeOf({ objects: ont.list(null, (o) => o.modelId === pm.id && view.get(o.id)), cells: pm.cells, rev: pm.rev, positionId: a.positionId,
           assetAt: (pid) => view.list("Asset", (x) => x.positionId === pid)[0]?.id ?? null, roleOf: (id) => view.get(id)?.role ?? null }) : null };
     }],
-    // the initial assessment: deterministic from the viewer's own records; Claude rewords it only with a key and spend left (R8)
-    ["GET", /^\/api\/assets\/([^/]+)\/assessment$/, async (v, m) => {
+    // the initial assessment: deterministic from the viewer's own records and sent nowhere; ?reword=1 (the person's click, after the POPIA s72
+    // notice) asks Claude to reword it, only with a key and spend left (R8)
+    ["GET", /^\/api\/assets\/([^/]+)\/assessment$/, async (v, m, url) => {
       const view = ont.view(v), a = view.get(decodeURIComponent(m[1]));
       if (!a || a.type !== "Asset") throw new HttpError(404, "not found");
       const f = factsOf(view, a), at = tel.now(), today = at.slice(0, 10), findings = view.list("Finding", (x) => x.assetId === a.id);
@@ -758,15 +759,16 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       const { sections, citations } = assessmentOf({ asset: a, sensors: f.sensors, health: f.health, alerts: f.alerts, findings, partsById: Object.fromEntries(view.list("Part", (p) => p.assetId === a.id).map((p) => [p.id, p])),
         next: nextDue(f.workOrders, today), trend, limit: soonestLimit({ view, tel, at }, a.id), workOrders: f.workOrders, today });
       let text = null;
-      if (llmEnabled() && sys.spend.allow()) {
+      const canReword = llmEnabled() && sys.spend.allow();
+      if (canReword && url.searchParams.get("reword") === "1") {
         const key = `${v.id}|${a.id}|${JSON.stringify(sections)}`;
         text = assessCache.get(key) ?? null;
         if (!text) {
-          text = await phraseAssessment({ sections }, { ask: askClaude, context: forClaude(ont, view)({ notice: ASSESS_NOTICE, sections, citations }), onUsage: (u) => sys.spend.record({ kind: "claude", usd: costOf(u) }) });
+          text = await phraseAssessment({ sections }, { ask, context: forClaude(ont, view)({ notice: ASSESS_NOTICE, sections, citations }), onUsage: (u) => sys.spend.record({ kind: "claude", usd: costOf(u) }) });
           if (text) { if (assessCache.size > 200) assessCache.clear(); assessCache.set(key, text); }
         }
       }
-      return { at, notice: ASSESS_NOTICE, sections, citations, text, model: !!text };
+      return { at, notice: ASSESS_NOTICE, sections, citations, text, model: !!text, canReword };
     }],
     // ?window=4h|24h|7d&source=auto|historian|wateros reads from the Historian or the store and says which (src/history.mjs)
     ["GET", /^\/api\/telemetry\/([^/]+)$/, async (v, m, url) => {

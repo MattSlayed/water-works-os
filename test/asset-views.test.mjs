@@ -197,12 +197,21 @@ test("figureBoxes, readingText and figureListHtml", async () => {
   assert.ok(draw.includes("#sensortiles") && draw.includes("#alarmpill"));
 });
 
-test("assessmentHtml: the notice, the headings, the citations, and who wrote it", async () => {
-  const { assessmentHtml } = await import("../web/asset-views.js");
-  const r = { notice: "N.", sections: [{ heading: "Health", lines: ["Health 63, fair (derived from the records you can see)."], cites: ["S1"] }], citations: [{ id: "S1", label: "DE vibration" }], text: null, model: false };
-  for (const x of ["Initial assessment", "N.", "<h3>Health</h3>", "from the records, not Claude", "DE vibration (S1)"]) assert.ok(assessmentHtml(r, esc).includes(x), x);
-  const m = assessmentHtml({ ...r, text: "Line one.\nLine two.", model: true }, esc);
-  for (const x of ["Line one.", "Line two.", "written by Claude from the records cited", "DE vibration (S1)"]) assert.ok(m.includes(x), x);
+test("assessmentHtml: the notice, the headings, the citations, the opt-in button and who wrote it", async () => {
+  const { assessmentHtml, REWORD_NOTICE } = await import("../web/asset-views.js");
+  const r = { notice: "N.", sections: [{ heading: "Health", lines: ["Health 63, fair (derived from the records you can see)."], cites: ["S1"] }], citations: [{ id: "S1", label: "DE vibration" }], text: null, model: false, canReword: false };
+  const plain = assessmentHtml(r, esc);
+  for (const x of ["Initial assessment", "N.", "<h3>Health</h3>", "from the records, not Claude", "DE vibration (S1)"]) assert.ok(plain.includes(x), x);
+  assert.ok(!plain.includes("Reword with Claude") && !plain.includes("POPIA"));
+  // the button and the s72 notice come together, and only when the model path is there
+  const offer = assessmentHtml({ ...r, canReword: true }, esc);
+  for (const x of ["Reword with Claude", "outside South Africa (POPIA s72)", "<h3>Health</h3>"]) assert.ok(offer.includes(x), x);
+  assert.ok(REWORD_NOTICE.includes("outside South Africa (POPIA s72)"));
+  const m = assessmentHtml({ ...r, text: "Line one.\nLine two.", model: true, canReword: true }, esc);
+  for (const x of ["Line one.", "Line two.", "written by Claude from the records cited", "outside South Africa (POPIA s72)", "DE vibration (S1)"]) assert.ok(m.includes(x), x);
+  assert.ok(!m.includes("Reword with Claude") && !m.includes("<h3>"));
   const app = fs.readFileSync(new URL("../web/app.js", import.meta.url), "utf8"), page = app.slice(app.indexOf("  async asset(arg)"), app.indexOf("  async work()"));
-  for (const x of ['id="assess"', "/assessment`", "assessmentHtml("]) assert.ok(page.includes(x), x);
+  for (const x of ['id="assess"', "/assessment`", "assessmentHtml(", "?reword=1", "box.isConnected"]) assert.ok(page.includes(x), x);
+  // the open call carries no reword flag: only the click does
+  assert.ok(!/api\(aUrl\?reword/.test(page) && page.includes("api(aUrl)"));
 });
