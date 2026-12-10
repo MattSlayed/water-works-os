@@ -3,7 +3,7 @@
 // No word that belongs to one industry (packages/core/test/industry-free.test.mjs).
 import { nextDue } from "./asset-health.mjs";
 
-const DUE_WITHIN = 14;
+export const DUE_WITHIN = 14;
 const day = (d) => String(d).slice(0, 10);
 const median = (xs) => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b), m = s.length >> 1; return Math.round(s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2); };
 
@@ -48,7 +48,7 @@ export function statusByClass(assets) {
   const by = new Map();
   for (const a of assets) {
     const c = by.get(a.assetClass || "Unclassified") || { total: 0, states: {} };
-    c.total++; c.states[a.state] = (c.states[a.state] || 0) + 1; by.set(a.assetClass || "Unclassified", c);
+    c.total++; const st = a.state || "no state recorded"; c.states[st] = (c.states[st] || 0) + 1; by.set(a.assetClass || "Unclassified", c);
   }
   return [...by].map(([assetClass, c]) => ({ assetClass, ...c })).sort((x, y) => x.assetClass.localeCompare(y.assetClass));
 }

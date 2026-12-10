@@ -4,7 +4,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createSystem } from "../src/system.mjs";
 import { createServer } from "@novatek/server/server.mjs";
-import { classSummary, statusByClass, dueSoon } from "../src/asset-classes.mjs";
+import { classSummary, statusByClass, dueSoon, DUE_WITHIN } from "../src/asset-classes.mjs";
 
 const boot = async () => {
   const sys = createSystem({ seed: 7 });
@@ -124,6 +124,7 @@ test("statusByClass and dueSoon", () => {
   const assets = [{ id: "A1", positionTag: "T1" }, { id: "A2", name: "Two" }, { id: "A3", positionTag: "T3" }];
   const wos = [{ id: "W1", assetId: "A1", kind: "PM", state: "open", planned: "2026-10-20", title: "a" }, { id: "W2", assetId: "A2", kind: "PM", state: "open", planned: "2026-10-11", title: "b" }, { id: "W3", assetId: "A3", kind: "PM", state: "open", planned: "2026-11-30", title: "c" }, { id: "W4", assetId: "A1", kind: "PM", state: "open", planned: "2026-10-30", title: "d" }];
   assert.deepEqual(dueSoon(assets, wos, "2026-10-14").map((x) => [x.tag, x.id, x.days, x.overdue]), [["Two", "W2", -3, true], ["T1", "W1", 6, false]]);
+  assert.deepEqual(statusByClass([{ assetClass: "A" }]), [{ assetClass: "A", total: 1, states: { "no state recorded": 1 } }]);
 });
 test("the Overview carries status by class and the due list, as each viewer sees them", async () => {
   const o = (await get("/api/overview?period=7d")).json;
@@ -131,7 +132,7 @@ test("the Overview carries status by class and the due list, as each viewer sees
   assert.deepEqual(o.assets.byClass.find((c) => c.assetClass === "Horizontal split-case pump"), { assetClass: "Horizontal split-case pump", total: 11, states: { running: 9, isolated: 1, standby: 1 } });
   assert.deepEqual(o.assets.byClass.find((c) => c.assetClass === "Clarifier scraper drive").states, { running: 3, "out of service": 1 });
   assert.deepEqual(o.assets.due, [{ assetId: "AST-85704", tag: "HLP-B", id: "WO-26043", title: "HLP-B: 6-monthly inspection and overhaul", planned: "2026-10-20", days: 6, overdue: false }]);
-  assert.equal(o.assets.dueWithinDays, 14);
+  assert.equal(o.assets.dueWithinDays, DUE_WITHIN);
   const t = (await get("/api/overview?period=7d", "P-028")).json.assets;
   assert.equal(t.byClass.length, 7); assert.ok(!t.byClass.some((c) => ["Chlorinator", "Diesel generator"].includes(c.assetClass)));
   // fresh system: upsert { id: "WO-T9", type: "WorkOrder", assetId: "AST-85704", zoneId: "Z07", kind: "PM", state: "open", planned: "2026-10-17", title: "Manager-only check", minClearance: "manager" }

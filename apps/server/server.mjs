@@ -55,7 +55,7 @@ import { servedPack, packControls, draftView, contextResources, getContextTool }
 import { ROUTES, SCHEDULES, MODULES, PROFILES } from "@novatek/core";
 import { overview, PERIODS } from "../../src/overview.mjs";
 import { healthOf, worstReading, topAlert, nextDue, faultParts, alertOrder } from "../../src/asset-health.mjs";
-import { classSummary, statusByClass, dueSoon } from "../../src/asset-classes.mjs";
+import { classSummary, statusByClass, dueSoon, DUE_WITHIN } from "../../src/asset-classes.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const WEB = path.resolve(here, "..", "..", "web");
@@ -503,8 +503,8 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
         const r = await assess("consequence", { view, tel }, id);
         if (r.verdict !== "not enough data") consequences[id] = { label: r.numbers.label, supply: r.numbers.supply, storageHours: r.numbers.storageHours, score: r.numbers.score };
       }
-      const assets = view.list("Asset"), due = dueSoon(assets, view.list("WorkOrder"), tel.now().slice(0, 10));
-      return { ...overview({ c, view, tel, profile, period, sensors: ont.list("Sensor"), consequences }), assets: { byClass: statusByClass(assets), due, dueWithinDays: 14 } };
+      const assets = view.list("Asset"), due = dueSoon(assets, view.list("WorkOrder"), tel.now().slice(0, 10), DUE_WITHIN);
+      return { ...overview({ c, view, tel, profile, period, sensors: ont.list("Sensor"), consequences }), assets: { byClass: statusByClass(assets), due, dueWithinDays: DUE_WITHIN } };
     }],
     ["GET", /^\/api\/map$/, (v) => mapPayload(v)],
     ["GET", /^\/api\/plant$/, (v) => plantPayload(v)],
