@@ -4,7 +4,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createSystem } from "../src/system.mjs";
 import { createServer } from "@novatek/server/server.mjs";
-import { HEALTH_FORMULA, pastLimit, healthOf, worstReading, topAlert, nextDue, faultParts } from "../src/asset-health.mjs";
+import { HEALTH_FORMULA, timeToLimit, pastLimit, healthOf, worstReading, topAlert, nextDue, faultParts } from "../src/asset-health.mjs";
 
 // a fresh system and server per mutating test; the read-only tests share one
 const boot = async () => {
@@ -117,4 +117,17 @@ test("/api/assets/:id/model: work orders, next due, health and pinned alerts", a
   } finally { t.close(); }
   assert.equal((await get("/api/assets/NOPE/model")).status, 404);
   assert.equal((await get("/api/assets/AST-85704/model", null)).status, 401);
+});
+
+test("timeToLimit: a straight line to the limit, or nothing", () => {
+  const at = Date.UTC(2026, 9, 14, 6), pts = (n, f) => Array.from({ length: n }, (_, i) => ({ t: new Date(at - (n - 1 - i) * 60000).toISOString(), v: f(i) }));
+  const s = { id: "S", name: "Temp", unit: "u", alarmHi: 85, alarmLo: null };
+  assert.deepEqual(timeToLimit(pts(241, (i) => 70 + i / 60), s), { sensorId: "S", name: "Temp", unit: "u", limit: 85, side: "high", hours: 11, windowH: 24, estimate: true });
+  assert.equal(timeToLimit(pts(241, (i) => 40 - i / 60), { ...s, alarmHi: null, alarmLo: 30 }).hours, 6);
+  assert.equal(timeToLimit(pts(241, (i) => 74 - i / 60), s), null, "moving away");
+  assert.equal(timeToLimit(pts(241, (i) => 86 + i / 60), s), null, "already past");
+  assert.equal(timeToLimit(pts(59, (i) => 70 + i / 60), s), null, "too few readings");
+  assert.equal(timeToLimit(pts(241, (i) => 70 + i / 6000), s), null, "beyond a week");
+  assert.equal(timeToLimit(pts(241, () => 70), s), null, "flat");
+  assert.equal(timeToLimit([], s), null, "no readings");
 });

@@ -101,3 +101,39 @@ test("the route: 400 for an unknown period, 401 with no acting person", async ()
   assert.equal((await get("/api/overview?period=decade")).status, 400);
   assert.equal((await get("/api/overview", null)).status, 401);
 });
+
+test("each recommendation carries its consequence and, when trending, an estimated time to limit", async () => {
+  const s2 = createSystem({ seed: 7 }), srv2 = createServer(s2);
+  await new Promise((r) => srv2.listen(0, r));
+  const b2 = `http://127.0.0.1:${srv2.address().port}`, h = { "x-acting-user": "P-001", "content-type": "application/json" };
+  try {
+    const r = await fetch(`${b2}/api/actions/raise_alert`, { method: "POST", headers: h, body: JSON.stringify({ params: { targetId: "AST-85704", title: "HLP-B vibration high", severity: "high" } }) });
+    assert.equal(r.status, 200, await r.clone().text());
+    const o = await (await fetch(`${b2}/api/overview`, { headers: h })).json(), items = o.recommendations.items;
+    // found by tag, not id: ids count up across every system a test run has built
+    const dp2 = items.find((i) => i.kind === "proposal" && i.tag === "DP-2"), alert = items.find((i) => i.kind === "alert" && i.tag === "HLP-B"), nobody = items.find((i) => i.kind === "proposal" && !i.tag);
+    const three = ({ label, supply, storageHours }) => ({ label, supply, storageHours });
+    assert.deepEqual(three(dp2.consequence), { label: "high", supply: "no standby unit", storageHours: 5.3 });
+    assert.equal(dp2.timeToLimit, null);
+    assert.equal(alert.consequence.label, "high"); assert.equal(alert.consequence.supply, "one standby unit");
+    assert.deepEqual(alert.timeToLimit, { sensorId: "SEN-HLP-B-temp_de", name: "DE bearing temperature", unit: "°C", limit: 85, side: "high", hours: 142, windowH: 24, estimate: true });
+    assert.equal(nobody.consequence, null); assert.equal(nobody.timeToLimit, null);
+  } finally { srv2.close(); }
+});
+
+test("past the historian's end, no recommendation shows a time to limit", () => {
+  const s = createSystem({ seed: 7 }), P = PROFILES["command-centre"], view = s.ont.view({ id: "P-001", kind: "person", clearance: s.ont.get("P-001").clearance });
+  const c = { train: [], alerts: [{ id: "ALT-X", assetId: "AST-85704", severity: "high", title: "x", at: s.tel.now() }], proposals: [] };
+  const before = overview({ c, view, tel: s.tel, profile: P, sensors: s.ont.list("Sensor") }).recommendations.items;
+  assert.ok(before[0].timeToLimit, "inside the history there is an estimate");
+  s.tel.tick((Date.parse(s.tel.end) - Date.parse(s.tel.now())) / 60000 + 8 * 24 * 60);
+  const items = overview({ c, view, tel: s.tel, profile: P, sensors: s.ont.list("Sensor") }).recommendations.items;
+  assert.ok(items.length);
+  for (const i of items) assert.equal(i.timeToLimit, null, i.id);
+});
+
+test("a hidden asset gives no consequence: the assessment reads the viewer's view only", async () => {
+  const tech = sys.ont.list("Person", (p) => p.clearance === "technician").sort((a, b) => a.id.localeCompare(b.id))[0];
+  const o = (await get("/api/overview", tech.id)).json;
+  for (const i of o.recommendations.items) if (i.consequence) assert.ok(sys.ont.view(asViewer(tech.id)).get(i.id), i.id);
+});

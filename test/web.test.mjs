@@ -968,6 +968,12 @@ test("overview.js: a gauge speaks a full sentence, a band is a word, a missing v
   for (const s of ["Out of spec", "Slight deviation", "On target", "&lt;b&gt;Intake", 'class="train"']) assert.ok(chain.includes(s), s);
   const recs = recsHtml({ items: [{ kind: "alert", id: "ALT-1", href: "#/object/ALT-1", severity: "high", tag: "PMP-B", title: "Vibration high", line: "Open alert", at: "2026-10-14T06:00:00.000Z" }], counts: { proposals: 0, alerts: 1, mine: 0 } }, escT);
   for (const s of ['href="#/object/ALT-1"', "PMP-B · Vibration high", ">high<", "1 alert", "0 proposals"]) assert.ok(recs.includes(s), s);
+  assert.ok(recs.includes("Consequence: not enough data"), "a tagged item with no consequence says so");
+  const rich = recsHtml({ items: [{ kind: "alert", id: "ALT-1", href: "#/object/ALT-1", severity: "high", tag: "HLP-B", title: "Vibration high", line: "Open alert", at: null,
+    consequence: { label: "high", supply: "one standby unit", storageHours: 5.3 }, timeToLimit: { name: "DE bearing temperature", unit: "°C", limit: 85, hours: 142, windowH: 24, estimate: true } },
+    { kind: "proposal", id: "PRP-7", href: "#/proposals", severity: "medium", tag: null, title: "Raise alert", line: "Proposed by Asset Watch.", at: null, consequence: null, timeToLimit: null }], counts: { proposals: 1, alerts: 1, mine: 0 } }, escT);
+  for (const s of ["Consequence high · one standby unit · 5.3 h storage", "About 142 h to the DE bearing temperature limit (85 °C): an estimate, a straight line over the last 24 h"]) assert.ok(rich.includes(s), s);
+  assert.equal(rich.split("Consequence").length, 2, "an item with no tag shows no consequence line");
   assert.match(recsHtml({ items: [], counts: { proposals: 0, alerts: 0, mine: 0 } }, escT), /Nothing needs a decision/);
   assert.ok(![tile, none, chain, recs].some((h) => h.includes("<table")), "no table anywhere");
 });

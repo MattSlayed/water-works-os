@@ -62,3 +62,19 @@ export function faultParts({ alerts, findings }) {
   for (const f of findings) if (f.partId && f.verified === false && f.state !== "withdrawn" && !out.has(f.partId)) out.set(f.partId, { partId: f.partId, why: "finding", id: f.id, text: f.text });
   return [...out.values()];
 }
+
+// a straight-line fit of the readings against hours; the hours until it reaches the limit it is heading for, or null: too
+// few readings, already past a limit, flat or moving away, or further off than maxHours. Always an estimate.
+export function timeToLimit(points, sensor, { windowH = 24, maxHours = 168, minPoints = 60 } = {}) {
+  if (!points || points.length < minPoints) return null;
+  const t0 = Date.parse(points[0].t), xs = points.map((p) => (Date.parse(p.t) - t0) / 36e5), n = points.length;
+  const mx = xs.reduce((a, b) => a + b, 0) / n, my = points.reduce((a, p) => a + p.v, 0) / n;
+  const sxx = xs.reduce((a, x) => a + (x - mx) ** 2, 0);
+  if (!sxx) return null;
+  const slope = xs.reduce((a, x, i) => a + (x - mx) * (points[i].v - my), 0) / sxx, last = points[n - 1].v;
+  if (!slope || pastLimit({ ...sensor, value: last })) return null;
+  const side = slope > 0 ? "high" : "low", limit = side === "high" ? sensor.alarmHi : sensor.alarmLo;
+  if (limit == null) return null;
+  const hours = Math.round((limit - last) / slope);
+  return hours > maxHours ? null : { sensorId: sensor.id, name: sensor.name, unit: sensor.unit, limit, side, hours, windowH, estimate: true };
+}

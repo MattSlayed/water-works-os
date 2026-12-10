@@ -489,11 +489,17 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     }],
     ["GET", /^\/api\/console$/, (v) => consolePayload(v)],
     // the executive overview, the first screen after sign-in: built from the pruned console payload and the viewer's view
-    ["GET", /^\/api\/overview$/, (v, m, url) => {
+    ["GET", /^\/api\/overview$/, async (v, m, url) => {
       const period = url.searchParams.get("period") || "7d";
       if (!Object.hasOwn(PERIODS, period)) throw new HttpError(400, `period must be one of ${Object.keys(PERIODS).join(", ")}`);
-      const profile = notFound(PROFILES["command-centre"]);
-      return overview({ c: consolePayload(v), view: ont.view(v), tel, profile, period, sensors: ont.list("Sensor") });
+      const profile = notFound(PROFILES["command-centre"]), c = consolePayload(v), view = ont.view(v), consequences = {};
+      // an alert Triage has ranked carries its own consequence; every other visible asset gets the assessment over this viewer's view
+      const ids = new Set([...c.proposals, ...c.alerts].filter((x) => !x.consequence && view.get(x.assetId)?.type === "Asset").map((x) => x.assetId));
+      for (const id of ids) {
+        const r = await assess("consequence", { view, tel }, id);
+        if (r.verdict !== "not enough data") consequences[id] = { label: r.numbers.label, supply: r.numbers.supply, storageHours: r.numbers.storageHours, score: r.numbers.score };
+      }
+      return overview({ c, view, tel, profile, period, sensors: ont.list("Sensor"), consequences });
     }],
     ["GET", /^\/api\/map$/, (v) => mapPayload(v)],
     ["GET", /^\/api\/plant$/, (v) => plantPayload(v)],

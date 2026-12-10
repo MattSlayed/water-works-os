@@ -2,6 +2,7 @@
 // Pure and industry-free (it moves to packages/modules/command-centre later): it reads only the console payload c (already
 // pruned to the viewer), the viewer's view, the historian, every Sensor (to tell whether some are hidden) and the pack's
 // profiles["command-centre"], which gives the labels, targets and demo figures.
+import { timeToLimit } from "./asset-health.mjs";
 const DAY = 864e5, HOUR = 36e5;
 export const PERIODS = { today: "Today", "7d": "Last 7 days", mtd: "Month to date", ytd: "Year to date" };
 const BANDS = { on: 0.98, slight: 0.92 };
@@ -47,7 +48,7 @@ const deltaOf = (cur, prev, vs) => (cur == null || !prev ? null : { pct: r1(((cu
 const lengthText = (ms) => (ms >= DAY ? `${Math.round(ms / DAY)} days` : `${Math.round(ms / HOUR)} h`);
 const words = (s) => { const t = String(s).replace(/_/g, " "); return t.charAt(0).toUpperCase() + t.slice(1); };
 
-export function overview({ c, view, tel, profile: P, period = "7d", sensors = [] }) {
+export function overview({ c, view, tel, profile: P, period = "7d", sensors = [], consequences = {} }) {
   const at = tel.now(), { from, to } = windowOf(period, at), len = to - from, pFrom = from - len, vs = `previous ${lengthText(len)}`;
   const histStart = Date.parse(tel.start), days = len / DAY;
   const kpi = (id, s, value, target, x = {}) => {
@@ -104,12 +105,26 @@ export function overview({ c, view, tel, profile: P, period = "7d", sensors = []
   // recommendations: open proposals, newest first, then alerts by score; at most 6
   const tagOf = (id) => (id && view.get(id)?.positionTag) || null;
   const byName = (p) => (p.actorKind === "agent" ? p.actorId : view.get(p.actorId)?.name || "a person");
+  // the consequence is the alert's own when Triage has ranked it, else the caller's (opaque here); the time to limit is the
+  // soonest over the asset's visible sensors, fitted over the last 24 h of the store's readings
+  const soon = (id) => {
+    if (!id) return null;
+    const from = iso(Date.parse(at) - 24 * HOUR);
+    let best = null;
+    for (const s of tel.sensorsFor(id)) {
+      if (!view.get(s.id) || (s.alarmHi == null && s.alarmLo == null)) continue;
+      const t = timeToLimit(tel.series(s.id, from, at), s);
+      if (t && (!best || t.hours < best.hours)) best = t;
+    }
+    return best;
+  };
+  const extra = (x) => ({ consequence: x.consequence ?? (x.assetId && consequences[x.assetId]) ?? null, timeToLimit: soon(x.assetId) });
   const items = [
     ...[...c.proposals].sort((a, b) => String(b.created).localeCompare(String(a.created))).map((p) => ({
       kind: "proposal", id: p.id, href: "#/proposals", severity: "medium", tag: tagOf(p.assetId), title: words(p.action),
-      line: `Proposed by ${byName(p)}${p.canResolve ? ". You can decide." : "."}`, at: p.created })),
+      line: `Proposed by ${byName(p)}${p.canResolve ? ". You can decide." : "."}`, at: p.created, ...extra(p) })),
     ...c.alerts.map((a) => ({ kind: "alert", id: a.id, href: `#/object/${encodeURIComponent(a.id)}`, severity: a.severity, tag: tagOf(a.assetId), title: a.title,
-      line: a.consequence?.label || "Open alert", at: a.at }))
+      line: a.consequence?.label || "Open alert", at: a.at, ...extra(a) }))
   ].slice(0, 6);
   const recommendations = { items, counts: { proposals: c.proposals.length, alerts: c.alerts.length, mine: c.proposals.filter((p) => p.canResolve).length } };
 
