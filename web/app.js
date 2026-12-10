@@ -10,6 +10,7 @@ import { runTree, runTreeHtml } from "/runs.js";
 import { fileToUpload, capturedHtml } from "/capture.js";
 import { dreamReportHtml, rollupHtml } from "/dream.js";
 import { kpiHtml, chainHtml, recsHtml } from "/overview.js";
+import { tileHtml, limitSpark, dueText, workHtml, pinsHtml, healthHtml } from "/asset-views.js";
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 // a citation reads by its label, its id kept for tracing (Phase C review 1)
@@ -1064,12 +1065,14 @@ const views = {
     for (const p of m.parts) (groups[p.group] ||= []).push(p);
     const tree = Object.entries(groups).map(([g, ps]) => `<div class="grp">${esc(g)}</div>${ps.map((p) => `<button data-part="${esc(p.id)}">${esc(p.name)} <span class="meta">${esc(p.din)}</span></button>`).join("")}`).join("");
     const alarmed = m.sensors.some(isAlarm);
-    view.innerHTML = `<div class="row"><div><h2>${esc(a.zoneId)} · ${esc(a.serial || "")} · ${esc(a.make)} ${esc(a.model)}</h2><h1>${esc(a.name)} (${esc(a.positionTag)})</h1></div>
+    const partById = Object.fromEntries(m.parts.map((p) => [p.id, p]));
+    view.innerHTML = `<div class="row"><div><h2>${esc(a.zoneId)} · ${esc(a.serial || "")} · ${esc(a.make)} ${esc(a.model)}</h2><h1>${esc(a.name)} (${esc(a.positionTag)})</h1><div class="healthline">${healthHtml(m.health, esc)} <span class="meta" id="nextdue">${esc(dueText(m.nextDue))}</span></div></div>
         <div class="btns">${pill(a.state)}${alarmed ? pill("sensor above alarm", "high") : ""}<a class="btn" href="#/object/${encodeURIComponent(a.id)}">Object view</a><button class="btn" data-canvas="${esc(a.id)}">Open on canvas</button>${["supervisor", "engineer", "manager"].includes(state.me.clearance) ? `<button class="btn" id="permit">Open permit and isolate</button><button class="btn" id="verifyiso" aria-controls="verifylist">Verify isolation</button>` : ""}</div></div>
       <section class="panel" id="verifylist" aria-live="polite" hidden></section>
+      ${m.sensors.length ? `<section class="panel tiles" aria-label="Sensors">${m.sensors.map((x) => tileHtml(x, [], esc)).join("")}</section>` : ""}
       <div class="work">
         <nav class="panel tree" aria-label="Components"><label class="field">Filter components<input id="pf" type="search"></label><div id="tree">${tree || `<p class="empty">No part breakdown for this asset yet.</p>`}</div></nav>
-        <section class="panel stage3d${m.figure ? " fig" : ""}" aria-label="Asset model">${m.figure ? `<iframe class="figure" title="${esc(a.positionTag)} figure. Click a part to open it here." sandbox="allow-scripts" src="${esc(m.figure.page)}"></iframe><button class="btn modesw" id="modesw">3D model</button>` : ""}<div class="disclose">TEMPLATE 3D · built from the released asset model · not the OEM's geometry</div>
+        <section class="panel stage3d${m.figure ? " fig" : ""}" aria-label="Asset model">${m.figure ? `<iframe class="figure" title="${esc(a.positionTag)} figure. Click a part to open it here." sandbox="allow-scripts" src="${esc(m.figure.page)}"></iframe><button class="btn modesw" id="modesw">3D model</button>` : ""}<div class="disclose">TEMPLATE 3D · built from the released asset model · not the OEM's geometry</div>${pinsHtml(m.alerts, m.faultParts, partById, esc)}
           <div class="ctl"><label style="flex:1;display:flex;gap:8px;align-items:center">Explode <input id="ex" type="range" min="0" max="100" value="0" style="flex:1"></label>
           <button class="btn" id="iso">Isolate</button><button class="btn" id="loc">Locate</button><button class="btn" id="reset">Reset</button></div></section>
         <aside class="side">
@@ -1079,7 +1082,6 @@ const views = {
         </aside>
       </div>`;
     let selected = null;
-    const partById = Object.fromEntries(m.parts.map((p) => [p.id, p]));
     const tabs = {
       part: () => {
         const p = partById[selected];
@@ -1090,10 +1092,12 @@ const views = {
           <form id="tagf" style="margin-top:10px"><label class="field">Tag this part<textarea id="tnote" rows="2" required></textarea></label><label class="field">Reading${p.band ? ` (${esc(p.band.unit)})` : ""}<input id="tread" inputmode="decimal"></label><button class="btn primary">Save tag</button></form>`;
       },
       tel: () => m.sensors.map((s) => `<div style="margin-bottom:10px"><div class="row"><span>${esc(s.name)}</span><span class="val" style="color:${isAlarm(s) ? "var(--red)" : "inherit"}">${num(s.value)} ${esc(s.unit)}</span></div><div data-spark="${esc(s.id)}"></div></div>`).join("") || `<p class="empty">No sensors.</p>`,
-      brief: () => (briefD ? `<p class="meta">Before ${link(specsD.workOrderId)}</p>${briefHtml(briefD.full)}` : `<p class="empty">No open job on this asset to brief on.</p>`),
+      brief: () => workHtml(m.workOrders, m.nextDue, esc) + (briefD ? `<p class="meta">Before ${link(specsD.workOrderId)}</p>${briefHtml(briefD.full)}` : `<p class="empty">No open job on this asset to brief on.</p>`),
       specs: () => specsHtml(specsD),
       proc: () => `<ol style="padding-left:18px;margin:0">${m.procedure.map((s) => `<li style="margin-bottom:6px">${esc(s.text)} ${s.intrusive ? pill("permit + isolation", "medium") : ""}</li>`).join("")}</ol>`
     };
+    // fill each tile's spark from its last 24 h; a failed read leaves the tile without one
+    for (const x of m.sensors) api(`/api/telemetry/${encodeURIComponent(x.id)}?window=24h`).then((t) => { const el = view.querySelector(`[data-tspark="${CSS.escape(x.id)}"]`); if (el) el.innerHTML = limitSpark(t.values.filter((_, i) => i % 10 === 0), x, esc); }).catch(() => {});
     let tab = "part";
     const drawTab = async () => {
       $("#tab").innerHTML = tabs[tab]();
@@ -1128,6 +1132,7 @@ const views = {
       drawTab();
     };
     view.querySelectorAll("[data-part]").forEach((b) => b.addEventListener("click", () => select(b.dataset.part)));
+    $(".stage3d").addEventListener("click", (e) => { const pid = e.target.closest("[data-pin]")?.dataset.pin; if (pid) select(pid); });
     $("#pf").addEventListener("input", (e) => { const q = e.target.value.toLowerCase(); view.querySelectorAll("[data-part]").forEach((b) => (b.style.display = b.textContent.toLowerCase().includes(q) ? "" : "none")); });
 
     state.twin?.dispose();
@@ -1138,6 +1143,7 @@ const views = {
         const { mountTwin } = await import("/twin.js");
         state.twin = mountTwin($(".stage3d"), m.parts, { onSelect: (pid) => pid && select(pid) });
         if (selected) state.twin.select(selected);
+        state.twin.highlight(m.faultParts.map((f) => f.partId), { fault: true });
       } catch (e) {
         $(".stage3d").insertAdjacentHTML("afterbegin", `<p class="empty" style="padding:40px">3D view unavailable (${esc(e.message)}). The part tree and Copilot still work.</p>`);
       }

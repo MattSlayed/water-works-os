@@ -4,7 +4,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 
 const GROUP_COLOR = { base: 0x475569, drive: 0x3b82f6, rotor: 0x7e98ba, wet: 0xb45309, air: 0x15803d };
-const SELECT = 0x60a5fa, LOOK = 0xa78bfa;
+const SELECT = 0x60a5fa, LOOK = 0xa78bfa, FAULT = 0xf87171;
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 export function mountTwin(container, parts, { onSelect } = {}) {
@@ -52,14 +52,14 @@ export function mountTwin(container, parts, { onSelect } = {}) {
     scene.add(m);
   }
 
-  let explode = 0, selected = null, look = new Set(), isolated = null;
+  let explode = 0, selected = null, look = new Set(), faults = new Set(), isolated = null;
   const paint = () => {
     for (const [id, m] of meshes) {
-      const on = id === selected, lk = look.has(id);
-      m.material.emissive.setHex(on ? SELECT : lk ? LOOK : 0x000000);
-      m.material.emissiveIntensity = on ? 0.55 : lk ? 0.45 : 0;
+      const on = id === selected, lk = look.has(id), ft = faults.has(id);
+      m.material.emissive.setHex(on ? SELECT : lk ? LOOK : ft ? FAULT : 0x000000);
+      m.material.emissiveIntensity = on ? 0.55 : lk ? 0.45 : ft ? 0.5 : 0;
       m.visible = !isolated || isolated === id;
-      m.material.opacity = selected && !on && !lk ? 0.55 : 1;
+      m.material.opacity = selected && !on && !lk && !ft ? 0.55 : 1;
     }
   };
   const place = () => { for (const m of meshes.values()) m.position.copy(m.userData.base).addScaledVector(m.userData.dir, m.userData.dist * explode); };
@@ -87,7 +87,8 @@ export function mountTwin(container, parts, { onSelect } = {}) {
     setExplode(t) { explode = Math.max(0, Math.min(1, t)); place(); },
     select(id, fromClick) { selected = meshes.has(id) ? id : null; paint(); if (fromClick && onSelect) onSelect(selected); },
     isolate(id) { isolated = id && meshes.has(id) ? id : null; paint(); },
-    highlight(ids) { look = new Set((ids || []).filter((i) => meshes.has(i))); paint(); },
+    // fault: a persistent set painted under select and look-here, so the Copilot's look-here and Reset leave it be (R7)
+    highlight(ids, { fault } = {}) { const set = new Set((ids || []).filter((i) => meshes.has(i))); if (fault) faults = set; else look = set; paint(); },
     locate(id) {
       const m = meshes.get(id);
       if (!m) return;
