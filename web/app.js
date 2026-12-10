@@ -96,7 +96,7 @@ function plantSide(it) {
     <div class="btns" style="margin-top:10px"><button class="btn" id="flyto">Fly to</button>${it.kind3d !== "valve" ? `<button class="btn" id="upstream">Show upstream</button>` : ""}<a class="btn" href="#/object/${encodeURIComponent(it.id)}">Record</a><button class="btn" data-canvas="${esc(it.id)}">Open on canvas</button>${it.assetId || it.positionId ? `<button class="btn" data-rca="${esc(it.assetId || it.positionId)}">Find root cause</button>` : ""}${it.assetId ? `<a class="btn primary" href="#/asset/${encodeURIComponent(it.assetId)}">Open twin</a>` : ""}</div>`;
 }
 const SHARE = { 0.25: "¼", 0.5: "½", 0.0833: "1/12", 0.3333: "⅓" };
-const plantStates = (d) => Object.fromEntries([...d.machines.filter((m) => m.positionId).map((m) => [m.positionId, { state: m.state, alerts: m.alerts }]), ...d.samplePoints.map((sp) => [sp.id, { reading: sp.reading }])]);
+const plantStates = (d) => Object.fromEntries([...d.machines.filter((m) => m.positionId).map((m) => [m.positionId, { state: m.state, alerts: m.alerts, topAlert: m.topAlert, worst: m.worst, health: m.health }]), ...d.samplePoints.map((sp) => [sp.id, { reading: sp.reading }])]);
 
 // ---------- views ----------
 // ---------- job briefs and specs (job brief design §8) ----------
@@ -460,7 +460,7 @@ const views = {
     if (!webglAvailable()) return flat("3D is not available in this browser.");
     const weak = navigator.deviceMemory && navigator.deviceMemory <= 4;
     try {
-      state.ov = mountPlant(twin, { ...d, zones: m.zones }, { mode: weak ? "blueprint" : "physical", home: { position: [-75, 185, 235], target: [0, 0, 10] }, onLost: () => flat("The 3D view lost its graphics context."), onSlow: () => state.ov?.setMode("blueprint") });
+      state.ov = mountPlant(twin, { ...d, zones: m.zones }, { mode: weak ? "blueprint" : "physical", home: { position: [-75, 185, 235], target: [0, 0, 10] }, onSelect: (it) => { if (it?.assetId) location.hash = `#/asset/${encodeURIComponent(it.assetId)}`; }, onLost: () => flat("The 3D view lost its graphics context."), onSlow: () => state.ov?.setMode("blueprint") });
     } catch (e) { return flat(`3D could not start (${e.message}).`); }
     draw(o);
     $("#ovhome").addEventListener("click", () => state.ov?.home());

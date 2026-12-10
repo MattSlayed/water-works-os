@@ -11,6 +11,7 @@ import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { BUILDING, terraces, valveSpot } from "./terraces.js";
+import { cardLines } from "./asset-views.js";
 
 const DATUM = 1450; // level (m) drawn at y = 0
 const GROUND = 1448;
@@ -395,7 +396,7 @@ export function mountPlant(container, data, { mode = "physical", quality = "medi
   const hoverLabel = mkLabel("hover"), selLabel = mkLabel("sel");
   const nameOf = (e) => (e.kind === "machine" ? `${e.item.tag}${e.item.state ? ` · ${e.item.state}` : ""}` : e.kind === "valve" ? `${e.item.tag} · ${e.item.kind}` : `${e.item.tag} · ${e.item.kind.replace(/_/g, " ")}`);
   const dims = (it) => [it.diameter ? `Ø${it.diameter} m` : it.w ? `${it.w} × ${it.l} m` : "", it.baseLevel != null ? `floor ${it.baseLevel}` : "", it.twl != null ? `TWL ${it.twl}` : "", it.height ? `h ${it.height} m` : ""].filter(Boolean).join(" · ");
-  const place = (lab, e) => { lab.element.textContent = nameOf(e) + (lab === selLabel && api.mode === "blueprint" && e.kind === "structure" ? ` · ${dims(e.item)}` : ""); const b = new THREE.Box3().setFromObject(e.proxy); lab.position.set((b.min.x + b.max.x) / 2, b.max.y + 1.5, (b.min.z + b.max.z) / 2); lab.visible = true; };
+  const place = (lab, e) => { lab.element.textContent = lab === hoverLabel && e.kind === "machine" ? cardLines(e.item).join("\n") : nameOf(e) + (lab === selLabel && api.mode === "blueprint" && e.kind === "structure" ? ` · ${dims(e.item)}` : ""); const b = new THREE.Box3().setFromObject(e.proxy); lab.position.set((b.min.x + b.max.x) / 2, b.max.y + 1.5, (b.min.z + b.max.z) / 2); lab.visible = true; };
   let open = null, selected = null, selBox = null;
   const setOpen = (sid) => {
     for (const [id, b] of buildings) for (const mesh of [b.walls, b.roof]) {
