@@ -190,4 +190,9 @@ test("figureBoxes, readingText and figureListHtml", async () => {
   const app = fs.readFileSync(new URL("../web/app.js", import.meta.url), "utf8"), page = app.slice(app.indexOf("  async asset(arg)"), app.indexOf("  async work()"));
   for (const x of ['"anatomy:readings"', '"anatomy:placed"', "figureBoxes(m.sensors, m.figure.sensors)", "figureListHtml(", "state.assetLive"]) assert.ok(page.includes(x), x);
   assert.ok(app.includes('if (name === "asset" && state.assetLive)'));
+  // a live update redraws the tiles and the alarm pill from the same sensors as the boxes
+  const live = page.slice(page.indexOf("state.assetLive ="), page.indexOf("state.assetLive =") + 400), draw = page.slice(page.indexOf("const drawTiles"), page.indexOf("// live readings"));
+  assert.ok(live.includes("m.sensors = n.sensors; postReadings(); drawTiles();"));
+  for (const x of ['id="sensortiles"', 'id="alarmpill"', "tileHtml(x, [], esc)", "m.sensors.some(isAlarm)"]) assert.ok(page.includes(x) , x);
+  assert.ok(draw.includes("#sensortiles") && draw.includes("#alarmpill"));
 });

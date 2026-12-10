@@ -1079,9 +1079,9 @@ const views = {
     const alarmed = m.sensors.some(isAlarm);
     const partById = Object.fromEntries(m.parts.map((p) => [p.id, p]));
     view.innerHTML = `<div class="row"><div><h2>${esc(a.zoneId)} · ${esc(a.serial || "")} · ${esc(a.make)} ${esc(a.model)}</h2><h1>${esc(a.name)} (${esc(a.positionTag)})</h1><div class="healthline">${healthHtml(m.health, esc, a.state)} <span class="meta" id="nextdue">${esc(dueText(m.nextDue))}</span> <span class="meta" id="alertline">${esc(alertLine(m.alerts, m.lastResolved))}</span></div></div>
-        <div class="btns">${pill(a.state)}${alarmed ? pill("sensor above alarm", "high") : ""}<a class="btn" href="#/object/${encodeURIComponent(a.id)}">Object view</a><button class="btn" data-canvas="${esc(a.id)}">Open on canvas</button>${["supervisor", "engineer", "manager"].includes(state.me.clearance) ? `<button class="btn" id="permit">Open permit and isolate</button><button class="btn" id="verifyiso" aria-controls="verifylist">Verify isolation</button>` : ""}</div></div>
+        <div class="btns">${pill(a.state)}<span id="alarmpill">${alarmed ? pill("sensor above alarm", "high") : ""}</span><a class="btn" href="#/object/${encodeURIComponent(a.id)}">Object view</a><button class="btn" data-canvas="${esc(a.id)}">Open on canvas</button>${["supervisor", "engineer", "manager"].includes(state.me.clearance) ? `<button class="btn" id="permit">Open permit and isolate</button><button class="btn" id="verifyiso" aria-controls="verifylist">Verify isolation</button>` : ""}</div></div>
       <section class="panel" id="verifylist" aria-live="polite" hidden></section>
-      ${m.sensors.length ? `<section class="panel tiles" aria-label="Sensors">${m.sensors.map((x) => tileHtml(x, [], esc)).join("")}</section>` : ""}
+      ${m.sensors.length ? `<section class="panel tiles" id="sensortiles" aria-label="Sensors">${m.sensors.map((x) => tileHtml(x, [], esc)).join("")}</section>` : ""}
       <div class="work">
         <nav class="panel tree" aria-label="Components"><label class="field">Filter components<input id="pf" type="search"></label><div id="tree">${tree || `<p class="empty">No part breakdown for this asset yet.</p>`}</div></nav>
         <section class="panel stage3d${m.figure ? " fig" : ""}" aria-label="Asset model">${m.figure ? `<iframe class="figure" title="${esc(a.positionTag)} figure. Click a part to open it here." sandbox="allow-scripts" src="${esc(m.figure.page)}"></iframe><button class="btn modesw" id="modesw">3D model</button>` : ""}<div class="disclose">TEMPLATE 3D · built from the released asset model · not the OEM's geometry</div>${pinsHtml(m.alerts, m.faultParts, partById, esc)}${m.figure ? `<div class="figreads" id="figreads">${figureListHtml(m.sensors, new Set(), esc)}</div>` : ""}
@@ -1168,6 +1168,12 @@ const views = {
       if (mine && e.data?.type === "anatomy:placed" && Array.isArray(e.data.parts)) drawReads(e.data.parts);
     };
     window.addEventListener("message", state.figureMsg);
+    // the tiles and the alarm pill follow the same sensors as the boxes, so two numbers never both read as live; each tile keeps its drawn spark
+    const drawTiles = () => {
+      const el = $("#sensortiles"), sparks = Object.fromEntries([...(el?.querySelectorAll("[data-tspark]") || [])].map((x) => [x.dataset.tspark, x.innerHTML]));
+      if (el) { el.innerHTML = m.sensors.map((x) => tileHtml(x, [], esc)).join(""); el.querySelectorAll("[data-tspark]").forEach((x) => { x.innerHTML = sparks[x.dataset.tspark] ?? ""; }); }
+      $("#alarmpill").innerHTML = m.sensors.some(isAlarm) ? pill("sensor above alarm", "high") : "";
+    };
     // live readings: a box on each drawn transmitter, the rest in a list; the figure says which it placed
     const figFrame = $(".figure");
     const postReadings = () => figFrame?.contentWindow.postMessage({ type: "anatomy:readings", boxes: figureBoxes(m.sensors, m.figure.sensors) }, "*");
@@ -1176,7 +1182,7 @@ const views = {
     state.assetLive = !figFrame ? null : async () => {
       const n = await api(`/api/assets/${encodeURIComponent(id)}/model`);
       if (!figFrame.isConnected || $(".figure") !== figFrame) return; // the page moved on while this was in flight
-      m.sensors = n.sensors; postReadings();
+      m.sensors = n.sensors; postReadings(); drawTiles();
     };
     // from the figure to the 3D model; the model mounts on first use: a canvas sizes itself when it mounts, and a hidden
     // one would size to nothing
