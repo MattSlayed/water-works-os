@@ -28,8 +28,9 @@ export function worstReading(sensors) {
   let best = null;
   for (const s of sensors) {
     if (s.value == null) continue;
-    const hi = s.alarmHi != null && s.alarmHi > 0 ? s.value / s.alarmHi : -Infinity;
-    const lo = s.alarmLo != null && s.value > 0 ? s.alarmLo / s.value : -Infinity;
+    // a ratio needs a positive divisor; where it can't be formed, a reading past that limit still outranks every ratio
+    const hi = s.alarmHi == null ? -Infinity : s.alarmHi > 0 ? s.value / s.alarmHi : s.value > s.alarmHi ? Infinity : -Infinity;
+    const lo = s.alarmLo == null ? -Infinity : s.value > 0 ? s.alarmLo / s.value : s.value < s.alarmLo ? Infinity : -Infinity;
     const ratio = Math.max(hi, lo);
     if (ratio === -Infinity || (best && ratio <= best.ratio)) continue;
     const side = hi >= lo ? "high" : "low";

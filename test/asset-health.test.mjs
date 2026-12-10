@@ -48,6 +48,11 @@ test("worstReading, topAlert, nextDue and faultParts", () => {
   // worst picks the highest ratio; a null value or no limit is skipped
   assert.deepEqual(worstReading([s("a", 3, 4), s("b", 9, 10), s("c", 5), s("d", null, 4)]), { sensorId: "b", name: "nb", value: 9, unit: "u", limit: 10, side: "high", past: false });
   assert.deepEqual(worstReading([s("a", 3, 4), s("b", 2, null, 1.8)]), { sensorId: "b", name: "nb", value: 2, unit: "u", limit: 1.8, side: "low", past: false });
+  // a past reading whose ratio cannot be formed (zero under a low limit, a non-positive high limit) still outranks the rest
+  assert.deepEqual(worstReading([s("a", 9, 10), s("z", 0, null, 2)]), { sensorId: "z", name: "nz", value: 0, unit: "u", limit: 2, side: "low", past: true });
+  assert.deepEqual(worstReading([s("a", 9, 10), s("n", -1, null, 2)]).sensorId, "n");
+  assert.deepEqual(worstReading([s("a", 9, 10), s("h", 1, 0)]), { sensorId: "h", name: "nh", value: 1, unit: "u", limit: 0, side: "high", past: true });
+  assert.equal(worstReading([s("z", 3, null, 2), s("y", 0, null, -1)]).sensorId, "z"); // 0 is not past a limit of -1
   assert.equal(worstReading([s("c", 5), s("d", null, 4)]), null); assert.equal(worstReading([]), null);
   // topAlert: severity, then newest
   assert.deepEqual(topAlert([{ id: "1", title: "a", severity: "medium", at: "2026-10-14" }, { id: "2", title: "b", severity: "high", at: "2026-10-01" }, { id: "3", title: "c", severity: "high", at: "2026-10-05" }]), { id: "3", title: "c", severity: "high" });
@@ -75,7 +80,8 @@ test("/api/plant: each machine's top alert, worst reading and health, as the vie
   assert.equal(m(mgr, "GEN-1").health, null);
   const tech = (await get("/api/plant", "P-028")).json;
   // the placements themselves are pruned for P-028, so nothing of them, asset facts included, is sent (the brief expected the placement to stay, bare)
-  for (const t of ["CHL-A", "CHL-B", "GEN-1"]) assert.equal(m(tech, t), undefined, t);});
+  for (const t of ["CHL-A", "CHL-B", "GEN-1"]) assert.equal(m(tech, t), undefined, t);
+});
 
 test("a manager-only alert reaches the manager's card and health, and no one else's", async () => {
   const t = await boot();
