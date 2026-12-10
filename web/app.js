@@ -424,7 +424,7 @@ const views = {
       if (twin.classList.contains("flat")) { twin.querySelector(".plantsvg").innerHTML = plantSvg(d, m); bindMap(twin); }
       $("#ovkpis").innerHTML = o.kpis.map((k) => kpiHtml(k, esc)).join("");
       $("#ovchain").innerHTML = chainHtml(o.chain, esc);
-      $("#ovrecs").innerHTML = recsHtml(o.recommendations, esc);
+      { const recs = $("#ovrecs"), was = [...recs.querySelectorAll("details")].map((x) => x.open); recs.innerHTML = recsHtml(o.recommendations, esc); recs.querySelectorAll("details").forEach((x, i) => { x.open = !!was[i]; }); } // a refresh must not close what a person is reading
       $("#ovstatus").innerHTML = statusHtml(o.assets.byClass, esc);
       $("#ovdue").innerHTML = dueHtml(o.assets.due, o.assets.dueWithinDays, esc);
       const s = plantStates(d);

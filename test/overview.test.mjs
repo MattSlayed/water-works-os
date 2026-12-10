@@ -1,5 +1,6 @@
 // The executive overview (src/overview.mjs, GET /api/overview): KPIs, bands, periods, value chain, recommendations, pruning.
 import { test, before, after } from "node:test";
+import fs from "node:fs";
 import assert from "node:assert/strict";
 import { createSystem } from "../src/system.mjs";
 import { createServer } from "@novatek/server/server.mjs";
@@ -197,4 +198,11 @@ test("recsHtml: the strip in words, with how it is counted", async () => {
   const h = recsHtml({ items: [], counts: { proposals: 2, alerts: 1, mine: 0 }, throughput: th }, esc);
   for (const x of ["Last 7 days: 6 generated · 0 assigned · 3 resolved · median 0.7 h to resolve", "Open now: 0 critical · 0 high · 1 medium · 0 low alerts · 2 proposals (no priority set)", "How these are counted", "Seeded demo history is left out."]) assert.ok(h.includes(x), x);
   assert.ok(recsHtml({ items: [], counts: { proposals: 0, alerts: 0, mine: 0 }, throughput: { ...th, resolved: 0, medianHours: null } }, esc).includes("no resolution time yet"));
+});
+
+test("the 2 s refresh rewrites the recommendations but keeps each disclosure as the reader left it", () => {
+  const app = fs.readFileSync(new URL("../web/app.js", import.meta.url), "utf8"), at = app.indexOf("recs.innerHTML = recsHtml(");
+  assert.ok(at > 0, "draw writes #ovrecs through one helper that restores details");
+  const line = app.slice(app.lastIndexOf("\n", at), app.indexOf("\n", at));
+  assert.ok(line.includes("querySelectorAll(\"details\")") && line.includes(".open"), "open state saved before the write and restored after");
 });
