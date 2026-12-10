@@ -77,3 +77,15 @@ export function classHtml(c, esc) {
     + `<li>Service: ${sv.due} due within ${sv.dueWithinDays} days · ${sv.overdue} overdue</li></ul>`
     + `<div class="tscroll"><table><thead><tr><th>Tag</th><th>Name</th><th>State</th><th>Criticality</th><th>Health</th><th>Last service</th><th>Next due</th><th>Model</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
 }
+
+// The Overview lens (R9): machines only. Asset view tints by derived health band; the spoken line carries the counts so colour is never the only signal.
+export const HEALTH_TINT = { poor: "fault", fair: "watch" };
+export function lensSaid(lens, machines, o) {
+  const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+  if (lens === "asset") {
+    const n = (b) => machines.filter((m) => (m.health?.band ?? null) === b).length;
+    return `Asset view: ${n("poor")} poor, ${n("fair")} fair, ${n("good")} good, ${n(null)} no data. Health is derived from readings, alerts and planned jobs; it is not measured.`;
+  }
+  const tinted = machines.filter((m) => m.positionId && o.tint?.[m.positionId]).length, c = o.recommendations?.counts ?? {};
+  return `Operations view: ${plural(tinted, "machine")} tinted for an alert or a proposal; ${plural(c.proposals ?? 0, "proposal")} and ${plural(c.alerts ?? 0, "alert")} open.`;
+}

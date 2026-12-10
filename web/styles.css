@@ -624,7 +624,8 @@ button.srcn:hover { border-color: var(--teal); }
 .stage3d.ovtwin.flat { height: auto; min-height: 0; }
 .ovtwin.flat .plantsvg svg { display: block; width: 100%; max-height: 38vh; } /* phones: the figures, not the plan, come first in view */
 .ovbar { position: absolute; left: 10px; right: 10px; bottom: 10px; display: flex; gap: 6px; z-index: 2; pointer-events: none; }
-.ovbar .btn { pointer-events: auto; } .ovbar .zin { margin-left: auto; }
+.ovbar .btn { pointer-events: auto; } .ovbar .btns:last-child { margin-left: auto; }
+.ovlens { position: absolute; left: 10px; right: 10px; bottom: 52px; z-index: 2; margin: 0; pointer-events: none; text-shadow: 0 0 4px var(--bg); }
 .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; } /* two a row at 390px */
 .ovlinks { gap: 16px; }
 .kpi { background: var(--raise); border: 1px solid var(--line); border-radius: var(--r); padding: 10px; min-width: 0; }

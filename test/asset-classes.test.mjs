@@ -83,3 +83,12 @@ test("the route: 400 for a bad window, 401 with no acting person", async () => {
   for (const d of [30, 90, 365]) assert.equal((await get(`/api/assets/classes?days=${d}`)).json.days, d);
   assert.equal((await get("/api/assets/classes", null)).status, 401);
 });
+
+test("lensSaid: the counts in words, health said to be derived", async () => {
+  const { lensSaid, HEALTH_TINT } = await import("../web/asset-views.js");
+  assert.deepEqual(HEALTH_TINT, { poor: "fault", fair: "watch" });
+  const d = (await get("/api/plant")).json, o = (await get("/api/overview")).json; // seed 7, P-001
+  assert.ok(lensSaid("asset", d.machines, o).startsWith("Asset view: 0 poor, 1 fair, 20 good, 1 no data."));
+  assert.ok(lensSaid("asset", d.machines, o).includes("Health is derived"));
+  assert.equal(lensSaid("operations", d.machines, o), "Operations view: 1 machine tinted for an alert or a proposal; 3 proposals and 1 alert open.");
+});

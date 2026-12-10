@@ -10,7 +10,7 @@ import { runTree, runTreeHtml } from "/runs.js";
 import { fileToUpload, capturedHtml } from "/capture.js";
 import { dreamReportHtml, rollupHtml } from "/dream.js";
 import { kpiHtml, chainHtml, recsHtml } from "/overview.js";
-import { tileHtml, limitSpark, dueText, workHtml, pinsHtml, healthHtml, classHtml } from "/asset-views.js";
+import { tileHtml, limitSpark, dueText, workHtml, pinsHtml, healthHtml, classHtml, HEALTH_TINT, lensSaid } from "/asset-views.js";
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 // a citation reads by its label, its id kept for tracing (Phase C review 1)
@@ -406,7 +406,7 @@ const views = {
         <span class="btns ovlinks"><a href="#/agents">View agents</a><a href="#/console">Works console</a><a href="#/plant">Plant</a></span></div>
       ${o.disclosure ? `<p class="meta">${esc(o.disclosure)}</p>` : ""}
       <div class="ov"><div class="grid">
-          <section class="panel stage3d ovtwin" id="ovtwin" aria-label="Plant twin"><div class="ovbar" role="group" aria-label="Camera"><button class="btn" id="ovhome" aria-label="Default view">Default view</button><button class="btn zin" id="ovin" aria-label="Zoom in">+</button><button class="btn" id="ovout" aria-label="Zoom out">−</button></div></section>
+          <section class="panel stage3d ovtwin" id="ovtwin" aria-label="Plant twin"><p class="meta ovlens" id="ovlens" aria-live="polite"></p><div class="ovbar"><span role="group" aria-label="Lens" class="btns"><button class="btn" data-lens="operations" aria-pressed="false" type="button"></button><button class="btn" data-lens="asset" aria-pressed="false" type="button"></button></span><span role="group" aria-label="Camera" class="btns"><button class="btn" id="ovhome" aria-label="Default view">Default view</button><button class="btn zin" id="ovin" aria-label="Zoom in">+</button><button class="btn" id="ovout" aria-label="Zoom out">−</button></span></div></section>
           <section class="panel" aria-labelledby="ovpm"><div class="row"><h2 id="ovpm">Performance metrics</h2><span><label class="meta" for="ovperiod">Period </label><select id="ovperiod">${o.periods.map((p) => `<option value="${esc(p.id)}"${p.id === o.period ? " selected" : ""}>${esc(p.label)}</option>`).join("")}</select></span></div><div class="kpis" id="ovkpis"></div></section>
           <section class="panel" aria-label="Value chain"><h2>Value chain</h2><div id="ovchain"></div></section></div>
         <aside class="side"><section class="panel" id="ovrecs" aria-label="Recommendations"></section>
@@ -414,6 +414,7 @@ const views = {
             <form id="ovask" class="btns" style="flex-wrap:nowrap"><label class="sr" for="ovq">Ask the Site Agent</label><input id="ovq" maxlength="500" placeholder="What needs my attention today?" style="flex:1;min-width:0;background:var(--bg2);border:1px solid var(--line);padding:8px"><button class="btn primary">Ask</button></form>
             <div id="ovans" aria-live="polite"></div></section></aside></div>`;
     const twin = $("#ovtwin");
+    state.ovLens = ["asset", "operations"].includes(store.get("wwos.ovLens", "operations")) ? store.get("wwos.ovLens", "operations") : "operations";
     // the twin's tints ride on the machine states, so a refresh repaints in place and never remounts the 3D view
     const draw = (no, nd) => {
       if (!view.contains(twin) || no.period !== $("#ovperiod").value) return; // a late reply for another period
@@ -423,8 +424,14 @@ const views = {
       $("#ovchain").innerHTML = chainHtml(o.chain, esc);
       $("#ovrecs").innerHTML = recsHtml(o.recommendations, esc);
       const s = plantStates(d);
-      for (const mc of d.machines) if (mc.positionId) s[mc.positionId].tint = o.tint[mc.positionId] ?? null;
+      for (const mc of d.machines) if (mc.positionId) s[mc.positionId].tint = state.ovLens === "asset" ? HEALTH_TINT[mc.health?.band] ?? null : o.tint[mc.positionId] ?? null;
       state.ov?.setStates(s);
+      const c = o.recommendations.counts, lb = (l) => twin.querySelector(`[data-lens="${l}"]`);
+      if (!lb("asset")) return; // the flat plan has no lens
+      lb("operations").textContent = `Operations view (${c.proposals + c.alerts})`;
+      lb("asset").textContent = `Asset view (${d.machines.filter((x) => ["fair", "poor"].includes(x.health?.band)).length})`;
+      for (const l of ["operations", "asset"]) lb(l).setAttribute("aria-pressed", String(state.ovLens === l));
+      $("#ovlens").textContent = lensSaid(state.ovLens, d.machines, o);
     };
     state.ovDraw = draw;
     draw(o);
@@ -464,6 +471,7 @@ const views = {
       state.ov = mountPlant(twin, { ...d, zones: m.zones }, { mode: weak ? "blueprint" : "physical", home: { position: [-75, 185, 235], target: [0, 0, 10] }, onSelect: (it) => { if (it?.assetId) location.hash = `#/asset/${encodeURIComponent(it.assetId)}`; }, onLost: () => flat("The 3D view lost its graphics context."), onSlow: () => state.ov?.setMode("blueprint") });
     } catch (e) { return flat(`3D could not start (${e.message}).`); }
     draw(o);
+    for (const b of twin.querySelectorAll("[data-lens]")) b.addEventListener("click", () => { state.ovLens = b.dataset.lens; store.set("wwos.ovLens", state.ovLens); draw(o); });
     $("#ovhome").addEventListener("click", () => state.ov?.home());
     $("#ovin").addEventListener("click", () => state.ov?.zoom(0.8));
     $("#ovout").addEventListener("click", () => state.ov?.zoom(1.25));

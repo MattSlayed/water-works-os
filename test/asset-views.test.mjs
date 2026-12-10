@@ -76,3 +76,8 @@ test("the Assets page renders the class view in place of the bare table", () => 
   assert.ok(app.includes("classHtml") && /import \{[^}]*classHtml[^}]*\} from "\/asset-views.js"/.test(app));
   assert.match(fs.readFileSync("web/styles.css", "utf8"), /\.classview/);
 });
+test("the Overview twin carries the lens and repaints through the tint path", () => {
+  const app = fs.readFileSync(new URL("../web/app.js", import.meta.url), "utf8"), ov = app.slice(app.indexOf("  async overview()"), app.indexOf("  async refreshOverview()"));
+  for (const x of ['data-lens="asset"', 'data-lens="operations"', "aria-pressed", '"wwos.ovLens"', 'id="ovlens" aria-live="polite"',
+    'state.ovLens === "asset" ? HEALTH_TINT[mc.health?.band] ?? null : o.tint[mc.positionId] ?? null']) assert.ok(ov.includes(x), x);
+});
