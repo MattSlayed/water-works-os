@@ -159,3 +159,22 @@ test("alertLine, hm and profileHtml", async () => {
   const app = fs.readFileSync(new URL("../web/app.js", import.meta.url), "utf8"), page = app.slice(app.indexOf("  async asset(arg)"), app.indexOf("  async work()"));
   for (const x of ['id="alertline"', "alertLine(m.alerts, m.lastResolved)", "profileHtml(m.runProfile, a.state, esc)"]) assert.ok(page.includes(x), x);
 });
+test("placeHtml: four rows, each link's source in words and a border class", async () => {
+  const { placeHtml, sourceText } = await import("../web/asset-views.js");
+  const L = (x) => ({ id: "X", tag: "T", name: "N", assetId: null, via: null, kind: "flow", source: "confirmed", sheet: "S1", by: "reliability_engineer", at: "2025-01-30", ...x });
+  // a role, never a name
+  assert.equal(sourceText(L()), "confirmed by a person: reliability engineer, 2025-01-30");
+  assert.equal(sourceText(L({ by: null })), "confirmed by a person: a person, 2025-01-30");
+  assert.equal(sourceText(L({ source: "system" })), "from a source system: drawing S1");
+  assert.equal(sourceText(L({ source: "found" })), "found by the platform from drawing S1: not yet confirmed by a person");
+  assert.equal(sourceText(L({ source: null })), "source not recorded");
+  const h = placeHtml({ rev: "A", here: { tag: "HLP-B", structure: "20UMC01 · pump house (rev A)", source: "confirmed", sheet: "RB-GA-001", by: "reliability_engineer", at: "2025-01-30" },
+    upstream: [L({ tag: "20UBA01", name: "20UBA01 · store", via: "RB-L-311" })], downstream: [L({ tag: "D", name: "D · dose", via: "RB-L-501", kind: "injection", source: null })], coupled: [L({ tag: "HLP-A", assetId: "AST-80576", kind: "contains", source: "found" })] }, esc);
+  for (const x of ["Where it sits", "From the released plant model, rev A.", "Upstream", "This asset", "Downstream", "Coupled equipment", "via RB-L-311", "via RB-L-501, injected", "source not recorded",
+    'class="src-confirmed"', 'class="src-found"', 'class="src-none"', 'href="#/asset/AST-80576"', "border colour", "reliability engineer"]) assert.ok(h.includes(x), x);
+  const none = placeHtml({ rev: "A", here: L({ tag: "H", structure: "S" }), upstream: [], downstream: [], coupled: [] }, esc);
+  for (const x of ["Nothing upstream in the released plant model.", "Nothing downstream in the released plant model.", "No other machine in the same structure."]) assert.ok(none.includes(x), x);
+  assert.ok(placeHtml(null, esc).includes("Not placed in the released plant model."));
+  const app = fs.readFileSync(new URL("../web/app.js", import.meta.url), "utf8"), page = app.slice(app.indexOf("  async asset(arg)"), app.indexOf("  async work()"));
+  assert.ok(page.includes("placeHtml(m.place, esc)"));
+});

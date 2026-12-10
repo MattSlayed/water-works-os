@@ -10,7 +10,7 @@ import { runTree, runTreeHtml } from "/runs.js";
 import { fileToUpload, capturedHtml } from "/capture.js";
 import { dreamReportHtml, rollupHtml } from "/dream.js";
 import { kpiHtml, chainHtml, recsHtml } from "/overview.js";
-import { tileHtml, limitSpark, dueText, workHtml, pinsHtml, healthHtml, classHtml, statusHtml, dueHtml, alertLine, profileHtml, HEALTH_TINT, lensSaid, tintWhy } from "/asset-views.js";
+import { tileHtml, limitSpark, dueText, workHtml, pinsHtml, healthHtml, classHtml, statusHtml, dueHtml, alertLine, profileHtml, placeHtml, HEALTH_TINT, lensSaid, tintWhy } from "/asset-views.js";
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 // a citation reads by its label, its id kept for tracing (Phase C review 1)
@@ -1105,7 +1105,7 @@ const views = {
       },
       tel: () => profileHtml(m.runProfile, a.state, esc) + m.sensors.map((s) => `<div style="margin-bottom:10px"><div class="row"><span>${esc(s.name)}</span><span class="val" style="color:${isAlarm(s) ? "var(--red)" : "inherit"}">${num(s.value)} ${esc(s.unit)}</span></div><div data-spark="${esc(s.id)}"></div></div>`).join("") || `<p class="empty">No sensors.</p>`,
       brief: () => workHtml(m.workOrders, m.nextDue, esc) + (briefD ? `<p class="meta">Before ${link(specsD.workOrderId)}</p>${briefHtml(briefD.full)}` : `<p class="empty">No open job on this asset to brief on.</p>`),
-      specs: () => specsHtml(specsD),
+      specs: () => placeHtml(m.place, esc) + specsHtml(specsD),
       proc: () => `<ol style="padding-left:18px;margin:0">${m.procedure.map((s) => `<li style="margin-bottom:6px">${esc(s.text)} ${s.intrusive ? pill("permit + isolation", "medium") : ""}</li>`).join("")}</ol>`
     };
     // fill each tile's spark from its last 24 h; a failed read leaves the tile without one

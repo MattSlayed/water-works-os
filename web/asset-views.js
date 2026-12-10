@@ -140,3 +140,24 @@ export function insideSummary(machines) {
   return { tint: flagged.reduce((w, m) => (TINT_RANK[m.tint] > (TINT_RANK[w] ?? 0) ? m.tint : w), null),
     card: flagged.length ? [`Inside: ${flagged.map((m) => `${m.tag}${m.why ? ` · ${m.why}` : ""}`).join(", ")}`, "Click to open"] : [] };
 }
+
+// Where it sits (R6): one hop up, down and sideways in the released plant model, each link with where it came from in words
+// and as a border colour. A reviewer is told by role, never by name (procedures keep a role, never a person).
+export function sourceText(l) {
+  if (l.source === "confirmed") return `confirmed by a person: ${l.by ? l.by.replace(/_/g, " ") : "a person"}, ${l.at}`;
+  if (l.source === "system") return `from a source system: drawing ${l.sheet}`;
+  if (l.source === "found") return `found by the platform from drawing ${l.sheet}: not yet confirmed by a person`;
+  return "source not recorded";
+}
+export function placeHtml(p, esc) {
+  if (!p) return `<div class="place"><h3>Where it sits</h3><p class="empty">Not placed in the released plant model.</p></div>`;
+  const row = (l, label, via) => `<li class="src-${l.source ?? "none"}">${label}${via ? ` <span class="meta">${esc(via)}</span>` : ""}<br><span class="meta">${esc(sourceText(l))}</span></li>`;
+  const link = (l) => l.assetId ? `<a href="#/asset/${encodeURIComponent(l.assetId)}">${esc(l.tag)}</a>` : esc(l.name);
+  const via = (l) => l.via ? `via ${l.via}${l.kind === "injection" ? ", injected" : ""}` : "";
+  const list = (h, ls, none) => `<h4>${h}</h4>${ls.length ? `<ul class="list">${ls.map((l) => row(l, link(l), via(l))).join("")}</ul>` : `<p class="empty">${none}</p>`}`;
+  return `<div class="place"><h3>Where it sits</h3><p class="meta">From the released plant model, rev ${esc(p.rev)}. The border colour and the words both say where each link came from.</p>`
+    + list("Upstream", p.upstream, "Nothing upstream in the released plant model.")
+    + `<h4>This asset</h4><ul class="list">${row(p.here, `${esc(p.here.tag)} · in ${esc(p.here.structure ?? "a structure you cannot see")}`)}</ul>`
+    + list("Downstream", p.downstream, "Nothing downstream in the released plant model.")
+    + list("Coupled equipment", p.coupled, "No other machine in the same structure.") + `</div>`;
+}
