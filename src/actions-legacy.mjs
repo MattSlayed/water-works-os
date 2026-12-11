@@ -458,6 +458,43 @@ export const LEGACY_ACTIONS = {
     if (ont.get(next.documentId)) undo.push(setProps(ont, next.documentId, { sourceBehind: true }));
     return { objects: [next.id, ...(prev ? [prev.id] : [])], revert: () => undo.forEach((f) => f()) };
   }, "manager"),
+  // Teach It Once (eon-borrow R4): a person's spoken or typed steps, one photo each, become a candidate procedure. It is
+  // never released and no job follows it until an engineer other than the teacher verifies it, and then for this asset only.
+  teach_procedure: def("act", "human", ["assetId", "steps"], (ont, p, ctx) => {
+    const by = actorId(ctx), asset = ont.get(p.assetId), who = ont.get(by), steps = p.steps;
+    if (!Array.isArray(steps) || !steps.length || steps.length > 30 || steps.some((s) => typeof s?.text !== "string" || !s.text.trim() || s.text.length > 500)) throw new Error("steps is a list of 1 to 30, each with text up to 500 characters");
+    if (p.transcript != null && (typeof p.transcript !== "string" || p.transcript.length > 5000)) throw new Error("transcript is text up to 5000 characters");
+    const photoIds = steps.map((s) => s.photoId).filter((x) => x != null);
+    if (new Set(photoIds).size < photoIds.length) throw new Error("a photo belongs to one step");
+    // the person's own, live, unused media of the right kind
+    const mine = (id, kind) => { const m = typeof id === "string" ? ont.get(id) : null; if (m?.type !== "Media" || m.contributorId !== by || m.state !== "live" || !m.contentType?.startsWith(kind) || m.noteId || m.procedureId) throw new Error(`media ${id} not found`); return m; };
+    const photos = photoIds.map((id) => mine(id, "image/")), voice = p.voiceId != null ? mine(p.voiceId, "audio/") : null;
+    const id = nextId("PRC-TAUGHT");
+    const pr = create(ont, { id, type: "Procedure", template: asset.template ?? null, assetId: asset.id, title: `${asset.positionTag || asset.id}: taught on site`, version: null, state: "candidate", status: "candidate", source: "teach-it-once",
+      steps: steps.map((s, i) => ({ id: `${id}-S${String(i + 1).padStart(2, "0")}`, step: i + 1, text: s.text.trim(), photoId: s.photoId ?? null, intrusive: true, hazard: null, expectedMinutes: 25, partNames: [], requires: { permit: true, isolation: true, reading: null } })),
+      voiceId: voice?.id ?? null, transcript: p.transcript?.trim() || null, contributorId: by, contributorRole: who?.role ?? null, minClearance: who?.clearance ?? ctx.actor.clearance, created: ctx.now() });
+    for (const m of [...photos, ...(voice ? [voice] : [])]) ont.upsert({ id: m.id, type: "Media", procedureId: id, assetId: asset.id });
+    // the engineers outside the plant owner's own organisation who can see the asset are told, to verify it
+    const message = `${who?.name || by} taught a procedure on ${asset.positionTag || asset.id} (${steps.length} step${steps.length === 1 ? "" : "s"}). Verify it from Work, Procedures; until then no job follows it.`;
+    const notes = ont.list("Person", (x) => x.clearance === "engineer" && x.orgId !== "ORG-NOVATEK" && x.id !== by && ont.view(x).get(asset.id))
+      .map((x) => create(ont, { id: nextId("NTF"), type: "Notification", to: [x.id], audience: [x.id], minClearance: null, message, aboutId: id, at: ctx.now() }).id);
+    const held = [...photos, ...(voice ? [voice] : [])].map((m) => m.id);
+    return { objects: [id, ...notes], revert: () => { setProps(ont, id, { state: "withdrawn", status: "deprecated" }); for (const m of held) ont.upsert({ id: m, type: "Media", procedureId: null }); for (const n of notes) if (ont.get(n)) ont.remove(n); } };
+  }),
+  // An engineer other than the teacher reads it against the job and verifies it: it then serves that asset only. Replacing
+  // the class procedure is a separate propose_procedure_version a person makes and the works manager releases.
+  verify_taught_procedure: def("act", "human", ["procedureId"], (ont, p, ctx) => {
+    const pr = ont.get(p.procedureId), by = actorId(ctx), today = ctx.now().slice(0, 10);
+    if (pr.source !== "teach-it-once" || pr.state !== "candidate") throw new Error(`${pr.id} is not a candidate taught on site`);
+    if (pr.contributorId === by) throw new Error("the person who taught it does not verify it");
+    const basis = basisOf(ont, by, today);
+    if (!basis.competencies.length) throw new Error("a verifier needs a competence that counts today");
+    const cls = currentProcedure(ont.list("Procedure"), pr.template), asset = ont.get(pr.assetId);
+    const undo = setProps(ont, pr.id, { state: "verified", status: "stable", scope: "asset", verified: [reviewEvent(ont.get(by), ctx.now())], verifiedBy: by, verifiedAt: ctx.now(), verifierBasis: basis, stale_after: staleAfter(ctx.now()), basedOn: cls?.id ?? null, reason: `Taught on site by a ${pr.contributorRole ?? "person"}; verified by an engineer` });
+    const message = `${ont.get(by)?.name || by} verified the procedure taught on ${asset?.positionTag || pr.assetId}. It serves that asset only; to change the class procedure, propose a version from it and release it from Work, Procedures.`;
+    const notes = ont.list("Person", (x) => x.role === "works_manager").map((x) => create(ont, { id: nextId("NTF"), type: "Notification", to: [x.id], audience: [x.id], minClearance: null, message, aboutId: pr.id, at: ctx.now() }).id);
+    return { objects: [pr.id, ...notes], revert: () => { undo(); for (const n of notes) if (ont.get(n)) ont.remove(n); } };
+  }, "engineer"),
   // Digitised work: a job follows the procedure version released when it starts.
   start_execution: def("act", "act", ["workOrderId", "personId"], (ont, p, ctx) => {
     if (actorId(ctx) !== p.personId && !atLeast(ctx, "supervisor")) throw new Error("only the person or a supervisor starts their job");

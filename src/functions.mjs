@@ -55,11 +55,16 @@ export { currentProcedure, stepRequires, staleAfter, isStale, reviewEvent, relea
 // The procedure a work order follows: a survey or inspection round takes only its running checks, the steps that need no
 // permit or isolation, so a vibration survey never runs the strip-down (fix wave 1, T4); null when none fits.
 const SURVEY = /\b(survey|inspection round|condition monitoring)\b/i;
+// A procedure taught on site and verified by an engineer serves its own asset only (eon-borrow R4); the class procedure
+// stays the released one for every other asset, and for a job the taught one has no step for.
 export function procedureFor(procedures, wo, template) {
-  const proc = currentProcedure(procedures, template);
-  if (!proc || !SURVEY.test(wo?.title || "")) return proc;
-  const steps = proc.steps.filter((s) => !s.requires?.permit && !s.requires?.isolation);
-  return steps.length ? { ...proc, steps } : null;
+  const fit = (proc) => {
+    if (!proc || !SURVEY.test(wo?.title || "")) return proc;
+    const steps = proc.steps.filter((s) => !s.requires?.permit && !s.requires?.isolation);
+    return steps.length ? { ...proc, steps } : null;
+  };
+  const own = wo?.assetId && procedures.filter((p) => p.source === "teach-it-once" && p.state === "verified" && p.assetId === wo.assetId).sort((a, b) => String(b.verifiedAt).localeCompare(String(a.verifiedAt)))[0];
+  return fit(own) || fit(currentProcedure(procedures, template));
 }
 
 // A step that needs a permit or an isolation stays locked until both are on record; with an isolation list, every

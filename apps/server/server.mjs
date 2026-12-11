@@ -37,7 +37,8 @@ import { createBoardAgent, ASK_LIMIT, saToday } from "../../src/board-agent.mjs"
 import { projectIndicators } from "../../src/project-indicators.mjs";
 import { figureFor, figureSensors } from "../../src/figures.mjs";
 import { nOf, changedAreas } from "../../src/project-snapshot.mjs";
-import { lessonsAt, creditOf, beyondRefusal, leavesSite, exportNote, BEYOND_NOTICE } from "../../src/lessons.mjs";
+import { lessonsAt, creditOf, beyondRefusal, leavesSite, exportNote, BEYOND_NOTICE, basisOf } from "../../src/lessons.mjs";
+import { stepsFromTranscript, TEACH_NOTICE } from "../../src/teach.mjs";
 import { wordDream } from "../../src/dream.mjs";
 import { createMemoryBackend } from "@novatek/core/kg/backend-memory.mjs";
 import { connectMcp } from "../../src/timebase/mcp.mjs";
@@ -402,7 +403,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
   const shown = (o) => (o && o.type === "PlantModel" ? modelSummary(o) : o);
   // who may play a capture's raw recording or photo, and read its file name: its contributor, or an engineer or above who
   // can see the note it belongs to (the verifier) and is cleared for the Media record itself; never an archived one
-  const mayPlay = (v, md) => md?.type === "Media" && md.state === "live" && (md.contributorId === v.id || (rank(v.clearance) >= rank("engineer") && rank(v.clearance) >= rank(md.minClearance) && !!md.noteId && !!ont.view(v).get(md.noteId)));
+  const mayPlay = (v, md) => md?.type === "Media" && md.state === "live" && (md.contributorId === v.id || (rank(v.clearance) >= rank("engineer") && rank(v.clearance) >= rank(md.minClearance) && ((!!md.noteId && !!ont.view(v).get(md.noteId)) || (!!md.procedureId && !!ont.view(v).get(md.procedureId)))));
   // an open proposal says whether this viewer may answer it and, as a role, who approves it (fix wave 2, U1)
   // a resolved one says why (its feedback's reason) and who resolved it, as a role (fix wave 2, U3)
   const whyOf = (p) => { const f = p.state === "open" ? null : ont.links(p.id, { rel: "ON", dir: "in" }).map((l) => ont.get(l.from)).find((x) => x?.type === "Feedback" && (x.comment || x.reasonCode)); return f ? { reasonCode: f.reasonCode || null, reason: f.comment || null } : null; };
@@ -914,6 +915,18 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       audit.append({ actor: v.id, action: "upload_media", ref: id });
       return ont.view(v).get(id);
     }],
+    // Teach It Once: read the viewer's own voice note into steps they edit before they teach them. Perception crosses the
+    // border only here, after the s72 notice the form shows, and under the spend cap; with no reader, no steps (they type them).
+    ["POST", /^\/api\/assets\/([^/]+)\/teach\/read$/, async (v, m, url, req) => {
+      const b = await body(req), id = decodeURIComponent(m[1]);
+      if (typeof b.mediaId !== "string") throw new HttpError(400, "mediaId is one media id");
+      const md = ont.get(b.mediaId);
+      if (ont.view(v).get(id)?.type !== "Asset" || md?.type !== "Media" || md.contributorId !== v.id || md.state !== "live" || !md.contentType?.startsWith("audio/") || md.noteId || md.procedureId) throw new HttpError(404, `media ${b.mediaId} not found`);
+      const seen = await perceiveMedia({ media, spend: sys.spend, perceive: sys.perceive }, md);
+      audit.append({ actor: v.id, action: "perceive_media", ref: md.id });
+      const transcript = typeof seen?.transcript === "string" && seen.transcript.trim() ? seen.transcript.trim() : null;
+      return { mediaId: md.id, transcript, steps: stepsFromTranscript(transcript), uncertain: Array.isArray(seen?.uncertain) ? seen.uncertain.map(String) : [], notice: TEACH_NOTICE };
+    }],
     ["POST", /^\/api\/plant\/ask$/, async (v, m, url, req) => {
       // an ask may carry the asker's own uploads (floor story design §3): each is perceived once and becomes a candidate
       // note, and with them the words are optional
@@ -1047,7 +1060,9 @@ ${q.trim()}`, out); }
       if (!p || p.type !== "Procedure") throw new HttpError(404, "not found");
       return {
         // each step's lessons, for the asset asked about when one is (floor story Task 8)
-        procedure: { ...p, stale: isStale(p, tel.now()), steps: p.steps.map((st) => ({ ...st, lessons: lessonsAt(view, { procedureId: id, step: st.step, assetId }).map((n) => ({ id: n.id, text: n.text, credit: creditOf(n, view) })) })) }, document: view.get(p.documentId), versions: view.list("Procedure", (x) => x.template === p.template).map(({ steps, ...x }) => x),
+        // a taught procedure: who may verify it, and each photo and the voice note with whether this viewer may play it
+        procedure: { ...p, stale: isStale(p, tel.now()), ...(p.source === "teach-it-once" ? { mayVerifyTaught: p.state === "candidate" && rank(v.clearance) >= rank("engineer") && p.contributorId !== v.id && !!basisOf(ont, v.id, tel.now().slice(0, 10)).competencies.length, voice: p.voiceId ? { id: p.voiceId, raw: mayPlay(v, ont.get(p.voiceId)) } : null } : {}),
+          steps: p.steps.map((st) => ({ ...st, ...(p.source === "teach-it-once" ? { photo: st.photoId ? { id: st.photoId, raw: mayPlay(v, ont.get(st.photoId)) } : null } : {}), lessons: lessonsAt(view, { procedureId: id, step: st.step, assetId }).map((n) => ({ id: n.id, text: n.text, credit: creditOf(n, view) })) })) }, document: view.get(p.documentId), versions: view.list("Procedure", (x) => x.template === p.template).map(({ steps, ...x }) => x),
         notes: view.list("KnowledgeNote", (n) => n.procedureId === id).map((n) => ({ ...n, stale: isStale(n, tel.now()) })), issues: view.list("Issue", (i) => i.procedureId === id),
         perf: rank(v.clearance) >= rank("engineer") ? performanceFor({ procedureId: id }, ...workforce()) : null
       };

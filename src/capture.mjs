@@ -36,6 +36,7 @@ export function expireCaptures(ont, now, audit = null) {
   const cut = Date.parse(now) - MEDIA_DAYS * 864e5;
   for (const m of ont.list("Media", (x) => x.state === "live" && Date.parse(x.at) <= cut)) {
     if (m.noteId && ont.get(m.noteId)?.verified) continue;
+    if (m.procedureId && ont.get(m.procedureId)?.verifiedBy) continue; // a verified taught procedure keeps its photos and voice
     ont.upsert({ id: m.id, type: "Media", state: "archived", archivedAt: now });
     audit?.append({ actor: "SYSTEM", action: "expire_media", ref: m.id });
   }
