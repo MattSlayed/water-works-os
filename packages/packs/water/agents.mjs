@@ -70,7 +70,8 @@ const LOGIC = {
     const shifts = ctx.list("Shift").sort((a, b) => a.start.localeCompare(b.start));
     const next = shifts.find((s) => s.start >= ctx.now) || shifts[shifts.length - 1];
     const crew = ctx.list("Person", (p) => p.shift === next.crew && ["process_controller", "shift_supervisor"].includes(p.role));
-    const comps = ctx.list("Competency", (c) => c.competency === "reg3630:process-controller");
+    // only records that count under competenceCheck (a legacy record, or one with all three proofs), as every other gate reads them
+    const comps = ctx.list("Competency", (c) => c.competency === "reg3630:process-controller").filter((c) => ctx.fn("competenceCounts", c, c.validTo));
     // a competence covers the shift only if it holds to the day the shift ends: one lapsing mid-shift is no cover (fix wave 3, V5)
     const end = String(next.end || next.start).slice(0, 10);
     const valid = (p) => comps.filter((c) => c.personId === p.id && c.validTo >= ctx.today && c.validTo >= end).map((c) => c.regClass || 0);

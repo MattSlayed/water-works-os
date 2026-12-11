@@ -1,7 +1,7 @@
 // Typed ontology actions, shared by people and agents (PRD §6.3, AD-02). The action service that applies them is the
 // core's (@novatek/core/actions.mjs).
 import { rank, PEOPLE } from "@novatek/core/ontology.mjs";
-import { currentProcedure, procedureFor, stepLock, bandCheck, partNamesIn, stepRequires, staleAfter, reviewEvent, isStale, stepNamed, jobIsolation } from "./functions.mjs";
+import { currentProcedure, procedureFor, stepLock, bandCheck, partNamesIn, stepRequires, staleAfter, reviewEvent, isStale, stepNamed, jobIsolation, competenceCounts } from "./functions.mjs";
 import { packageHash, currentPlantModel, writePlant } from "./plant.mjs";
 import { specFor, specId, promotionGap, dreamPromotion, DREAM_NEVER, MODES } from "@novatek/core/harness.mjs";
 import { SETTINGS, V1_SKILL, releaseHash, releasedFor, casesFor, replayCases, skillFor, searchSettings, STALE_SUGGESTION, roleLabel } from "./agent-release.mjs";
@@ -78,7 +78,7 @@ const DREAM_APPLY = {
   // for a fault, every c-author holder otherwise; each holder cleared for the pattern, once
   suggest: (ont, q, it, ctx) => {
     const x = citedPattern(ont, q, it), today = ctx.now().slice(0, 10), level = neededLevel(ont, x.id);
-    const to = [...new Set(ont.list("Competency", (c) => c.competency === "c-author" && c.validTo >= today).map((c) => c.personId))]
+    const to = [...new Set(ont.list("Competency", (c) => c.competency === "c-author" && competenceCounts(c, today)).map((c) => c.personId))]
       .filter((id) => (x.kind !== "fault" || ont.get(id)?.orgId !== "ORG-NOVATEK") && rank(ont.get(id)?.clearance) >= rank(level)
         && !ont.list("Suggestion", (s) => s.signal === "dream-pattern" && s.key === x.id && s.personId === id).length);
     if (!to.length) throw new Error(`no steward left to put ${x.id} to`);
@@ -358,7 +358,7 @@ export const LEGACY_ACTIONS = {
   record_suggestion: def("draft", "act", ["personId", "signal", "key", "title"], (ont, p, ctx) => {
     // the exceptions: the Procedure Steward puts a verified note's SOP change to a c-author holder (Phase E ruling 9), and the
     // Agent Steward puts a repeated-override change to an agent's settings to one
-    const holder = ont.list("Competency", (c) => c.personId === p.personId && c.competency === "c-author" && c.validTo >= ctx.now().slice(0, 10)).length > 0;
+    const holder = ont.list("Competency", (c) => c.personId === p.personId && c.competency === "c-author" && competenceCounts(c, ctx.now().slice(0, 10))).length > 0;
     const by = ctx.actor.kind === "agent" ? ctx.actor.id : null;
     const steward = holder && ((by === "Procedure Steward" && p.signal === "verified-note" && rank(ont.get(p.personId)?.clearance) >= rank(ont.get(p.key) ? neededLevel(ont, p.key) : "technician")) // never a note above the holder (review 1, C1)
       || (by === "Agent Steward" && p.signal === "agent-pattern")
@@ -408,7 +408,7 @@ export const LEGACY_ACTIONS = {
   // Living SOPs: an author with the c-author competence drafts the next version; the manager releases it.
   propose_procedure_version: def("act", "human", ["procedureId", "steps", "reason"], (ont, p, ctx) => {
     const today = ctx.now().slice(0, 10);
-    if (!ont.list("Competency", (c) => c.personId === ctx.actor.id && c.competency === "c-author" && c.validTo >= today).length) throw new Error("needs the c-author competence");
+    if (!ont.list("Competency", (c) => c.personId === ctx.actor.id && c.competency === "c-author" && competenceCounts(c, today)).length) throw new Error("needs the c-author competence");
     const cur = ont.get(p.procedureId);
     if (!Array.isArray(p.steps) || !p.steps.length || p.steps.some((s) => !s || typeof s.text !== "string" || !s.text.trim())) throw new Error("steps must be a non-empty list with text");
     // no note above the level the procedure is read at goes into its words, whoever drafted them (Phase E review 1, C1)
@@ -865,7 +865,7 @@ export const LEGACY_ACTIONS = {
     const open = m.cells.filter((c) => c.grade !== "EXTRACTED" && !c.reviewed);
     if (open.length) throw new Error(`${open.length} INFERRED or AMBIGUOUS cells unreviewed: ${open.slice(0, 3).map((c) => c.key).join(", ")}`);
     if (p.hash !== packageHash(m)) throw new Error("stale hash: the model changed since the releaser read it");
-    if (!ont.list("Competency", (c) => c.personId === by && c.competency === "c-model" && c.validTo >= at.slice(0, 10)).length) throw new Error("needs the c-model competence");
+    if (!ont.list("Competency", (c) => c.personId === by && c.competency === "c-model" && competenceCounts(c, at.slice(0, 10))).length) throw new Error("needs the c-model competence");
     const prev = currentPlantModel(ont);
     if (prev) ont.upsert({ id: prev.id, type: "PlantModel", status: "superseded", governs: { ...prev.governs, to: at } });
     ont.upsert({ id: m.id, type: "PlantModel", status: "released", governs: { from: at, to: null }, release: { by, at, hash: p.hash } });
@@ -1041,7 +1041,7 @@ const closeAgentSuggestions = (ont, agent, ctx, why, adoptedId = null) => ont.li
 Object.assign(LEGACY_ACTIONS, {
   propose_context_pack: def("act", "human", ["reason"], (ont, p, ctx) => {
     const today = ctx.now().slice(0, 10);
-    if (!ont.list("Competency", (c) => c.personId === ctx.actor.id && c.competency === "c-author" && c.validTo >= today).length) throw new Error("needs the c-author competence");
+    if (!ont.list("Competency", (c) => c.personId === ctx.actor.id && c.competency === "c-author" && competenceCounts(c, today)).length) throw new Error("needs the c-author competence");
     const packs = ont.list("ContextPack"), version = Math.max(0, ...packs.map((x) => x.version)) + 1, cur = packs.find((x) => x.state === "released");
     const sources = packSources(ont), ref = ont.view(REF_VIEWER), files = renderPack(sources, (id) => !!ref.get(id));
     const pk = create(ont, { id: `CTX-v${version}`, type: "ContextPack", version, hash: packHash(files), state: "draft", minClearance: "engineer", sources, basedOn: cur?.id ?? null, proposedBy: ctx.actor.id, releasedBy: null, reason: String(p.reason).slice(0, 500), created: ctx.now() }, [["REVISES", cur?.id]]);
@@ -1067,7 +1067,7 @@ Object.assign(LEGACY_ACTIONS, {
   // every resolved proposal the agent has; a manager releases the draft by hand. Rollback is a new version with the old values.
   propose_agent_release: def("act", "human", ["agent", "params", "reason"], (ont, p, ctx) => {
     const today = ctx.now().slice(0, 10), agent = p.agent, reg = SETTINGS[agent];
-    if (!ont.list("Competency", (c) => c.personId === ctx.actor.id && c.competency === "c-author" && c.validTo >= today).length) throw new Error("needs the c-author competence");
+    if (!ont.list("Competency", (c) => c.personId === ctx.actor.id && c.competency === "c-author" && competenceCounts(c, today)).length) throw new Error("needs the c-author competence");
     if (!reg) throw new Error(`${String(agent).slice(0, 40)} has no adjustable settings`);
     if (!p.params || typeof p.params !== "object" || Array.isArray(p.params)) throw new Error("params must be an object of setting values");
     for (const [k, v] of Object.entries(p.params)) {

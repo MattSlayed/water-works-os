@@ -219,6 +219,29 @@ export const BASE_ACTIONS = {
     const rewait = unwait(ont, pt.id, key); // nothing waits on it now
     return { objects: [pt.id], revert: () => { ont.upsert({ id: pt.id, type: "Permit", isolations: (ont.get(pt.id).isolations || []).map((x) => (x.isoId === key && x.verifiedBy === by ? { ...x, verified: false, verifiedBy: null, verifiedAt: null } : x)) }); rewait(); } };
   }, "supervisor"),
+  // A competence has three proofs (R2): a knowledge check, real work of this person's, and a named assessor's signature. The only
+  // trigger is an assessor's own act: never an agent, never inferred, no AI scoring of people (decision D2).
+  confirm_competence: def("act", "human", ["personId", "competency", "level", "validTo", "knowledge", "work"], (ont, p, ctx) => {
+    const by = actorId(ctx), today = ctx.now().slice(0, 10), person = ont.get(p.personId), assessor = ont.get(by);
+    const isDay = (d) => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(d));
+    if (person?.type !== "Person") throw new Error("person not found");
+    if (by === person.id) throw new Error("an assessor does not sign their own competence");
+    if (!VERIFIERS.includes(assessor?.role)) throw new Error("confirming a competence needs a shift supervisor, the safety officer, an engineer or the works manager");
+    if (typeof p.competency !== "string" || p.competency.length < 1 || p.competency.length > 80) throw new Error("competency is 1 to 80 characters");
+    if (!Number.isInteger(p.level) || p.level < 1 || p.level > 5) throw new Error("level is a whole number from 1 to 5");
+    if (!isDay(p.validTo) || p.validTo <= today) throw new Error("the expiry date must be after today");
+    const k = p.knowledge;
+    if (typeof k?.ref !== "string" || k.ref.length < 1 || k.ref.length > 200 || !isDay(k.at) || k.at > today) throw new Error("the knowledge check needs what was checked and its date, on or before today");
+    const w = ont.get(p.work?.ref);
+    const work = w?.type === "WorkOrder" && w.state === "closed" && w.assigneeId === person.id ? { at: w.closed }
+      : w?.type === "Execution" && w.state === "done" && w.personId === person.id ? { at: String(w.finishedAt) }
+      : w?.type === "Finding" && w.verified === true && w.authorId === person.id ? { at: w.at } : null;
+    if (!work) throw new Error("real work is a closed work order, a finished job or a verified finding of this person's");
+    const c = create(ont, { id: nextId("CMP"), type: "Competency", personId: person.id, competency: p.competency, level: p.level, validFrom: today, validTo: p.validTo,
+      proofs: { knowledge: { ref: k.ref, at: k.at }, work: { ref: w.id, kind: w.type, at: String(work.at).slice(0, 10) }, signature: { by, role: assessor.role, at: ctx.now() } } });
+    ont.link(person.id, "HOLDS", c.id);
+    return { objects: [c.id], revert: () => { ont.unlink(person.id, "HOLDS", c.id); ont.remove(c.id); } };
+  }, "supervisor"),
   raise_alert: def("act", "act", ["targetId", "title"], (ont, p, ctx) => {
     const t = ont.get(p.targetId);
     // levelled like its target: zone, level and audience (fix wave 2, U0)

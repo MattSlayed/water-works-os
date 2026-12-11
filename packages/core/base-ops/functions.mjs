@@ -18,9 +18,25 @@ export function sourceOrSilence(body, resolves) {
   return { body: kept.join("\n"), written, notWritten };
 }
 
+// The three proofs of a competence (R2): a knowledge check, real work and a named assessor's signature. A legacy record (no
+// proofs key: the HR record) has the HR signature only and shows the other two as missing.
+export function proofsOf(c) {
+  const pr = c.proofs;
+  if (!pr) return { knowledge: null, work: null, signature: { by: null, role: null, at: c.validFrom ?? null, source: c.prov?.source ?? null }, legacy: true, missing: ["knowledge check", "real work"] };
+  const knowledge = pr.knowledge ?? null, work = pr.work ?? null, signature = pr.signature ?? null;
+  return { knowledge, work, signature, legacy: false, missing: [["knowledge check", knowledge], ["real work", work], ["assessor's signature", signature]].filter(([, v]) => !v).map(([k]) => k) };
+}
+const counts = (c) => { const p = proofsOf(c); return p.legacy || !p.missing.length; };
+// a legacy record (no proofs) counts until its own expiry; one with proofs counts only with all three (R2). Qualified is not
+// permission to start: this reads no permit.
 export function competenceCheck(person, competencies, required, onDate) {
-  const mine = competencies.filter((c) => c.personId === person.id && c.competency === required.type);
-  if (!mine.length) return { ok: false, reasons: [`no ${required.type} competence on record`] };
+  const held = competencies.filter((c) => c.personId === person.id && c.competency === required.type);
+  if (!held.length) return { ok: false, reasons: [`no ${required.type} competence on record`] };
+  const mine = held.filter(counts);
+  if (!mine.length) {
+    const latest = held.reduce((a, b) => (b.validTo > a.validTo ? b : a));
+    return { ok: false, reasons: [`${required.type} lacks its ${proofsOf(latest).missing.join(" and ")}`] };
+  }
   const valid = mine.filter((c) => c.validTo >= onDate);
   if (!valid.length) {
     const last = mine.map((c) => c.validTo).sort().pop();
@@ -31,6 +47,9 @@ export function competenceCheck(person, competencies, required, onDate) {
   if (required.regClass && (best.regClass || 0) < required.regClass) return { ok: false, reasons: [`process-controller class ${best.regClass} below ${required.regClass}`] };
   return { ok: true, reasons: [] };
 }
+// Whether this one record counts on a day: the c-author and c-model gates, the shift cover and the holder lists ask it, so every
+// gate reads competenceCheck (one rule).
+export const competenceCounts = (c, onDate) => competenceCheck({ id: c.personId }, [c], { type: c.competency, level: 0 }, onDate).ok;
 // Whether a permit's isolation is in place (Phase C ruling 5): with the asset's isolation list (its IsolationPoints),
 // every point applied, by its id or its text; without one, any applied isolation. Each must also be verified by a second
 // person (Phase G2). missing: the points not applied; unverified: the points (or, with no list, isolations) applied, not verified.

@@ -10,7 +10,7 @@ export { createActionService, REASON_CODES } from "./actions.mjs";
 export { createRuntime } from "./runtime.mjs";
 export { createTelemetry } from "./telemetry.mjs";
 export { actionIds, nextId, reconcileGrants } from "./base-ops/write.mjs";
-export { NOT_WRITTEN, sourceOrSilence, competenceCheck, verifiedIso, pointIso, isolationOf, permitExpired, assetIsolation, projectIsolation, jobIsolation, coveringPermits, expiredPermits, qualifies, grantable } from "./base-ops/functions.mjs";
+export { NOT_WRITTEN, sourceOrSilence, proofsOf, competenceCheck, competenceCounts, verifiedIso, pointIso, isolationOf, permitExpired, assetIsolation, projectIsolation, jobIsolation, coveringPermits, expiredPermits, qualifies, grantable } from "./base-ops/functions.mjs";
 export { createMemoryBackend } from "./kg/backend-memory.mjs";
 export { createAtlasBackend } from "./kg/backend-atlas.mjs";
 export { toolsFor, unnamer, withholder, forClaude, viewFor } from "./kg/privacy.mjs";

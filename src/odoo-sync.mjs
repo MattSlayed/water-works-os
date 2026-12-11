@@ -3,7 +3,7 @@
 // (rulings 3-17). odooWriteBack sends Odoo only what WaterOS made: new work orders, their close, reservations (ruling 19).
 import { createHash } from "node:crypto";
 import { chunkByHeading } from "@novatek/core/kg/chunks.mjs";
-import { currentProcedure, stepNamed, assetIsolation } from "./functions.mjs";
+import { currentProcedure, stepNamed, assetIsolation, competenceCounts } from "./functions.mjs";
 import { actionIds, reconcileGrants } from "./actions.mjs";
 
 // every model read names its fields (a default read would fetch an employee's private fields too)
@@ -318,7 +318,7 @@ function suggestSops(sys, d, log) {
     const uri = `odoo://documents.document/${doc.id}`, template = cats.get(m2o(doc.x_equipment_category))?.x_template;
     const cur = template && currentProcedure(ont.list("Procedure"), template);
     if (!cur || ont.list("Procedure", (p) => p.template === template && String(p.reason || "").includes(uri)).length) continue;
-    const holders = [...new Set(ont.list("Competency", (c) => c.competency === "c-author" && c.validTo >= today).map((c) => c.personId))].filter((id) => ont.get(id)?.orgId !== "ORG-NOVATEK"); // not NOVATEK's FDE: a vendor, not a plant SOP author
+    const holders = [...new Set(ont.list("Competency", (c) => c.competency === "c-author" && competenceCounts(c, today)).map((c) => c.personId))].filter((id) => ont.get(id)?.orgId !== "ORG-NOVATEK"); // not NOVATEK's FDE: a vendor, not a plant SOP author
     if (!holders.length) { log(`Odoo sync: ${doc.name} not put to anyone: nobody holds c-author`); continue; }
     const next = Math.max(...ont.list("Procedure", (p) => p.template === template).map((p) => p.version)) + 1;
     // all of each step the shape can carry: its permit, isolation and reading as rev D gives them, and its PPE and hold

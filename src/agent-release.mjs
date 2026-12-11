@@ -1,6 +1,7 @@
 // Agent releases: an agent's adjustable settings and skill text as versioned, human-released KG objects (AgentRelease),
 // modelled on ContextPack. A run reads its setting through ctx.param; with no released version the default applies.
 import { createHash } from "node:crypto";
+import { competenceCounts } from "./functions.mjs";
 import { rank } from "@novatek/core/ontology.mjs";
 import { unnamer } from "@novatek/core/kg/privacy.mjs";
 import { releasedFor } from "@novatek/core/harness.mjs";
@@ -154,6 +155,6 @@ export function adaptFor(ont, agent, v, now) {
     suggestion: sug ? { id: sug.id, title: sug.title, basis: un(sug.basis ?? ""), proposal: sug.proposal, tests: rep && { passed: rep.passed, total: rep.total }, stale: !!rep?.failed.length, ...(rep?.failed.length ? { fresh } : {}) } : null,
     // the old settings replayed now, so the form asks for an override before submit; the skill line rebuilt for them, so the new version never says "(0.35 in v1)" (D-3)
     rollback: prev ? { version: prev.version, params: prev.params, skill: un(skillFor(agent, prev.skill ?? "", prev.params)), tests: replayCases(cases, agent, prev.params) } : null,
-    mayPropose: rank(v.clearance) >= rank("engineer") && ont.list("Competency", (c) => c.personId === v.id && c.competency === "c-author" && c.validTo >= today).length > 0, mayRelease: manager
+    mayPropose: rank(v.clearance) >= rank("engineer") && ont.list("Competency", (c) => c.personId === v.id && c.competency === "c-author" && competenceCounts(c, today)).length > 0, mayRelease: manager
   };
 }

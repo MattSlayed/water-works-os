@@ -6,6 +6,7 @@
 // The wording (personas, stages, skills, TOOL_ROUTES, who()) ships with the code, outside the snapshot: a code change that
 // rewords the pack changes the reference hash, so the released pack shows behind and needs a new release.
 import { createHash } from "node:crypto";
+import { competenceCounts } from "./functions.mjs";
 import { readFileSync, readdirSync } from "node:fs";
 import { CLEARANCES, rank } from "@novatek/core/ontology.mjs";
 import { ACTIONS, VERIFIERS, HARD_CONSTRAINTS, HAZARD_COMPETENCE, TRADE_FOR } from "@novatek/core/registry.mjs";
@@ -332,7 +333,7 @@ export function servedPack(ont, viewer, { persona = null, path = null } = {}) {
 export function packControls(ont, viewer, now) {
   const d = latestDraft(ont, viewer), r = released(ont);
   const may = (a) => rank(viewer?.clearance) >= rank(ACTIONS[a].minClearance);
-  const author = !!viewer?.id && ont.list("Competency", (c) => c.personId === viewer.id && c.competency === "c-author" && c.validTo >= String(now).slice(0, 10)).length > 0;
+  const author = !!viewer?.id && ont.list("Competency", (c) => c.personId === viewer.id && c.competency === "c-author" && competenceCounts(c, String(now).slice(0, 10))).length > 0;
   const diff = () => {
     const a = r ? renderPack(r.sources, seer(ont, viewer)) : {}, b = renderPack(d.sources, seer(ont, viewer));
     return { changed: Object.keys(b).filter((p) => p in a && a[p] !== b[p]), added: Object.keys(b).filter((p) => !(p in a)), removed: Object.keys(a).filter((p) => !(p in b)) };

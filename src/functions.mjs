@@ -47,7 +47,7 @@ export function consequence({ redundancy = 0, storageHours: h = 24, compliance =
 }
 
 // The base layer's competence, permit and isolation functions (packages/core/base-ops), and the pack's job trade.
-export { competenceCheck, qualifies, grantable, verifiedIso, pointIso, isolationOf, permitExpired, assetIsolation, projectIsolation, jobIsolation, coveringPermits, expiredPermits } from "@novatek/core/base-ops/functions.mjs";
+export { proofsOf, competenceCheck, competenceCounts, qualifies, grantable, verifiedIso, pointIso, isolationOf, permitExpired, assetIsolation, projectIsolation, jobIsolation, coveringPermits, expiredPermits } from "@novatek/core/base-ops/functions.mjs";
 export { jobCompetence } from "@novatek/pack-water/competence.mjs";
 
 // OKF v0.2 §5 freshness fields, the released procedure for an asset template and what a step needs (packages/core/procedures.mjs).

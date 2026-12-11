@@ -2,7 +2,9 @@
 // (Person, Competency via HOLDS, Presence, WorkOrder, Project via WORKS_ON/TARGETS, Shift). People data stays in
 // WaterOS: nothing here is ever sent to Atlas (POPIA), and every read goes through the viewer's ont.view.
 import { rank, CLEARANCES } from "@novatek/core/ontology.mjs";
+import { VERIFIERS } from "@novatek/core/registry.mjs";
 import { currentPlantModel } from "./plant.mjs";
+import { proofsOf, competenceCounts } from "./functions.mjs";
 
 // What each competency lets a person work on, matched against a target's asset classes and structure kinds.
 // shortcut: a trade-to-class table, not a skills matrix; replace with the HR skills matrix when one is connected.
@@ -30,6 +32,7 @@ export function onShift(ont, person, now) {
 const competenciesOf = (ont, personId) => ont.links(personId, { rel: "HOLDS", dir: "out" }).map((l) => ont.get(l.to)).filter(Boolean);
 const validAt = (c, now) => (!c.validFrom || c.validFrom <= day(now)) && (!c.validTo || day(now) <= c.validTo);
 const statusOf = (c, now) => {
+  if (!proofsOf(c).legacy && proofsOf(c).missing.length) return "proof missing";
   if (!validAt(c, now)) return c.validTo && c.validTo < day(now) ? "expired" : "not yet valid";
   return c.validTo && (new Date(c.validTo) - new Date(now)) / 864e5 <= 90 ? "expiring" : "valid";
 };
@@ -52,7 +55,8 @@ export function profileOf(ont, viewer, personId, now) {
   const projects = ont.links(p.id, { rel: "WORKS_ON", dir: "out" }).filter((l) => view.get(l.to)).map((l) => { const pr = view.get(l.to); return { id: pr.id, name: pr.name || pr.title || pr.id, role: l.props?.role || null }; });
   return {
     ...basic, full: true, clearance: p.clearance, supervisor: sup ? { id: sup.id, name: sup.name } : null,
-    competencies: competenciesOf(ont, p.id).filter((c) => view.get(c.id)).map((c) => ({ id: c.id, competency: c.competency, level: c.level ?? null, validTo: c.validTo || null, status: statusOf(c, now) })),
+    competencies: competenciesOf(ont, p.id).filter((c) => view.get(c.id)).map((c) => ({ id: c.id, competency: c.competency, level: c.level ?? null, validTo: c.validTo || null, status: statusOf(c, now), proofs: proofsOf(c), signedBy: view.get(proofsOf(c).signature?.by)?.name ?? null })),
+    mayConfirm: VERIFIERS.includes(ont.get(viewer.id)?.role) && viewer.id !== p.id,
     workOrders, projects
   };
 }
@@ -109,7 +113,8 @@ export function peopleFor(ont, viewer, ids, now) {
   for (const x of view.list("Presence", (x) => zones.includes(x.zoneId)))
     add(x.personId, "here", `checked in at ${view.get(x.zoneId)?.name || x.zoneId} since ${String(x.since).slice(0, 16).replace("T", " ")}`, x.id);
   for (const need of NEEDS.filter((n) => n.fits.test(kinds))) {
-    for (const c of view.list("Competency", (c) => c.competency === need.comp && validAt(c, now))) {
+    // a record with proofs counts only with all three (R2): the same rule as the gates
+    for (const c of view.list("Competency", (c) => c.competency === need.comp && validAt(c, now) && competenceCounts(c, day(now)))) {
       const p = view.get(c.personId);
       if (!p || rank(p.clearance) < rank(zoneNeed)) continue;
       add(p.id, "competent", `${need.what}: ${c.competency.split(":").pop()}${c.validTo ? ` (valid to ${c.validTo})` : ""}`, c.id);
