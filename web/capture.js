@@ -26,3 +26,38 @@ export function beyondText(n) {
 
 // the contributor's own control to take back permission beyond the site (the server refuses anyone else); shown only where consent is "beyond"
 export const withdrawConsentHtml = (noteId, esc) => `<button type="button" class="btn" data-consent-off="${esc(noteId)}">Withdraw permission to use beyond this site</button>`;
+
+// ---------- Teach It Once (eon-borrow R4): the form on the asset page's Procedure tab, and the candidate on the procedure page ----------
+// POPIA s72: shown beside "Read my steps", before any call (the same words as src/teach.mjs)
+export const TEACH_NOTICE = "Reading your voice note sends it to Google Gemini, outside South Africa (POPIA s72). The recording itself stays stored in South Africa.";
+export const teachStepsHtml = (steps, esc, from = 0) => steps.map((t, k) => { const i = from + k; return `<li><label class="field">Step ${i + 1}<textarea data-tstep="${i}" rows="2" maxlength="500">${esc(t)}</textarea></label><label class="field">One photo for this step (optional)<input type="file" accept="image/jpeg,image/png" capture="environment" data-tphoto="${i}"></label></li>`; }).join("");
+export const teachHtml = (tag, esc) => `<details class="teach"><summary>Teach it once: speak the steps of a job on ${esc(tag)}</summary>
+  <p class="meta">It becomes a candidate procedure, never released, until an engineer verifies it.</p>
+  <p class="meta">${esc(TEACH_NOTICE)}</p>
+  <label class="field">Voice note (optional: without one, type the steps)<input type="file" id="tvoice" accept="audio/*" capture></label>
+  <div class="btns"><button type="button" class="btn" id="tiread">Read my steps</button></div>
+  <p class="meta" id="tmsg" role="status"></p>
+  <ol class="list" id="tsteps"></ol>
+  <div class="btns"><button type="button" class="btn" id="tadd">Add a step</button><button type="button" class="btn primary" id="tsend">Submit for an engineer to verify</button></div></details>`;
+
+const when = (iso) => String(iso ?? "").slice(0, 10);
+const uncoveredHtml = (list, esc, lead) => `<p><b>Class steps with a hazard or a reading this procedure does not cover</b> (${esc(lead)}):</p><ul class="list">${list.map((s) => `<li>${esc(s.text)}${s.hazard ? ` <span class="meta">Hazard: ${esc(s.hazard)}</span>` : ""}${s.reading ? ` <span class="meta">Reading: ${esc(s.reading.measure)}${s.reading.partName ? ` on ${esc(s.reading.partName)}` : ""}</span>` : ""}</li>`).join("")}</ul>`;
+// the candidate (or verified) taught procedure on the procedure page: what it is, what was said, and the engineer's Verify
+export function taughtHtml(p, rawUrl, esc) {
+  if (p?.source !== "teach-it-once") return "";
+  const by = `a ${esc(String(p.contributorRole ?? "person").replace(/_/g, " "))}`, stale = !!p.taughtStale, verified = p.state === "verified", unc = p.uncovered || [];
+  const lead = verified
+    ? `<p><b>Taught on site</b> and verified by an engineer, ${esc(when(p.verifiedAt))}; taught by ${by} on ${esc(when(p.created))}. It serves this asset only; the class procedure is unchanged. To change the class procedure, propose a version of it. A person approves that separately.</p>`
+    : `<p><b>Candidate procedure</b>, taught on site by ${by} on ${esc(when(p.created))}.</p><p>Not released and not used for any job: an engineer verifies it first.</p>`;
+  const staleNote = stale ? `<p><b>Stale</b>: the class procedure has moved on since this was verified. Jobs on this asset follow the class procedure until an engineer verifies it again.</p>` : "";
+  const carried = verified && !stale ? (p.steps || []).filter((s) => s.classStep != null) : [];
+  const taught = (p.steps || []).filter((s) => s.classStep == null);
+  const photo = (s) => (s.photo ? (s.photo.raw ? ` <a href="${esc(rawUrl(s.photo.id))}">Photo for step ${esc(s.step)}</a>` : ` <span class="meta">Photo not available to you</span>`) : "");
+  return `<section class="panel taught">${lead}${staleNote}
+    <ol>${taught.map((s) => `<li>${esc(s.text)}${photo(s)}</li>`).join("")}</ol>
+    ${carried.length ? `<p><b>Carried in from the class procedure</b>: its safety steps stay in force on this asset.</p><ul class="list">${carried.map((s) => `<li>${esc(s.text)}${s.hazard ? ` <span class="meta">Hazard: ${esc(s.hazard)}</span>` : ""}</li>`).join("")}</ul>` : ""}
+    ${unc.length && (!verified || stale) ? uncoveredHtml(unc, esc, "they are carried in when you verify") : ""}
+    ${p.voice?.raw ? `<p><a href="${esc(rawUrl(p.voice.id))}">Play the voice note</a></p>` : ""}
+    ${p.transcript ? `<details><summary>What was said</summary><p>${esc(p.transcript)}</p></details>` : ""}
+    ${p.mayVerifyTaught ? `<div class="btns"><button class="btn primary" id="tverify">${stale ? "Verify again against the current class procedure" : "Verify this procedure"}</button></div>` : ""}</section>`;
+}

@@ -311,3 +311,42 @@ test("a taught procedure the class has moved past is stale: the asset reads the 
     assert.equal(act(sys, "verify_taught_procedure", { procedureId: id }, "P-002").reason, `${id} is not a candidate taught on site`);
   } finally { srv.close(); }
 });
+// ---------- Task 6: the form and the candidate, in the asset page and the procedure page ----------
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+test("the teach form, the candidate notice, and where they are wired", async () => {
+  const web = await import("../web/capture.js");
+  assert.equal(web.TEACH_NOTICE, TEACH_NOTICE);
+  const t = web.teachHtml("HLP-B", esc);
+  for (const x of ["Teach it once: speak the steps of a job on HLP-B", "It becomes a candidate procedure, never released, until an engineer verifies it.", TEACH_NOTICE, 'id="tvoice"', 'id="tiread"', ">Read my steps<", 'id="tsend"', ">Submit for an engineer to verify<", 'id="tadd"', 'id="tsteps"', 'accept="audio/*"']) assert.ok(t.includes(x), x);
+  assert.ok(t.indexOf(TEACH_NOTICE) < t.indexOf('id="tiread"'), "the s72 notice comes before the Read button");
+  const s = web.teachStepsHtml(["Stop the pump.", "<x>"], esc);
+  for (const x of ['data-tstep="0"', 'data-tphoto="1"', "Stop the pump.", "&lt;x&gt;", "One photo for this step", 'accept="image/jpeg,image/png"', 'maxlength="500"']) assert.ok(s.includes(x), x);
+  assert.ok(web.teachStepsHtml(["a"], esc, 4).includes('data-tstep="4"'), "an added step continues the numbering");
+  const p = { source: "teach-it-once", state: "candidate", contributorRole: "millwright", created: "2026-10-14T06:00:00.000Z", transcript: "said", mayVerifyTaught: true,
+    steps: [{ step: 1, text: "Stop the pump.", photo: { id: "MED-1", raw: true } }, { step: 2, text: "Refit the guard.", photo: { id: "MED-2", raw: false } }] };
+  const h = web.taughtHtml(p, (id) => `/raw/${id}`, esc);
+  for (const x of ["Candidate procedure", "taught on site by a millwright on 2026-10-14", "Not released and not used for any job: an engineer verifies it first.", 'href="/raw/MED-1"', "Photo not available to you", "What was said", 'id="tverify"']) assert.ok(h.includes(x), x);
+  assert.ok(!web.taughtHtml({ ...p, mayVerifyTaught: false }, (id) => id, esc).includes('id="tverify"'));
+  assert.equal(web.taughtHtml({ source: "sop" }, (id) => id, esc), "");
+  const app = fs.readFileSync(new URL("../web/app.js", import.meta.url), "utf8"), slice = (a, b) => app.slice(app.indexOf(a), app.indexOf(b));
+  for (const x of ["teachHtml(a.positionTag, esc)", "bindTeach($(\"#tab\"), id)"]) assert.ok(slice("  async asset(arg)", "  async work()").includes(x), x);
+  for (const x of ["taughtHtml(", "/api/actions/verify_taught_procedure", "candidate"]) assert.ok(slice("  async procedure(id)", "  async mywork()").includes(x), x);
+  assert.ok(app.indexOf("function bindTeach(") < app.indexOf("// ---------- Ask:"), "outside the Ask slice");
+  for (const x of ["/teach/read", "/api/actions/teach_procedure", "uploadFiles("]) assert.ok(slice("function bindTeach(", "// ---------- Ask:").includes(x), x);
+});
+
+test("the verify view: what the class carries in, what it does not cover, and a stale one", async () => {
+  const web = await import("../web/capture.js");
+  const uncovered = [{ id: "S9", step: 4, text: "Check the seal-water flow", hazard: "Pressurised water", reading: { partName: "Seal", measure: "flow", unit: "l/min" } }];
+  const cand = web.taughtHtml({ source: "teach-it-once", state: "candidate", contributorRole: "<b>", created: "2026-10-14T06:00:00.000Z", steps: [{ step: 1, text: "<i>Stop</i>" }], uncovered, mayVerifyTaught: true }, (id) => id, esc);
+  for (const x of ["Class steps with a hazard or a reading this procedure does not cover", "Check the seal-water flow", "Pressurised water", "flow", "carried in when you verify", "&lt;i&gt;Stop&lt;/i&gt;", "a &lt;b&gt;"]) assert.ok(cand.includes(x), x);
+  assert.ok(!cand.includes("<i>Stop"), "taught text is escaped");
+  const ver = web.taughtHtml({ source: "teach-it-once", state: "verified", contributorRole: "millwright", created: "2026-10-14T06:00:00.000Z", verifiedAt: "2026-10-15T08:00:00.000Z",
+    steps: [{ step: 1, text: "Stop the pump." }, { step: 2, text: "Check the seal-water flow", classStep: 4, hazard: "Pressurised water" }] }, (id) => id, esc);
+  for (const x of ["Taught on site", "verified by an engineer", "2026-10-15", "this asset only", "Carried in from the class procedure", "Check the seal-water flow", "A person approves"]) assert.ok(ver.includes(x), x);
+  assert.ok(!ver.includes('id="tverify"') && !ver.includes("Not released"));
+  const stale = web.taughtHtml({ source: "teach-it-once", state: "verified", taughtStale: true, mayVerifyTaught: true, contributorRole: "millwright", created: "2026-10-14T06:00:00.000Z", steps: [{ step: 1, text: "Stop." }], uncovered }, (id) => id, esc);
+  for (const x of ["Stale", "class procedure has moved on", "follow the class procedure", 'id="tverify"', "Verify again", "Check the seal-water flow"]) assert.ok(stale.includes(x), x);
+  const app = fs.readFileSync(new URL("../web/app.js", import.meta.url), "utf8"), proc = app.slice(app.indexOf("  async procedures()"), app.indexOf("  async mywork()"));
+  for (const x of ["(candidate)", "p.version == null"]) assert.ok(proc.includes(x), x);
+});

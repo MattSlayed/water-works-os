@@ -7,7 +7,7 @@ import { outsideHtml } from "/mcp-connect.js";
 import { chipsHtml, chipFill, resolveBody, acceptCall, adaptHtml, agentChangesHtml, scopePickerHtml, decisionToast, REASONS } from "/adapt.js";
 import { notWrittenHtml, proofsHtml, confirmCompetenceHtml, NOT_PERMISSION, propsHtml, navOf, runCallsHtml, citeHtml, answerHtml, askMemo, controlPill, controlLegendHtml } from "/render.js";
 import { runTree, runTreeHtml } from "/runs.js";
-import { fileToUpload, capturedHtml, withdrawConsentHtml, beyondText, ATTACH_NOTICE, CONSENT_LABEL } from "/capture.js";
+import { fileToUpload, capturedHtml, withdrawConsentHtml, beyondText, ATTACH_NOTICE, CONSENT_LABEL, teachHtml, teachStepsHtml, taughtHtml } from "/capture.js";
 import { dreamReportHtml, rollupHtml } from "/dream.js";
 import { kpiHtml, chainHtml, recsHtml } from "/overview.js";
 import { tileHtml, limitSpark, dueText, workHtml, pinsHtml, healthHtml, classHtml, statusHtml, dueHtml, alertLine, profileHtml, placeHtml, HEALTH_TINT, lensSaid, tintWhy, figureBoxes, figureListHtml, assessmentHtml } from "/asset-views.js";
@@ -163,6 +163,38 @@ function bindWithdraw(el, done = () => {}, consentOff = () => {}) {
     b.disabled = true;
     try { await api("/api/actions/withdraw_capture", { method: "POST", body: { params: { noteId, mode } } }); f.outerHTML = `<p class="meta">Withdrawn${mode === "delete" ? " and deleted" : "; the note is archived"}.</p>`; done(noteId); }
     catch (err) { toast(err.message); b.disabled = false; }
+  });
+}
+// Teach It Once (asset page, Procedure tab): Read fills the steps from the voice note (no reader: the person types them), Submit sends a candidate
+function bindTeach(host, assetId) {
+  const steps = $("#tsteps", host), msg = $("#tmsg", host), id = encodeURIComponent(assetId);
+  let voiceId = null, transcript = null, next = 0;
+  const addSteps = (list) => { steps.insertAdjacentHTML("beforeend", teachStepsHtml(list, esc, next)); next += list.length; };
+  addSteps([""]);
+  $("#tadd", host).addEventListener("click", () => addSteps([""]));
+  $("#tiread", host).addEventListener("click", async (e) => {
+    const b = e.currentTarget, v = $("#tvoice", host);
+    if (!v.files.length) { msg.textContent = "Choose or record a voice note first, or type the steps below."; return; }
+    b.disabled = true;
+    try {
+      const [mediaId] = await uploadFiles(v), r = await api(`/api/assets/${id}/teach/read`, { method: "POST", body: { mediaId } });
+      voiceId = r.mediaId; transcript = r.transcript;
+      steps.innerHTML = ""; next = 0;
+      addSteps(r.steps.length ? r.steps : [""]);
+      msg.textContent = r.steps.length ? "Check each step, fix it, and add a photo where it helps." : "Could not read the voice note: type the steps.";
+    } catch (err) { msg.textContent = "Could not read the voice note: type the steps."; toast(err.message); }
+    b.disabled = false;
+  });
+  $("#tsend", host).addEventListener("click", async (e) => {
+    const b = e.currentTarget, rows = [...steps.querySelectorAll("li")].map((li) => ({ text: $("[data-tstep]", li).value.trim(), photo: $("[data-tphoto]", li) })).filter((r) => r.text || r.photo.files.length);
+    if (!rows.length || rows.some((r) => !r.text)) return toast("Give every step its words, and at least one step.");
+    b.disabled = true;
+    try {
+      const out = [];
+      for (const r of rows) out.push({ text: r.text, ...(r.photo.files.length ? { photoId: (await uploadFiles(r.photo))[0] } : {}) });
+      const r = await api("/api/actions/teach_procedure", { method: "POST", body: { params: { assetId, steps: out, ...(voiceId ? { voiceId } : {}), ...(transcript ? { transcript } : {}) } } });
+      $("details.teach", host).innerHTML = `<p role="status">Sent as a candidate procedure. An engineer verifies it; it is never released before that. <a href="#/procedure/${encodeURIComponent(r.decision.objects[0])}">Open it</a></p>`;
+    } catch (err) { toast(err.message); b.disabled = false; }
   });
 }
 // the start-of-shift block: last night's dream (engineer and up see it) and the site rollup at the viewer's level
@@ -1130,7 +1162,7 @@ const views = {
       tel: () => profileHtml(m.runProfile, a.state, esc) + (m.sensors.map((s) => `<div style="margin-bottom:10px"><div class="row"><span>${esc(s.name)}</span><span class="val" data-val="${esc(s.id)}" style="color:${isAlarm(s) ? "var(--red)" : "inherit"}">${num(s.value)} ${esc(s.unit)}</span></div><div data-spark="${esc(s.id)}"></div></div>`).join("") || `<p class="empty">No sensors.</p>`),
       brief: () => workHtml(m.workOrders, m.nextDue, esc) + (briefD ? `<p class="meta">Before ${link(specsD.workOrderId)}</p>${briefHtml(briefD.full)}` : `<p class="empty">No open job on this asset to brief on.</p>`),
       specs: () => placeHtml(m.place, esc) + specsHtml(specsD),
-      proc: () => `<ol style="padding-left:18px;margin:0">${m.procedure.map((s) => `<li style="margin-bottom:6px">${esc(s.text)} ${s.intrusive ? pill("permit + isolation", "medium") : ""}</li>`).join("")}</ol>`
+      proc: () => `<ol style="padding-left:18px;margin:0">${m.procedure.map((s) => `<li style="margin-bottom:6px">${esc(s.text)} ${s.intrusive ? pill("permit + isolation", "medium") : ""}</li>`).join("")}</ol>${teachHtml(a.positionTag, esc)}`
     };
     // fill each tile's spark from its last 24 h; a failed read leaves the tile without one
     // the values are kept so a live tile redraws its spark with the tile's own state, never the old drawing
@@ -1144,6 +1176,7 @@ const views = {
       if (rc) rc.addEventListener("click", async () => {
         try { const r = await api(`/api/assets/${encodeURIComponent(id)}/recheck-specs`, { method: "POST" }); toast(r.proposals.length ? `${r.proposals.length} spec change(s) waiting for the site manager.` : "Sources checked: nothing new."); views.asset(id); } catch (e) { toast(e.message); }
       });
+      if (tab === "proc") bindTeach($("#tab"), id);
       const f = $("#tagf");
       if (f) f.addEventListener("submit", async (e) => {
         e.preventDefault();
@@ -1712,7 +1745,7 @@ const views = {
 
   async procedures() {
     const ps = await api("/api/procedures");
-    view.innerHTML = `<h2>digitised SOPs</h2><h1>Procedures</h1><section class="panel"><div class="tscroll"><table><thead><tr><th>Procedure</th><th>Version</th><th>State</th><th>Steps</th><th>Source</th><th>Review by</th></tr></thead><tbody>${ps.map((p) => `<tr><td><a href="#/procedure/${encodeURIComponent(p.id)}">${esc(p.title)}</a></td><td>v${esc(p.version)}</td><td>${pill(p.state, p.state === "released" ? "done" : p.state === "draft" ? "proposed" : "noted")}</td><td>${esc(p.steps)}</td><td>${p.sourceRef ? `${esc(p.sourceRef.system)} rev ${esc(p.sourceRef.revision)}` : ""}${p.sourceBehind ? ` ${pill("source copy behind", "medium")}` : ""}</td><td>${p.stale_after && p.state === "released" ? `${esc(p.stale_after.slice(0, 10))}${p.stale ? ` ${pill("review due", "high")}` : ""}` : "—"}</td></tr>`).join("")}</tbody></table></div></section>`;
+    view.innerHTML = `<h2>digitised SOPs</h2><h1>Procedures</h1><section class="panel"><div class="tscroll"><table><thead><tr><th>Procedure</th><th>Version</th><th>State</th><th>Steps</th><th>Source</th><th>Review by</th></tr></thead><tbody>${ps.map((p) => `<tr><td><a href="#/procedure/${encodeURIComponent(p.id)}">${esc(p.title)}</a></td><td>${p.version == null ? "candidate" : `v${esc(p.version)}`}</td><td>${pill(p.state, p.state === "released" ? "done" : p.state === "draft" ? "proposed" : "noted")}</td><td>${esc(p.steps)}</td><td>${p.source === "teach-it-once" ? "taught on site" : ""}${p.sourceRef ? `${esc(p.sourceRef.system)} rev ${esc(p.sourceRef.revision)}` : ""}${p.sourceBehind ? ` ${pill("source copy behind", "medium")}` : ""}</td><td>${p.stale_after && p.state === "released" ? `${esc(p.stale_after.slice(0, 10))}${p.stale ? ` ${pill("review due", "high")}` : ""}` : "—"}</td></tr>`).join("")}</tbody></table></div></section>`;
   },
 
   async procedure(id) {
@@ -1723,12 +1756,13 @@ const views = {
     const row = (s) => {
       const f = perf && perf.steps.find((x) => x.step === s.step);
       const notes = d.notes.filter((x) => x.step === s.step), issues = d.issues.filter((x) => x.step === s.step);
-      return `<tr><td>${esc(s.step)}</td><td>${canEdit ? `<div class="meta">Now: ${esc(s.text)}</div><textarea rows="2" data-step="${esc(s.step)}" aria-label="Step ${esc(s.step)}, new text">${esc(s.text)}</textarea>` : esc(s.text)}${s.requires.permit ? ` ${pill("permit", "medium")}` : ""}${s.requires.reading ? ` ${pill(s.requires.reading.measure, "low")}` : ""}
+      return `<tr><td>${esc(s.step)}</td><td>${canEdit ? `<div class="meta">Now: ${esc(s.text)}</div><textarea rows="2" data-step="${esc(s.step)}" aria-label="Step ${esc(s.step)}, new text">${esc(s.text)}</textarea>` : esc(s.text)}${s.requires.permit ? ` ${pill("permit", "medium")}` : ""}${s.classStep != null ? ` ${pill("class safety step", "low")}` : ""}${s.requires.reading ? ` ${pill(s.requires.reading.measure, "low")}` : ""}
         ${notes.length ? `<details><summary class="meta">${notes.length} field note(s)</summary><ul class="list">${notes.map((x) => `<li>${esc(x.text)} <span class="meta">${link(x.id)}</span>${x.stale ? ` ${pill("review due", "medium")}` : ""}</li>`).join("")}</ul></details>` : ""}</td>
         <td>${esc(s.expectedMinutes)} min</td>${perf ? `<td>${f && f.median != null ? `${num(f.median)} min${f.ratio >= 1.5 ? ` ${pill(`${f.ratio}x`, "high")}` : ""}` : "—"}</td>` : ""}<td>${notes.length} / ${issues.length}</td></tr>`;
     };
-    view.innerHTML = `<h2>procedure</h2><h1>${esc(p.title)} v${esc(p.version)}</h1>
-      <p class="sub">${pill(p.state, p.state === "released" ? "done" : "proposed")} · from ${d.document ? link(d.document.id, d.document.title) : esc(p.documentId)}${d.document && d.document.sourceBehind ? ` ${pill("SharePoint copy behind", "medium")}` : ""} · versions: ${d.versions.map((v) => `<a href="#/procedure/${encodeURIComponent(v.id)}">v${esc(v.version)}</a> ${esc(v.state)}`).join(" · ")}${p.stale_after && p.state === "released" ? ` · review by ${esc(p.stale_after.slice(0, 10))}${p.stale ? ` ${pill("review due", "high")}` : ""}` : ""}</p>
+    view.innerHTML = `<h2>procedure</h2><h1>${esc(p.title)} ${p.version == null ? "(candidate)" : `v${esc(p.version)}`}</h1>
+      <p class="sub">${pill(p.state, p.state === "released" ? "done" : "proposed")} · from ${d.document ? link(d.document.id, d.document.title) : esc(p.documentId)}${d.document && d.document.sourceBehind ? ` ${pill("SharePoint copy behind", "medium")}` : ""} · versions: ${d.versions.map((v) => `<a href="#/procedure/${encodeURIComponent(v.id)}">${v.version == null ? "candidate" : `v${esc(v.version)}`}</a> ${esc(v.state)}`).join(" · ")}${p.stale_after && p.state === "released" ? ` · review by ${esc(p.stale_after.slice(0, 10))}${p.stale ? ` ${pill("review due", "high")}` : ""}` : ""}</p>
+      ${taughtHtml(p, (mid) => `/api/media/${encodeURIComponent(mid)}/raw?as=${encodeURIComponent(state.user)}`, esc)}
       <section class="panel"><div class="tscroll"><table><thead><tr><th>#</th><th>Step</th><th>Expected</th>${perf ? "<th>Median</th>" : ""}<th>Notes / issues</th></tr></thead><tbody>${p.steps.map(row).join("")}</tbody></table></div>
         ${canEdit ? `<label class="field">Reason for the new version<textarea id="reason" rows="2"></textarea></label><div class="btns"><button class="btn primary" id="propose">Propose the next version</button></div>` : ""}
         ${canRelease ? `<p class="meta">Proposed by ${esc(p.proposedBy)}: ${esc(p.reason)}</p><div class="btns"><button class="btn primary" id="release">Release v${esc(p.version)}</button></div>` : ""}</section>`;
@@ -1738,6 +1772,7 @@ const views = {
       const steps = p.steps.map((s) => ({ text: view.querySelector(`[data-step="${s.step}"]`).value }));
       try { const r = await api("/api/actions/propose_procedure_version", { method: "POST", body: { params: { procedureId: p.id, steps, reason } } }); toast("Draft proposed. The works manager releases it."); location.hash = `#/procedure/${encodeURIComponent(r.decision.objects[0])}`; } catch (e) { toast(e.message); }
     });
+    $("#tverify")?.addEventListener("click", async (e) => { e.currentTarget.disabled = true; try { await api("/api/actions/verify_taught_procedure", { method: "POST", body: { params: { procedureId: p.id } } }); toast("Verified. It now serves this asset only; the class procedure is unchanged."); views.procedure(id); } catch (err) { toast(err.message); e.currentTarget.disabled = false; } });
     $("#release")?.addEventListener("click", async () => { try { await api("/api/actions/release_procedure", { method: "POST", body: { params: { procedureId: p.id } } }); toast("Released. The SharePoint copy is flagged as behind."); views.procedure(id); } catch (e) { toast(e.message); } });
   },
 

@@ -664,3 +664,10 @@ button.srcn:hover { border-color: var(--teal); }
 .confirmc label { display: block; margin-top: 6px; font: 11px var(--mono); color: var(--dim); }
 .confirmc input { width: 100%; background: var(--bg2); border: 1px solid var(--line); padding: 6px; color: inherit; }
 .confirmc button { margin-top: 8px; }
+
+/* Teach It Once: the form in the Procedure tab, and the taught procedure on its page */
+details.teach { border-top: 1px solid var(--line); margin-top: 10px; padding: 8px 0; }
+details.teach summary { cursor: pointer; font-weight: 600; }
+details.teach li { list-style: none; }
+.taught { border-left: 3px solid var(--line); margin-bottom: 12px; }
+.taught ol, .taught ul { padding-left: 18px; }
