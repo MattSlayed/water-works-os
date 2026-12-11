@@ -163,7 +163,7 @@ export async function startOpcua(sys, env = process.env) {
     ? async () => createFakeSession({ clock: sys.tel.now, nodes: new Map(rows.map((r) => [r.nodeId, () => { const v = synthetic(r.sensorId)?.value; return { value: v == null ? null : (v - r.offset) / r.scale }; }])) })
     : () => connectNodeOpcua(cfg);
   // the lab runs on the plant clock, one poll per plant minute (the 2 s tick); a real PLC runs on wall time
-  const gateway = createOpcuaGateway({ connect, rows, audit: sys.audit, endpoint: cfg.endpoint, lab: cfg.securityMode === "None", pollMs: cfg.pollMs, staleAfter: cfg.staleAfter, ...(fake ? { now: sys.tel.now } : {}) });
+  const gateway = createOpcuaGateway({ connect, rows, audit: sys.audit, endpoint: cfg.endpoint, lab: cfg.lab, unencrypted: cfg.securityMode === "None", pollMs: cfg.pollMs, staleAfter: cfg.staleAfter, ...(fake ? { now: sys.tel.now } : {}) });
   attachOpcua(sys.tel, gateway);
   sys.opcua = gateway;
   const first = gateway.poll().then(() => { if (gateway.status().state === "backing off") console.error("OPC UA: first connect failed, backing off"); });
@@ -294,7 +294,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     req.on("end", () => { const data = Buffer.concat(chunks).toString("utf8"); try { resolve(data ? JSON.parse(data) : {}); } catch { reject(new HttpError(400, "malformed JSON")); } });
     req.on("error", reject);
   });
-  const latest = (s) => ({ id: s.id, name: s.name, unit: s.unit, ...(tel.latest(s.id) || {}), ...(tel.sourceOf?.(s.id) ? { source: tel.sourceOf(s.id) } : {}), alarmHi: s.alarmHi ?? null, alarmLo: s.alarmLo ?? null });
+  const latest = (s) => ({ id: s.id, name: s.name, unit: s.unit, ...(tel.latest(s.id) || {}), ...(tel.sourceOf ? { source: tel.sourceOf(s.id) ?? "synthetic" } : {}), alarmHi: s.alarmHi ?? null, alarmLo: s.alarmLo ?? null });
   // what the viewer sees about one asset: sensors, active alerts and work orders, and the health they give
   const factsOf = (view, a) => {
     const sensors = tel.sensorsFor(a.id).filter((s) => view.get(s.id)).map(latest);

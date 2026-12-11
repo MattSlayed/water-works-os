@@ -11,7 +11,7 @@ export const readOnlySession = (raw) => Object.freeze({
 const hostPort = (endpoint) => `opc.tcp://${/^opc\.tcp:\/\/(?:[^@/]*@)?([^/?#]*)/.exec(endpoint)?.[1] ?? "unknown"}`;
 const round = (x) => Math.round(x * 1e6) / 1e6;
 
-export function createOpcuaGateway({ connect, rows, audit, endpoint, lab = false, now = () => new Date().toISOString(), pollMs, staleAfter = 3, maxBatch = 500, maxBackoffMs = 900000 }) {
+export function createOpcuaGateway({ connect, rows, audit, endpoint, lab = false, unencrypted = false, now = () => new Date().toISOString(), pollMs, staleAfter = 3, maxBatch = 500, maxBackoffMs = 900000 }) {
   const ref = hostPort(endpoint);
   const byNode = new Map(rows.map((r) => [r.nodeId, r]));
   const cap = Math.max(1, Math.floor((10080 * 60000) / pollMs)); // 7 days of samples
@@ -71,8 +71,8 @@ export function createOpcuaGateway({ connect, rows, audit, endpoint, lab = false
       const ids = rows.map((r) => r.sensorId).filter((id) => !visible || visible.has(id));
       const mapped = new Set(ids);
       return {
-        state: failures > 0 ? "backing off" : lab ? "lab: unencrypted" : "reading",
-        lab: !!lab, endpoint: ref, lastReadAt, mapped: ids.length,
+        state: failures > 0 ? "backing off" : "reading",
+        lab: !!lab, unencrypted: !!unencrypted, endpoint: ref, lastReadAt, mapped: ids.length,
         unmapped: visible ? [...visible].filter((id) => !mapped.has(id) && !rows.some((r) => r.sensorId === id)).length : 0,
         stale: ids.filter((id) => data.has(id) && isStale(data.get(id))).length,
         bad: ids.filter((id) => bad.has(id)).length,

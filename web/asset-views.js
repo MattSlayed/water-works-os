@@ -32,9 +32,12 @@ export function limitSpark(values, s, esc) {
   return `<svg class="spark${tileState(s) === "issue" ? " alarm" : ""}" viewBox="0 0 100 32" preserveAspectRatio="none" role="img" aria-label="${esc(say)}">${lims.map((l) => `<line class="lim" x1="0" x2="100" y1="${y(l)}" y2="${y(l)}"/>`).join("")}<path d="${d}"/></svg>`;
 }
 
+// Where a reading came from, in words. "" when the server sends no source (no OPC UA attached), so the page looks as it always did.
+export const sourceWord = (s) => (!s.source ? "" : s.source !== "opcua" ? "synthetic" : s.value == null ? "live OPC UA (no current reading)" : "live OPC UA");
+
 export function tileHtml(s, values, esc) {
   const st = tileState(s), u = s.unit ? ` ${s.unit}` : "";
-  return `<div class="tile ${st}"><div class="meta">${esc(s.name)}</div><div class="val">${s.value == null ? "—" : `${esc(fmt(s.value))}<small>${esc(u)}</small>`}</div><b class="tword">${TILE_WORD[st]}</b><div class="tsp" data-tspark="${esc(s.id)}">${limitSpark(values, s, esc)}</div></div>`;
+  return `<div class="tile ${st}"><div class="meta">${esc(s.name)}</div><div class="val">${s.value == null ? "—" : `${esc(fmt(s.value))}<small>${esc(u)}</small>`}</div><b class="tword">${TILE_WORD[st]}</b>${s.source ? `<div class="meta">${sourceWord(s)}</div>` : ""}<div class="tsp" data-tspark="${esc(s.id)}">${limitSpark(values, s, esc)}</div></div>`;
 }
 
 export function dueText(next) {

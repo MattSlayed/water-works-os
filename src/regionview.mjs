@@ -54,7 +54,7 @@ const WORST = ["unknown", "normal", "raised", "high"];
 export function regionPayload(sys, v, { clipLine = (c) => [c], trails = [], live = null } = {}) {
   const view = sys.ont.view(v), now = sys.tel.now();
   const region = view.list("Region").map((r) => (r.geometry.type === "LineString" ? { ...r, geometry: { type: "MultiLineString", coordinates: clipLine(r.geometry.coordinates) } } : r));
-  const sensorsOf = (id) => sys.tel.sensorsFor(id).filter((s) => view.get(s.id)).map((s) => ({ id: s.id, name: s.name, unit: s.unit, alarmLo: s.alarmLo ?? null, alarmHi: s.alarmHi ?? null, ...(sys.tel.latest(s.id) || {}) }));
+  const sensorsOf = (id) => sys.tel.sensorsFor(id).filter((s) => view.get(s.id)).map((s) => ({ id: s.id, name: s.name, unit: s.unit, alarmLo: s.alarmLo ?? null, alarmHi: s.alarmHi ?? null, ...(sys.tel.latest(s.id) || {}), ...(sys.tel.sourceOf ? { source: sys.tel.sourceOf(s.id) ?? "synthetic" } : {}) }));
   const trackers = view.list("Tracker").map((t) => trackerView(sys, t, view));
   const want = new Set(trails.filter((id) => view.get(id)));
   for (const t of trackers) if (want.has(t.id)) t.trail = sys.trackers.history(t.id, 6, sys.tel.cursor()).filter((p) => !p.zoneId || view.get(p.zoneId)).map((p) => [p.lon, p.lat]);

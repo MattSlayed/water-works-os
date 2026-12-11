@@ -24,7 +24,7 @@ test("lab fake: two polls, status in words, audited, then stale when the link st
   const get = async (p) => (await fetch(`http://127.0.0.1:${srv.address().port}${p}`, { headers: { "x-acting-user": "P-001" } })).json();
 
   let o = (await get("/api/console")).opcua;
-  assert.equal(o.state, "lab: unencrypted");
+  assert.deepEqual([o.state, o.lab, o.unencrypted], ["reading", true, true]);
   assert.equal(o.mapped, MAP_ROWS);
   assert.equal(o.stale, 0);
   assert.doesNotMatch(JSON.stringify(o), /fake:\/\/|password|secret/i);

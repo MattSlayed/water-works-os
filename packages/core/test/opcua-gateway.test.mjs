@@ -165,11 +165,15 @@ test("a transport error never reaches the audit or status", async () => {
   await gw.stop();
 });
 
-test("lab mode says so in the state word", async () => {
-  const { gw } = rig({ opts: { lab: true } });
+test("lab mode and an unencrypted link are flags beside the state word, never folded into it", async () => {
+  const { gw } = rig({ opts: { lab: true, unencrypted: true } });
   await gw.poll();
-  assert.equal(gw.status().state, "lab: unencrypted");
+  assert.deepEqual([gw.status().state, gw.status().lab, gw.status().unencrypted], ["reading", true, true]);
   await gw.stop();
+  const signed = rig({ opts: { lab: true } }).gw;
+  await signed.poll();
+  assert.deepEqual([signed.status().state, signed.status().lab, signed.status().unencrypted], ["reading", true, false]);
+  await signed.stop();
 });
 
 test("lab stays flagged while backing off", async () => {

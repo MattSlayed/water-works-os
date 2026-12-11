@@ -149,8 +149,9 @@ test("the lab fake drives mapped sensors from the synthetic values, and stops cl
     const r = sys.tel.latest(VIB);
     assert.equal(r.source, "opcua");
     assert.equal(r.value, synthetic);
-    assert.equal(sys.opcua.status().state, "lab: unencrypted");
+    assert.equal(sys.opcua.status().state, "reading");
     assert.equal(sys.opcua.status().lab, true);
+    assert.equal(sys.opcua.status().unencrypted, true);
   } finally { await opcua.stop(); }
   await opcua.stop(); // twice is fine
 });
