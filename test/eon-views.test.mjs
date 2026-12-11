@@ -15,9 +15,17 @@ test("proofsHtml: legacy, complete and missing, in words", async () => {
   for (const x of ['data-confirm="P-029"', 'id="cc-work"', "Three proofs: a knowledge check, real work done, and your signature as the assessor.", "A competence is only ever confirmed by a named person, never inferred.", NOT_PERMISSION, "Sign and confirm"]) assert.ok(f.includes(x), x);
 });
 test("consent and the second review, in words", async () => {
-  const { capturedHtml, beyondText, CONSENT_LABEL, ATTACH_NOTICE } = await import("../web/capture.js");
+  const { capturedHtml, withdrawConsentHtml, beyondText, CONSENT_LABEL, ATTACH_NOTICE } = await import("../web/capture.js");
   assert.ok(capturedHtml([{ noteId: "KN-1", mediaId: "M", consent: "beyond" }], "N.", esc).includes("You allowed use beyond this site, with your name removed, after a second engineer's review."));
-  assert.ok(capturedHtml([{ noteId: "KN-1", mediaId: "M" }], "N.", esc).includes("For use on this site only."));
+  const once = (h, x) => h.split(x).length - 1;
+  const own = capturedHtml([{ noteId: "KN-1", mediaId: "M", consent: "beyond" }], "N.", esc);
+  assert.equal(once(own, "You allowed use beyond this site"), 1);
+  assert.equal(once(own, 'data-consent-off="KN-1"'), 1);
+  assert.ok(own.includes("Withdraw permission to use beyond this site"));
+  const site = capturedHtml([{ noteId: "KN-1", mediaId: "M" }], "N.", esc);
+  assert.equal(once(site, "For use on this site only."), 1);
+  assert.ok(!site.includes("data-consent-off"));
+  assert.ok(withdrawConsentHtml("KN-2", esc).includes('data-consent-off="KN-2"'));
   assert.equal(beyondText({ consent: "site", group: "verified", beyond: null }), "On this site only: the contributor did not consent to use beyond it.");
   assert.equal(beyondText({ consent: "beyond", group: "verify", beyond: null }), "The contributor consented to use beyond this site: verify it on site first, then a second engineer reviews it.");
   assert.equal(beyondText({ consent: "beyond", group: "verified", beyond: null }), "The contributor consented to use beyond this site: it needs a second engineer's review.");
@@ -27,5 +35,5 @@ test("consent and the second review, in words", async () => {
   const app = fs.readFileSync(new URL("../web/app.js", import.meta.url), "utf8"), slice = (a, b) => app.slice(app.indexOf(a), app.indexOf(b));
   for (const x of ['id="askbeyond"', "consentBeyond", "ATTACH_NOTICE", "CONSENT_LABEL"]) assert.ok(slice("  async ask(q)", "  async console()").includes(x), x);
   for (const x of ["proofsHtml(c, esc)", "NOT_PERMISSION", "confirmCompetenceHtml(p.id, esc)", "/api/actions/confirm_competence"]) assert.ok(slice("  async plant(id)", "  async board(arg)").includes(x), x);
-  for (const x of ["beyondText(n)", "data-beyond", "/api/actions/review_beyond_site", "/api/knowledge/beyond-site"]) assert.ok(slice("  async knowledge()", "  async compliance()").includes(x), x);
+  for (const x of ["beyondText(n)", "n.mine", "data-consent-off", "data-beyond", "/api/actions/review_beyond_site", "/api/knowledge/beyond-site"]) assert.ok(slice("  async knowledge()", "  async compliance()").includes(x), x);
 });

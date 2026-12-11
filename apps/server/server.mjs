@@ -997,7 +997,7 @@ ${q.trim()}`, out); }
       const notes = view.list("KnowledgeNote", (n) => n.state !== "withdrawn").sort((a, b) => String(b.at).localeCompare(String(a.at))).map((n) => ({
         id: n.id, text: n.text, status: n.status, sourceTag: n.assetId ? tag(n.assetId) : null, step: n.step ?? null, procedureId: n.procedureId || null, at: n.at,
         author: ont.get(n.authorId)?.name || n.authorLabel || null, group: !n.verified ? "verify" : isStale(n, now) ? "due" : "verified",
-        consent: n.consent?.scope ?? null, beyond: n.beyond ? { role: n.beyond.basis?.role ?? null, at: n.beyond.at } : null,
+        consent: n.consent?.scope ?? null, mine: n.contributorId === v.id, beyond: n.beyond ? { role: n.beyond.basis?.role ?? null, at: n.beyond.at } : null,
         mayReviewBeyond: rank(v.clearance) >= rank("engineer") && beyondRefusal(ont, n, v.id, now) === null,
         scope: n.scope ? noteScopeText(view.get, n) : null, reach: n.reach ? n.reach.filter((id) => view.get(id)).length : null,
         scopes: ["asset", "family", "site"].filter((s) => s === "site" || (n.assetId && (s === "asset" || view.get(n.assetId)?.template))).map((s) => [s, noteScopeText(view.get, n, s)]),

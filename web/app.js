@@ -7,7 +7,7 @@ import { outsideHtml } from "/mcp-connect.js";
 import { chipsHtml, chipFill, resolveBody, acceptCall, adaptHtml, agentChangesHtml, scopePickerHtml, decisionToast, REASONS } from "/adapt.js";
 import { notWrittenHtml, proofsHtml, confirmCompetenceHtml, NOT_PERMISSION, propsHtml, navOf, runCallsHtml, citeHtml, answerHtml, askMemo, controlPill, controlLegendHtml } from "/render.js";
 import { runTree, runTreeHtml } from "/runs.js";
-import { fileToUpload, capturedHtml, beyondText, ATTACH_NOTICE, CONSENT_LABEL } from "/capture.js";
+import { fileToUpload, capturedHtml, withdrawConsentHtml, beyondText, ATTACH_NOTICE, CONSENT_LABEL } from "/capture.js";
 import { dreamReportHtml, rollupHtml } from "/dream.js";
 import { kpiHtml, chainHtml, recsHtml } from "/overview.js";
 import { tileHtml, limitSpark, dueText, workHtml, pinsHtml, healthHtml, classHtml, statusHtml, dueHtml, alertLine, profileHtml, placeHtml, HEALTH_TINT, lensSaid, tintWhy, figureBoxes, figureListHtml, assessmentHtml } from "/asset-views.js";
@@ -144,7 +144,16 @@ async function uploadFiles(input) {
   return ids;
 }
 // a capture's Withdraw: Archive (the default) keeps the note withdrawn with its transcript; Delete leaves nothing
-function bindWithdraw(el, done = () => {}) {
+async function takeBackConsent(b, noteId) {
+  b.disabled = true;
+  try { await api("/api/actions/withdraw_capture", { method: "POST", body: { params: { noteId, mode: "consent" } } }); toast("Permission withdrawn. The note stays on this site only."); return true; }
+  catch (err) { toast(err.message); b.disabled = false; return false; }
+}
+function bindWithdraw(el, done = () => {}, consentOff = () => {}) {
+  el.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-consent-off]");
+    if (b && await takeBackConsent(b, b.dataset.consentOff)) consentOff(b.dataset.consentOff);
+  });
   el.addEventListener("submit", async (e) => {
     const f = e.target.closest("form[data-withdraw]");
     if (!f) return;
@@ -339,7 +348,7 @@ const views = {
     });
     const files = $("#askfile");
     files.addEventListener("change", () => { $("#askfiles").textContent = files.files.length ? `${files.files.length} attached` : ""; });
-    bindWithdraw(out, (id) => { res.captured = res.captured.filter((c) => c.noteId !== id); });
+    bindWithdraw(out, (id) => { res.captured = res.captured.filter((c) => c.noteId !== id); }, (id) => { res.captured.forEach((c) => { if (c.noteId === id) c.consent = "site"; }); draw(); });
     const run = async (text) => {
       question = text.trim();
       const attached = files.files.length;
@@ -355,7 +364,7 @@ const views = {
         res = await api("/api/plant/ask", { method: "POST", body: { ...(question ? { question } : {}), ...(mediaIds.length ? { mediaIds } : {}), ...(mediaIds.length && $("#askbeyond").checked ? { consentBeyond: true } : {}) } });
         if (question) asks.set(state.user, question, res); files.value = ""; $("#askbeyond").checked = false; $("#askfiles").textContent = ""; picked = res.sources.length ? 1 : 0; draw();
       }
-      catch (err) { out.innerHTML = ""; toast(err.message); }
+      catch (err) { out.innerHTML = ""; $("#askbeyond").checked = false; toast(err.message); }
       btns.forEach((b) => { b.disabled = false; });
     };
     $("#askf").addEventListener("submit", (e) => { e.preventDefault(); run($("#askq").value); });
@@ -1546,7 +1555,7 @@ const views = {
     // a capture's provenance: its transcript and its files, each playable only for whom the raw route serves (the server says)
     const play = (md) => (md.raw ? `<a href="/api/media/${encodeURIComponent(md.id)}/raw?as=${encodeURIComponent(state.user)}" target="_blank" rel="noopener">${esc(md.name || md.id)}</a>` : esc(md.name || md.contentType));
     const provenance = (n) => (n.media ? `<div class="meta">Field capture: ${n.transcript ? `transcript "${esc(n.transcript)}"` : "needs a transcript"} · ${n.media.map(play).join(" · ") || "files withdrawn"}</div>` : "");
-    const noteLi = (n) => `<li><div>${esc(n.text)}</div>${provenance(n)}<div class="meta">${esc(beyondText(n))}</div><div class="meta">${link(n.id)} · ${esc(n.sourceTag || "no asset")}${n.step != null ? `, step ${esc(n.step)}` : ""} · ${pill(n.status === "candidate" ? "candidate" : n.group === "verify" ? "unverified" : n.group === "due" ? "review due" : "verified", n.group === "verified" ? "done" : "medium")}${n.author ? ` · ${esc(n.author)}` : ""}${n.scope ? ` · for ${esc(n.scope)}, ${esc(n.reach)} asset(s)` : ""}</div>
+    const noteLi = (n) => `<li><div>${esc(n.text)}</div>${provenance(n)}<div class="meta">${esc(beyondText(n))}</div>${n.mine && n.consent === "beyond" ? withdrawConsentHtml(n.id, esc) : ""}<div class="meta">${link(n.id)} · ${esc(n.sourceTag || "no asset")}${n.step != null ? `, step ${esc(n.step)}` : ""} · ${pill(n.status === "candidate" ? "candidate" : n.group === "verify" ? "unverified" : n.group === "due" ? "review due" : "verified", n.group === "verified" ? "done" : "medium")}${n.author ? ` · ${esc(n.author)}` : ""}${n.scope ? ` · for ${esc(n.scope)}, ${esc(n.reach)} asset(s)` : ""}</div>
       ${n.mayReviewBeyond ? `<div class="btns"><button class="btn" data-beyond="${esc(n.id)}">Review for use beyond this site</button></div>` : ""}
       ${k.canVerify && n.group !== "verified" ? `<div class="btns"><label class="sr" for="sc-${esc(n.id)}">Scope for ${esc(n.id)}</label><select id="sc-${esc(n.id)}" data-scope="${esc(n.id)}">${n.scopes.map(([s, label]) => `<option value="${esc(s)}"${s === (n.scopes.some(([x]) => x === "family") ? "family" : n.scopes[0][0]) ? " selected" : ""}>${esc(label)}</option>`).join("")}</select><button class="btn primary" data-verify="${esc(n.id)}">Verify</button></div>` : ""}</li>`;
     const group = (g, title, empty) => { const ns = k.notes.filter((n) => n.group === g); return `<section class="panel" aria-label="${esc(title)}"><h2>${esc(title)} · ${ns.length}</h2><ul class="list">${ns.map(noteLi).join("") || `<li class="empty">${esc(empty)}</li>`}</ul></section>`; };
@@ -1556,6 +1565,7 @@ const views = {
       <div class="grid console" style="margin-top:14px"><section class="panel" aria-label="Open issues"><h2>Open issues · ${k.issues.length}</h2><ul class="list">${k.issues.map((i) => `<li><div class="row"><b>${esc(i.title)}</b>${pill(i.state)}</div><div class="meta">${link(i.id)}${i.step != null ? ` · step ${esc(i.step)}` : ""}</div></li>`).join("") || `<li class="empty">None open.</li>`}</ul></section></div>
       <div class="grid console" style="margin-top:14px"><section class="panel"><h2>Findings · ${k.findings.length}</h2><ul class="list">${k.findings.slice().reverse().map((f) => `<li><div class="row"><b>${link(f.id)}</b>${f.verified ? pill("verified", "done") : pill("unverified", "medium")}</div><div>${esc(f.text)}</div><div class="meta">${f.partId ? link(f.partId) : ""} · ${esc(f.authorRole || f.authorId || "")} · ${esc(f.at)}</div></li>`).join("")}</ul></section>
       <section class="panel"><h2>Feedback on agents · ${k.feedback.length}</h2><ul class="list">${k.feedback.slice().reverse().map((f) => `<li><div class="row"><b>${esc(f.verdict)}</b><span class="meta">${link(f.targetId)}</span></div><div>${esc(f.comment || "")}</div><div class="meta">${esc(f.authorId)} · ${time(f.at)}</div></li>`).join("") || `<li class="empty">No feedback yet. Reject or edit a proposal with a reason to add some.</li>`}</ul></section></div>`;
+    view.querySelectorAll("[data-consent-off]").forEach((b) => b.addEventListener("click", async () => { if (await takeBackConsent(b, b.dataset.consentOff)) views.knowledge(); }));
     view.querySelectorAll("[data-beyond]").forEach((b) => b.addEventListener("click", async () => {
       b.disabled = true;
       try { await api("/api/actions/review_beyond_site", { method: "POST", body: { params: { noteId: b.dataset.beyond } } }); toast("Reviewed. It may now leave the site when the works manager exports it."); views.knowledge(); } catch (e) { toast(e.message); b.disabled = false; }
