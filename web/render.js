@@ -64,3 +64,25 @@ export function askMemo(storage) {
     set(user, q, res) { const k = key(user, q); mem.set(k, res); try { storage?.setItem(k, JSON.stringify(res)); } catch {} }
   };
 }
+
+// Qualified is not permission: a person who holds a competence still needs the job's own permit and isolation
+export const NOT_PERMISSION = "Qualified is not permission to start: every job still needs its own permit and isolation.";
+const words = (s) => String(s ?? "").replace(/_/g, " ");
+// a competence's three proofs, in words (legacy: recorded before the proofs; static sentences are constants, so not escaped)
+export function proofsHtml(c, esc) {
+  const p = c?.proofs;
+  if (!p) return "";
+  if (p.legacy) return `<div class="proofs meta"><b>proofs missing: ${esc((p.missing || []).join(", "))}</b> · Recorded before the three proofs: read as the HR record's signature only. Knowledge check and real work are not on record.</div>`;
+  const parts = [p.knowledge && `Knowledge check: ${esc(p.knowledge.ref)} (${esc(p.knowledge.at)})`, p.work && `Real work: ${esc(p.work.ref)} (${esc(p.work.at)})`, p.signature && `Signed by ${esc(c.signedBy || "a named assessor")} (${esc(words(p.signature.role))}) on ${esc(String(p.signature.at).slice(0, 10))}`].filter(Boolean);
+  return `<div class="proofs meta">${parts.join(" · ")}${p.missing?.length ? ` <b>Missing: ${esc(p.missing.join(", "))}. It does not count until all three proofs are in.</b>` : ""}</div>`;
+}
+// the assessor's form: three proofs, one signature; the server refuses self-confirmation and a non-assessor
+export const confirmCompetenceHtml = (personId, esc) => `<details class="confirmc"><summary>Confirm a competence</summary>
+  <form data-confirm="${esc(personId)}"><p class="meta">Three proofs: a knowledge check, real work done, and your signature as the assessor. A competence is only ever confirmed by a named person, never inferred.</p>
+    <label for="cc-comp">Competence</label><input id="cc-comp" required maxlength="80">
+    <label for="cc-level">Level (1 to 5)</label><input id="cc-level" type="number" min="1" max="5" required>
+    <label for="cc-to">Valid to</label><input id="cc-to" type="date" required>
+    <label for="cc-kref">Knowledge check (document or assessment reference)</label><input id="cc-kref" required>
+    <label for="cc-kat">Knowledge check date</label><input id="cc-kat" type="date" required>
+    <label for="cc-work">Real work (a closed work order, finished job or verified finding of this person)</label><input id="cc-work" required>
+    <p class="meta">${esc(NOT_PERMISSION)}</p><button class="btn primary">Sign and confirm</button></form></details>`;

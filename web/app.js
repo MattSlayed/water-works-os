@@ -5,9 +5,9 @@ import { createOfflineApi } from "/offline.js";
 import { PACK_PERSONAS, packSummary, packGroups } from "/context-pack.js";
 import { outsideHtml } from "/mcp-connect.js";
 import { chipsHtml, chipFill, resolveBody, acceptCall, adaptHtml, agentChangesHtml, scopePickerHtml, decisionToast, REASONS } from "/adapt.js";
-import { notWrittenHtml, propsHtml, navOf, runCallsHtml, citeHtml, answerHtml, askMemo, controlPill, controlLegendHtml } from "/render.js";
+import { notWrittenHtml, proofsHtml, confirmCompetenceHtml, NOT_PERMISSION, propsHtml, navOf, runCallsHtml, citeHtml, answerHtml, askMemo, controlPill, controlLegendHtml } from "/render.js";
 import { runTree, runTreeHtml } from "/runs.js";
-import { fileToUpload, capturedHtml } from "/capture.js";
+import { fileToUpload, capturedHtml, beyondText, ATTACH_NOTICE, CONSENT_LABEL } from "/capture.js";
 import { dreamReportHtml, rollupHtml } from "/dream.js";
 import { kpiHtml, chainHtml, recsHtml } from "/overview.js";
 import { tileHtml, limitSpark, dueText, workHtml, pinsHtml, healthHtml, classHtml, statusHtml, dueHtml, alertLine, profileHtml, placeHtml, HEALTH_TINT, lensSaid, tintWhy, figureBoxes, figureListHtml, assessmentHtml } from "/asset-views.js";
@@ -318,6 +318,7 @@ const views = {
     view.innerHTML = `<div id="askv"><div class="row"><div><h1>Ask</h1></div></div>
       <nav class="convos" aria-label="Conversations"><a href="#/ask" aria-current="page">Site Agent</a>${mine.map((c) => `<a href="#/chat/${encodeURIComponent(c.id)}">${esc(c.label)}</a>`).join("")}${chans.length > mine.length ? `<a href="#/chat">All chats · ${chans.length}</a>` : ""}</nav>
       <form id="askf" class="askbar" role="search"><label for="askq" class="sr">Ask about any project, permit or procedure</label><textarea id="askq" rows="1" placeholder="Ask about any project, permit or procedure" autocomplete="off"></textarea><label class="btn" title="Attach a voice note, photo or PDF">Attach<input type="file" id="askfile" accept="audio/*,image/*,application/pdf" multiple class="sr"></label><span class="meta" id="askfiles"></span><button class="btn primary">Ask</button></form>
+      <p class="meta">${esc(ATTACH_NOTICE)}</p><label class="meta"><input type="checkbox" id="askbeyond"> ${esc(CONSENT_LABEL)}</label>
       <div class="row askchips"><div class="btns" role="group" aria-label="Suggested questions">${ASK_SUGGEST.map((s) => `<button type="button" class="btn" data-suggest="${esc(s)}">${esc(s)}</button>`).join("")}</div>
         <span class="meta">Answers only use records your role can read. People show as roles and counts.</span></div>
       <p id="askannounce" class="sr" aria-live="polite"></p><div id="askout"></div></div>`;
@@ -351,8 +352,8 @@ const views = {
       try {
         // with attachments, each file is uploaded, then the ask names them; the words are optional
         const mediaIds = attached ? await uploadFiles(files) : [];
-        res = await api("/api/plant/ask", { method: "POST", body: { ...(question ? { question } : {}), ...(mediaIds.length ? { mediaIds } : {}) } });
-        if (question) asks.set(state.user, question, res); files.value = ""; $("#askfiles").textContent = ""; picked = res.sources.length ? 1 : 0; draw();
+        res = await api("/api/plant/ask", { method: "POST", body: { ...(question ? { question } : {}), ...(mediaIds.length ? { mediaIds } : {}), ...(mediaIds.length && $("#askbeyond").checked ? { consentBeyond: true } : {}) } });
+        if (question) asks.set(state.user, question, res); files.value = ""; $("#askbeyond").checked = false; $("#askfiles").textContent = ""; picked = res.sources.length ? 1 : 0; draw();
       }
       catch (err) { out.innerHTML = ""; toast(err.message); }
       btns.forEach((b) => { b.disabled = false; });
@@ -691,7 +692,7 @@ const views = {
         <div class="plantbar" role="group" aria-label="View"><button class="btn" data-pmode="physical">Physical</button><button class="btn" data-pmode="blueprint">Blueprint</button><button class="btn" data-popt="xray">X-ray</button><button class="btn" data-popt="skeletal">Skeletal map</button><button class="btn" id="pclear">Clear</button></div></section>
         <aside class="side"><section class="panel" id="pagent"><h2>Site Agent</h2>
           <form id="pask" class="btns" style="flex-wrap:nowrap"><label class="sr" for="pq">Ask the Site Agent</label><input id="pq" maxlength="500" placeholder="What is happening with the turbidity alert?" style="flex:1;background:var(--bg2);border:1px solid var(--line);padding:8px"><label class="btn" title="Attach a voice note, photo or PDF">Attach<input type="file" id="pfile" accept="audio/*,image/*,application/pdf" multiple class="sr"></label><button class="btn primary">Ask</button></form>
-          <div id="pans" aria-live="polite"></div></section>
+          <p class="meta">${esc(ATTACH_NOTICE)}</p><div id="pans" aria-live="polite"></div></section>
         <section class="panel" id="psel" aria-live="polite"></section></aside></div>
       <button class="drawtab" id="drawtab" aria-expanded="false" aria-controls="pdraw">Drawings</button>
       <aside class="drawer" id="pdraw" aria-label="P&amp;ID drawings" hidden><div class="row"><h2>P&amp;ID drawings</h2><button class="btn" id="drawclose">Close</button></div>
@@ -792,12 +793,23 @@ const views = {
           <p>${esc(shiftWord(p.onShift))}${p.shift ? ` · shift ${esc(p.shift)}` : ""}</p>
           <p>${p.onSite ? `Checked in at <strong>${esc(p.onSite.zone)}</strong> since ${esc(p.onSite.since.slice(0, 16).replace("T", " "))} <span class="meta mono">${esc(p.onSite.cite)}</span>` : "Not checked in on site."}</p>
           ${p.full ? `<p class="meta">Clearance ${esc(p.clearance)}${p.supervisor ? ` · reports to <button class="linkbtn" data-bperson="${esc(p.supervisor.id)}">${esc(p.supervisor.name)}</button>` : ""}</p>
-            <h3>Competencies</h3>${li(p.competencies, (c) => `<li>${esc(c.competency)}${c.level != null ? ` · level ${esc(c.level)}` : ""} ${pill(c.status)}${c.validTo ? ` <span class="meta">to ${esc(c.validTo)}</span>` : ""}</li>`)}
+            <h3>Competencies</h3>${li(p.competencies, (c) => `<li>${esc(c.competency)}${c.level != null ? ` · level ${esc(c.level)}` : ""} ${pill(c.status)}${c.validTo ? ` <span class="meta">to ${esc(c.validTo)}</span>` : ""}${proofsHtml(c, esc)}</li>`)}
+            <p class="meta">${esc(NOT_PERMISSION)}</p>${p.mayConfirm ? confirmCompetenceHtml(p.id, esc) : ""}
             <h3>Open work</h3>${li(p.workOrders, (w) => `<li><a href="#/object/${enc(w.id)}">${esc(w.id)}</a> ${esc(w.title)} <span class="meta">${esc(w.state)} · ${esc(w.priority || "")}</span></li>`)}
             <h3>Projects</h3>${li(p.projects, (x) => `<li><a href="#/project/${enc(x.id)}">${esc(x.name)}</a>${x.role ? ` <span class="meta">as ${esc(x.role)}</span>` : ""}</li>`)}`
           : `<p class="meta">Competencies, open work and reporting line show to the person themselves and to supervisors and above.</p>`}
           <p class="meta">People data stays in WaterOS and is never sent to Atlas.</p>`;
         side.querySelectorAll("[data-bperson]").forEach((b) => b.addEventListener("click", () => profileSide({ id: b.dataset.bperson })));
+        side.querySelector("form[data-confirm]")?.addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const f = e.target, v = (id) => f.querySelector(`#${id}`).value.trim(), b = f.querySelector("button");
+          b.disabled = true;
+          try {
+            await api("/api/actions/confirm_competence", { method: "POST", body: { params: { personId: f.dataset.confirm, competency: v("cc-comp"), level: Number(v("cc-level")), validTo: v("cc-to"), knowledge: { ref: v("cc-kref"), at: v("cc-kat") }, work: { ref: v("cc-work") } } } });
+            toast("Competence confirmed and signed by you.");
+            profileSide(n);
+          } catch (err) { toast(err.message); b.disabled = false; }
+        });
       } catch (e) { side.innerHTML = `<h2>Person</h2><p class="meta">${esc(e.message)}</p>`; }
     };
     const peopleSide = (title, people, sub) => {
@@ -1534,15 +1546,20 @@ const views = {
     // a capture's provenance: its transcript and its files, each playable only for whom the raw route serves (the server says)
     const play = (md) => (md.raw ? `<a href="/api/media/${encodeURIComponent(md.id)}/raw?as=${encodeURIComponent(state.user)}" target="_blank" rel="noopener">${esc(md.name || md.id)}</a>` : esc(md.name || md.contentType));
     const provenance = (n) => (n.media ? `<div class="meta">Field capture: ${n.transcript ? `transcript "${esc(n.transcript)}"` : "needs a transcript"} · ${n.media.map(play).join(" · ") || "files withdrawn"}</div>` : "");
-    const noteLi = (n) => `<li><div>${esc(n.text)}</div>${provenance(n)}<div class="meta">${link(n.id)} · ${esc(n.sourceTag || "no asset")}${n.step != null ? `, step ${esc(n.step)}` : ""} · ${pill(n.status === "candidate" ? "candidate" : n.group === "verify" ? "unverified" : n.group === "due" ? "review due" : "verified", n.group === "verified" ? "done" : "medium")}${n.author ? ` · ${esc(n.author)}` : ""}${n.scope ? ` · for ${esc(n.scope)}, ${esc(n.reach)} asset(s)` : ""}</div>
+    const noteLi = (n) => `<li><div>${esc(n.text)}</div>${provenance(n)}<div class="meta">${esc(beyondText(n))}</div><div class="meta">${link(n.id)} · ${esc(n.sourceTag || "no asset")}${n.step != null ? `, step ${esc(n.step)}` : ""} · ${pill(n.status === "candidate" ? "candidate" : n.group === "verify" ? "unverified" : n.group === "due" ? "review due" : "verified", n.group === "verified" ? "done" : "medium")}${n.author ? ` · ${esc(n.author)}` : ""}${n.scope ? ` · for ${esc(n.scope)}, ${esc(n.reach)} asset(s)` : ""}</div>
+      ${n.mayReviewBeyond ? `<div class="btns"><button class="btn" data-beyond="${esc(n.id)}">Review for use beyond this site</button></div>` : ""}
       ${k.canVerify && n.group !== "verified" ? `<div class="btns"><label class="sr" for="sc-${esc(n.id)}">Scope for ${esc(n.id)}</label><select id="sc-${esc(n.id)}" data-scope="${esc(n.id)}">${n.scopes.map(([s, label]) => `<option value="${esc(s)}"${s === (n.scopes.some(([x]) => x === "family") ? "family" : n.scopes[0][0]) ? " selected" : ""}>${esc(label)}</option>`).join("")}</select><button class="btn primary" data-verify="${esc(n.id)}">Verify</button></div>` : ""}</li>`;
     const group = (g, title, empty) => { const ns = k.notes.filter((n) => n.group === g); return `<section class="panel" aria-label="${esc(title)}"><h2>${esc(title)} · ${ns.length}</h2><ul class="list">${ns.map(noteLi).join("") || `<li class="empty">${esc(empty)}</li>`}</ul></section>`; };
     view.innerHTML = `<h2>tribal knowledge as a governed loop</h2><h1>Knowledge Hub</h1>
       <div class="grid console">${group("verify", "Notes to verify", "None waiting.")}${group("due", "Due for re-verification", "None due.")}</div>
-      <div class="grid console" style="margin-top:14px">${group("verified", "Verified notes", "None verified yet.")}<section class="panel" aria-label="Corrections"><h2>Corrections · ${k.corrections.length}</h2>${correctionsHtml(k.corrections)}</section></div>
+      <div class="grid console" style="margin-top:14px">${group("verified", "Verified notes", "None verified yet.").replace("</h2>", `</h2>${k.canExport ? `<a class="btn" href="/api/knowledge/beyond-site?as=${encodeURIComponent(state.user)}" target="_blank" rel="noopener">Export notes cleared to leave the site</a>` : ""}`)}<section class="panel" aria-label="Corrections"><h2>Corrections · ${k.corrections.length}</h2>${correctionsHtml(k.corrections)}</section></div>
       <div class="grid console" style="margin-top:14px"><section class="panel" aria-label="Open issues"><h2>Open issues · ${k.issues.length}</h2><ul class="list">${k.issues.map((i) => `<li><div class="row"><b>${esc(i.title)}</b>${pill(i.state)}</div><div class="meta">${link(i.id)}${i.step != null ? ` · step ${esc(i.step)}` : ""}</div></li>`).join("") || `<li class="empty">None open.</li>`}</ul></section></div>
       <div class="grid console" style="margin-top:14px"><section class="panel"><h2>Findings · ${k.findings.length}</h2><ul class="list">${k.findings.slice().reverse().map((f) => `<li><div class="row"><b>${link(f.id)}</b>${f.verified ? pill("verified", "done") : pill("unverified", "medium")}</div><div>${esc(f.text)}</div><div class="meta">${f.partId ? link(f.partId) : ""} · ${esc(f.authorRole || f.authorId || "")} · ${esc(f.at)}</div></li>`).join("")}</ul></section>
       <section class="panel"><h2>Feedback on agents · ${k.feedback.length}</h2><ul class="list">${k.feedback.slice().reverse().map((f) => `<li><div class="row"><b>${esc(f.verdict)}</b><span class="meta">${link(f.targetId)}</span></div><div>${esc(f.comment || "")}</div><div class="meta">${esc(f.authorId)} · ${time(f.at)}</div></li>`).join("") || `<li class="empty">No feedback yet. Reject or edit a proposal with a reason to add some.</li>`}</ul></section></div>`;
+    view.querySelectorAll("[data-beyond]").forEach((b) => b.addEventListener("click", async () => {
+      b.disabled = true;
+      try { await api("/api/actions/review_beyond_site", { method: "POST", body: { params: { noteId: b.dataset.beyond } } }); toast("Reviewed. It may now leave the site when the works manager exports it."); views.knowledge(); } catch (e) { toast(e.message); b.disabled = false; }
+    }));
     view.querySelectorAll("[data-verify]").forEach((b) => b.addEventListener("click", async () => {
       const noteId = b.dataset.verify, scope = view.querySelector(`[data-scope="${CSS.escape(noteId)}"]`).value;
       b.disabled = true;

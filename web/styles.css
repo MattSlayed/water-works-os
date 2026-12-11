@@ -658,3 +658,9 @@ button.srcn:hover { border-color: var(--teal); }
 .ctlkey { margin: 0 0 12px; } .ctlkey summary { cursor: pointer; color: var(--muted); font-size: 12px; } .ctlkey .list { margin: 6px 0; }
 
 .assess { min-width: 0; overflow-wrap: anywhere; margin: 8px 0; padding-bottom: 6px; border-bottom: 1px solid var(--line); } .assess h3 { margin: 8px 0 2px; font: 600 11px var(--cond); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); } .assess p { margin: 2px 0; } .assess .cite { font: 11px var(--mono); color: var(--violet); } .assess .meta a { white-space: normal; overflow-wrap: anywhere; }
+
+.proofs { margin: 3px 0 0; }
+.confirmc { margin-top: 8px; }
+.confirmc label { display: block; margin-top: 6px; font: 11px var(--mono); color: var(--dim); }
+.confirmc input { width: 100%; background: var(--bg2); border: 1px solid var(--line); padding: 6px; color: inherit; }
+.confirmc button { margin-top: 8px; }
