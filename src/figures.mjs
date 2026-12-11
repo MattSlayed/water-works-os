@@ -19,15 +19,29 @@ addEventListener("click",anatomyReport);
 addEventListener("keydown",(e)=>{if(e.key==="Enter")anatomyReport()});
 </script>`;
 
+// Where a box of size {w,h} lands for a reading asked at `at`: inside the view box, then down past any box already placed
+// (two transmitters can sit almost together). Its source is inserted into the figure pages, so it stays plain ASCII with no
+// template markers; the page runs it in the figure's own root SVG coordinates. No view box: where it was asked.
+export function layoutBox(at, size, placed, vb) {
+  const v = vb && vb.width && vb.height ? vb : { x: -1e9, y: -1e9, width: 2e9, height: 2e9 };
+  const x = Math.min(Math.max(at.x, v.x), v.x + v.width - size.w);
+  let y = Math.min(Math.max(at.y, v.y), v.y + v.height - size.h);
+  const hit = () => placed.find((p) => x < p.x + p.w && p.x < x + size.w && y < p.y + p.h && p.y < y + size.h);
+  for (let p = hit(); p && p.y + p.h + 2 + size.h <= v.y + v.height; p = hit()) y = p.y + p.h + 2;
+  return { x, y };
+}
+
 // The Workbench's live readings (R7). On {type:"anatomy:readings", boxes:[{part,text,past}]} from the parent, a box is drawn
 // at the top-left of each named part's bounding box, in the root SVG's own coordinates (nested transforms decide the corner),
-// and the parts found go back as "anatomy:placed". The boxes are text, so a limit is said in words as well as drawn.
-// A page's own authored readout (a station's frozen reading) is labelled "As drawn" once live boxes exist, so two different
-// numbers never both read as live. Kept ASCII and free of template markers: it is inserted into pages verbatim.
+// moved down past any box already there, and sized so its text is 11 px on screen; the parts found go back as "anatomy:placed".
+// The boxes are text, so a limit is said in words as well as drawn. A page's own authored readout (a station's frozen reading)
+// is hidden once live boxes exist, so two different numbers never both read as live, and its slider text says "As drawn".
+// Kept ASCII and free of template markers: it is inserted into pages verbatim.
 export const READINGS = `<script>
 (()=>{const NS="http://www.w3.org/2000/svg",AS="As drawn: ";
+const layoutBox=${layoutBox};
 const st=document.createElement("style");
-st.textContent=".anatomy-reading{pointer-events:none}.anatomy-reading rect{fill:var(--anatomy-halo,#061f42);stroke:var(--anatomy-hi,#eaf4ff);stroke-width:.8}.anatomy-reading text{fill:var(--anatomy-hi,#eaf4ff);font:600 9px system-ui,sans-serif}.anatomy-reading.past rect{stroke:var(--anatomy-red,#ff9d9d);stroke-width:1.8}.anatomy-reading.past text{fill:var(--anatomy-red,#ff9d9d)}[data-readout][data-drawn]::before{content:'"+AS+"'}";
+st.textContent=".anatomy-reading{pointer-events:none}.anatomy-reading rect{fill:var(--anatomy-halo,#061f42);stroke:var(--anatomy-hi,#eaf4ff)}.anatomy-reading text{fill:var(--anatomy-hi,#eaf4ff);font-weight:600;font-family:system-ui,sans-serif}.anatomy-reading.past rect{stroke:var(--anatomy-red,#ff9d9d)}.anatomy-reading.past text{fill:var(--anatomy-red,#ff9d9d)}[data-readout][data-drawn]{visibility:hidden}";
 document.head.appendChild(st);
 const mark=()=>{let drawn=false;
 document.querySelectorAll("[data-readout]:not([hidden])").forEach((n)=>{const on=document.documentElement.hasAttribute("data-live")&&/^[A-Z]{2,4}-\\d+ .*\\d/.test(n.textContent);n.toggleAttribute("data-drawn",on);drawn=drawn||on});
@@ -38,26 +52,25 @@ document.querySelectorAll("[data-readout]:not([hidden])").forEach((n)=>watch.obs
 const slider=document.querySelector("[role=slider]");if(slider)watch.observe(slider,{attributes:true,attributeFilter:["aria-valuetext"]});
 addEventListener("message",(e)=>{const d=e.data;
 if(e.source!==parent||!d||d.type!=="anatomy:readings"||!Array.isArray(d.boxes))return;
-document.documentElement.setAttribute("data-live","");
 document.querySelectorAll(".anatomy-reading").forEach((n)=>n.remove());
-const parts=[];
+const parts=[],placed=[];
 for(const b of d.boxes){
 const el=document.querySelector('[data-part="'+CSS.escape(String(b.part))+'"]');
 let svg=el&&el.ownerSVGElement;while(svg&&svg.ownerSVGElement)svg=svg.ownerSVGElement;
 if(!svg)continue;
 try{const bb=el.getBBox(),pt=svg.createSVGPoint();pt.x=bb.x;pt.y=bb.y;
 const at=pt.matrixTransform(svg.getScreenCTM().inverse().multiply(el.getScreenCTM()));
-const text=String(b.text),w=text.length*5+10,h=14,vb=svg.viewBox.baseVal;
-const x=vb&&vb.width?Math.min(Math.max(at.x,vb.x),vb.x+vb.width-w):at.x,y=vb&&vb.height?Math.min(Math.max(at.y,vb.y),vb.y+vb.height-h):at.y;
+const k=Math.abs(svg.getScreenCTM().a)||1,fs=11/k,text=String(b.text),size={w:text.length*fs*.6+fs,h:fs*1.5};
+const o=layoutBox(at,size,placed,svg.viewBox.baseVal),x=o.x,y=o.y;placed.push({x:x,y:y,w:size.w,h:size.h});
 const g=document.createElementNS(NS,"g"),r=document.createElementNS(NS,"rect"),tx=document.createElementNS(NS,"text");
 g.setAttribute("class","anatomy-reading"+(b.past?" past":""));
-r.setAttribute("x",x);r.setAttribute("y",y);r.setAttribute("width",w);r.setAttribute("height",h);r.setAttribute("rx",2);
-tx.setAttribute("x",x+5);tx.setAttribute("y",y+10);tx.textContent=text;
+r.setAttribute("x",x);r.setAttribute("y",y);r.setAttribute("width",size.w);r.setAttribute("height",size.h);r.setAttribute("rx",fs/5);r.setAttribute("stroke-width",(b.past?2:1)/k);
+tx.setAttribute("x",x+fs/2);tx.setAttribute("y",y+fs*1.05);tx.setAttribute("font-size",fs);tx.textContent=text;
 g.appendChild(r);g.appendChild(tx);svg.appendChild(g);parts.push(b.part)}catch(_){}}
+if(parts.length)document.documentElement.setAttribute("data-live","");else document.documentElement.removeAttribute("data-live");
 mark();
 parent.postMessage({type:"anatomy:placed",parts},"*")})})();
 </script>`;
-
 // Sister pages only: the page's scripts write to a hidden readout, and only a part's name and id reach the visible one,
 // so a failure here shows too little, never the source asset's readings.
 const FIGURE_ONLY = "Readings: Telemetry tab";

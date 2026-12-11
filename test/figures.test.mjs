@@ -7,7 +7,7 @@ import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import { createSystem } from "../src/system.mjs";
 import { rank } from "@novatek/core/ontology.mjs";
-import { syncFigures, figureFor, figureSensors, readingsBridge, READINGS } from "../src/figures.mjs";
+import { syncFigures, figureFor, figureSensors, readingsBridge, READINGS, layoutBox } from "../src/figures.mjs";
 
 const { ont } = createSystem({ seed: 7 });
 const hlpb = ont.list("Asset", (a) => a.positionTag === "HLP-B")[0];
@@ -132,8 +132,27 @@ test("every page in web/figures carries the readings bridge once, after the brid
   const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]);
   for (const f of walk(web).filter((x) => x.endsWith(".html"))) {
     const html = fs.readFileSync(f, "utf8");
-    assert.equal(html.split(READINGS).length, 2, f); assert.ok(html.indexOf(READINGS) > html.indexOf("anatomy:pick"), f); assert.equal(readingsBridge(html), html, f);
+    assert.equal(html.split(READINGS).length, 2, f); assert.equal(html.split("anatomy:readings").length, 2, `${f}: one readings script, never two`); assert.ok(html.indexOf(READINGS) > html.indexOf("anatomy:pick"), f); assert.equal(readingsBridge(html), html, f);
   }
   for (const x of ["anatomy:readings", "anatomy:placed", "getScreenCTM"]) assert.ok(READINGS.includes(x), x);
   assert.ok(fs.readFileSync(path.join(synced().to, "pump", "pump.html"), "utf8").includes(READINGS), "a new sync writes it too");
+});
+
+test("layoutBox: boxes stay inside the drawing and never sit on one another", () => {
+  const vb = { x: 0, y: 0, width: 400, height: 300 }, size = { w: 90, h: 16 }, placed = [];
+  const put = (at) => { const r = { ...layoutBox(at, size, placed, vb), ...size }; placed.push(r); return r; };
+  const a = put({ x: 251, y: 233 }), b = put({ x: 251, y: 234 });   // VT-602 and TT-612 asked for almost the same spot
+  assert.deepEqual([a.x, a.y], [251, 233]); assert.equal(b.y, a.y + a.h + 2); assert.equal(b.x, 251);
+  assert.ok(!(b.x < a.x + a.w && a.x < b.x + b.w && b.y < a.y + a.h && a.y < b.y + b.h), "no overlap");
+  const c = put({ x: 390, y: 290 }); assert.deepEqual([c.x, c.y], [310, 284]); // clamped into the view box
+  const d = put({ x: 390, y: 290 }); assert.equal(d.y, 284, "no room below: it stays inside rather than leaving the drawing");
+  assert.deepEqual(layoutBox({ x: 5, y: 6 }, size, [], null), { x: 5, y: 6 }, "no view box: where it was asked");
+});
+
+test("the readings script: 11 px on screen, a live box hides the authored readout, and nothing is drawn over the hover hint", () => {
+  assert.ok(READINGS.includes("11/k") && READINGS.includes("getScreenCTM().a") && READINGS.includes("font-size"));
+  assert.ok(READINGS.includes("[data-readout][data-drawn]{visibility:hidden}") && !READINGS.includes("::before"));
+  assert.ok(READINGS.includes("parts.length") && READINGS.includes("layoutBox"));
+  assert.doesNotThrow(() => new vm.Script(READINGS.replace(/^<script>|<\/script>$/g, "")));
+  assert.ok(/^[\x00-\x7f]*$/.test(READINGS) && !READINGS.includes("`"), "ASCII and no template markers: it is inserted verbatim");
 });
