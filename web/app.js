@@ -46,6 +46,18 @@ function toast(msg, href) {
   toast.t = setTimeout(() => t.classList.remove("show"), 3500);
 }
 const pill = (text, cls = text) => `<span class="pill ${esc(String(cls).toLowerCase().replace(/[^a-z0-9]+/g, "-"))}">${esc(text)}</span>`;
+// Plant data link: null (not configured) is still a panel, so nobody wonders whether a link exists. State is a word, never only a colour.
+const opcuaPanelHtml = (o) => {
+  const warn = (t) => `<li style="color:var(--amber)">${esc(t)}</li>`;
+  const body = !o ? `<p class="empty">No OPC UA server configured.</p>` : `<ul class="list">
+    <li>Link: <b>${esc(o.state)}</b>${o.state === "lab: unencrypted" ? ` <span class="meta">unencrypted lab link, not for production</span>` : ""} <span class="meta">${esc(o.endpoint)}</span></li>
+    <li>Last read: ${esc(o.lastReadAt || "never")}</li>
+    <li>Sensors mapped: ${esc(o.mapped)} · not mapped: ${esc(o.unmapped)}</li>
+    ${o.state === "backing off" ? `<li>Next try: ${esc(o.nextTryAt || "soon")}</li>` : ""}
+    ${o.stale > 0 ? warn("Stale: " + o.stale) : `<li>Stale: ${esc(o.stale)}</li>`}
+    ${o.bad > 0 ? warn("Bad quality: " + o.bad) : ""}</ul>`;
+  return `<section class="panel" aria-label="Plant data link"><h2>Plant data link · OPC UA, read only</h2>${body}</section>`;
+};
 const time = (iso) => (iso ? new Date(iso).toISOString().slice(5, 16).replace("T", " ") : "");
 const link = (id, label) => `<a href="#/object/${encodeURIComponent(id)}">${esc(label || id)}</a>`;
 function spark(values, alarm) {
@@ -434,6 +446,7 @@ const views = {
             <div class="meta">${a.consequence ? `consequence ${esc(a.consequence.label)} · ${esc(a.consequence.supply)} · ${esc(a.consequence.storageHours)} h storage · ` : ""}${link(a.id)}</div></li>`).join("") || `<li class="empty">No active alerts.</li>`}</ul></section>
           <section class="panel" aria-label="Proposals"><div class="row"><h2>Awaiting a person · ${c.proposals.length}</h2><a href="#/proposals">Review</a></div><ul class="list">${c.proposals.slice(0, 5).map((p) => `<li><b>${esc(p.action)}</b> <span class="meta">${esc(p.actorId)} · ${esc(p.id)}</span></li>`).join("") || `<li class="empty">Nothing waiting.</li>`}</ul></section>
           <section class="panel" aria-label="Agent activity"><div class="row"><h2>Agent activity</h2><a href="#/agents">Agent Hub</a></div><ul class="list">${runTreeHtml(runTree(c.runs), esc)}</ul></section>
+          ${opcuaPanelHtml(c.opcua)}
           <section class="panel" aria-label="People on site"><h2>People on site by zone</h2><ul class="list">${people || `<li class="empty">Nobody recorded on site.</li>`}</ul></section>
           <section class="panel" aria-label="Chemicals"><h2>Chemicals</h2><ul class="list">${c.chemicals.map((ch) => `<li class="row"><span>${esc(ch.name)}</span><span class="val">${esc(ch.levelPct)}% ${ch.levelPct < ch.reorderPct ? pill("reorder", "medium") : ""}</span></li>`).join("")}</ul></section>
         </div>
@@ -1160,7 +1173,7 @@ const views = {
           ${finds.map((f) => `<p class="meta">Finding ${esc(f.id)}: ${esc(f.text)}</p>`).join("")}
           <form id="tagf" style="margin-top:10px"><label class="field">Tag this part<textarea id="tnote" rows="2" required></textarea></label><label class="field">Reading${p.band ? ` (${esc(p.band.unit)})` : ""}<input id="tread" inputmode="decimal"></label><button class="btn primary">Save tag</button></form>`;
       },
-      tel: () => profileHtml(m.runProfile, a.state, esc) + (m.sensors.map((s) => `<div style="margin-bottom:10px"><div class="row"><span>${esc(s.name)}</span><span class="val" data-val="${esc(s.id)}" style="color:${isAlarm(s) ? "var(--red)" : "inherit"}">${num(s.value)} ${esc(s.unit)}</span></div><div data-spark="${esc(s.id)}"></div></div>`).join("") || `<p class="empty">No sensors.</p>`),
+      tel: () => profileHtml(m.runProfile, a.state, esc) + (m.sensors.map((s) => `<div style="margin-bottom:10px"><div class="row"><span>${esc(s.name)}</span><span class="val" data-val="${esc(s.id)}" style="color:${isAlarm(s) ? "var(--red)" : "inherit"}">${num(s.value)} ${esc(s.unit)}</span></div>${m.sensors.some((x) => x.source === "opcua") ? `<div class="meta">${s.source === "opcua" ? "live OPC UA" : "synthetic"}</div>` : ""}<div data-spark="${esc(s.id)}"></div></div>`).join("") || `<p class="empty">No sensors.</p>`),
       brief: () => workHtml(m.workOrders, m.nextDue, esc) + (briefD ? `<p class="meta">Before ${link(specsD.workOrderId)}</p>${briefHtml(briefD.full)}` : `<p class="empty">No open job on this asset to brief on.</p>`),
       specs: () => placeHtml(m.place, esc) + specsHtml(specsD),
       proc: () => `<ol style="padding-left:18px;margin:0">${m.procedure.map((s) => `<li style="margin-bottom:6px">${esc(s.text)} ${s.intrusive ? pill("permit + isolation", "medium") : ""}</li>`).join("")}</ol>${teachHtml(a.positionTag, esc)}`
