@@ -4,7 +4,7 @@
 
 import { parseMessage } from "./parse.mjs";
 import { casesFor } from "./agent-release.mjs";
-import { breakthroughRisk } from "./functions.mjs";
+import { breakthroughRisk, competenceCounts } from "./functions.mjs";
 
 const mgr = { id: "P-001", clearance: "manager" };
 // An inbound message as the channel stub would store it, for Chat Intake cases.
@@ -48,7 +48,7 @@ const hoursFrom = (iso, h) => new Date(Date.parse(iso) + h * 3600000).toISOStrin
 const coverTruth = (s) => {
   const now = s.tel.now(), today = now.slice(0, 10), shifts = s.ont.list("Shift").sort((a, b) => a.start.localeCompare(b.start)), next = shifts.find((x) => x.start >= now) || shifts.at(-1);
   const crew = new Set(s.ont.list("Person", (p) => p.shift === next.crew && ["process_controller", "shift_supervisor"].includes(p.role)).map((p) => p.id));
-  const comps = s.ont.list("Competency", (c) => c.competency === "reg3630:process-controller" && crew.has(c.personId));
+  const comps = s.ont.list("Competency", (c) => c.competency === "reg3630:process-controller" && crew.has(c.personId) && competenceCounts(c, c.validTo));
   const best = Math.max(0, ...comps.filter((c) => c.validTo >= next.end.slice(0, 10)).map((c) => c.regClass || 0));
   const lapsed = comps.filter((c) => c.validTo < today && !comps.some((x) => x.personId === c.personId && x.validTo >= today && (x.regClass || 0) >= (c.regClass || 0)));
   return { next, comps, best, gap: best < next.minClass, lapsed };

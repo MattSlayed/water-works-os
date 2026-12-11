@@ -5,6 +5,14 @@ import assert from "node:assert/strict";
 import { createSystem } from "../src/system.mjs";
 import { proofsOf, competenceCheck, qualifies, competenceCounts } from "../src/functions.mjs";
 import { profileOf } from "../src/people.mjs";
+import { projectIndicators } from "../src/project-indicators.mjs";
+import { syncFromOdoo } from "../src/odoo-sync.mjs";
+import { createOdooServer, apiKey } from "../emulators/odoo/server.mjs";
+import { generateOdoo } from "../emulators/odoo/generate.mjs";
+import { connectOdoo } from "../src/connectors/odoo.mjs";
+import { createServer } from "@novatek/server/server.mjs";
+
+for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WWOS_LLM", "WWOS_LLM_PROVIDER", "WWOS_GEMINI_API_KEY", "WWOS_GEMINI_PROVIDER"]) delete process.env[k];
 
 const boot = () => {
   const sys = createSystem({ seed: 7 });
@@ -35,8 +43,9 @@ test("a named assessor confirms a competence with three proofs and an expiry", (
   assert.equal(p.status, "valid"); assert.equal(p.signedBy, "Werner Jacobs"); assert.equal(p.proofs.missing.length, 0);
   // the other two kinds of real work, for P-028
   const w = (ref) => actions.invoke({ action: "confirm_competence", params: { ...PARAMS, personId: "P-028", work: { ref } }, actor: as("P-008") });
-  assert.deepEqual([proofsOf(ont.get(w("EXE-H01").decision.objects[0])).work.kind, proofsOf(ont.get(w("EXE-H01").decision.objects[0])).work.at], ["Execution", "2026-07-16"]);
-  assert.deepEqual([proofsOf(ont.get(w("FND-001").decision.objects[0])).work.kind, proofsOf(ont.get(w("FND-001").decision.objects[0])).work.at], ["Finding", "2025-08-06"]);
+  const kindAt = (ref) => { const x = proofsOf(ont.get(w(ref).decision.objects[0])).work; return [x.kind, x.at]; };
+  assert.deepEqual(kindAt("EXE-H01"), ["Execution", "2026-07-16"]);
+  assert.deepEqual(kindAt("FND-001"), ["Finding", "2025-08-06"]);
   // the undo takes it back
   assert.equal(actions.reverse(r.decision.id, as("P-008")).status, "done");
   assert.ok(!ont.get(c.id));
@@ -95,4 +104,51 @@ test("one rule: the c-author and c-model gates and Shift Cover read competenceCh
   const gap = (unprove) => { const s = boot(); if (unprove) for (const c of s.ont.list("Competency", (x) => x.competency === "reg3630:process-controller")) s.ont.upsert({ id: c.id, type: "Competency", proofs: { knowledge: null, work: null, signature: null } });
     s.runtime.run("Shift Cover", { actingUser: { id: "P-001", clearance: "manager" }, chain: false }); return s.ont.list("Draft", (d) => d.kind === "cover")[0].data; };
   assert.deepEqual([gap(false).gap, gap(true).gap, gap(true).best], [false, true, 0]);
+});
+
+const NO_PROOFS = { knowledge: null, work: null, signature: null };
+test("a record missing a proof is not held: the project crew indicator", () => {
+  const { ont, tel } = boot();
+  const says = () => JSON.stringify(projectIndicators(ont, tel, { id: "P-001", clearance: "manager" }, "PRJ-RES2").areas.people);
+  assert.ok(!says().includes("confined-space not held"));
+  ont.upsert({ id: "CMP-PRJ-5", type: "Competency", proofs: NO_PROOFS });
+  assert.ok(says().includes("confined-space not held"));
+});
+
+test("a partial reg3630 record does not make Drop Pack read met (agent and route); the plant-model release button follows the rule", async () => {
+  const sys = boot();
+  const status = (items) => items.find((i) => i.requirementId === "REQ-BD-PROC").status;
+  sys.runtime.run("Drop Pack", { actingUser: { id: "P-001", clearance: "manager" }, chain: false });
+  assert.equal(status(sys.ont.list("Draft", (d) => d.kind === "drop-pack")[0].data.items), "met");
+  for (const c of sys.ont.list("Competency", (c) => c.competency === "reg3630:process-controller")) sys.ont.upsert({ id: c.id, type: "Competency", proofs: NO_PROOFS });
+  const srv = createServer(sys); await new Promise((r) => srv.listen(0, r));
+  const get = async (p) => (await fetch(`http://127.0.0.1:${srv.address().port}${p}`, { headers: { "x-acting-user": "P-001" } })).json();
+  try {
+    assert.equal(status((await get("/api/compliance")).items), "gap");
+    const pm = `/api/plant/models/${sys.ont.list("PlantModel")[0].id}`;
+    assert.equal((await get(pm)).mayRelease, true);
+    for (const c of sys.ont.list("Competency", (c) => c.competency === "c-model" && c.personId === "P-001")) sys.ont.upsert({ id: c.id, type: "Competency", proofs: NO_PROOFS });
+    assert.equal((await get(pm)).mayRelease, false);
+  } finally { srv.close(); }
+});
+
+test("Odoo never extends a record that carries proofs; a legacy record still takes Odoo's expiry", async () => {
+  const data = generateOdoo(), srv = createOdooServer(data);
+  await new Promise((ok) => srv.listen(0, "127.0.0.1", ok));
+  try {
+    const odoo = connectOdoo({ url: `http://127.0.0.1:${srv.address().port}`, db: "riverbend", login: "admin", key: apiKey("admin") });
+    const sys = boot(), recs = (m) => data.models[m].records;
+    const emp = new Map(recs("hr.employee").map((e) => [e.id, e.x_wwos_person])), key = new Map(recs("hr.skill").map((s) => [s.id, s.x_key]));
+    const [proven, legacy] = recs("hr.employee.skill").filter((s) => s.x_expiry)
+      .map((s) => ({ s, c: sys.ont.list("Competency", (c) => c.personId === emp.get(s.employee_id) && c.competency === key.get(s.skill_id))[0] })).filter((x) => x.c);
+    const signed = { knowledge: { ref: "K", at: "2025-12-01" }, work: { ref: "W", kind: "WorkOrder", at: "2025-12-01" }, signature: { by: "P-008", role: "shift_supervisor", at: "2025-12-02T00:00:00.000Z" } };
+    // untracked: as seed records WaterOS has not changed, the only kind the sync may patch
+    sys.changes.untracked(() => {
+      sys.ont.upsert({ id: proven.c.id, type: "Competency", validTo: "2026-01-01", proofs: signed });
+      sys.ont.upsert({ id: legacy.c.id, type: "Competency", validTo: "2026-01-01" });
+    });
+    await syncFromOdoo(sys, odoo, { log: () => {} });
+    assert.equal(sys.ont.get(proven.c.id).validTo, "2026-01-01");
+    assert.equal(sys.ont.get(legacy.c.id).validTo, legacy.s.x_expiry);
+  } finally { srv.close(); }
 });

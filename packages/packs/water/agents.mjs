@@ -119,7 +119,7 @@ export function dropPackEvidence(ctx) {
   const missing = analysers.filter((s) => !certs.some((c) => c.sensorId === s.id && c.validTo >= ctx.today));
   items.push({ requirementId: "REQ-BD-CAL", status: missing.length ? "gap" : "met", detail: missing.length ? `No current calibration certificate for: ${missing.map((s) => s.name).join(", ")}.` : "All analysers calibrated.", refs: missing.map((s) => s.id) });
   const shifts = ctx.list("Shift");
-  const comps = ctx.list("Competency", (c) => c.competency === "reg3630:process-controller" && c.validTo >= ctx.today);
+  const comps = ctx.list("Competency", (c) => c.competency === "reg3630:process-controller" && c.validTo >= ctx.today && ctx.fn("competenceCounts", c, ctx.today));
   const uncovered = shifts.filter((sh) => {
     const crew = ctx.list("Person", (p) => p.shift === sh.crew);
     return Math.max(0, ...comps.filter((c) => crew.some((p) => p.id === c.personId)).map((c) => c.regClass)) < sh.minClass;

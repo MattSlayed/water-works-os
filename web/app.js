@@ -1017,9 +1017,8 @@ const views = {
       });
       return;
     }
-    const [m, comps] = await Promise.all([api(`/api/plant/models/${enc(id)}`), api("/api/objects?type=Competency")]);
-    const today = (state.me && $("#clock").textContent.slice(0, 10)) || "";
-    const canRelease = comps.some((c) => c.personId === state.me.id && c.competency === "c-model" && (!today || c.validTo >= today));
+    const m = await api(`/api/plant/models/${enc(id)}`);
+    const canRelease = m.mayRelease; // the server reads the one competence rule
     const open = ["draft", "in_review"].includes(m.status);
     const order = { AMBIGUOUS: 0, INFERRED: 1, EXTRACTED: 2 };
     const cells = [...m.cells].sort((a, b) => (!!a.reviewed - !!b.reviewed) || order[a.grade] - order[b.grade] || a.key.localeCompare(b.key));

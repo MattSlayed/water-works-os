@@ -193,12 +193,12 @@ function mapAll(ont, d, { suppliers }) {
     });
   }
 
-  // HR is the system of record for expiries: a matching WaterOS competency takes Odoo's (ruling 17)
+  // HR is the system of record for expiries: a matching WaterOS competency takes Odoo's (ruling 17); a record with proofs is renewed only by confirm_competence, so Odoo never extends it (R2)
   const skillKey = new Map(d["hr.skill"].map((s) => [s.id, s.x_key]));
   for (const s of d["hr.employee.skill"]) {
     const personId = empPerson.get(m2o(s.employee_id)), key = skillKey.get(m2o(s.skill_id));
     if (!s.x_expiry || !personId) continue;
-    for (const c of ont.list("Competency", (c) => c.personId === personId && c.competency === key)) add("hr.employee.skill", s, { id: c.id, type: "Competency", validTo: s.x_expiry }, [], ["validTo"]);
+    for (const c of ont.list("Competency", (c) => c.personId === personId && c.competency === key && (!c.proofs || s.x_expiry <= c.validTo))) add("hr.employee.skill", s, { id: c.id, type: "Competency", validTo: s.x_expiry }, [], ["validTo"]);
   }
   return items;
 }

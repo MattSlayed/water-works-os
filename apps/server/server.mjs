@@ -12,7 +12,7 @@ import { SETTINGS, adaptFor } from "../../src/agent-release.mjs";
 import { jobBrief, correctionsFor, pastJobs, noteScopeText, roleOf } from "../../src/brief.mjs";
 import { runEvals } from "../../src/evals.mjs";
 import { rank, CLEARANCES } from "@novatek/core/ontology.mjs";
-import { controlMode } from "@novatek/core/registry.mjs";
+import { controlMode, FUNCTIONS } from "@novatek/core/registry.mjs";
 import { aboutIds, applyOp, freeSpot, neededLevel } from "../../src/boards.mjs";
 import { assess, ASSESS_KINDS } from "../../src/assess.mjs";
 import { llmEnabled, askClaude } from "@novatek/core/llm.mjs";
@@ -21,7 +21,7 @@ import { forClaude } from "@novatek/core/kg/privacy.mjs";
 import { createMediaStore } from "../../src/media.mjs";
 import { perceiveMedia, captureFrom, expireCaptures, CAPTURE_NOTICE } from "../../src/capture.mjs";
 import { dueStudioAgents, screen, planFromText, composeWithClaude, validateStatement, statementFromSentences, replay } from "../../src/studio.mjs";
-import { currentProcedure, isStale, performanceFor, projectStatus, graphFrom, upstreamOf, downstreamOf, processPaths, travelWindow } from "../../src/functions.mjs";
+import { competenceCounts, currentProcedure, isStale, performanceFor, projectStatus, graphFrom, upstreamOf, downstreamOf, processPaths, travelWindow } from "../../src/functions.mjs";
 import { currentPlantModel, plantId } from "../../src/plant.mjs";
 import { sheetSvg } from "../../src/drawings/sheet.mjs";
 import { cadSvg } from "../../src/drawings/cad.mjs";
@@ -276,7 +276,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
   const ctxFor = (v) => {
     const view = ont.view(v);
     const today = tel.now().slice(0, 10);
-    return { now: tel.now(), today, get: view.get, list: view.list };
+    return { now: tel.now(), today, get: view.get, list: view.list, fn: (name, ...args) => FUNCTIONS[name](...args) };
   };
 
   function consolePayload(v) {
@@ -389,7 +389,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       const through = f.path && f.path.some((p, i) => i > 0 && rects.some((r) => segInside(f.path[i - 1], p, r)));
       if (ids.has(f.zoneId) || through || [f.from, f.to, f.at, f.structure, f.filter, f.injectionAt, f.instrument, f.measuredAt].some((t) => hidden.has(t))) hidden.add(tag);
     }
-    return { ...modelSummary(m), cells: m.cells.filter((c) => !hidden.has(c.key.split("|")[0])) };
+    return { ...modelSummary(m), mayRelease: ont.list("Competency", (c) => c.personId === v.id && c.competency === "c-model" && competenceCounts(c, tel.now().slice(0, 10))).length > 0, cells: m.cells.filter((c) => !hidden.has(c.key.split("|")[0])) };
   }
   // Graph functions run over the viewer's pruned released model.
   function plantGraph(v) {

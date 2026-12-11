@@ -1,6 +1,6 @@
 // The four project dashboard indicators, rated at the plant clock for one viewer. The one place the rules live; the UI only renders.
 // Items carry roles, counts and object ids, never a person's id or name (POPIA).
-import { projectStatus, verifiedIso } from "./functions.mjs";
+import { projectStatus, verifiedIso, competenceCounts } from "./functions.mjs";
 import { spendAt } from "./regionview.mjs";
 
 const DAY = 86400000, RANK = { none: 0, green: 1, amber: 2, red: 3 };
@@ -37,7 +37,7 @@ export function projectIndicators(ont, tel, viewer, projectId) {
     const present = zones.every((z) => view.get(z)) ? view.list("Presence", (p) => zones.includes(p.zoneId)).map((p) => p.personId) : null; // null: a zone the viewer cannot see
     people.push({ status: "green", text: `${crew.length} planned on the crew${present ? `, ${crew.filter((l) => present.includes(l.from)).length} on site` : ""}`, cite: projectId });
     for (const l of crew) {
-      const held = ont.links(l.from, { rel: "HOLDS", dir: "out" }).map((h) => ont.get(h.to));
+      const held = ont.links(l.from, { rel: "HOLDS", dir: "out" }).map((h) => ont.get(h.to)).filter((x) => competenceCounts(x, x.validTo)); // a record missing a proof is not held (R2)
       for (const key of project.requiredCompetence || []) {
         const c = held.filter((x) => x.competency === key).sort((a, b) => (a.validTo < b.validTo ? 1 : -1))[0];
         const role = cap(l.props.role);
