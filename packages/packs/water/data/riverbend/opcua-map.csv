@@ -1,0 +1,7 @@
+nodeId,sensorId,unit,scale,offset
+ns=2;s=SEN-HLP-B-vib_de,SEN-HLP-B-vib_de,mm/s,1,0
+ns=2;s=SEN-HLP-B-temp_de,SEN-HLP-B-temp_de,°C,1,0
+ns=2;s=SEN-HLP-B-current,SEN-HLP-B-current,A,1,0
+ns=2;s=SEN-HLP-B-flow,SEN-HLP-B-flow,ML/d,1,0
+ns=2;s=SEN-F03-turb,SEN-F03-turb,NTU,1,0
+ns=2;s=SEN-F03-headloss,SEN-F03-headloss,m,1,0
