@@ -2,7 +2,7 @@
 // G2), step hazards, JSA and PPE, the lifting plan with the register's gear and certificates, and the MSDS, with what keeps
 // it from being complete. src is a view or an agent's context (anything with get and
 // list), so the pack holds only what its reader sees. Fields are picked, never spread: no person and no Execution.
-import { currentProcedure, assetIsolation, pointIso, coveringPermits, expiredPermits } from "./functions.mjs";
+import { procedureOnAsset, assetIsolation, pointIso, coveringPermits, expiredPermits } from "./functions.mjs";
 
 const LIFT = /\blift/i;
 // the current documents of the asset's make and model of these kinds, held on no other asset, and their chunks
@@ -25,7 +25,7 @@ export function safetyPack(src, asset, { workOrderId = null, today = new Date().
   // a valve's P&ID: the other valves on its filter in the same plant model
   const valve = src.get(asset.positionId)?.type === "Valve" ? src.get(asset.positionId) : null;
   const pid = valve ? src.list("Valve", (v) => v.modelId === valve.modelId && v.filter === valve.filter && v.id !== valve.id).map((v) => ({ id: v.id, tag: v.tag, kind: v.kind || null, normalState: v.normalState ?? null })) : [];
-  const proc = currentProcedure(src.list("Procedure"), asset.template);
+  const proc = procedureOnAsset(src.list("Procedure"), asset.id, asset.template);
   const steps = proc ? proc.steps : [];
   const jsaDoc = docsOf(src, asset, ["JSA"])[0], jsaChunk = jsaDoc && chunksOf(src, jsaDoc)[0];
   const jsaLines = jsaChunk ? jsaChunk.text.split("\n").map((x) => x.trim()) : [];

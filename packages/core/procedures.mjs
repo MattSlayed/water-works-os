@@ -9,6 +9,11 @@ export const releasedOkf = (at, sources) => ({ status: "stable", verified: [revi
 
 // The released procedure for an asset template.
 export const currentProcedure = (procedures, template) => procedures.find((p) => p.template === template && p.state === "released") || null;
+// A procedure taught on site and verified by an engineer serves its own asset only (eon-borrow R4); the latest one wins.
+export const taughtOn = (procedures, assetId) => (assetId && procedures.filter((p) => p.source === "teach-it-once" && p.state === "verified" && p.assetId === assetId).sort((a, b) => String(b.verifiedAt).localeCompare(String(a.verifiedAt)))[0]) || null;
+// The one rule for "the procedure for this asset": its verified taught procedure when it has one, else its class's released one.
+// A reader with no asset in hand (a class page) keeps currentProcedure.
+export const procedureOnAsset = (procedures, assetId, template) => taughtOn(procedures, assetId) || currentProcedure(procedures, template);
 
 // What a step needs before it can be signed off, from its text: a permit and isolation, and a reading for a measured part.
 export function stepRequires(text, intrusive, partNames, bandOf) {

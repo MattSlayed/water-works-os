@@ -71,7 +71,7 @@ export function assetInsight(ctx, assetId, partId) {
   // in words, for the Copilot and the asset page: applied but unverified waits for a second person (Phase G2 review)
   const isolation = isolated ? "applied and verified" : iso.clash ? `locked: ${iso.clash}` : permit &&!iso.missing.length && iso.unverified.length ? "applied, waiting for a second person's verification" : "not recorded";
   const zone = ctx.get(asset.zoneId);
-  const proc = F.currentProcedure(ctx.list("Procedure"), asset.template);
+  const proc = F.procedureOnAsset(ctx.list("Procedure"), asset.id, asset.template);
   const steps = proc ? proc.steps : [];
   const procedure = part ? steps.filter((s) => s.partNames.includes(part.name)) : steps;
   const manual = ctx.list("Document", (d) => d.kind === "manual" && d.template === asset.template)[0] || null;
@@ -101,7 +101,7 @@ export function assetContext(ont, viewer, assetId, { now = null, jobs: withJobs 
   const rank = (w) => ({ in_progress: 0, scheduled: 1, open: 1, requested: 2 })[w.state] ?? 3;
   const openWork = view.list("WorkOrder", (w) => w.assetId === asset.id && !["closed", "cancelled"].includes(w.state)).sort((a, b) => rank(a) - rank(b) || String(a.planned).localeCompare(String(b.planned)));
   const open = openWork[0], jobs = withJobs ? pastJobs(ont, view, asset.id) : [], brief = open && jobBrief(view, open.id, { now, jobs, names: false, readings: withJobs });
-  const proc = F.currentProcedure(view.list("Procedure"), asset.template);
+  const proc = F.procedureOnAsset(view.list("Procedure"), asset.id, asset.template);
   // medians over the done runs on assets and work orders the viewer sees (as pastJobs); performanceFor names no person for a procedure scope
   const perf = proc && withJobs && F.performanceFor({ procedureId: proc.id }, ont.list("Execution", (e) => !!view.get(e.assetId) && !!view.get(e.workOrderId)), [proc], [], []);
   const { permit, zone } = ins;

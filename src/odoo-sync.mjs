@@ -3,7 +3,7 @@
 // (rulings 3-17). odooWriteBack sends Odoo only what WaterOS made: new work orders, their close, reservations (ruling 19).
 import { createHash } from "node:crypto";
 import { chunkByHeading } from "@novatek/core/kg/chunks.mjs";
-import { currentProcedure, stepNamed, assetIsolation, competenceCounts } from "./functions.mjs";
+import { currentProcedure, procedureOnAsset, stepNamed, assetIsolation, competenceCounts } from "./functions.mjs";
 import { actionIds, reconcileGrants } from "./actions.mjs";
 
 // every model read names its fields (a default read would fetch an employee's private fields too)
@@ -150,7 +150,7 @@ function mapAll(ont, d, { suppliers }) {
   const held = new Set(ont.list("KnowledgeNote").map((n) => lessonKey(ont.get(n.assetId ?? ""), n.text)));
   for (const { r, line, asset, at, jobs, firstId } of lessons.values()) {
     if (!ont.get(firstId) && held.has(lessonKey(asset, byRole(line)))) continue;
-    const proc = asset.template ? currentProcedure(ont.list("Procedure"), asset.template) : null, authorId = person(userPerson.get(m2o(r.user_id)));
+    const proc = asset.template ? procedureOnAsset(ont.list("Procedure"), asset.id, asset.template) : null, authorId = person(userPerson.get(m2o(r.user_id)));
     const { partId, step } = stepNamed(proc, ont.list("Part", (p) => p.assetId === asset.id), line);
     add("maintenance.request", r, { id: firstId, type: "KnowledgeNote", text: byRole(line), authorId, authorLabel: authorId ? null : "former staff, from Odoo", assetId: asset.id, partId,
       procedureId: proc?.id ?? null, step, executionId: null, messageId: null, workOrderId: woIdOf(r.name), status: "candidate", at: `${at}T00:00:00.000Z`,

@@ -1,7 +1,7 @@
 // The job brief (job brief design §6): what a person should know before they calibrate or test an asset, built from
 // their own view. Deterministic; Claude, when on, may only shorten its wording.
 
-import { isAnalyser, isStale, currentProcedure, procedureFor } from "./functions.mjs";
+import { isAnalyser, isStale, procedureOnAsset, procedureFor } from "./functions.mjs";
 import { roleOf } from "@novatek/core/roles.mjs";
 import { correctionsFor, specsWithLatest } from "@novatek/core/base-ops/reads.mjs";
 export { correctionsFor, specsWithLatest };
@@ -96,8 +96,8 @@ export function jobBrief(view, workOrderId, { execution = null, now = null, jobs
     if (!c || (wo.planned && c.validTo < wo.planned)) open.push(item(`Open: no current calibration certificate for ${s.name}.`, [s.id, c && c.id]));
   }
 
-  const proc = asset.template && currentProcedure(view.list("Procedure"), asset.template);
-  if (proc && now && isStale(proc, now)) open.unshift(item(`Open: ${proc.title} v${proc.version} is past its review date (${proc.stale_after.slice(0, 10)}). Check it against the site before you rely on it, and tell the engineer.`, [proc.id]));
+  const proc = asset.template && procedureOnAsset(view.list("Procedure"), asset.id, asset.template);
+  if (proc && now && isStale(proc, now)) open.unshift(item(`Open: ${proc.title}${proc.version != null ? ` v${proc.version}` : ""} is past its review date (${proc.stale_after.slice(0, 10)}). Check it against the site before you rely on it, and tell the engineer.`, [proc.id]));
 
   // 5. watch-outs: notes on this make and model's procedure steps, and verified notes whose reach holds this asset
   // (Phase E ruling 6); this asset first, then verified, a sister's named by its tag (ruling 7); a note on what a finding

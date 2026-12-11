@@ -5,7 +5,7 @@ import { HAZARD_COMPETENCE } from "@novatek/core/registry.mjs";
 import { TRADE_FOR } from "@novatek/pack-water/competence.mjs";
 // imported, never exported: every export here becomes a FUNCTIONS entry
 import { clamp01, mean, std, tail, head, slope, median } from "@novatek/core/stats.mjs";
-import { currentProcedure } from "@novatek/core/procedures.mjs";
+import { currentProcedure, taughtOn } from "@novatek/core/procedures.mjs";
 import * as G from "@novatek/core/process-graph.mjs";
 
 export const VIB_ZONE_D = 7.1; // mm/s, ISO 10816-3 group 1 boundary used as the failure line
@@ -51,7 +51,7 @@ export { proofsOf, competenceCheck, competenceCounts, qualifies, grantable, veri
 export { jobCompetence } from "@novatek/pack-water/competence.mjs";
 
 // OKF v0.2 §5 freshness fields, the released procedure for an asset template and what a step needs (packages/core/procedures.mjs).
-export { currentProcedure, stepRequires, staleAfter, isStale, reviewEvent, releasedOkf } from "@novatek/core/procedures.mjs";
+export { currentProcedure, taughtOn, procedureOnAsset, stepRequires, staleAfter, isStale, reviewEvent, releasedOkf } from "@novatek/core/procedures.mjs";
 // The procedure a work order follows: a survey or inspection round takes only its running checks, the steps that need no
 // permit or isolation, so a vibration survey never runs the strip-down (fix wave 1, T4); null when none fits.
 const SURVEY = /\b(survey|inspection round|condition monitoring)\b/i;
@@ -63,8 +63,7 @@ export function procedureFor(procedures, wo, template) {
     const steps = proc.steps.filter((s) => !s.requires?.permit && !s.requires?.isolation);
     return steps.length ? { ...proc, steps } : null;
   };
-  const own = wo?.assetId && procedures.filter((p) => p.source === "teach-it-once" && p.state === "verified" && p.assetId === wo.assetId).sort((a, b) => String(b.verifiedAt).localeCompare(String(a.verifiedAt)))[0];
-  return fit(own) || fit(currentProcedure(procedures, template));
+  return fit(taughtOn(procedures, wo?.assetId)) || fit(currentProcedure(procedures, template));
 }
 
 // A step that needs a permit or an isolation stays locked until both are on record; with an isolation list, every

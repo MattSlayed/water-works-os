@@ -12,6 +12,9 @@ import { createMediaStore } from "../src/media.mjs";
 import { stepsFromTranscript, TEACH_NOTICE } from "../src/teach.mjs";
 import { currentProcedure, procedureFor } from "../src/functions.mjs";
 import { expireCaptures } from "../src/capture.mjs";
+import { safetyPack } from "../src/safety.mjs";
+import { assetContext } from "../src/agents.mjs";
+import { jobBrief } from "../src/brief.mjs";
 
 for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WWOS_LLM", "WWOS_LLM_PROVIDER", "WWOS_GEMINI_API_KEY", "WWOS_GEMINI_PROVIDER", "WWOS_EMBED_URL"]) delete process.env[k];
 
@@ -200,4 +203,32 @@ test("who may play its photos, and how long they are kept", async () => {
     const c = await call(`/api/procedures/${id}`, { as: "P-002", method: "GET" });
     assert.deepEqual(c.json.procedure.steps[0].photo, { id: p1, raw: false });
   } finally { srv.close(); }
+});
+
+// one procedure rule (controller ruling): every reader of "the procedure for this asset" follows the job's lookup
+test("with a verified taught procedure on an asset, copilot, safety and the brief read it; a sister asset reads the class SOP", async () => {
+  const sys = system(), now = sys.tel.now(), view = sys.ont.view(as(sys, "P-002"));
+  const id = taught(sys, [{ text: THREE[0] }, { text: THREE[1] }]).decision.objects[0];
+  assert.equal(act(sys, "verify_taught_procedure", { procedureId: id }, "P-002").status, "done");
+  sys.ont.upsert({ id, type: "Procedure", stale_after: "2026-01-01T00:00:00.000Z", steps: sys.ont.get(id).steps.map((s) => ({ ...s, hazard: "Stored energy" })) });
+  const sister = sys.ont.list("Asset", (a) => a.positionTag === "HLP-C")[0];
+  sys.ont.upsert({ id: "WO-T4", type: "WorkOrder", assetId: sister.id, title: "Overhaul", state: "open", planned: now.slice(0, 10) });
+  const CLASS = "PRC-CENTRIFUGAL_PUMP-v3";
+  // safety pack cites the procedure it read
+  assert.ok(safetyPack(sys.ont, sys.ont.get(HLPB), { today: now.slice(0, 10) }).hazards.every((h) => h.cite.startsWith(id)) && safetyPack(sys.ont, sys.ont.get(HLPB), { today: now.slice(0, 10) }).hazards.length === 2);
+  assert.ok(safetyPack(sys.ont, sys.ont.get(sister.id), { today: now.slice(0, 10) }).hazards.every((h) => h.cite.startsWith(CLASS)));
+  // the asset context (Copilot, asset page, agents) lists the taught steps
+  assert.deepEqual(assetContext(sys.ont, as(sys, "P-002"), HLPB, { now }).procedure.steps.map((s) => s.text), [THREE[0], THREE[1]]);
+  assert.equal(assetContext(sys.ont, as(sys, "P-002"), sister.id, { now }).procedure.id, CLASS);
+  // the brief's review-date line names the procedure the job follows
+  const woOn = (a) => sys.ont.list("WorkOrder", (w) => w.assetId === a && !["closed", "cancelled"].includes(w.state))[0].id;
+  assert.ok(JSON.stringify(jobBrief(view, woOn(HLPB), { now })).includes(`${id}`));
+  assert.ok(!JSON.stringify(jobBrief(view, woOn(sister.id), { now })).includes(id));
+  // the Copilot offers a lesson written on the taught step, here and not on the sister
+  const n = act(sys, "add_knowledge_note", { text: "feeler gauge is in the grey toolbox, left drawer", procedureId: id, step: 2, assetId: HLPB }, "P-028").decision.objects[0];
+  assert.equal(act(sys, "verify_knowledge_note", { noteId: n, scope: "asset" }, "P-002").status, "done");
+  const here = await sys.copilot.open({ assetId: HLPB, step: 2, user: as(sys, "P-029") }).ask("what next?");
+  assert.ok(here.answer.includes(`[${n}]`), here.answer);
+  const there = await sys.copilot.open({ assetId: sister.id, step: 2, user: as(sys, "P-029") }).ask("what next?");
+  assert.ok(!there.answer.includes(`[${n}]`));
 });

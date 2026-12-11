@@ -21,7 +21,7 @@ import { forClaude } from "@novatek/core/kg/privacy.mjs";
 import { createMediaStore } from "../../src/media.mjs";
 import { perceiveMedia, captureFrom, expireCaptures, CAPTURE_NOTICE } from "../../src/capture.mjs";
 import { dueStudioAgents, screen, planFromText, composeWithClaude, validateStatement, statementFromSentences, replay } from "../../src/studio.mjs";
-import { competenceCounts, currentProcedure, isStale, performanceFor, projectStatus, graphFrom, upstreamOf, downstreamOf, processPaths, travelWindow } from "../../src/functions.mjs";
+import { competenceCounts, procedureOnAsset, isStale, performanceFor, projectStatus, graphFrom, upstreamOf, downstreamOf, processPaths, travelWindow } from "../../src/functions.mjs";
 import { currentPlantModel, plantId } from "../../src/plant.mjs";
 import { sheetSvg } from "../../src/drawings/sheet.mjs";
 import { cadSvg } from "../../src/drawings/cad.mjs";
@@ -765,7 +765,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       const f = factsOf(view, a), findings = view.list("Finding", (x) => x.assetId === a.id);
       const alerts = f.alerts.map((x) => ({ ...x, partId: view.get(x.targetId)?.type === "Part" ? x.targetId : null })).sort(alertOrder);
       const pm = currentPlantModel(ont), fig = figureFor(a.id), at = tel.now(), cur = tel.sensorsFor(a.id).find((s) => s.key === "current" && view.get(s.id));
-      return { asset: a, parts: view.list("Part", (p) => p.assetId === a.id), sensors: f.sensors, procedure: (currentProcedure(view.list("Procedure"), a.template) || { steps: [] }).steps, procedureId: (currentProcedure(view.list("Procedure"), a.template) || {}).id || null, findings, figure: fig && { ...fig, sensors: figureSensors(a.id, view) },
+      return { asset: a, parts: view.list("Part", (p) => p.assetId === a.id), sensors: f.sensors, procedure: (procedureOnAsset(view.list("Procedure"), a.id, a.template) || { steps: [] }).steps, procedureId: (procedureOnAsset(view.list("Procedure"), a.id, a.template) || {}).id || null, findings, figure: fig && { ...fig, sensors: figureSensors(a.id, view) },
         alerts, workOrders: [...f.workOrders].sort((x, y) => String(y.closed || y.planned || y.requested).localeCompare(String(x.closed || x.planned || x.requested))),
         nextDue: nextDue(f.workOrders, at.slice(0, 10)), health: f.health, faultParts: faultParts({ alerts, findings }).filter((x) => view.get(x.partId)),
         lastResolved: lastResolved(view.list("Alert", (x) => x.assetId === a.id), f.workOrders, at), runProfile: cur ? runProfile(tel.series(cur.id, new Date(Date.parse(at) - 1439 * 6e4).toISOString(), at), cur, { at }) : null,

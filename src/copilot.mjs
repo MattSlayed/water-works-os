@@ -5,7 +5,7 @@ import { runningJobOf } from "./actions.mjs";
 import { assetInsight, assetContext } from "./agents.mjs";
 import { askClaude } from "@novatek/core/llm.mjs";
 import { forClaude } from "./kg/tools.mjs";
-import { bandCheck, isStale, currentProcedure } from "./functions.mjs";
+import { bandCheck, isStale, procedureOnAsset } from "./functions.mjs";
 import { lessonsAt, markShown } from "./lessons.mjs";
 
 const SYSTEM = `You are the Technician Copilot at a water treatment works. You talk to an artisan standing at the asset.
@@ -105,7 +105,7 @@ export function createCopilot({ ont, tel, actions, runtime, llm = askClaude }) {
   // the verified notes at the session's step that reach this asset, as "Lesson:" lines; each listing counts on the note
   function lessonLines(s) {
     if (s.step == null) return [];
-    const view = ont.view(s.user), proc = currentProcedure(view.list("Procedure"), view.get(s.assetId)?.template);
+    const view = ont.view(s.user), proc = procedureOnAsset(view.list("Procedure"), s.assetId, view.get(s.assetId)?.template);
     const ls = proc ? lessonsAt(view, { procedureId: proc.id, step: Number(s.step), assetId: s.assetId }) : [];
     ls.forEach((n) => markShown(ont, n.id));
     return ls;

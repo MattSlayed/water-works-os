@@ -1,7 +1,7 @@
 // The Water pack's actions: requests for the process controller, the compliance pack and the raw-water sampling round.
 import { ACTIONS, def } from "@novatek/core/registry.mjs";
 import { create, setProps, nextId, actorId, oneJob, cancelJobs, openExecution } from "@novatek/core/base-ops/write.mjs";
-import { currentProcedure } from "@novatek/core/procedures.mjs";
+import { procedureOnAsset } from "@novatek/core/procedures.mjs";
 
 // The lab analyst who takes raw-water samples: lab analysts work days, so the first on the roster.
 const samplerOf = (ont) => ont.list("Person", (x) => x.role === "lab_analyst").sort((a, b) => a.id.localeCompare(b.id))[0];
@@ -23,7 +23,7 @@ export const WATER_ACTIONS = {
   start_sampling_round: { ...def("act", "propose", ["detectionId"], (ont, p, ctx) => {
     const det = ont.get(p.detectionId), who = samplerOf(ont), point = ont.get("AST-SMP-RAW");
     if (det.status !== "suggested") throw new Error(`${det.id} is already ${det.status}; no sampling round needed`);
-    const proc = currentProcedure(ont.list("Procedure"), point && point.template);
+    const proc = procedureOnAsset(ont.list("Procedure"), point?.id, point && point.template);
     if (!who || !proc) throw new Error("no lab analyst or no released sampling procedure");
     oneJob(ont, point); // a sampling point takes one round at a time, like any asset (review 2, M-1)
     const wo = create(ont, { id: nextId("WO-N"), type: "WorkOrder", assetId: point.id, title: `Raw-water grab sample for ${det.id}`, kind: "sampling", priority: "P2", state: "scheduled", requested: ctx.now(), assigneeId: who.id, source: det.id }, [["TARGETS", point.id], ["ASSIGNED_TO", who.id]]);

@@ -1,7 +1,7 @@
 // Typed ontology actions, shared by people and agents (PRD §6.3, AD-02). The action service that applies them is the
 // core's (@novatek/core/actions.mjs).
 import { rank, PEOPLE } from "@novatek/core/ontology.mjs";
-import { currentProcedure, procedureFor, stepLock, bandCheck, partNamesIn, stepRequires, staleAfter, reviewEvent, isStale, stepNamed, jobIsolation, competenceCounts } from "./functions.mjs";
+import { currentProcedure, procedureOnAsset, procedureFor, stepLock, bandCheck, partNamesIn, stepRequires, staleAfter, reviewEvent, isStale, stepNamed, jobIsolation, competenceCounts } from "./functions.mjs";
 import { packageHash, currentPlantModel, writePlant } from "./plant.mjs";
 import { specFor, specId, promotionGap, dreamPromotion, DREAM_NEVER, MODES } from "@novatek/core/harness.mjs";
 import { SETTINGS, V1_SKILL, releaseHash, releasedFor, casesFor, replayCases, skillFor, searchSettings, STALE_SUGGESTION, roleLabel } from "./agent-release.mjs";
@@ -646,7 +646,7 @@ export const LEGACY_ACTIONS = {
     const view = ont.view({ id: by, clearance: ctx.actor.clearance });
     const tags = new Set([...(Array.isArray(seen?.assetTags) ? seen.assetTags : []), ...(`${text} ${transcript || ""}`.match(/\b[A-Z]{1,6}-[A-Z0-9]{1,6}\b/gi) || [])].map((t) => String(t).toUpperCase()));
     const asset = (p.assetId && view.get(p.assetId)) || view.list("Asset", (a) => tags.has(String(a.positionTag).toUpperCase()))[0] || null;
-    const proc = p.procedureId ? ont.get(p.procedureId) : asset?.template ? currentProcedure(ont.list("Procedure"), asset.template) : null;
+    const proc = p.procedureId ? ont.get(p.procedureId) : asset?.template ? procedureOnAsset(ont.list("Procedure"), asset.id, asset.template) : null;
     const named = !p.procedureId && proc ? stepNamed(proc, ont.list("Part", (x) => x.assetId === asset.id), `${text}\n${transcript || ""}`) : { partId: null, step: null };
     const step = p.procedureId ? p.step ?? null : named.step, who = ont.get(by);
     // the note and its Chunk keep the contributor's level, as the Media does: a capture never widens it (the asset's zone can only narrow)
@@ -695,7 +695,7 @@ export const LEGACY_ACTIONS = {
     if (d.kind !== "debrief" || d.state !== "draft" || wo?.type !== "WorkOrder") throw new Error(`${d.id} is not an open debrief`);
     if (wo.assigneeId !== by && !atLeast(ctx, "supervisor")) throw new Error("the person who did the job, or a supervisor, answers its debrief");
     if (!Array.isArray(p.answers) || p.answers.some((a) => typeof a !== "string" || a.length > 2000)) throw new Error("answers are a list of text, each up to 2000 characters");
-    const asset = ont.get(wo.assetId), proc = asset?.template ? currentProcedure(ont.list("Procedure"), asset.template) : null, parts = ont.list("Part", (x) => x.assetId === wo.assetId);
+    const asset = ont.get(wo.assetId), proc = asset?.template ? procedureOnAsset(ont.list("Procedure"), asset.id, asset.template) : null, parts = ont.list("Part", (x) => x.assetId === wo.assetId);
     const said = p.answers.map((a) => a.trim().replace(/^(yes|yeah)\b[,.:;]?\s*/i, "")).filter((a) => a && !/^(no|none|nothing|n\/?a|-)[.!]?$/i.test(a));
     const notes = said.map((a) => {
       const { partId, step } = stepNamed(proc, parts, a), text = a.replace(/^step \d+\s*[:,.-]\s*/i, "");
