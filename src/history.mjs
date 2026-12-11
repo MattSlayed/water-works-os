@@ -12,8 +12,9 @@ export const SOURCES = ["auto", "historian", "wateros"];
 export async function readHistory({ tel, ont, historian }, id, window, source = "auto") {
   const now = tel.now(), held = now > tel.end, to = held ? tel.end : now, from = new Date(Date.parse(to) - WINDOWS[window] * 60000).toISOString();
   const reply = (src, pts, fallback) => ({ source: src, from, to, values: pts.map((p) => p.v), first: pts[0]?.t ?? null, last: pts.at(-1)?.t ?? null, ...(held ? { held } : {}), ...(fallback ? { fallback } : {}) });
-  const store = (fallback) => reply("wateros", tel.series(id, from, to), fallback);
-  if (source === "wateros" || (source === "auto" && !historian)) return store();
+  const live = tel.sourceOf?.(id) === "opcua"; // a mapped sensor's trend is the connector's own samples, not the Historian's synthetic copy
+  const store = (fallback) => reply(live ? "opcua" : "wateros", tel.series(id, from, to), fallback);
+  if (source === "wateros" || (source === "auto" && (!historian || live))) return store();
   if (!historian) return store("no Historian connected");
   try {
     const tag = historianTags(ont).find((t) => t.sensorId === id)?.n;

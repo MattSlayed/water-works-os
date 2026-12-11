@@ -61,6 +61,11 @@ import { healthOf, worstReading, topAlert, nextDue, faultParts, alertOrder, last
 import { classSummary, statusByClass, dueSoon, DUE_WITHIN } from "../../src/asset-classes.mjs";
 import { placeOf } from "../../src/asset-place.mjs";
 import { ASSESS_NOTICE, assessmentOf, trendOf, phraseAssessment } from "../../src/asset-assessment.mjs";
+import { opcuaConfig, parseNodeMap } from "@novatek/core/opcua/config.mjs";
+import { createOpcuaGateway } from "@novatek/core/opcua/gateway.mjs";
+import { createFakeSession } from "@novatek/core/opcua/fake-session.mjs";
+import { connectNodeOpcua } from "@novatek/core/opcua/node-opcua-session.mjs";
+import { attachOpcua } from "@novatek/core/opcua/attach.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const WEB = path.resolve(here, "..", "..", "web");
@@ -139,6 +144,32 @@ export async function kgToolsFor(sys, env = process.env, { fallback = true, writ
   const tools = createKgTools({ backend: backend ?? createMemoryBackend(sys), ont: sys.ont, tel: sys.tel, crosswalk, env, index: sys.index });
   tools.sync = sync; // the graph view reports whether Atlas is in step
   return tools;
+}
+
+// OPC UA (read-only): with WWOS_OPCUA_ENDPOINT set, the gateway polls the mapped nodes and the readings land in tel for the
+// sensors the map names; the rest stay synthetic. Unset, nothing here runs. A bad configuration throws (fail closed); a PLC that
+// cannot be reached does not: the first connect logs one line, the panel says "backing off" and the server carries on.
+// WWOS_OPCUA_ENDPOINT=fake: (needs WWOS_OPCUA_LAB=1) stands in for a PLC, driven by the synthetic values, so the demo needs no plant.
+const OPCUA_MAP = () => new URL("riverbend/opcua-map.csv", PACK.dataDir); // through the pack manifest, as the rest of the server reads pack data
+export async function startOpcua(sys, env = process.env) {
+  const fake = env.WWOS_OPCUA_ENDPOINT === "fake:";
+  if (fake && env.WWOS_OPCUA_LAB !== "1") throw new Error("WWOS_OPCUA_ENDPOINT=fake: is a lab stand-in and needs WWOS_OPCUA_LAB=1");
+  const cfg = opcuaConfig(fake ? { ...env, WWOS_OPCUA_ENDPOINT: "opc.tcp://fake:4840", WWOS_OPCUA_SECURITY_MODE: "None" } : env);
+  if (!cfg) return null;
+  const { rows, rejected } = parseNodeMap(fs.readFileSync(cfg.mapFile ?? OPCUA_MAP(), "utf8"), sys.ont);
+  if (rejected.length) console.error(`OPC UA map: ${rejected.length} row(s) rejected (lines ${rejected.map((r) => r.line).join(", ")}), those sensors stay as they were`);
+  const synthetic = sys.tel.latest; // taken before attachOpcua replaces it
+  const connect = fake
+    ? async () => createFakeSession({ clock: sys.tel.now, nodes: new Map(rows.map((r) => [r.nodeId, () => { const v = synthetic(r.sensorId)?.value; return { value: v == null ? null : (v - r.offset) / r.scale }; }])) })
+    : () => connectNodeOpcua(cfg);
+  // the lab runs on the plant clock, one poll per plant minute (the 2 s tick); a real PLC runs on wall time
+  const gateway = createOpcuaGateway({ connect, rows, audit: sys.audit, endpoint: cfg.endpoint, lab: cfg.securityMode === "None", pollMs: cfg.pollMs, staleAfter: cfg.staleAfter, ...(fake ? { now: sys.tel.now } : {}) });
+  attachOpcua(sys.tel, gateway);
+  sys.opcua = gateway;
+  const first = gateway.poll().then(() => { if (gateway.status().state === "backing off") console.error("OPC UA: first connect failed, backing off"); });
+  if (fake) await first;
+  const timer = setInterval(() => gateway.poll().catch(() => {}), fake ? 2000 : cfg.pollMs).unref();
+  return { gateway, stop: async () => { clearInterval(timer); await first.catch(() => {}); await gateway.stop(); } };
 }
 
 // Odoo (plan phase A2, ruling 2): with WWOS_ODOO_URL set, pull the CMMS/ERP into the ontology once at start and write back
@@ -296,7 +327,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       z.roles[p.role] = (z.roles[p.role] || 0) + 1;
     }
     return {
-      clock: tel.now(), llm: llmEnabled(), siteAgent: llmEnabled() || !!siteAgentClient, muster: muster.on, // the Site Agent can use Claude while the agents run deterministic (D-5)
+      clock: tel.now(), opcua: sys.opcua ? sys.opcua.status(new Set(view.list("Sensor").map((s) => s.id))) : null, llm: llmEnabled(), siteAgent: llmEnabled() || !!siteAgentClient, muster: muster.on, // the Site Agent can use Claude while the agents run deterministic (D-5)
       agentDrafts: rank(v.clearance) >= rank("manager") ? view.list("AgentRelease", (r) => r.state === "draft").length : 0, // for the Work badge: a manager releases these (D-3)
       train,
       alerts: view.list("Alert", (a) => a.state === "active").sort((a, b) => (b.score || 0) - (a.score || 0)),
@@ -1295,10 +1326,12 @@ if (process.argv[1] && path.resolve(process.argv[1]).toLowerCase() === SELF.toLo
   const state = stateFile ? loadState(stateFile, 7, undefined, { setAside: true }) : null;
   const sys = createSystem({ seed: 7, state });
   await odooFor(sys, process.env); // before the agents' start-of-shift runs read the plant
+  const opcua = await startOpcua(sys, process.env);
   const iap = process.env.WWOS_IAP_AUDIENCE ? { audience: process.env.WWOS_IAP_AUDIENCE, keys: googleIapKeys(), operators } : undefined;
   const server = createServer(sys, { kgTools: await kgToolsFor(sys, process.env, { writeThrough: true }), iap, mcpAuth, mcpResource: process.env.WWOS_MCP_RESOURCE || null });
   // a resumed shift has had its start-of-shift runs
   if (!state) for (const a of ["Shift Handover", "Process Watch", "Asset Watch", "Permit Guard", "Shift Cover", "Drop Pack", "Project Watch", "Procedure Steward"]) sys.runtime.run(a, { actingUser: SYSTEM_USER, trigger: { kind: "startup" } });
+  server.on("close", () => opcua?.stop());
   setInterval(() => server.tick(1), 2000).unref();
   if (stateFile) {
     const save = () => { try { saveState(stateFile, sys); } catch (e) { console.error(`state not saved: ${e.message}`); } };
