@@ -235,6 +235,9 @@ test("the stylesheet: the Not-drawn list sits under the figure, and the assessme
   assert.ok(/position: static/.test(rule(".stage3d.fig .figure")) && /flex: 1/.test(rule(".stage3d.fig .figure")) && /min-height: 0/.test(rule(".stage3d.fig .figure")));
   assert.ok(/position: static/.test(rule(".stage3d .figreads {")) && /max-width: none/.test(rule(".stage3d .figreads {")));
   assert.ok(/overflow-wrap: anywhere/.test(rule(".assess {")) && /min-width: 0/.test(rule(".assess {")));
-  assert.ok(/overflow-x: hidden/.test(rule(".side {")) && /overflow-wrap: anywhere/.test(rule(".side .panel")));
+  assert.ok(!/overflow-x: hidden/.test(rule(".side {")), "overflow is fixed at its cause, never clipped silently");
+  assert.ok(/overflow-wrap: anywhere/.test(rule(".side .panel")));
+  // .meta a is nowrap (an id link wraps at its separators); the assessment's record links must wrap, and come after that rule
+  assert.ok(/\.assess \.meta a \{[^}]*white-space: normal[^}]*overflow-wrap: anywhere/.test(css) && css.indexOf(".assess .meta a") > css.indexOf(".meta a { white-space: nowrap; }"));
   assert.ok(!/(^|\n)\.ctl[ {-]/.test(css), "the pill class no longer collides with the 3D control bar");
 });
