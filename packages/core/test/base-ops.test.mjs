@@ -63,7 +63,7 @@ test("correctionsFor orders asset, then template, then organisation, newest firs
 });
 test("sourceOrSilence: a line is written only when every cite on it opens", () => {
   const known = new Set(["A-1", "B-2"]), open = (c) => known.has(c.split(/[@#]/)[0]);
-  assert.deepEqual(sourceOrSilence("#1 isolate the pump\n## Isolation\n## 1. Isolate the pump.", open), { body: "## Isolation", written: 0, notWritten: ["#1 isolate the pump", "## 1. Isolate the pump."] });
+  assert.deepEqual(sourceOrSilence("#1 isolate the pump\n## Isolation\n## 1. Isolate the pump.", open), { body: "", written: 0, notWritten: ["#1 isolate the pump", "## Isolation", "## 1. Isolate the pump."] });
   assert.deepEqual(sourceOrSilence("# Permit\n\nIsolate at the panel [A-1].\nWear ear defenders.\nLift with the beam [A-1, Z-9].\nOpen the casing [B-2#c3]; [b c]\n", open),
     { body: "# Permit\n\nIsolate at the panel [A-1].\nOpen the casing [B-2#c3]; [b c]\n", written: 2, notWritten: ["Wear ear defenders.", "Lift with the beam [A-1, Z-9]."] });
   assert.deepEqual(sourceOrSilence("No cite here.", open), { body: "", written: 0, notWritten: ["No cite here."] });

@@ -61,3 +61,12 @@ export function taughtHtml(p, rawUrl, esc) {
     ${p.transcript ? `<details><summary>What was said</summary><p>${esc(p.transcript)}</p></details>` : ""}
     ${p.mayVerifyTaught ? `<div class="btns"><button class="btn primary" id="tverify">${stale ? "Verify again against the current class procedure" : "Verify this procedure"}</button></div>` : ""}</section>`;
 }
+
+// Teach and procedure-page helpers (final review items 6-9), pure so they can be tested without a browser
+// Read my steps replaces the rows only when every row is empty (no text, no photo); otherwise it appends, so nothing typed or chosen is lost
+export const readMode = (rows) => (rows.every((r) => !String(r.text).trim() && !r.photo) ? "replace" : "append");
+export const procSuffix = (p) => (p.version != null ? `v${p.version}` : p.state === "candidate" ? "(candidate)" : "(taught on site)");
+export const procFrom = (p, doc) => (doc ? doc.title : p.documentId || "taught on site");
+export const versionLabel = (v) => (v.version != null ? `v${v.version}` : v.title || v.id);
+// one neutral line for a procedure that is hidden or missing: it does not say which
+export const NOT_OPEN = "This procedure is not open to you or does not exist.";

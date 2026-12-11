@@ -78,3 +78,20 @@ test("M1/10: a merge that credits a contributor who never consented beyond the s
   assert.equal(ok.status, "done", ok.reason);
   assert.equal(ont.get("KN-C").consent.scope, "beyond", "every credited contributor consented");
 });
+
+test("UI helpers (items 6-9): read-steps mode, procedure title suffix, from and version labels, the neutral not-open line", async () => {
+  const web = await import("../web/capture.js");
+  assert.equal(web.readMode([{ text: " ", photo: false }, { text: "", photo: false }]), "replace");
+  assert.equal(web.readMode([{ text: "Stop the pump.", photo: false }]), "append", "typed steps are kept");
+  assert.equal(web.readMode([{ text: "", photo: true }]), "append", "a chosen photo is kept");
+  assert.equal(web.procSuffix({ version: 3, state: "released" }), "v3");
+  assert.equal(web.procSuffix({ version: null, state: "candidate" }), "(candidate)");
+  assert.equal(web.procSuffix({ version: null, state: "verified" }), "(taught on site)");
+  assert.equal(web.procFrom({ documentId: null }, null), "taught on site");
+  assert.equal(web.procFrom({ documentId: "DOC-X" }, null), "DOC-X");
+  assert.equal(web.procFrom({ documentId: "DOC-X" }, { title: "SOP" }), "SOP");
+  assert.equal(web.versionLabel({ id: "PRC-T-1", version: 4, title: "t" }), "v4");
+  assert.equal(web.versionLabel({ id: "PRC-T-1", version: null, title: "Taught: Overhaul" }), "Taught: Overhaul");
+  assert.equal(web.versionLabel({ id: "PRC-T-1", version: null }), "PRC-T-1");
+  assert.equal(web.NOT_OPEN, "This procedure is not open to you or does not exist.");
+});

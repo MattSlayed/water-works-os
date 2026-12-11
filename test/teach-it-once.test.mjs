@@ -330,7 +330,7 @@ test("the teach form, the candidate notice, and where they are wired", async () 
   assert.equal(web.taughtHtml({ source: "sop" }, (id) => id, esc), "");
   const app = fs.readFileSync(new URL("../web/app.js", import.meta.url), "utf8"), slice = (a, b) => app.slice(app.indexOf(a), app.indexOf(b));
   for (const x of ["teachHtml(a.positionTag, esc)", "bindTeach($(\"#tab\"), id)"]) assert.ok(slice("  async asset(arg)", "  async work()").includes(x), x);
-  for (const x of ["taughtHtml(", "/api/actions/verify_taught_procedure", "candidate"]) assert.ok(slice("  async procedure(id)", "  async mywork()").includes(x), x);
+  for (const x of ["taughtHtml(", "/api/actions/verify_taught_procedure", "procSuffix(p)"]) assert.ok(slice("  async procedure(id)", "  async mywork()").includes(x), x);
   assert.ok(app.indexOf("function bindTeach(") < app.indexOf("// ---------- Ask:"), "outside the Ask slice");
   for (const x of ["/teach/read", "/api/actions/teach_procedure", "uploadFiles("]) assert.ok(slice("function bindTeach(", "// ---------- Ask:").includes(x), x);
 });
@@ -348,5 +348,5 @@ test("the verify view: what the class carries in, what it does not cover, and a 
   const stale = web.taughtHtml({ source: "teach-it-once", state: "verified", taughtStale: true, mayVerifyTaught: true, contributorRole: "millwright", created: "2026-10-14T06:00:00.000Z", steps: [{ step: 1, text: "Stop." }], uncovered }, (id) => id, esc);
   for (const x of ["Stale", "class procedure has moved on", "follow the class procedure", 'id="tverify"', "Verify again", "Check the seal-water flow"]) assert.ok(stale.includes(x), x);
   const app = fs.readFileSync(new URL("../web/app.js", import.meta.url), "utf8"), proc = app.slice(app.indexOf("  async procedures()"), app.indexOf("  async mywork()"));
-  for (const x of ["(candidate)", "p.version == null"]) assert.ok(proc.includes(x), x);
+  for (const x of ["procSuffix(p)", "versionLabel(v)"]) assert.ok(proc.includes(x), x);
 });

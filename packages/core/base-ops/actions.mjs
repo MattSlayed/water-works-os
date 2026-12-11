@@ -229,7 +229,7 @@ export const BASE_ACTIONS = {
     if (by === person.id) throw new Error("an assessor does not sign their own competence");
     if (!VERIFIERS.includes(assessor?.role)) throw new Error("confirming a competence needs a shift supervisor, the safety officer, an engineer or the works manager");
     // the governance competences gate model release and procedure authoring, so a supervisor cannot mint them
-    if (/^(c-author|c-model|reg3630:)/.test(String(p.competency)) && assessor.role !== "works_manager") throw new Error(`a works manager confirms a ${String(p.competency).split(":")[0]} competence`);
+    if (/^(c-author|c-model|reg\d+:)/.test(String(p.competency)) && assessor.role !== "works_manager") throw new Error(`a works manager confirms a ${String(p.competency).split(":")[0]} competence`);
     if (typeof p.competency !== "string" || p.competency.length < 1 || p.competency.length > 80) throw new Error("competency is 1 to 80 characters");
     if (!Number.isInteger(p.level) || p.level < 1 || p.level > 5) throw new Error("level is a whole number from 1 to 5");
     if (!isDay(p.validTo) || p.validTo <= today) throw new Error("the expiry date must be after today");

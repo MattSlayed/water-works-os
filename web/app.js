@@ -7,7 +7,7 @@ import { outsideHtml } from "/mcp-connect.js";
 import { chipsHtml, chipFill, resolveBody, acceptCall, adaptHtml, agentChangesHtml, scopePickerHtml, decisionToast, REASONS } from "/adapt.js";
 import { notWrittenHtml, proofsHtml, confirmCompetenceHtml, NOT_PERMISSION, propsHtml, navOf, runCallsHtml, citeHtml, answerHtml, askMemo, controlPill, controlLegendHtml } from "/render.js";
 import { runTree, runTreeHtml } from "/runs.js";
-import { fileToUpload, capturedHtml, withdrawConsentHtml, beyondText, ATTACH_NOTICE, CONSENT_LABEL, teachHtml, teachStepsHtml, taughtHtml } from "/capture.js";
+import { fileToUpload, capturedHtml, withdrawConsentHtml, beyondText, ATTACH_NOTICE, CONSENT_LABEL, teachHtml, teachStepsHtml, taughtHtml, readMode, procSuffix, procFrom, versionLabel, NOT_OPEN } from "/capture.js";
 import { dreamReportHtml, rollupHtml } from "/dream.js";
 import { kpiHtml, chainHtml, recsHtml } from "/overview.js";
 import { tileHtml, limitSpark, dueText, workHtml, pinsHtml, healthHtml, classHtml, statusHtml, dueHtml, alertLine, profileHtml, placeHtml, HEALTH_TINT, lensSaid, tintWhy, figureBoxes, figureListHtml, assessmentHtml } from "/asset-views.js";
@@ -179,7 +179,8 @@ function bindTeach(host, assetId) {
     try {
       const [mediaId] = await uploadFiles(v), r = await api(`/api/assets/${id}/teach/read`, { method: "POST", body: { mediaId } });
       voiceId = r.mediaId; transcript = r.transcript;
-      steps.innerHTML = ""; next = 0;
+      // typed steps and chosen photos are kept: the rows are replaced only when every row is empty, else the read steps are added
+      if (readMode([...steps.querySelectorAll("li")].map((li) => ({ text: $("[data-tstep]", li).value, photo: $("[data-tphoto]", li).files.length > 0 }))) === "replace") { steps.innerHTML = ""; next = 0; }
       addSteps(r.steps.length ? r.steps : [""]);
       msg.textContent = r.steps.length ? "Check each step, fix it, and add a photo where it helps." : "Could not read the voice note: type the steps.";
     } catch (err) { msg.textContent = "Could not read the voice note: type the steps."; toast(err.message); }
@@ -1749,7 +1750,8 @@ const views = {
   },
 
   async procedure(id) {
-    const d = await api(`/api/procedures/${encodeURIComponent(id)}`);
+    let d;
+    try { d = await api(`/api/procedures/${encodeURIComponent(id)}`); } catch { view.innerHTML = `<h2>procedure</h2><p class="meta" role="status">${esc(NOT_OPEN)}</p>`; return; } // hidden or missing read the same
     const p = d.procedure, perf = d.perf;
     const canEdit = state.me.clearance === "engineer" && p.state === "released";
     const canRelease = state.me.clearance === "manager" && p.state === "draft";
@@ -1760,8 +1762,8 @@ const views = {
         ${notes.length ? `<details><summary class="meta">${notes.length} field note(s)</summary><ul class="list">${notes.map((x) => `<li>${esc(x.text)} <span class="meta">${link(x.id)}</span>${x.stale ? ` ${pill("review due", "medium")}` : ""}</li>`).join("")}</ul></details>` : ""}</td>
         <td>${esc(s.expectedMinutes)} min</td>${perf ? `<td>${f && f.median != null ? `${num(f.median)} min${f.ratio >= 1.5 ? ` ${pill(`${f.ratio}x`, "high")}` : ""}` : "—"}</td>` : ""}<td>${notes.length} / ${issues.length}</td></tr>`;
     };
-    view.innerHTML = `<h2>procedure</h2><h1>${esc(p.title)} ${p.version == null ? "(candidate)" : `v${esc(p.version)}`}</h1>
-      <p class="sub">${pill(p.state, p.state === "released" ? "done" : "proposed")} · from ${d.document ? link(d.document.id, d.document.title) : esc(p.documentId)}${d.document && d.document.sourceBehind ? ` ${pill("SharePoint copy behind", "medium")}` : ""} · versions: ${d.versions.map((v) => `<a href="#/procedure/${encodeURIComponent(v.id)}">${v.version == null ? "candidate" : `v${esc(v.version)}`}</a> ${esc(v.state)}`).join(" · ")}${p.stale_after && p.state === "released" ? ` · review by ${esc(p.stale_after.slice(0, 10))}${p.stale ? ` ${pill("review due", "high")}` : ""}` : ""}</p>
+    view.innerHTML = `<h2>procedure</h2><h1>${esc(p.title)} ${esc(procSuffix(p))}</h1>
+      <p class="sub">${pill(p.state, p.state === "released" ? "done" : "proposed")} · from ${d.document ? link(d.document.id, d.document.title) : esc(procFrom(p, null))}${d.document && d.document.sourceBehind ? ` ${pill("SharePoint copy behind", "medium")}` : ""} · versions: ${d.versions.map((v) => `<a href="#/procedure/${encodeURIComponent(v.id)}">${esc(versionLabel(v))}</a> ${esc(v.state)}`).join(" · ")}${p.stale_after && p.state === "released" ? ` · review by ${esc(p.stale_after.slice(0, 10))}${p.stale ? ` ${pill("review due", "high")}` : ""}` : ""}</p>
       ${taughtHtml(p, (mid) => `/api/media/${encodeURIComponent(mid)}/raw?as=${encodeURIComponent(state.user)}`, esc)}
       <section class="panel"><div class="tscroll"><table><thead><tr><th>#</th><th>Step</th><th>Expected</th>${perf ? "<th>Median</th>" : ""}<th>Notes / issues</th></tr></thead><tbody>${p.steps.map(row).join("")}</tbody></table></div>
         ${canEdit ? `<label class="field">Reason for the new version<textarea id="reason" rows="2"></textarea></label><div class="btns"><button class="btn primary" id="propose">Propose the next version</button></div>` : ""}
