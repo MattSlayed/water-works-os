@@ -1077,8 +1077,9 @@ const views = {
     for (const p of m.parts) (groups[p.group] ||= []).push(p);
     const tree = Object.entries(groups).map(([g, ps]) => `<div class="grp">${esc(g)}</div>${ps.map((p) => `<button data-part="${esc(p.id)}">${esc(p.name)} <span class="meta">${esc(p.din)}</span></button>`).join("")}`).join("");
     const alarmed = m.sensors.some(isAlarm);
+    const healthLine = () => `${healthHtml(m.health, esc, a.state)} <span class="meta" id="nextdue">${esc(dueText(m.nextDue))}</span> <span class="meta" id="alertline">${esc(alertLine(m.alerts, m.lastResolved))}</span>`;
     const partById = Object.fromEntries(m.parts.map((p) => [p.id, p]));
-    view.innerHTML = `<div class="row"><div><h2>${esc(a.zoneId)} · ${esc(a.serial || "")} · ${esc(a.make)} ${esc(a.model)}</h2><h1>${esc(a.name)} (${esc(a.positionTag)})</h1><div class="healthline">${healthHtml(m.health, esc, a.state)} <span class="meta" id="nextdue">${esc(dueText(m.nextDue))}</span> <span class="meta" id="alertline">${esc(alertLine(m.alerts, m.lastResolved))}</span></div></div>
+    view.innerHTML = `<div class="row"><div><h2>${esc(a.zoneId)} · ${esc(a.serial || "")} · ${esc(a.make)} ${esc(a.model)}</h2><h1>${esc(a.name)} (${esc(a.positionTag)})</h1><div class="healthline">${healthLine()}</div></div>
         <div class="btns">${pill(a.state)}<span id="alarmpill">${alarmed ? pill("sensor above alarm", "high") : ""}</span><a class="btn" href="#/object/${encodeURIComponent(a.id)}">Object view</a><button class="btn" data-canvas="${esc(a.id)}">Open on canvas</button>${["supervisor", "engineer", "manager"].includes(state.me.clearance) ? `<button class="btn" id="permit">Open permit and isolate</button><button class="btn" id="verifyiso" aria-controls="verifylist">Verify isolation</button>` : ""}</div></div>
       <section class="panel" id="verifylist" aria-live="polite" hidden></section>
       ${m.sensors.length ? `<section class="panel tiles" id="sensortiles" aria-label="Sensors">${m.sensors.map((x) => tileHtml(x, [], esc)).join("")}</section>` : ""}
@@ -1093,6 +1094,9 @@ const views = {
             <form id="ask" class="btns" style="flex-wrap:nowrap"><label class="sr" for="q">Ask the Copilot</label><input id="q" placeholder="What should I check next?" style="flex:1;background:var(--bg2);border:1px solid var(--line);padding:8px"><button class="btn primary">Ask</button></form></section>
         </aside>
       </div>`;
+    // taken before any await below, so a person who moves on meanwhile cannot have this assessment land on the next asset's page
+    const box = $("#assess"), put = (html) => { if (box.isConnected) box.innerHTML = html; }, aUrl = `/api/assets/${encodeURIComponent(id)}/assessment`;
+    let healthSaid = healthLine();
     let selected = null;
     const tabs = {
       part: () => {
@@ -1103,13 +1107,15 @@ const views = {
           ${finds.map((f) => `<p class="meta">Finding ${esc(f.id)}: ${esc(f.text)}</p>`).join("")}
           <form id="tagf" style="margin-top:10px"><label class="field">Tag this part<textarea id="tnote" rows="2" required></textarea></label><label class="field">Reading${p.band ? ` (${esc(p.band.unit)})` : ""}<input id="tread" inputmode="decimal"></label><button class="btn primary">Save tag</button></form>`;
       },
-      tel: () => profileHtml(m.runProfile, a.state, esc) + m.sensors.map((s) => `<div style="margin-bottom:10px"><div class="row"><span>${esc(s.name)}</span><span class="val" style="color:${isAlarm(s) ? "var(--red)" : "inherit"}">${num(s.value)} ${esc(s.unit)}</span></div><div data-spark="${esc(s.id)}"></div></div>`).join("") || `<p class="empty">No sensors.</p>`,
+      tel: () => profileHtml(m.runProfile, a.state, esc) + (m.sensors.map((s) => `<div style="margin-bottom:10px"><div class="row"><span>${esc(s.name)}</span><span class="val" data-val="${esc(s.id)}" style="color:${isAlarm(s) ? "var(--red)" : "inherit"}">${num(s.value)} ${esc(s.unit)}</span></div><div data-spark="${esc(s.id)}"></div></div>`).join("") || `<p class="empty">No sensors.</p>`),
       brief: () => workHtml(m.workOrders, m.nextDue, esc) + (briefD ? `<p class="meta">Before ${link(specsD.workOrderId)}</p>${briefHtml(briefD.full)}` : `<p class="empty">No open job on this asset to brief on.</p>`),
       specs: () => placeHtml(m.place, esc) + specsHtml(specsD),
       proc: () => `<ol style="padding-left:18px;margin:0">${m.procedure.map((s) => `<li style="margin-bottom:6px">${esc(s.text)} ${s.intrusive ? pill("permit + isolation", "medium") : ""}</li>`).join("")}</ol>`
     };
     // fill each tile's spark from its last 24 h; a failed read leaves the tile without one
-    for (const x of m.sensors) api(`/api/telemetry/${encodeURIComponent(x.id)}?window=24h`).then((t) => { const el = view.querySelector(`[data-tspark="${CSS.escape(x.id)}"]`); if (el) el.innerHTML = limitSpark(t.values.filter((_, i) => i % 10 === 0), x, esc); }).catch(() => {});
+    // the values are kept so a live tile redraws its spark with the tile's own state, never the old drawing
+    const sparkVals = {};
+    for (const x of m.sensors) api(`/api/telemetry/${encodeURIComponent(x.id)}?window=24h`).then((t) => { sparkVals[x.id] = t.values.filter((_, i) => i % 10 === 0); const el = view.querySelector(`[data-tspark="${CSS.escape(x.id)}"]`); if (el) el.innerHTML = limitSpark(sparkVals[x.id], x, esc); }).catch(() => {});
     let tab = "part";
     const drawTab = async () => {
       $("#tab").innerHTML = tabs[tab]();
@@ -1170,8 +1176,8 @@ const views = {
     window.addEventListener("message", state.figureMsg);
     // the tiles and the alarm pill follow the same sensors as the boxes, so two numbers never both read as live; each tile keeps its drawn spark
     const drawTiles = () => {
-      const el = $("#sensortiles"), sparks = Object.fromEntries([...(el?.querySelectorAll("[data-tspark]") || [])].map((x) => [x.dataset.tspark, x.innerHTML]));
-      if (el) { el.innerHTML = m.sensors.map((x) => tileHtml(x, [], esc)).join(""); el.querySelectorAll("[data-tspark]").forEach((x) => { x.innerHTML = sparks[x.dataset.tspark] ?? ""; }); }
+      const el = $("#sensortiles");
+      if (el) el.innerHTML = m.sensors.map((x) => tileHtml(x, sparkVals[x.id] || [], esc)).join("");
       $("#alarmpill").innerHTML = m.sensors.some(isAlarm) ? pill("sensor above alarm", "high") : "";
     };
     // live readings: a box on each drawn transmitter, the rest in a list; the figure says which it placed
@@ -1182,7 +1188,10 @@ const views = {
     state.assetLive = !figFrame ? null : async () => {
       const n = await api(`/api/assets/${encodeURIComponent(id)}/model`);
       if (!figFrame.isConnected || $(".figure") !== figFrame) return; // the page moved on while this was in flight
-      m.sensors = n.sensors; postReadings(); drawTiles();
+      m.sensors = n.sensors; m.health = n.health; m.alerts = n.alerts; m.lastResolved = n.lastResolved; m.nextDue = n.nextDue; postReadings(); drawTiles();
+      // the header and the Telemetry values follow the same readings; the header is written only when it changed, so its "how this is worked out" stays open
+      const hl = healthLine(); if (hl !== healthSaid) { healthSaid = hl; $(".healthline").innerHTML = hl; }
+      if (tab === "tel") for (const s of m.sensors) { const el = view.querySelector(`[data-val="${CSS.escape(s.id)}"]`); if (el) { el.textContent = `${num(s.value)} ${s.unit}`; el.style.color = isAlarm(s) ? "var(--red)" : "inherit"; } }
     };
     // from the figure to the 3D model; the model mounts on first use: a canvas sizes itself when it mounts, and a hidden
     // one would size to nothing
@@ -1237,7 +1246,6 @@ const views = {
     drawTab();
     // the initial assessment fills in when it is ready; the page does not wait for it. Each answer lands only if the box it was asked
     // for is still on the page (going to another asset replaces it). Reworded text is the person's click, never sent on open.
-    const box = $("#assess"), put = (html) => { if (box.isConnected) box.innerHTML = html; }, aUrl = `/api/assets/${encodeURIComponent(id)}/assessment`;
     api(aUrl).then((r) => put(assessmentHtml(r, esc))).catch(() => put(`<p class="meta">The initial assessment could not be loaded.</p>`));
     box.addEventListener("click", async (e) => {
       const b = e.target.closest("#reword"); if (!b) return;
@@ -1458,7 +1466,7 @@ const views = {
     const specCard = (p) => {
       const d = specData[p.params.assetId], byId = Object.fromEntries((d ? d.candidates : []).map((c) => [c.id, c]));
       const sp = d && d.specs.find((s) => s.id === p.params.specId), win = byId[p.params.candidateId], mine = state.me.id === p.approver;
-      return `<section class="panel" style="margin-bottom:12px"><div class="row"><b>${esc(d ? d.asset.positionTag : "")} ${esc(sp ? sp.measure.toLowerCase() : p.params.specId)}: ${sp ? `${esc(sp.lo)}–${esc(sp.hi)} → ` : ""}${esc(p.params.lo)}–${esc(p.params.hi)} ${esc(p.params.unit || "")}</b><span class="meta">${link(p.id)} · ${link(p.params.assetId)}</span></div>
+      return `<section class="panel" style="margin-bottom:12px"><div class="row"><b>${esc(d ? d.asset.positionTag : "")} ${esc(sp ? sp.measure.toLowerCase() : p.params.specId)}: ${sp ? `${esc(sp.lo)}–${esc(sp.hi)} → ` : ""}${esc(p.params.lo)}–${esc(p.params.hi)} ${esc(p.params.unit || "")}</b><span class="meta">${link(p.id)} · ${link(p.params.assetId)} · ${controlPill("approves", esc)}</span></div>
         <p>${esc(p.params.why || "")}${p.params.flag ? ` <span style="color:var(--amber)">${esc(p.params.flag)}</span>` : ""}</p>${win && win.text ? `<blockquote class="meta">“${esc(win.text)}”</blockquote>` : ""}
         <div class="tscroll"><table><thead><tr><th>Passed over</th><th>Value</th><th>Why</th>${mine ? "<th>Wrong, not just older?</th>" : ""}</tr></thead><tbody>${p.params.passedOver.map((x) => { const c = byId[x.candidateId] || {}; return `<tr><td>${esc(x.title)}${c.text ? `<div class="meta">${esc(c.text)}</div>` : ""}</td><td>${esc(x.value ?? "unread")}</td><td>${esc(x.reason)}</td>${mine ? `<td>
           <label><input type="checkbox" data-wrong="${esc(x.candidateId)}"> this source is wrong</label>

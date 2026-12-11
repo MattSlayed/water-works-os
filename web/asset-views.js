@@ -61,7 +61,7 @@ export function pinsHtml(alerts, faults, partsById, esc) {
 // The asset header's alert line: open alerts, or "No alert", then the alert resolved in the last 7 days and what closed it (R4)
 export function alertLine(alerts, last) {
   const n = (alerts || []).length, open = n ? `${n} open alert${n === 1 ? "" : "s"}` : "No alert";
-  return last ? `${open} · Resolved ${last.resolvedAt.slice(0, 10)} ${last.resolvedAt.slice(11, 16)}: ${last.title}, ${last.workOrder ? `closed by ${last.workOrder.id}` : "no work order recorded against it"}` : open;
+  return last ? `${open} · Resolved ${last.resolvedAt.slice(0, 10)} ${last.resolvedAt.slice(11, 16)}: ${last.title}, ${last.workOrder ? `work order ${last.workOrder.id} raised from it, closed` : "no work order recorded against it"}` : open;
 }
 
 export const hm = (m) => m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
@@ -145,8 +145,8 @@ export function insideSummary(machines) {
 // and as a border colour. A reviewer is told by role, never by name (procedures keep a role, never a person).
 export function sourceText(l) {
   if (l.source === "confirmed") return `confirmed by a person: ${l.by ? l.by.replace(/_/g, " ") : "a person"}, ${l.at}`;
-  if (l.source === "system") return `from a source system: drawing ${l.sheet}`;
-  if (l.source === "found") return `found by the platform from drawing ${l.sheet}: not yet confirmed by a person`;
+  if (l.source === "system") return `from a source system${l.sheet ? `: drawing ${l.sheet}` : ""}`;
+  if (l.source === "found") return `found by the platform${l.sheet ? ` from drawing ${l.sheet}` : ""}: not yet confirmed by a person`;
   return "source not recorded";
 }
 export function placeHtml(p, esc) {
@@ -157,7 +157,7 @@ export function placeHtml(p, esc) {
   const list = (h, ls, none) => `<h4>${h}</h4>${ls.length ? `<ul class="list">${ls.map((l) => row(l, link(l), via(l))).join("")}</ul>` : `<p class="empty">${none}</p>`}`;
   return `<div class="place"><h3>Where it sits</h3><p class="meta">From the released plant model, rev ${esc(p.rev)}. The border colour and the words both say where each link came from.</p>`
     + list("Upstream", p.upstream, "Nothing upstream in the released plant model.")
-    + `<h4>This asset</h4><ul class="list">${row(p.here, `${esc(p.here.tag)} · in ${esc(p.here.structure ?? "a structure you cannot see")}`)}</ul>`
+    + `<h4>This asset</h4><ul class="list">${row(p.here, `${esc(p.here.tag)}${p.here.structure ? ` · in ${esc(p.here.structure)}` : ""}`)}</ul>`
     + list("Downstream", p.downstream, "Nothing downstream in the released plant model.")
     + list("Coupled equipment", p.coupled, "No other machine in the same structure.") + `</div>`;
 }

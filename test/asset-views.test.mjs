@@ -145,7 +145,7 @@ test("alertLine, hm and profileHtml", async () => {
   const { alertLine, hm, profileHtml } = await import("../web/asset-views.js");
   assert.equal(alertLine([], null), "No alert"); assert.equal(alertLine([{ id: "A" }], null), "1 open alert"); assert.equal(alertLine([{}, {}], null), "2 open alerts");
   const last = { id: "ALT-R1", title: "HLP-B vibration high", severity: "high", resolvedAt: "2026-10-14T03:00:00.000Z", workOrder: { id: "WO-R1", title: "Realign HLP-B", closed: "2026-10-14" } };
-  assert.equal(alertLine([], last), "No alert · Resolved 2026-10-14 03:00: HLP-B vibration high, closed by WO-R1");
+  assert.equal(alertLine([], last), "No alert · Resolved 2026-10-14 03:00: HLP-B vibration high, work order WO-R1 raised from it, closed");
   assert.equal(alertLine([], { ...last, workOrder: null }), "No alert · Resolved 2026-10-14 03:00: HLP-B vibration high, no work order recorded against it");
   assert.equal(hm(1440), "24 h 0 min"); assert.equal(hm(61), "1 h 1 min"); assert.equal(hm(0), "0 min");
   const p = { sensorId: "S", name: "Motor current", unit: "A", threshold: 33, windowH: 24, minutes: { running: 1440, stopped: 0, noReading: 0 }, segments: [{ state: "running", from: "a", to: "b" }] };
@@ -167,6 +167,8 @@ test("placeHtml: four rows, each link's source in words and a border class", asy
   assert.equal(sourceText(L({ by: null })), "confirmed by a person: a person, 2025-01-30");
   assert.equal(sourceText(L({ source: "system" })), "from a source system: drawing S1");
   assert.equal(sourceText(L({ source: "found" })), "found by the platform from drawing S1: not yet confirmed by a person");
+  assert.equal(sourceText(L({ source: "found", sheet: null })), "found by the platform: not yet confirmed by a person"); // never "drawing null"
+  assert.equal(sourceText(L({ source: "system", sheet: null })), "from a source system");
   assert.equal(sourceText(L({ source: null })), "source not recorded");
   const h = placeHtml({ rev: "A", here: { tag: "HLP-B", structure: "20UMC01 · pump house (rev A)", source: "confirmed", sheet: "RB-GA-001", by: "reliability_engineer", at: "2025-01-30" },
     upstream: [L({ tag: "20UBA01", name: "20UBA01 · store", via: "RB-L-311" })], downstream: [L({ tag: "D", name: "D · dose", via: "RB-L-501", kind: "injection", source: null })], coupled: [L({ tag: "HLP-A", assetId: "AST-80576", kind: "contains", source: "found" })] }, esc);
@@ -174,6 +176,8 @@ test("placeHtml: four rows, each link's source in words and a border class", asy
     'class="src-confirmed"', 'class="src-found"', 'class="src-none"', 'href="#/asset/AST-80576"', "border colour", "reliability engineer"]) assert.ok(h.includes(x), x);
   const none = placeHtml({ rev: "A", here: L({ tag: "H", structure: "S" }), upstream: [], downstream: [], coupled: [] }, esc);
   for (const x of ["Nothing upstream in the released plant model.", "Nothing downstream in the released plant model.", "No other machine in the same structure."]) assert.ok(none.includes(x), x);
+  const hidden = placeHtml({ rev: "A", here: L({ tag: "H", structure: null }), upstream: [], downstream: [], coupled: [] }, esc);
+  assert.ok(hidden.includes("<li class=\"src-confirmed\">H<br>") && !hidden.includes("cannot see") && !hidden.includes("· in "), "a hidden structure is not hinted at");
   assert.ok(placeHtml(null, esc).includes("Not placed in the released plant model."));
   const app = fs.readFileSync(new URL("../web/app.js", import.meta.url), "utf8"), page = app.slice(app.indexOf("  async asset(arg)"), app.indexOf("  async work()"));
   assert.ok(page.includes("placeHtml(m.place, esc)"));
@@ -191,9 +195,18 @@ test("figureBoxes, readingText and figureListHtml", async () => {
   for (const x of ['"anatomy:readings"', '"anatomy:placed"', "figureBoxes(m.sensors, m.figure.sensors)", "figureListHtml(", "state.assetLive"]) assert.ok(page.includes(x), x);
   assert.ok(app.includes('if (name === "asset" && state.assetLive)'));
   // a live update redraws the tiles and the alarm pill from the same sensors as the boxes
-  const live = page.slice(page.indexOf("state.assetLive ="), page.indexOf("state.assetLive =") + 400), draw = page.slice(page.indexOf("const drawTiles"), page.indexOf("// live readings"));
-  assert.ok(live.includes("m.sensors = n.sensors; postReadings(); drawTiles();"));
-  for (const x of ['id="sensortiles"', 'id="alarmpill"', "tileHtml(x, [], esc)", "m.sensors.some(isAlarm)"]) assert.ok(page.includes(x) , x);
+  const live = page.slice(page.indexOf("state.assetLive ="), page.indexOf("state.assetLive =") + 1500), draw = page.slice(page.indexOf("const drawTiles"), page.indexOf("// live readings"));
+  assert.ok(live.includes("m.sensors = n.sensors;") && live.includes("postReadings(); drawTiles();"));
+  // I3: the header (health, alerts, last resolved) and the Telemetry values follow the same readings; the header is written only on change
+  for (const x of ["m.health = n.health", "m.alerts = n.alerts", "m.lastResolved = n.lastResolved", "hl !== healthSaid", 'tab === "tel"', "[data-val="]) assert.ok(live.includes(x), x);
+  assert.ok(page.includes('data-val="${esc(s.id)}"'));
+  // M1: "No sensors." can show; M2: a live tile redraws its spark from the kept values; I6: the assessment box is taken before any await
+  assert.ok(page.includes("(m.sensors.map(") && page.includes("sparkVals[x.id] = "));
+  for (const x of ['id="sensortiles"', 'id="alarmpill"', "tileHtml(x, sparkVals[x.id] || [], esc)", "m.sensors.some(isAlarm)"]) assert.ok(page.includes(x), x);
+  const boxAt = page.indexOf('const box = $("#assess")');
+  assert.ok(boxAt > 0 && boxAt < page.indexOf("await mountModel()") && boxAt < page.indexOf('await import("/board-agent.js")'), "the assessment box is taken before any later await");
+  const spec = app.slice(app.indexOf("const specCard"), app.indexOf("const specCard") + 700);
+  assert.ok(spec.includes('controlPill("approves", esc)'), "D1: the spec-change card says who decides");
   assert.ok(draw.includes("#sensortiles") && draw.includes("#alarmpill"));
 });
 
