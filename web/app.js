@@ -5,7 +5,7 @@ import { createOfflineApi } from "/offline.js";
 import { PACK_PERSONAS, packSummary, packGroups } from "/context-pack.js";
 import { outsideHtml } from "/mcp-connect.js";
 import { chipsHtml, chipFill, resolveBody, acceptCall, adaptHtml, agentChangesHtml, scopePickerHtml, decisionToast, REASONS } from "/adapt.js";
-import { propsHtml, navOf, runCallsHtml, citeHtml, answerHtml, askMemo, controlPill, controlLegendHtml } from "/render.js";
+import { notWrittenHtml, propsHtml, navOf, runCallsHtml, citeHtml, answerHtml, askMemo, controlPill, controlLegendHtml } from "/render.js";
 import { runTree, runTreeHtml } from "/runs.js";
 import { fileToUpload, capturedHtml } from "/capture.js";
 import { dreamReportHtml, rollupHtml } from "/dream.js";
@@ -1291,7 +1291,7 @@ const views = {
     const open = wos.filter((w) => !["closed", "cancelled"].includes(w.state));
     view.innerHTML = `<h1>Work orders and issues</h1>
       <div class="grid console"><section class="panel"><h2>Open work · ${open.length}</h2><div class="tscroll"><table><thead><tr><th>Order</th><th>Title</th><th>State</th><th>Priority</th><th>Assignee</th></tr></thead><tbody>${open.map((w) => `<tr><td>${link(w.id)}</td><td>${esc(w.title)}</td><td>${pill(w.state)}</td><td>${esc(w.priority)}</td><td>${w.assigneeId ? link(w.assigneeId) : "—"}</td></tr>`).join("")}</tbody></table></div></section>
-      <section class="panel"><h2>Agent drafts</h2><ul class="list">${drafts.slice().reverse().map((d) => `<li><details><summary><b>${esc(d.title)}</b> <span class="meta">${esc(d.kind)}</span></summary><pre>${esc(d.body)}</pre></details></li>`).join("") || `<li class="empty">No drafts.</li>`}</ul></section></div>
+      <section class="panel"><h2>Agent drafts</h2><ul class="list">${drafts.slice().reverse().map((d) => `<li><details><summary><b>${esc(d.title)}</b> <span class="meta">${esc(d.kind)}</span></summary><pre>${esc(d.body)}</pre>${notWrittenHtml(d, esc)}</details></li>`).join("") || `<li class="empty">No drafts.</li>`}</ul></section></div>
       <div id="workissues"></div>`;
     await views.issues(null, $("#workissues"));
   },

@@ -28,6 +28,10 @@ const PUT_ON_BOARD = { name: "put_on_board", description: "Put cards on this boa
   input_schema: { type: "object", required: ["cards"], additionalProperties: false, properties: { cards: { type: "array", items: { type: "object", required: ["kind"], additionalProperties: false, properties: {
     kind: { enum: ["doc", ...ARTIFACT_KINDS.filter((k) => k !== "answer")] }, ids: { type: "array", items: { type: "string" } }, window: { enum: ["4h", "24h", "7d"] },
     sheet: { type: "string" }, text: { type: "string" }, title: { type: "string" }, takes: { type: "string" }, approverRole: { type: "string" }, assess: { enum: ASSESS_KINDS.filter((k) => k !== "rca") } } } } } } };
+// Permit mode: a permit-to-work ask may keep one permit draft, held to source or silence by the draft_document action
+export const isPermitAsk = (question) => /\b(permits?|ptw|permit[- ]to[- ]work|isolations?|lock[- ]?out)\b/i.test(String(question));
+const PERMIT_PROMPT = `
+When the person asks for a permit-to-work draft, call draft_document once with kind permit: one requirement per line, each line ending with the cite of the clause or record it rests on. A line without a source is not written, and the tool result says which. Then reply in at most four sentences: what the draft covers, which lines were not written for want of a source, and its draft id in square brackets.`;
 // Quality mode (2026-11-28): a question in a quality lead's words, or asked by someone in a Quality persona role, gets the
 // persona and the vendored NCR / root-cause / CAPA skills (through get_context) and may keep one document as a draft
 const QUALITY_WORDS = /\b(quality|ncrs?|non-?conformanc\w*|capa|8d|root cause|sans ?241|blue drop|complian\w*|exceed\w*|off-spec|calibrat\w*|samples?|lab|audit\w*)\b/i;
@@ -40,8 +44,8 @@ This is a quality question: work as the Quality persona. First read its way of w
 Standing quality work belongs to agents you do not run: ${OWNERS}. When the question is one of theirs, say which agent owns it and what it does, then answer from what the tools show.
 A quality answer may run to ten sentences: each finding against its limit or requirement, with the reading, sample or document cited.
 When the person asks for a document (an NCR, a CAPA or 8D, a quality report), call draft_document once with the whole document in markdown, every fact cited as in a reply. It is kept as a draft for the person on the Work page; a person submits it, never you. Then reply in at most four sentences: what the draft concludes, what it could not find, and its draft id in square brackets.`;
-const DRAFT_DOCUMENT = { name: "draft_document", description: "Keep one quality document as a draft for the person who asked, to review and submit themselves: an NCR, a CAPA or 8D, or a quality report. body is the whole document in markdown with its cites; aboutId is the id of the object it is about, if one.",
-  input_schema: { type: "object", required: ["kind", "title", "body"], additionalProperties: false, properties: { kind: { enum: ["ncr", "capa", "8d", "report"] },
+const DRAFT_DOCUMENT = { name: "draft_document", description: "Keep one quality document as a draft for the person who asked, to review and submit themselves: an NCR, a CAPA or 8D, or a quality report, or a permit-to-work draft (kind permit), every line ending with its cite. body is the whole document in markdown with its cites; aboutId is the id of the object it is about, if one.",
+  input_schema: { type: "object", required: ["kind", "title", "body"], additionalProperties: false, properties: { kind: { enum: ["ncr", "capa", "8d", "report", "permit"] },
     title: { type: "string", maxLength: 200 }, body: { type: "string", maxLength: 20000 }, aboutId: { type: "string" } } } };
 
 // a proposal keeps only its own keys, each a string (ids a list of at most 20 strings)
@@ -155,7 +159,7 @@ function projectBrief(ont, tel, viewer, question) {
 // actions: the action service; with it a quality question may keep one document as a draft (as the Site Agent, for the asker)
 // spend: the product spend meter ({ allow, record }); each Claude turn is checked against it first and recorded after
 export function createSiteAgent({ ont, tel, tools, client = null, actions = null, runtime = null, spend = null }) {
-  const system = (propose, quality = false) => `You are the Site Agent in the 3D twin of the Riverbend water treatment works. The plant clock is ${tel.now()}: "now" means that time, and due or late is judged against it.
+  const system = (propose, quality = false, permit = false) => `You are the Site Agent in the 3D twin of the Riverbend water treatment works. The plant clock is ${tel.now()}: "now" means that time, and due or late is judged against it.
 Investigate the operator's question with the tools: find the alert or reading it concerns, check the live data around it, and read the relevant documents.${propose ? "" : "\nCall show_on_map once with the ids of the place it concerns (assets, positions, sensors or zones), so the 3D view flies there."}
 Then brief the operator: what happened, where, what the readings show, and what to check first. At most six short sentences of plain prose, for maintenance answers and the alerts summary too: no headings, no bullet lists; name a permit, spares or safety gap only when it blocks the first check.
 For any maintenance question about an asset (its job, specs, parts and stock, history, safety or procedure), call asset_context first with its tag or id; it holds the confirmed bands, stock, past as-found readings and the procedure's steps. For a past job, say what was found and who did it by role (asFound.by), never by name. For a permit, count the asset's own permit and every open zone or project permit that covers it (safety.zonePermits); a kind of plant ("the clarifier") means every asset of that kind. An open permit past its expiry (safety.expiredPermits) covers nothing: the work it was for waits until it is renewed or closed, but other work in its zone is not banned because of it.
@@ -163,7 +167,7 @@ To summarise today's alerts: call events for the alerts, rank the active ones by
 For a question about a maintenance project: call project_status and read its latest progress report with documents (aboutId = the project),${propose ? "" : " call show_on_map with the project's assets or zones,"} then brief: progress against milestones, each area that is not green, and what to check first. At most eight sentences.
 Cite every fact in square brackets with the cite field of the tool item it came from, for example [SEN-RAW-turb], per factual sentence; a cite on a later sentence does not cover an earlier one. Put it at the end of the very sentence it supports: the opening sentence, a bullet's lead sentence and a computed estimate (a slope, a time to alarm: cite the readings or items it comes from) are facts too. Cite the plant time as [plant time ${String(tel.now()).slice(0, 16).replace("T", " ")}]. A "no record found" cites the object or asset that was searched. Cite only what the tools returned.
 If a few searches find nothing, stop and say you cannot find it among what you can see; do not guess.
-Boards are where people worked a problem together: documents also finds a board's conclusion [<boardId>#conclusion], its notes [<boardId>#<cardId>] and its comments [<commentId>]; a conclusion is what the people on that board decided, and anything marked archived is history (tried or dropped), not the current state.${propose ? "\nOn this board you may also call put_on_board when the person asks for a document, a chart or evidence on the canvas; keep your reply short and say what you put there. Only say you put something on the board if you proposed it with put_on_board in this turn; say what is already on the board as already there." : ""}${quality ? QUALITY_PROMPT : ""}`;
+Boards are where people worked a problem together: documents also finds a board's conclusion [<boardId>#conclusion], its notes [<boardId>#<cardId>] and its comments [<commentId>]; a conclusion is what the people on that board decided, and anything marked archived is history (tried or dropped), not the current state.${propose ? "\nOn this board you may also call put_on_board when the person asks for a document, a chart or evidence on the canvas; keep your reply short and say what you put there. Only say you put something on the board if you proposed it with put_on_board in this turn; say what is already on the board as already there." : ""}${quality ? QUALITY_PROMPT : ""}${permit ? PERMIT_PROMPT : ""}`;
 
   // the specialists Claude may pick: delegable cards only, never a studio agent (it runs as its builder)
   const delegable = () => runtime.specs().filter((s) => s.delegable && !specFor(ont, s.name)?.builderId);
@@ -173,7 +177,7 @@ Boards are where people worked a problem together: documents also finds a board'
     const c = client ? { client, model: llmModel(), provider: "anthropic" } : await claudeClient();
     if (!c) return null;
     // a board ask has its own flow (put_on_board), so quality mode is for the Ask page and the plant
-    const quality = !propose && isQuality(ont, viewer, question), drafting = quality && !!actions && !!viewer?.id;
+    const quality = !propose && isQuality(ont, viewer, question), permit = !propose && isPermitAsk(question), drafting = (quality || permit) && !!actions && !!viewer?.id;
     const mine = [...toolsFor(tools, viewer).filter((t) => t.name !== "people" && t.name !== "cypher"), ...(quality ? [getContextTool(ont)] : [])];
     // read: every record with an audience a tool handed Claude this turn, cited or not (G1a review, C1 and C2)
     let shown = [], project = null;
@@ -228,7 +232,7 @@ Boards are where people worked a problem together: documents also finds a board'
       if (last) messages.at(-1).content.push({ type: "text", text: "No more tool calls are allowed. Write the brief now from what you have." });
       // at the monthly cap the ask answers deterministically (spend: packages/core/spend.mjs)
       if (spend && !spend.allow("claude")) return null;
-      const r = await c.client.beta.messages.create({ model: c.model, max_tokens: 8000, ...requestExtras(c.provider), output_config: { effort: "low" }, system: system(propose, quality), tools: defs, messages, ...(last ? { tool_choice: { type: "none" } } : {}) });
+      const r = await c.client.beta.messages.create({ model: c.model, max_tokens: 8000, ...requestExtras(c.provider), output_config: { effort: "low" }, system: system(propose, quality, permit), tools: defs, messages, ...(last ? { tool_choice: { type: "none" } } : {}) });
       spend?.record({ kind: "claude", usd: costOf(r.usage) });
       if (r.stop_reason === "refusal") return null;
       messages.push({ role: "assistant", content: r.content });
@@ -255,11 +259,12 @@ Boards are where people worked a problem together: documents also finds a board'
         if (drafting && b.name === "draft_document") {
           if (drafts.length) return { type: "tool_result", tool_use_id: b.id, content: `Already kept as draft [${drafts[0]}]; one draft per answer.`, is_error: true };
           const { kind, title, body: text, aboutId } = b.input ?? {};
-          const out = actions.invoke({ action: "draft_document", params: { kind: `quality-${kind}`, title, body: text, ...(aboutId ? { aboutId } : {}), audience: [viewer.id], data: { onBehalfOf: viewer.id } },
+          const out = actions.invoke({ action: "draft_document", params: { kind: kind === "permit" ? "permit" : `quality-${kind}`, title, body: text, ...(aboutId ? { aboutId } : {}), audience: [viewer.id], data: { onBehalfOf: viewer.id } },
             actor: { kind: "agent", id: "Site Agent", clearance: viewer.clearance, onBehalfOf: viewer.id }, autonomy: "draft" });
           if (out.status !== "done") return { type: "tool_result", tool_use_id: b.id, content: `Not kept: ${String(out.reason).slice(0, 200)}`, is_error: true };
           drafts.push(out.decision.objects[0]);
-          return { type: "tool_result", tool_use_id: b.id, content: `Kept as draft [${drafts[0]}] on the Work page, for the person to review and submit.` };
+          const lines = ont.get(drafts[0])?.data?.notWritten ?? [];
+          return { type: "tool_result", tool_use_id: b.id, content: `Kept as draft [${drafts[0]}] on the Work page, for the person to review and submit.${lines.length ? ` Not written: no source (${lines.length}): ${lines.join(" | ")}` : ""}` };
         }
         if (shortlist.length && b.name === "delegate") return { type: "tool_result", tool_use_id: b.id, content: scrub(JSON.stringify(delegate(b.input))) };
         const t = mine.find((x) => x.name === b.name);

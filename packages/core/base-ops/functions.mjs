@@ -3,6 +3,20 @@
 import { rank } from "../ontology.mjs";
 import { HAZARD_COMPETENCE, HOOKS } from "../registry.mjs";
 
+// Source or silence: a line of a permit draft is written only when every cite on it opens for the drafter. A cite is a bracketed
+// token without spaces, several split on , or ; (as the Site Agent's citeIds reads them). Blank lines and headings pass uncounted.
+export const NOT_WRITTEN = "not written: no source";
+export function sourceOrSilence(body, resolves) {
+  const kept = [], notWritten = [];
+  let written = 0;
+  for (const line of String(body).split("\n")) {
+    if (!line.trim() || /^\s*#/.test(line)) { kept.push(line); continue; }
+    const cites = [...line.matchAll(/\[([^\]]{1,400})\]/g)].flatMap((x) => x[1].split(/[;,]\s*/)).map((c) => c.trim()).filter((c) => c && !/\s/.test(c));
+    if (cites.length && cites.every((c) => resolves(c))) { kept.push(line); written++; } else notWritten.push(line.trim());
+  }
+  return { body: kept.join("\n"), written, notWritten };
+}
+
 export function competenceCheck(person, competencies, required, onDate) {
   const mine = competencies.filter((c) => c.personId === person.id && c.competency === required.type);
   if (!mine.length) return { ok: false, reasons: [`no ${required.type} competence on record`] };

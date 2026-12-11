@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { createSystem } from "../src/system.mjs";
 import { createKgTools } from "../src/kg/tools.mjs";
 import { createMemoryBackend } from "@novatek/core/kg/backend-memory.mjs";
-import { createSiteAgent, isQuality } from "../src/site-agent.mjs";
+import { createSiteAgent, isQuality, isPermitAsk } from "../src/site-agent.mjs";
 
 for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WWOS_LLM", "WWOS_LLM_PROVIDER"]) delete process.env[k];
 const sys = createSystem({ seed: 7 }), { ont, tel, actions } = sys;
@@ -74,4 +74,16 @@ test("without the action service, a quality question still reads the skills but 
   await createSiteAgent({ ont, tel, tools, client }).ask({ question: "Which Blue Drop requirements lack evidence?", viewer: SUPERVISOR, record: false });
   assert.ok(calls[0].tools.some((t) => t.name === "get_context"));
   assert.ok(!calls[0].tools.some((t) => t.name === "draft_document"));
+});
+
+test("a permit ask may keep one permit draft, and a line without a source is not written", async () => {
+  const body = "# Permit to work: HLP-B\nConfirm the permit and isolation [PRC-CENTRIFUGAL_PUMP-v3#PRC-CENTRIFUGAL_PUMP-v3-S02].\nWear ear defenders.";
+  const { calls, client } = scripted(use(["draft_document", { kind: "permit", title: "Permit draft: HLP-B", body, aboutId: "AST-85704" }]), say("Kept as a draft."));
+  const r = await createSiteAgent({ ont, tel, tools, client, actions }).ask({ question: "Draft a permit to work for the HLP-B overhaul", viewer: SUPERVISOR, record: false });
+  assert.ok(calls[0].tools.some((t) => t.name === "draft_document") && !calls[0].tools.some((t) => t.name === "get_context"), "a permit ask is not a quality ask");
+  assert.ok(calls[0].system.includes("A line without a source is not written"));
+  const d = ont.get(r.drafts[0]);
+  assert.equal(d.kind, "permit"); assert.deepEqual(d.audience, ["P-008"]); assert.deepEqual(d.data.notWritten, ["Wear ear defenders."]);
+  assert.equal(results(calls[1])[0].content, `Kept as draft [${d.id}] on the Work page, for the person to review and submit. Not written: no source (1): Wear ear defenders.`);
+  assert.ok(isPermitAsk("Who holds the isolation on HLP-B?") && !isPermitAsk("Why is RES-2 red?"));
 });

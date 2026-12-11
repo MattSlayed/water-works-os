@@ -16,6 +16,9 @@ export const controlPill = (id, esc) => (Object.hasOwn(CONTROL, id) ? `<span cla
 export const controlLegendHtml = (esc) => `<details class="ctlkey"><summary>What the control words mean</summary><ul class="list">${Object.values(CONTROL).map((c) => `<li><b>${esc(c.label)}</b> <span class="meta">${esc(c.why)}</span></li>`).join("")}</ul>
   <p class="meta">The word shown is the mode as set. A hard limit can still turn an act into a proposal; nothing turns a proposal into an act.</p></details>`;
 
+// the lines of a permit draft that were not written for want of a source that opens (source or silence)
+export const notWrittenHtml = (d, esc) => { const l = d?.data?.notWritten; return Array.isArray(l) && l.length ? `<div class="notwritten"><p class="meta">Not written: no source (${l.length})</p><ul class="list">${l.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>` : ""; };
+
 // the menu item an object's page belongs under; Records when nothing else fits
 const NAV = { console: ["Alert"], work: ["Proposal", "WorkOrder", "Issue", "Procedure", "Execution", "Decision", "Draft", "Permit"], plant: ["Asset", "Sensor", "Structure", "Position", "Valve", "Line", "Zone", "Part", "MachinePlacement", "SamplePoint", "PlantModel", "Board"],
   projects: ["Project", "ProjectSnapshot"], agents: ["AgentRun", "AgentSpec", "AgentRelease", "LearnedEval", "RootCause"], ask: ["Answer", "Channel", "Message"] };

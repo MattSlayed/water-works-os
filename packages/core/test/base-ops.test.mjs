@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import base from "../base-ops/index.mjs";
 import { loadExtensions } from "../host.mjs";
 import { ACTIONS, AGENT_SPECS } from "../registry.mjs";
-import { qualifies } from "../base-ops/functions.mjs";
+import { qualifies, sourceOrSilence, NOT_WRITTEN } from "../base-ops/functions.mjs";
 import { actionIds, nextId } from "../base-ops/write.mjs";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
@@ -60,4 +60,11 @@ test("correctionsFor orders asset, then template, then organisation, newest firs
       c("asset-new", { assetId: "A-1" }, "2026-02-01"), c("other", { assetId: "A-9" }, "2026-04-01"), c("org-new", { orgId: "ORG-OWNER" }, "2026-05-01")] : []).filter(f) };
     console.log(JSON.stringify(correctionsFor(view, { id: "A-1", template: "T-1" }).map((x) => x.id)));`);
   assert.deepEqual(o, ["asset-new", "asset-old", "tpl", "org-new", "org-old"]);
+});
+test("sourceOrSilence: a line is written only when every cite on it opens", () => {
+  const known = new Set(["A-1", "B-2"]), open = (c) => known.has(c.split(/[@#]/)[0]);
+  assert.deepEqual(sourceOrSilence("# Permit\n\nIsolate at the panel [A-1].\nWear ear defenders.\nLift with the beam [A-1, Z-9].\nOpen the casing [B-2#c3]; [b c]\n", open),
+    { body: "# Permit\n\nIsolate at the panel [A-1].\nOpen the casing [B-2#c3]; [b c]\n", written: 2, notWritten: ["Wear ear defenders.", "Lift with the beam [A-1, Z-9]."] });
+  assert.deepEqual(sourceOrSilence("No cite here.", open), { body: "", written: 0, notWritten: ["No cite here."] });
+  assert.equal(NOT_WRITTEN, "not written: no source");
 });
