@@ -228,3 +228,13 @@ test("assessmentHtml: the notice, the headings, the citations, the opt-in button
   // the open call is a plain GET; only the click is a POST, and no URL carries a reword flag
   assert.ok(!page.includes("?reword") && page.includes("api(aUrl)") && page.includes('api(aUrl, { method: "POST", body: {} })'));
 });
+
+test("the stylesheet: the Not-drawn list sits under the figure, and the assessment and side panel wrap instead of clipping", () => {
+  const css = fs.readFileSync(new URL("../web/styles.css", import.meta.url), "utf8"), rule = (sel) => css.split("\n").find((l) => l.startsWith(sel)) || "";
+  assert.ok(/flex-direction: column/.test(rule(".stage3d.fig {")));
+  assert.ok(/position: static/.test(rule(".stage3d.fig .figure")) && /flex: 1/.test(rule(".stage3d.fig .figure")) && /min-height: 0/.test(rule(".stage3d.fig .figure")));
+  assert.ok(/position: static/.test(rule(".stage3d .figreads {")) && /max-width: none/.test(rule(".stage3d .figreads {")));
+  assert.ok(/overflow-wrap: anywhere/.test(rule(".assess {")) && /min-width: 0/.test(rule(".assess {")));
+  assert.ok(/overflow-x: hidden/.test(rule(".side {")) && /overflow-wrap: anywhere/.test(rule(".side .panel")));
+  assert.ok(!/(^|\n)\.ctl[ {-]/.test(css), "the pill class no longer collides with the 3D control bar");
+});
