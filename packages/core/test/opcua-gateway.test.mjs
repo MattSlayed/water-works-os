@@ -100,16 +100,18 @@ test("backoff doubles on failure and resets on success", async () => {
   assert.equal(gw.status().state, "reading");
   fail(true);
   const gaps = [];
+  let at = T0;
   for (let i = 0; i < 5; i++) {
-    tick(POLL); await gw.poll();
+    const due = Date.parse(gw.status().nextTryAt); // each attempt waits for the window to end
+    tick(due - at); at = due; await gw.poll();
     const s = gw.status();
     assert.equal(s.state, "backing off");
-    gaps.push(Date.parse(s.nextTryAt) - Date.parse(new Date(T0 + (i + 1) * POLL).toISOString()));
+    gaps.push(Date.parse(s.nextTryAt) - at);
   }
   assert.deepEqual(gaps, [1, 2, 4, 5, 5].map((n) => n * POLL));
-  fail(false); tick(POLL); await gw.poll();
+  fail(false); const due = Date.parse(gw.status().nextTryAt); tick(due - at); await gw.poll();
   assert.equal(gw.status().state, "reading");
-  assert.equal(Date.parse(gw.status().nextTryAt) - (T0 + 6 * POLL), POLL);
+  assert.equal(Date.parse(gw.status().nextTryAt) - due, POLL);
   await gw.stop();
 });
 
@@ -168,4 +170,19 @@ test("lab mode says so in the state word", async () => {
   await gw.poll();
   assert.equal(gw.status().state, "lab: unencrypted");
   await gw.stop();
+});
+
+test("backoff is enforced: polls inside the window make no attempt, then it retries", async () => {
+  const { gw, tick, failConnect, connects } = rig();
+  failConnect(true);
+  await gw.poll(); await gw.poll();
+  assert.equal(connects(), 1);
+  tick(POLL / 2); await gw.poll();
+  assert.equal(connects(), 1, "still inside the window");
+  tick(POLL / 2); await gw.poll();
+  assert.equal(connects(), 2, "window over");
+  failConnect(false); tick(POLL * 2); await gw.poll();
+  assert.equal(gw.status().state, "reading");
+  await gw.poll(); // a success is not a failure: the next poll right after is not skipped
+  assert.equal(gw.samples("S1").length, 2);
 });

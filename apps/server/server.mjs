@@ -1331,14 +1331,12 @@ if (process.argv[1] && path.resolve(process.argv[1]).toLowerCase() === SELF.toLo
   const server = createServer(sys, { kgTools: await kgToolsFor(sys, process.env, { writeThrough: true }), iap, mcpAuth, mcpResource: process.env.WWOS_MCP_RESOURCE || null });
   // a resumed shift has had its start-of-shift runs
   if (!state) for (const a of ["Shift Handover", "Process Watch", "Asset Watch", "Permit Guard", "Shift Cover", "Drop Pack", "Project Watch", "Procedure Steward"]) sys.runtime.run(a, { actingUser: SYSTEM_USER, trigger: { kind: "startup" } });
-  server.on("close", () => opcua?.stop());
+  server.on("close", () => opcua?.stop().catch(() => {}));
   setInterval(() => server.tick(1), 2000).unref();
-  if (stateFile) {
-    const save = () => { try { saveState(stateFile, sys); } catch (e) { console.error(`state not saved: ${e.message}`); } };
-    setInterval(save, 30000).unref();
-    // Cloud Run sends SIGTERM 10 s before it stops an instance
-    for (const sig of ["SIGTERM", "SIGINT"]) process.once(sig, () => { save(); process.exit(0); });
-  }
+  const save = () => { if (stateFile) try { saveState(stateFile, sys); } catch (e) { console.error(`state not saved: ${e.message}`); } };
+  if (stateFile) setInterval(save, 30000).unref();
+  // Cloud Run sends SIGTERM 10 s before it stops an instance: save, close the OPC UA session (at most 3 s), then exit
+  if (stateFile || opcua) for (const sig of ["SIGTERM", "SIGINT"]) process.once(sig, () => { save(); Promise.race([opcua?.stop().catch(() => {}), new Promise((r) => setTimeout(r, 3000))]).finally(() => process.exit(0)); });
   server.listen(port, process.env.WWOS_HOST || "127.0.0.1", () => console.log(`Water Works OS on http://localhost:${port}  (plant clock ${sys.tel.now()}, Claude ${llmEnabled() ? "on" : "off: deterministic agents"}, state ${stateFile ? (state ? `resumed from ${state.savedAt}` : "new") : "not kept"})`));
   }
 }

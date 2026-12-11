@@ -24,7 +24,8 @@ async function boot({ opcua = true } = {}) {
   const { rows, rejected } = parseNodeMap(fs.readFileSync(MAP, "utf8"), sys.ont);
   assert.deepEqual(rejected, []);
   let failing = false;
-  const fake = createFakeSession({ nodes: new Map(rows.map((r) => [r.nodeId, () => ({ value: 7 })])), fail: () => failing, clock: sys.tel.now });
+  const vals = new Map(); // sensorId -> what the fake PLC reports (7 unless set)
+  const fake = createFakeSession({ nodes: new Map(rows.map((r) => [r.nodeId, () => ({ value: vals.get(r.sensorId) ?? 7 })])), fail: () => failing, clock: sys.tel.now });
   const gw = createOpcuaGateway({ connect: async () => fake, rows, audit: sys.audit, endpoint: "opc.tcp://plc.local:4840", now: sys.tel.now, pollMs: POLL });
   if (opcua) { attachOpcua(sys.tel, gw); sys.opcua = gw; }
   const srv = createServer(sys);
@@ -34,7 +35,7 @@ async function boot({ opcua = true } = {}) {
     const res = await fetch(`http://127.0.0.1:${srv.address().port}${path}`, { headers: { "x-acting-user": as } });
     return { status: res.status, json: await res.json() };
   };
-  return { sys, gw, rows, get, fail: (f) => { failing = f; } };
+  return { sys, gw, rows, get, vals, fail: (f) => { failing = f; } };
 }
 
 test("mapped sensors read from OPC UA with source and sync time", async () => {
@@ -76,6 +77,12 @@ test("the overview, health and time to limit run unchanged", async () => {
   assert.deepEqual(Object.keys(m.json.health), Object.keys(m0.json.health));
 });
 
+test("a mapped sensor with no reading gives the overview null, not 0", async () => {
+  const { get } = await boot();
+  const energy = (await get("/api/overview")).json.kpis.find((k) => k.id === "energy");
+  assert.equal(energy.value, null, "motor current not read yet: no figure rather than 0");
+});
+
 test("stale sensor reads as no data in the overview and raises no alert", async () => {
   const { sys, gw, fail, get } = await boot();
   const asset = sys.ont.list("Asset").find((x) => x.positionTag === "HLP-B").id;
@@ -85,7 +92,6 @@ test("stale sensor reads as no data in the overview and raises no alert", async 
   sys.tel.tick(4); // past 3 intervals of 1 minute
   await gw.poll();
   assert.equal(sys.tel.latest(VIB), null);
-  const alerts = sys.ont.list("Alert").length;
   sys.runtime.run("Process Watch", { actingUser: { id: "SYSTEM", kind: "person", clearance: "manager", role: "system" }, trigger: { kind: "startup" } });
   assert.ok(!sys.ont.list("Alert").some((a) => JSON.stringify(a).includes(VIB) && a.at >= sys.tel.now()), "no alert from a stale value");
   assert.equal((await get("/api/overview")).status, 200);
@@ -93,7 +99,7 @@ test("stale sensor reads as no data in the overview and raises no alert", async 
   const s = m.sensors.find((x) => x.id === VIB);
   assert.equal(s.value, undefined, "no value rather than 0");
   assert.equal(s.source, undefined);
-  assert.ok(sys.ont.list("Alert").length >= alerts);
+  assert.equal(sys.tel.history(VIB, 5).length, 0);
   assert.equal((await get("/api/console")).json.opcua.stale, 6);
 });
 
@@ -146,4 +152,29 @@ test("the lab fake drives mapped sensors from the synthetic values, and stops cl
     assert.equal(sys.opcua.status().state, "lab: unencrypted");
   } finally { await opcua.stop(); }
   await opcua.stop(); // twice is fine
+});
+
+test("alerts come from the OPC UA value only: a breakthrough run raises one, the same run gone stale raises none", async () => {
+  const SYSTEM = { id: "SYSTEM", kind: "person", clearance: "manager", role: "system" };
+  const run = async (stale) => {
+    const { sys, gw, vals, fail } = await boot();
+    const filter = sys.ont.list("Asset").find((a) => a.positionTag === "F03").id;
+    for (let i = 0; i < 8; i++) { vals.set("SEN-F03-turb", 0.2 + i * 0.3); vals.set("SEN-F03-headloss", 1.5 + i * 0.2); await gw.poll(); sys.tel.tick(1); }
+    if (stale) { fail(true); sys.tel.tick(4); await gw.poll(); }
+    const before = sys.ont.list("Alert", (a) => a.assetId === filter).length;
+    sys.runtime.run("Process Watch", { actingUser: SYSTEM, trigger: { kind: "schedule" } });
+    return sys.ont.list("Alert", (a) => a.assetId === filter).length - before;
+  };
+  assert.equal(await run(false), 1, "control: the fresh run does raise an alert");
+  assert.equal(await run(true), 0, "stale: no alert");
+});
+
+test("auto mode reads the store, not the Historian, for a mapped sensor", async () => {
+  const { sys, gw } = await boot();
+  await gw.poll();
+  const historian = { callTool: async () => { throw new Error("the Historian must not be asked"); } };
+  const h = await readHistory({ tel: sys.tel, ont: sys.ont, historian }, VIB, "4h");
+  assert.equal(h.source, "opcua");
+  assert.equal(h.fallback, undefined);
+  assert.deepEqual(h.values, [7]);
 });

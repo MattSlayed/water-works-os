@@ -5,7 +5,8 @@ export function attachOpcua(tel, gateway) {
   const live = (id) => gateway.sourceOf(id) === "opcua";
   return Object.assign(tel, {
     latest: (id) => (live(id) ? gateway.latest(id) : was.latest(id)),
-    history: (id, n = 60) => (live(id) ? (n > 0 ? gateway.samples(id).slice(-n) : []).map((s) => s.v) : was.history(id, n)),
+    // history feeds the agents' alarms: a stale or unread sensor gives none, so an old value raises nothing
+    history: (id, n = 60) => (live(id) ? (n > 0 && gateway.latest(id) ? gateway.samples(id).slice(-n) : []).map((s) => s.v) : was.history(id, n)),
     series: (id, from, to) => (live(id) ? gateway.samples(id).filter((s) => s.t >= Date.parse(from) && s.t <= Date.parse(to)).map((s) => ({ t: new Date(s.t).toISOString(), v: s.v })) : was.series(id, from, to)),
     sourceOf: (id) => (live(id) ? "opcua" : null)
   });

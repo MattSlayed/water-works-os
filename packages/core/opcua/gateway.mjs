@@ -24,7 +24,7 @@ export function createOpcuaGateway({ connect, rows, audit, endpoint, lab = false
   const isStale = (d) => ms() - d.received > staleAfter * pollMs;
 
   async function cycle() {
-    if (stopped) return;
+    if (stopped || (failures > 0 && ms() < nextTry)) return; // backing off: the schedule fires, the gateway waits
     if (!session) {
       try { session = readOnlySession(await connect()); log("opcua_connect", "done", { mapped: rows.length }); }
       catch { log("opcua_connect", "failed", { mapped: rows.length }); return fail(); } // the error text is dropped: it may carry secrets
