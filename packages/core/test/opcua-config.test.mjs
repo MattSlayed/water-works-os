@@ -4,9 +4,9 @@ import assert from "node:assert/strict";
 import { createOntology } from "../ontology.mjs";
 import { opcuaConfig, parseNodeMap } from "../opcua/config.mjs";
 
-const files = { "/c.pem": "CERT", "/k.pem": "KEY", "/p.txt": "s3cret!\n" };
+const files = { "/c.pem": "CERT", "/k.pem": "KEY", "/p.txt": "s3cret!\n", "/s.der": "SRVCERT" };
 const readFile = (p) => { if (!(p in files)) throw new Error(`ENOENT ${p}`); return files[p]; };
-const base = { WWOS_OPCUA_ENDPOINT: "opc.tcp://plc.local:4840", WWOS_OPCUA_CERT_FILE: "/c.pem", WWOS_OPCUA_KEY_FILE: "/k.pem" };
+const base = { WWOS_OPCUA_ENDPOINT: "opc.tcp://plc.local:4840", WWOS_OPCUA_CERT_FILE: "/c.pem", WWOS_OPCUA_KEY_FILE: "/k.pem", WWOS_OPCUA_SERVER_CERT_FILE: "/s.der" };
 const cfg = (extra = {}) => opcuaConfig({ ...base, ...extra }, readFile);
 
 test("unset endpoint means no connector", () => assert.equal(opcuaConfig({}), null));
@@ -46,7 +46,7 @@ test("endpoint refuses credentials, junk and a missing host, without echoing it"
 
 test("empty certificate, key or password files are refused", () => {
   files["/empty"] = "";
-  for (const v of ["WWOS_OPCUA_CERT_FILE", "WWOS_OPCUA_KEY_FILE"]) assert.throws(() => cfg({ [v]: "/empty" }), new RegExp(v));
+  for (const v of ["WWOS_OPCUA_CERT_FILE", "WWOS_OPCUA_KEY_FILE", "WWOS_OPCUA_SERVER_CERT_FILE"]) assert.throws(() => cfg({ [v]: "/empty" }), new RegExp(v));
   files["/nl"] = "\n";
   for (const f of ["/empty", "/nl"]) assert.throws(() => cfg({ WWOS_OPCUA_USER: "svc", WWOS_OPCUA_PASSWORD_FILE: f }), /WWOS_OPCUA_PASSWORD_FILE/);
 });
@@ -56,7 +56,7 @@ test("secrets never print: JSON, inspect, String and Object.keys carry none", ()
   assert.equal(c.password, "s3cret!"); // still readable by the connector
   const shown = [JSON.stringify(c), inspect(c, { showHidden: true, depth: 5 }), String(c), Object.keys(c).join(","), JSON.stringify({ c })];
   for (const t of shown) for (const secret of ["s3cret!", "CERT", "KEY"]) assert.ok(!t.includes(secret), `${secret} leaked`);
-  assert.ok(!Object.keys(c).some((k) => ["password", "privateKey", "certificate"].includes(k)));
+  assert.ok(!Object.keys(c).some((k) => ["password", "privateKey", "certificate", "serverCertificate"].includes(k)));
 });
 
 test("lab enabled is not the same as unencrypted", () => {
@@ -73,6 +73,15 @@ test("only opc.tcp endpoints", () => {
 test("a secure mode needs its certificate and key", () => {
   assert.throws(() => opcuaConfig({ WWOS_OPCUA_ENDPOINT: base.WWOS_OPCUA_ENDPOINT }, readFile), /WWOS_OPCUA_CERT_FILE/);
   assert.throws(() => cfg({ WWOS_OPCUA_KEY_FILE: "/missing" }), /WWOS_OPCUA_KEY_FILE/);
+});
+
+test("a secure mode outside the lab needs the pinned server certificate; a lab may go without", () => {
+  assert.deepEqual(cfg().serverCertificate, Buffer.from("SRVCERT"));
+  for (const mode of ["SignAndEncrypt", "Sign"]) {
+    assert.throws(() => cfg({ WWOS_OPCUA_SECURITY_MODE: mode, WWOS_OPCUA_SERVER_CERT_FILE: "" }), /WWOS_OPCUA_SERVER_CERT_FILE: a file path is required/);
+    assert.equal(cfg({ WWOS_OPCUA_SECURITY_MODE: mode, WWOS_OPCUA_SERVER_CERT_FILE: "", WWOS_OPCUA_LAB: "1" }).serverCertificate, undefined);
+  }
+  assert.throws(() => cfg({ WWOS_OPCUA_SERVER_CERT_FILE: "/missing" }), /WWOS_OPCUA_SERVER_CERT_FILE: file could not be read/);
 });
 
 test("secrets come from files and never appear in errors", () => {

@@ -2,9 +2,12 @@
 // node-opcua-client and node-opcua-common are optionalDependencies, so they are imported lazily and a missing install fails with one clear message.
 // Security settings come from cfg only; the one extra option is a certificate manager, which decides which server certificates are trusted.
 // The client key and certificate go to the library from memory (certificateKeyPairProvider): nothing is written to disk.
+// Without a manager from the caller, an in-memory trust store trusts only the pinned server certificate (cfg.serverCertificate);
+// a lab with no pin accepts any server. The library's own default store would accept any server, so it is never left to choose.
 
 const PEM = /^-----BEGIN [A-Z ]+-----/;
 const AUTO_ACCEPT = new Set(["true", "1", "yes", "on"]);
+const OWN = new Set(["no user and not lab mode", "no pinned server certificate and not lab mode"]); // fixed texts, safe to pass on
 
 export async function connectNodeOpcua(cfg, { clientCertificateManager } = {}) {
   // the library would trust any server certificate with this set: only a lab may run like that
@@ -19,19 +22,28 @@ export async function connectNodeOpcua(cfg, { clientCertificateManager } = {}) {
   let client, session;
   try {
     const none = cfg.securityMode === "None";
-    let provider;
+    const der = (buf) => (PEM.test(buf.toString("latin1")) ? crypto_utils.convertPEMtoDER(buf.toString("latin1")) : Buffer.from(buf));
+    let provider, trust = clientCertificateManager;
     if (!none) {
-      const cert = cfg.certificate.toString("latin1"), key = cfg.privateKey.toString("utf8");
+      // config refuses this too; checked here before any key is touched
+      if (!trust && !cfg.serverCertificate && !cfg.lab) throw new Error("no pinned server certificate and not lab mode");
+      const key = cfg.privateKey.toString("utf8");
       // shortcut: PEM keys only (certificates may be PEM or DER); upgrade if a site hands over DER keys
       if (!PEM.test(key)) throw new Error("key is not PEM");
-      provider = new common.InMemoryCertificateKeyPairProvider(
-        [PEM.test(cert) ? crypto_utils.convertPEMtoDER(cert) : Buffer.from(cfg.certificate)], crypto_utils.makePrivateKeyFromPem(key));
+      provider = new common.InMemoryCertificateKeyPairProvider([der(cfg.certificate)], crypto_utils.makePrivateKeyFromPem(key));
+      if (!trust) {
+        trust = new common.InMemoryCertificateStore({ autoAcceptUnknown: !cfg.serverCertificate });
+        // shortcut: one certificate, matched by thumbprint against the one the server sends; upgrade if a site serves a chain
+        if (cfg.serverCertificate) await trust.trustCertificate(der(cfg.serverCertificate));
+      }
     }
     client = OPCUAClient.create({
       securityMode: MessageSecurityMode[cfg.securityMode],
       securityPolicy: none ? SecurityPolicy.None : SecurityPolicy[cfg.securityPolicy],
       ...(provider && { certificateKeyPairProvider: provider }),
-      ...(clientCertificateManager && { clientCertificateManager }),
+      ...(trust && { clientCertificateManager: trust }),
+      // the session outlives a poll gap and the stale window, so a server never drops it between reads
+      requestedSessionTimeout: Math.max(300000, cfg.pollMs * ((cfg.staleAfter ?? 3) + 1) || 0),
       endpointMustExist: true,
       connectionStrategy: { maxRetry: 0 } // retries are the gateway's job
     });
@@ -43,7 +55,7 @@ export async function connectNodeOpcua(cfg, { clientCertificateManager } = {}) {
   } catch (err) {
     await client?.disconnect().catch(() => {});
     // library errors can quote paths, endpoints or key material; callers get a fixed message
-    throw new Error(err?.message === "no user and not lab mode" ? err.message : "OPC UA connect failed");
+    throw new Error(OWN.has(err?.message) ? err.message : "OPC UA connect failed");
   }
 
   return {

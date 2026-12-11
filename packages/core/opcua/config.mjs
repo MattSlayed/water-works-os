@@ -31,6 +31,8 @@ export function opcuaConfig(env, readFile = fs.readFileSync) {
   const secure = securityMode !== "None";
   const certificate = load("WWOS_OPCUA_CERT_FILE", secure);
   const privateKey = load("WWOS_OPCUA_KEY_FILE", secure);
+  // the one server certificate the connector trusts; only a lab may go without it (and then accepts any server)
+  const serverCertificate = load("WWOS_OPCUA_SERVER_CERT_FILE", secure && !lab);
   const user = env.WWOS_OPCUA_USER || undefined;
   const password = load("WWOS_OPCUA_PASSWORD_FILE", !!user)?.toString("utf8").replace(/\r?\n$/, "");
   if (password === "") refuse("WWOS_OPCUA_PASSWORD_FILE", "file is empty");
@@ -45,7 +47,7 @@ export function opcuaConfig(env, readFile = fs.readFileSync) {
   // secrets are non-enumerable, and the config prints without them under JSON and util.inspect
   const hidden = (value) => ({ value, enumerable: false });
   return Object.defineProperties(cfg, {
-    certificate: hidden(certificate), privateKey: hidden(privateKey), password: hidden(password),
+    certificate: hidden(certificate), privateKey: hidden(privateKey), password: hidden(password), serverCertificate: hidden(serverCertificate),
     toJSON: hidden(() => ({ ...cfg })),
     [inspect.custom]: hidden(() => ({ ...cfg })),
   });
