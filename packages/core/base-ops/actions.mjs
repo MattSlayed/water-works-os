@@ -5,6 +5,7 @@ import { rank } from "../ontology.mjs";
 import { neededLevel } from "../roles.mjs";
 import { pointIso, verifiedIso, sourceOrSilence } from "./functions.mjs";
 import { PRIVATE } from "../kg/privacy.mjs";
+import { taughtStale } from "../procedures.mjs";
 import { nextId, create, setProps, actorId, cancelJobs, PATCHABLE, PERMIT_KINDS, noticeLevel, unwait, supervisorsFor, resolveLeftOpen, permitClosedBySystem, permitLeftOpen, competent, addReason, reconcileGrants, regate, boardAbout, mayHear } from "./write.mjs";
 
 export const BASE_ACTIONS = {
@@ -68,13 +69,13 @@ export const BASE_ACTIONS = {
     const old = p.supersede === true && p.aboutId ? ont.view({ id: actorId(ctx), clearance: ctx.actor.clearance }).list("Draft", (x) => x.kind === p.kind && x.aboutId === p.aboutId && x.state === "draft") : [];
     // source or silence: a permit draft keeps only the lines whose every cite opens for the drafter; the rest are kept apart, unread
     let body = p.body, data = p.data || null;
-    const permit = String(p.kind).trim().toLowerCase() === "permit";
+    const k = String(p.kind).trim().toLowerCase(), permit = k === "permit" || /\b(ptw|permit)\b|permit[-_ ]?to[-_ ]?work/.test(k) || PERMIT_KINDS.includes(k); // every permit-like kind meets the gate
     if (permit) {
       const seen = ont.view({ id: actorId(ctx), clearance: ctx.actor.clearance });
       // a source opens when its record is visible, is no person, chat or message, and its #fragment (a chunk, a procedure step, a board card) exists
       const opens = (c) => {
         const [id, part] = c.split(/[@#]/), o = seen.get(id);
-        if (!o || (o.type === "Procedure" && !["released", "verified"].includes(o.state)) || PRIVATE.has(o.type) || o.type === "Message" || o.type === "Channel" || o.status === "deleted") return false;
+        if (!o || (o.type === "Procedure" && (!["released", "verified"].includes(o.state) || (o.state === "verified" && o.source === "teach-it-once" && taughtStale(o, seen.list("Procedure"))))) || PRIVATE.has(o.type) || o.type === "Message" || o.type === "Channel" || o.status === "deleted") return false;
         if (part === undefined) return true;
         if (seen.get(c)) return true;
         const want = part.toLowerCase();
@@ -227,6 +228,8 @@ export const BASE_ACTIONS = {
     if (person?.type !== "Person") throw new Error("person not found");
     if (by === person.id) throw new Error("an assessor does not sign their own competence");
     if (!VERIFIERS.includes(assessor?.role)) throw new Error("confirming a competence needs a shift supervisor, the safety officer, an engineer or the works manager");
+    // the governance competences gate model release and procedure authoring, so a supervisor cannot mint them
+    if (/^(c-author|c-model|reg3630:)/.test(String(p.competency)) && assessor.role !== "works_manager") throw new Error(`a works manager confirms a ${String(p.competency).split(":")[0]} competence`);
     if (typeof p.competency !== "string" || p.competency.length < 1 || p.competency.length > 80) throw new Error("competency is 1 to 80 characters");
     if (!Number.isInteger(p.level) || p.level < 1 || p.level > 5) throw new Error("level is a whole number from 1 to 5");
     if (!isDay(p.validTo) || p.validTo <= today) throw new Error("the expiry date must be after today");

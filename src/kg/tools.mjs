@@ -351,7 +351,7 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
         const [pid, sid] = String(chunkId).split("#"), p = sees(view, pid) ? view.get(pid) : null, st = p?.type === "Procedure" && (p.steps || []).find((x) => x.id === sid);
         const b = c?.type === "BoardComment" ? (sees(view, c.boardId) ? view.get(c.boardId) : null) : p?.type === "Board" ? p : null, bp = b && passagesOf(view, b).find((x) => x.cite === chunkId);
         if (bp) return { found: true, id: bp.id, boardId: bp.boardId, heading: bp.heading, text: bp.text, archived: bp.archived, cite: bp.cite };
-        return st ? { found: true, id: p.id, documentId: p.documentId, step: st.step, text: st.text, ...stepFields(st), cite: chunkId } : { found: false };
+        return st ? { found: true, id: p.id, documentId: p.documentId, step: st.step, text: p.state === "candidate" ? `[unverified candidate taught on site, not a procedure to follow] ${st.text}` : st.text, ...stepFields(st), cite: chunkId } : { found: false };
       }
     },
     {

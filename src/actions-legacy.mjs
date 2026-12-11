@@ -44,7 +44,9 @@ const mergeable = (n) => n?.type === "KnowledgeNote" && n.status === "candidate"
 const mergeNotes = (ont, into, froms, at) => {
   const level = [into, ...froms].map((n) => n.minClearance ?? null).reduce((a, c) => (rank(c) > rank(a) ? c : a), null);
   const undos = [setProps(ont, into.id, { contributorIds: [...new Set([into, ...froms].flatMap(creditOf))], minClearance: level, mergedFrom: [...(into.mergedFrom || []), ...froms.map((n) => n.id)],
-    premerge: into.premerge || { contributorIds: into.contributorIds ?? null, minClearance: into.minClearance ?? null } })];
+    // consent of every credited contributor is needed to leave the site: one who did not give "beyond" takes it from the merged note
+    ...(into.consent?.scope === "beyond" && froms.some((n) => n.consent?.scope !== "beyond") ? { consent: { scope: "site", at } } : {}),
+    premerge: into.premerge || { contributorIds: into.contributorIds ?? null, minClearance: into.minClearance ?? null, consent: into.consent ?? null } })];
   for (const n of froms) { undos.push(setProps(ont, n.id, { state: "merged", mergedInto: into.id, mergedAt: at })); ont.link(n.id, "MERGED_INTO", into.id); }
   return () => { undos.forEach((u) => u()); froms.forEach((n) => ont.unlink(n.id, "MERGED_INTO", into.id)); };
 };

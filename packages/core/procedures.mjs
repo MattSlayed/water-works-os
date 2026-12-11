@@ -19,7 +19,7 @@ export const taughtOn = (procedures, assetId) => (assetId && procedures.filter((
 // Safety is the union (controller ruling): the taught steps carry no hazard, reading or part scope of their own, so the
 // class procedure's steps that have one ride along after them, written into the procedure when it is verified (an execution
 // and its reading gates read the stored procedure, so the lookup and every other reader see one record), numbered on, each keeping its own id and its class step number.
-export const carriedSteps = (taught, cls) => (cls?.steps || []).filter((s) => (s.hazard || s.requires?.reading || s.partNames?.length) && !(taught.steps || []).some((t) => t.text === s.text));
+export const carriedSteps = (taught, cls) => (cls?.steps || []).filter((s) => (s.hazard || s.requires?.reading || s.partNames?.length));
 // the class steps with a hazard or a reading that no taught step covers, for the verifier to see
 export const uncoveredSteps = (taught, cls) => carriedSteps(taught, cls).filter((s) => s.hazard || s.requires?.reading).map((s) => ({ id: s.id, step: s.step, text: s.text, hazard: s.hazard || null, reading: s.requires?.reading || null }));
 export const withClassSafety = (taught, cls) => {
