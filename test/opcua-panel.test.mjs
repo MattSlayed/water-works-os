@@ -26,7 +26,8 @@ const text = (h) => h.replace(/<\/li>/g, "\n").replace(/<[^>]+>/g, "");
 test("the panel is inside the console view", () => {
   const i = js.indexOf("  async console()");
   const view = js.slice(i, js.indexOf("\n  async ", i + 10));
-  assert.ok(view.includes("opcuaPanelHtml(c.opcua)"));
+  assert.ok(view.indexOf("opcuaPanelHtml(c.opcua)") > view.indexOf("view.innerHTML ="), "rendered inside the console view's markup");
+  assert.ok(view.indexOf("opcuaPanelHtml(c.opcua)") < view.indexOf("bindMap(view)"));
   assert.ok(js.slice(js.indexOf("const opcuaPanelHtml"), i).includes('aria-label="Plant data link"'));
 });
 
@@ -53,6 +54,13 @@ test("configured: pinned lines, state as a word, warnings only when there is som
   t = text(render({ ...o, state: "backing off", lastReadAt: "2026-12-11T08:00:00.000Z", stale: 2, bad: 1, nextTryAt: "2026-12-11T08:01:00.000Z" }));
   for (const s of ["backing off", "Last read: 2026-12-11T08:00:00.000Z", "Stale: 2", "Bad quality: 1", "Next try: 2026-12-11T08:01:00.000Z"]) assert.ok(t.includes(s), s);
   assert.ok(text(render({ ...o, state: "lab: unencrypted" })).includes("lab: unencrypted"));
+});
+
+test("backing off does not hide the unencrypted warning", () => {
+  const o = { state: "backing off", lab: true, endpoint: "plc.local:4840", lastReadAt: null, mapped: 1, unmapped: 0, stale: 0, bad: 0, nextTryAt: "t" };
+  const t = text(render(o));
+  assert.ok(t.includes("backing off") && t.includes("lab: unencrypted"));
+  assert.ok(!text(render({ ...o, lab: false })).includes("lab: unencrypted"));
 });
 
 test("every server string is escaped", () => {

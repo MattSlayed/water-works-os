@@ -172,6 +172,16 @@ test("lab mode says so in the state word", async () => {
   await gw.stop();
 });
 
+test("lab stays flagged while backing off", async () => {
+  const { gw, failConnect } = rig({ opts: { lab: true } });
+  failConnect(true);
+  await gw.poll();
+  const st = gw.status();
+  assert.equal(st.state, "backing off");
+  assert.equal(st.lab, true);
+  await gw.stop();
+});
+
 test("backoff is enforced: polls inside the window make no attempt, then it retries", async () => {
   const { gw, tick, failConnect, connects } = rig();
   failConnect(true);

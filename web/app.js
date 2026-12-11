@@ -50,7 +50,7 @@ const pill = (text, cls = text) => `<span class="pill ${esc(String(cls).toLowerC
 const opcuaPanelHtml = (o) => {
   const warn = (t) => `<li style="color:var(--amber)">${esc(t)}</li>`;
   const body = !o ? `<p class="empty">No OPC UA server configured.</p>` : `<ul class="list">
-    <li>Link: <b>${esc(o.state)}</b>${o.state === "lab: unencrypted" ? ` <span class="meta">unencrypted lab link, not for production</span>` : ""} <span class="meta">${esc(o.endpoint)}</span></li>
+    <li>Link: <b>${esc(o.state)}</b>${o.lab || o.state === "lab: unencrypted" ? ` <b style="color:var(--amber)">lab: unencrypted</b> <span class="meta">not for production</span>` : ""} <span class="meta">${esc(o.endpoint)}</span></li>
     <li>Last read: ${esc(o.lastReadAt || "never")}</li>
     <li>Sensors mapped: ${esc(o.mapped)} · not mapped: ${esc(o.unmapped)}</li>
     ${o.state === "backing off" ? `<li>Next try: ${esc(o.nextTryAt || "soon")}</li>` : ""}
@@ -1173,7 +1173,7 @@ const views = {
           ${finds.map((f) => `<p class="meta">Finding ${esc(f.id)}: ${esc(f.text)}</p>`).join("")}
           <form id="tagf" style="margin-top:10px"><label class="field">Tag this part<textarea id="tnote" rows="2" required></textarea></label><label class="field">Reading${p.band ? ` (${esc(p.band.unit)})` : ""}<input id="tread" inputmode="decimal"></label><button class="btn primary">Save tag</button></form>`;
       },
-      tel: () => profileHtml(m.runProfile, a.state, esc) + (m.sensors.map((s) => `<div style="margin-bottom:10px"><div class="row"><span>${esc(s.name)}</span><span class="val" data-val="${esc(s.id)}" style="color:${isAlarm(s) ? "var(--red)" : "inherit"}">${num(s.value)} ${esc(s.unit)}</span></div>${m.sensors.some((x) => x.source === "opcua") ? `<div class="meta">${s.source === "opcua" ? "live OPC UA" : "synthetic"}</div>` : ""}<div data-spark="${esc(s.id)}"></div></div>`).join("") || `<p class="empty">No sensors.</p>`),
+      tel: () => profileHtml(m.runProfile, a.state, esc) + (m.sensors.map((s) => `<div style="margin-bottom:10px"><div class="row"><span>${esc(s.name)}</span><span class="val" data-val="${esc(s.id)}" style="color:${isAlarm(s) ? "var(--red)" : "inherit"}">${num(s.value)} ${esc(s.unit)}</span></div>${m.sensors.some((x) => x.source === "opcua") ? `<div class="meta">${s.source === "opcua" ? (s.value == null ? "live OPC UA (no current reading)" : "live OPC UA") : "synthetic"}</div>` : ""}<div data-spark="${esc(s.id)}"></div></div>`).join("") || `<p class="empty">No sensors.</p>`),
       brief: () => workHtml(m.workOrders, m.nextDue, esc) + (briefD ? `<p class="meta">Before ${link(specsD.workOrderId)}</p>${briefHtml(briefD.full)}` : `<p class="empty">No open job on this asset to brief on.</p>`),
       specs: () => placeHtml(m.place, esc) + specsHtml(specsD),
       proc: () => `<ol style="padding-left:18px;margin:0">${m.procedure.map((s) => `<li style="margin-bottom:6px">${esc(s.text)} ${s.intrusive ? pill("permit + isolation", "medium") : ""}</li>`).join("")}</ol>${teachHtml(a.positionTag, esc)}`

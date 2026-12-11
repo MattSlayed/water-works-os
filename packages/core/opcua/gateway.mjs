@@ -72,7 +72,7 @@ export function createOpcuaGateway({ connect, rows, audit, endpoint, lab = false
       const mapped = new Set(ids);
       return {
         state: failures > 0 ? "backing off" : lab ? "lab: unencrypted" : "reading",
-        endpoint: ref, lastReadAt, mapped: ids.length,
+        lab: !!lab, endpoint: ref, lastReadAt, mapped: ids.length,
         unmapped: visible ? [...visible].filter((id) => !mapped.has(id) && !rows.some((r) => r.sensorId === id)).length : 0,
         stale: ids.filter((id) => data.has(id) && isStale(data.get(id))).length,
         bad: ids.filter((id) => bad.has(id)).length,

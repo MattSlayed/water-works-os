@@ -294,7 +294,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
     req.on("end", () => { const data = Buffer.concat(chunks).toString("utf8"); try { resolve(data ? JSON.parse(data) : {}); } catch { reject(new HttpError(400, "malformed JSON")); } });
     req.on("error", reject);
   });
-  const latest = (s) => ({ id: s.id, name: s.name, unit: s.unit, ...(tel.latest(s.id) || {}), alarmHi: s.alarmHi ?? null, alarmLo: s.alarmLo ?? null });
+  const latest = (s) => ({ id: s.id, name: s.name, unit: s.unit, ...(tel.latest(s.id) || {}), ...(tel.sourceOf?.(s.id) ? { source: tel.sourceOf(s.id) } : {}), alarmHi: s.alarmHi ?? null, alarmLo: s.alarmLo ?? null });
   // what the viewer sees about one asset: sensors, active alerts and work orders, and the health they give
   const factsOf = (view, a) => {
     const sensors = tel.sensorsFor(a.id).filter((s) => view.get(s.id)).map(latest);

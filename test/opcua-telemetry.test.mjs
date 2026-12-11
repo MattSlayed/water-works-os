@@ -98,7 +98,7 @@ test("stale sensor reads as no data in the overview and raises no alert", async 
   const m = (await get(`/api/assets/${asset}/model`)).json;
   const s = m.sensors.find((x) => x.id === VIB);
   assert.equal(s.value, undefined, "no value rather than 0");
-  assert.equal(s.source, undefined);
+  assert.equal(s.source, "opcua", "still a mapped sensor: labelled OPC UA, not synthetic");
   assert.equal(sys.tel.history(VIB, 5).length, 0);
   assert.equal((await get("/api/console")).json.opcua.stale, 6);
 });
@@ -150,6 +150,7 @@ test("the lab fake drives mapped sensors from the synthetic values, and stops cl
     assert.equal(r.source, "opcua");
     assert.equal(r.value, synthetic);
     assert.equal(sys.opcua.status().state, "lab: unencrypted");
+    assert.equal(sys.opcua.status().lab, true);
   } finally { await opcua.stop(); }
   await opcua.stop(); // twice is fine
 });
