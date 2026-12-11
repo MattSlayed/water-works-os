@@ -51,7 +51,7 @@ export { proofsOf, competenceCheck, competenceCounts, qualifies, grantable, veri
 export { jobCompetence } from "@novatek/pack-water/competence.mjs";
 
 // OKF v0.2 §5 freshness fields, the released procedure for an asset template and what a step needs (packages/core/procedures.mjs).
-export { currentProcedure, taughtOn, procedureOnAsset, uncoveredSteps, withClassSafety, stepRequires, staleAfter, isStale, reviewEvent, releasedOkf } from "@novatek/core/procedures.mjs";
+export { currentProcedure, taughtOn, procedureOnAsset, uncoveredSteps, withClassSafety, taughtStale, stepRequires, staleAfter, isStale, reviewEvent, releasedOkf } from "@novatek/core/procedures.mjs";
 // The procedure a work order follows: a survey or inspection round takes only its running checks, the steps that need no
 // permit or isolation, so a vibration survey never runs the strip-down (fix wave 1, T4); null when none fits.
 const SURVEY = /\b(survey|inspection round|condition monitoring)\b/i;

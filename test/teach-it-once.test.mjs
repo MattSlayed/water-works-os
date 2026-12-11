@@ -253,15 +253,19 @@ test("a job on an asset with a verified taught procedure keeps the class hazards
     for (const s of cls.steps.filter((x) => x.hazard || x.requires?.reading)) assert.ok(merged.steps.some((m) => m.text === s.text && m.hazard === s.hazard && JSON.stringify(m.requires) === JSON.stringify(s.requires) && m.partNames.join() === s.partNames.join()), `class step ${s.step} carried`);
     assert.deepEqual(merged.steps.map((s) => s.step), merged.steps.map((_, i) => i + 1));
     // the job's own execution holds the reading gate: a reading step is in it, and cannot be signed without the reading
-    const wo = sys.ont.get("WO-26043"), who = wo.assigneeId;
+    const wo = sys.ont.list("WorkOrder", (w) => w.title === "HLP-B: 6-monthly inspection and overhaul")[0], who = "P-028";
+    const permit = act(sys, "open_permit", { assetId: HLPB, kind: "general", holderId: who }, "P-009").decision.objects[0];
+    act(sys, "record_isolation", { permitId: permit, point: "MCC-2 feeder 4" }, "P-009");
+    act(sys, "verify_isolation", { permitId: permit, point: "MCC-2 feeder 4" }, "P-008");
     const started = act(sys, "start_execution", { workOrderId: wo.id, personId: who }, who);
     assert.equal(started.status, "done", started.reason);
-    const ex = sys.ont.get(started.decision.objects[0]), gate = sys.ont.get(ex.procedureId).steps.find((s) => s.requires?.reading);
-    assert.ok(gate, "a reading gate came with the class steps");
-    assert.equal(ex.procedureId, id, "the job follows the taught procedure, with the class reading gate in it");
+    const ex = sys.ont.get(started.decision.objects[0]), proc = sys.ont.get(ex.procedureId), gate = proc.steps.find((s) => s.requires?.reading);
+    assert.equal(proc.id, id, "the job follows the taught procedure, with the class reading gate in it");
     assert.ok(cls.steps.some((s) => JSON.stringify(s.requires.reading) === JSON.stringify(gate.requires.reading)));
-    assert.equal(act(sys, "complete_step", { executionId: ex.id, step: gate.step }, who).status, "refused", "no reading, no sign-off (and not out of order)");
-  } finally { srv.close(); }
+    for (const s of proc.steps.filter((x) => x.step < gate.step)) assert.equal(act(sys, "complete_step", { executionId: ex.id, step: s.step }, who).status, "done", `step ${s.step}`);
+    const refused = act(sys, "complete_step", { executionId: ex.id, step: gate.step }, who);
+    assert.equal(refused.status, "refused");
+    assert.match(refused.reason, /reading|measure/i, refused.reason);  } finally { srv.close(); }
 });
 
 test("only a released or verified procedure is a source for a permit draft; the Knowledge tools label a candidate", async () => {
@@ -278,4 +282,32 @@ test("only a released or verified procedure is a source for a permit draft; the 
   const r = await tools.find((x) => x.name === "documents").run({ aboutId: id2 }, { id: "P-002", clearance: "engineer" });
   const steps = r.items.filter((i) => i.type === "ProcedureStep" && i.id === id2);
   assert.ok(steps.length && steps.every((s) => s.snippet.startsWith("[unverified candidate")), "candidate steps are labelled, never plain procedure steps");
+});
+test("a taught procedure the class has moved past is stale: the asset reads the class SOP until an engineer verifies it again", async () => {
+  const sys = system(), { srv, call } = await serve(sys);
+  try {
+    const id = taught(sys, [{ text: THREE[0] }]).decision.objects[0], cites = () => safetyPack(sys.ont, sys.ont.get(HLPB), { today: sys.tel.now().slice(0, 10) }).hazards.map((h) => h.cite.split("#")[0]);
+    const procFor = () => procedureFor(sys.ont.list("Procedure"), { assetId: HLPB, title: "Overhaul" }, "centrifugal_pump").id;
+    assert.equal(act(sys, "verify_taught_procedure", { procedureId: id }, "P-002").status, "done");
+    assert.equal(procFor(), id);
+    // the class moves on: a new version is proposed from the old one and released
+    const cls = sys.ont.get("PRC-CENTRIFUGAL_PUMP-v3");
+    const v4 = act(sys, "propose_procedure_version", { procedureId: cls.id, steps: [...cls.steps.map((s) => ({ text: s.text, hazard: s.hazard, requires: s.requires })), { text: "Check the new guard interlock", hazard: "Rotating shaft", requires: { permit: true, isolation: true } }], reason: "A new interlock" }, "P-002").decision.objects[0];
+    assert.equal(act(sys, "release_procedure", { procedureId: v4 }, "P-001").status, "done");
+    assert.equal(procFor(), v4, "stale: the job reads the class SOP");
+    assert.ok(cites().length && cites().every((c) => c === v4));
+    const shown = (await call(`/api/procedures/${id}`, { as: "P-002", method: "GET" })).json.procedure;
+    assert.equal(shown.taughtStale, true);
+    assert.equal(shown.mayVerifyTaught, true);
+    assert.equal(act(sys, "verify_taught_procedure", { procedureId: id }, "P-028").status, "refused", "the teacher still does not verify it");
+    // verified again, it is back and carries the new class hazards
+    assert.equal(act(sys, "verify_taught_procedure", { procedureId: id }, "P-003").status, "done");
+    assert.equal(procFor(), id);
+    assert.equal(sys.ont.get(id).basedOn, v4);
+    assert.ok(sys.ont.get(id).steps.some((s) => s.text === "Check the new guard interlock" && s.hazard === "Rotating shaft"));
+    assert.equal(sys.ont.get(id).steps.filter((s) => s.classStep == null).length, 1, "the taught steps are kept once");
+    assert.ok(cites().includes(id) || cites().includes(v4));
+    assert.equal((await call(`/api/procedures/${id}`, { as: "P-002", method: "GET" })).json.procedure.taughtStale, false);
+    assert.equal(act(sys, "verify_taught_procedure", { procedureId: id }, "P-002").reason, `${id} is not a candidate taught on site`);
+  } finally { srv.close(); }
 });

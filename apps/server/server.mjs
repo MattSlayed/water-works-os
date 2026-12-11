@@ -21,7 +21,7 @@ import { forClaude } from "@novatek/core/kg/privacy.mjs";
 import { createMediaStore } from "../../src/media.mjs";
 import { perceiveMedia, captureFrom, expireCaptures, CAPTURE_NOTICE } from "../../src/capture.mjs";
 import { dueStudioAgents, screen, planFromText, composeWithClaude, validateStatement, statementFromSentences, replay } from "../../src/studio.mjs";
-import { competenceCounts, procedureOnAsset, currentProcedure, uncoveredSteps, isStale, performanceFor, projectStatus, graphFrom, upstreamOf, downstreamOf, processPaths, travelWindow } from "../../src/functions.mjs";
+import { competenceCounts, procedureOnAsset, currentProcedure, uncoveredSteps, taughtStale, isStale, performanceFor, projectStatus, graphFrom, upstreamOf, downstreamOf, processPaths, travelWindow } from "../../src/functions.mjs";
 import { currentPlantModel, plantId } from "../../src/plant.mjs";
 import { sheetSvg } from "../../src/drawings/sheet.mjs";
 import { cadSvg } from "../../src/drawings/cad.mjs";
@@ -1061,7 +1061,7 @@ ${q.trim()}`, out); }
       return {
         // each step's lessons, for the asset asked about when one is (floor story Task 8)
         // a taught procedure: who may verify it, and each photo and the voice note with whether this viewer may play it
-        procedure: { ...p, stale: isStale(p, tel.now()), ...(p.source === "teach-it-once" ? { uncovered: uncoveredSteps(p, currentProcedure(ont.list("Procedure"), p.template)), mayVerifyTaught: p.state === "candidate" && rank(v.clearance) >= rank("engineer") && p.contributorId !== v.id && !!basisOf(ont, v.id, tel.now().slice(0, 10)).competencies.length, voice: p.voiceId ? { id: p.voiceId, raw: mayPlay(v, ont.get(p.voiceId)) } : null } : {}),
+        procedure: { ...p, stale: isStale(p, tel.now()), ...(p.source === "teach-it-once" ? { uncovered: uncoveredSteps({ ...p, steps: p.steps.filter((s) => s.classStep == null) }, currentProcedure(ont.list("Procedure"), p.template)), taughtStale: p.state === "verified" && taughtStale(p, ont.list("Procedure")), mayVerifyTaught: (p.state === "candidate" || (p.state === "verified" && taughtStale(p, ont.list("Procedure")))) && rank(v.clearance) >= rank("engineer") && p.contributorId !== v.id && !!basisOf(ont, v.id, tel.now().slice(0, 10)).competencies.length, voice: p.voiceId ? { id: p.voiceId, raw: mayPlay(v, ont.get(p.voiceId)) } : null } : {}),
           steps: p.steps.map((st) => ({ ...st, ...(p.source === "teach-it-once" ? { photo: st.photoId ? { id: st.photoId, raw: mayPlay(v, ont.get(st.photoId)) } : null } : {}), lessons: lessonsAt(view, { procedureId: id, step: st.step, assetId }).map((n) => ({ id: n.id, text: n.text, credit: creditOf(n, view) })) })) }, document: view.get(p.documentId), versions: view.list("Procedure", (x) => x.template === p.template).map(({ steps, ...x }) => x),
         notes: view.list("KnowledgeNote", (n) => n.procedureId === id).map((n) => ({ ...n, stale: isStale(n, tel.now()) })), issues: view.list("Issue", (i) => i.procedureId === id),
         perf: rank(v.clearance) >= rank("engineer") ? performanceFor({ procedureId: id }, ...workforce()) : null

@@ -10,7 +10,10 @@ export const releasedOkf = (at, sources) => ({ status: "stable", verified: [revi
 // The released procedure for an asset template.
 export const currentProcedure = (procedures, template) => procedures.find((p) => p.template === template && p.state === "released") || null;
 // A procedure taught on site and verified by an engineer serves its own asset only (eon-borrow R4); the latest one wins.
-export const taughtOn = (procedures, assetId) => (assetId && procedures.filter((p) => p.source === "teach-it-once" && p.state === "verified" && p.assetId === assetId).sort((a, b) => String(b.verifiedAt).localeCompare(String(a.verifiedAt)))[0]) || null;
+// It is stale once the class procedure has moved past the version it was verified against: it then serves nothing until an
+// engineer verifies it again (the union is retaken against the new class version).
+export const taughtStale = (p, procedures) => (currentProcedure(procedures, p.template)?.id ?? null) !== (p.basedOn ?? null);
+export const taughtOn = (procedures, assetId) => (assetId && procedures.filter((p) => p.source === "teach-it-once" && p.state === "verified" && p.assetId === assetId && !taughtStale(p, procedures)).sort((a, b) => String(b.verifiedAt).localeCompare(String(a.verifiedAt)))[0]) || null;
 // The one rule for "the procedure for this asset": its verified taught procedure when it has one, else its class's released one.
 // A reader with no asset in hand (a class page) keeps currentProcedure.
 // Safety is the union (controller ruling): the taught steps carry no hazard, reading or part scope of their own, so the
