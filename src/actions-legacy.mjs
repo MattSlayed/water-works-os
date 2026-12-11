@@ -596,6 +596,7 @@ export const LEGACY_ACTIONS = {
     if (p.contributorId !== by) throw new Error("a capture is the sender's own");
     const scope = p.consent ?? "site";
     if (!["site", "beyond"].includes(scope)) throw new Error("consent is site or beyond");
+    if (scope === "beyond" && ctx.actor.kind !== "person") throw new Error("consent beyond the site is the contributor's own, given in person"); // an agent never supplies it
     if (!Array.isArray(p.mediaIds) || !p.mediaIds.length || p.mediaIds.length > 10) throw new Error("mediaIds is a list of 1 to 10 media");
     const media = [...new Set(p.mediaIds.map(String))].map((id) => [id, ont.get(id)]).map(([id, m]) => {
       if (m?.type !== "Media" || m.contributorId !== by || m.state !== "live") throw new Error(`media ${id} not found`);
@@ -626,9 +627,14 @@ export const LEGACY_ACTIONS = {
   // it works after a restart (the in-memory reverts do not).
   withdraw_capture: def("act", "human", ["noteId"], (ont, p, ctx) => {
     const n = ont.get(p.noteId), mode = p.mode ?? "archive";
-    if (!["archive", "delete"].includes(mode)) throw new Error("mode is archive or delete");
+    if (!["archive", "delete", "consent"].includes(mode)) throw new Error("mode is archive, delete or consent");
     if (n.source !== "capture") throw new Error(`${n.id} is not a capture`);
     if (n.contributorId !== actorId(ctx)) throw new Error("only the person who shared a capture withdraws it");
+    // consent taken back, even once verified: the note stays on site and leaves no export
+    if (mode === "consent") {
+      if (n.consent?.scope !== "beyond") throw new Error(`${n.id} was not shared for use beyond the site`);
+      return { objects: [n.id], revert: setProps(ont, n.id, { consent: { scope: "site", at: ctx.now() }, beyond: null }) };
+    }
     if (n.verified) throw new Error(`${n.id} is verified; an engineer retires it now`);
     if (mode === "archive" && n.state === "withdrawn") throw new Error(`${n.id} is already withdrawn`);
     const media = (n.mediaIds || []).map((id) => ont.get(id)).filter((m) => m?.type === "Media");
@@ -671,7 +677,7 @@ export const LEGACY_ACTIONS = {
     if (again && !isStale(n, ctx.now())) throw new Error(`${n.id} is already verified`);
     const reach = noteReach(ont, n, scope), author = ont.get(n.authorId);
     const f = again ? null : create(ont, { id: nextId("FND"), type: "Finding", partId: n.partId, assetId: n.assetId, text: n.text, authorId: n.authorId, authorRole: author ? author.role : null, verified: true, verifiedBy: ctx.actor.id, fromNoteId: n.id, at: ctx.now().slice(0, 10) }, [["ABOUT", n.partId || n.assetId]]);
-    const undo = setProps(ont, n.id, { verified: [...(again ? n.verified : []), reviewEvent(ont.get(ctx.actor.id), ctx.now())], status: "stable", stale_after: staleAfter(ctx.now()), verifiedBy: ctx.actor.id, verifiedAt: ctx.now(), verifierBasis: basisOf(ont, ctx.actor.id, ctx.now().slice(0, 10)), scope, reach, ...(f ? { promotedTo: f.id } : {}) });
+    const undo = setProps(ont, n.id, { verified: [...(again ? n.verified : []), reviewEvent(ont.get(ctx.actor.id), ctx.now())], status: "stable", stale_after: staleAfter(ctx.now()), verifiedBy: ctx.actor.id, verifiedAt: ctx.now(), verifierBasis: basisOf(ont, ctx.actor.id, ctx.now().slice(0, 10)), beyond: null, scope, reach, ...(f ? { promotedTo: f.id } : {}) });
     const told = tellReach(ont, ont.get(n.id), ctx);
     return { objects: [n.id, ...(f ? [f.id] : [])], revert: () => { undo(); if (f) setProps(ont, f.id, { verified: false }); for (const id of told) if (ont.get(id)) ont.remove(id); } };
   }, "engineer"),

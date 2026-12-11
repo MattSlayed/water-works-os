@@ -54,8 +54,12 @@ export function beyondRefusal(ont, n, personId, now) {
 
 // What leaves: roles, the class, the step and the words, never a name or a person id. shortcut: a tag-shaped token only is
 // removed; an engineer still reads the words before they leave.
+// A whole tag token, any case: letters then hyphen segments (a position tag, an id of any record type), or a plant tag of
+// digits, letters, digits. A hyphenated word is left unless it has a digit, is all capitals, or ends in a 1-2 letter segment.
+const TAG = /\b[A-Za-z]{1,6}(?:-[A-Za-z0-9_]+)+\b|\b\d{1,3}[A-Za-z]{2,5}\d{1,4}(?:-[A-Za-z0-9]+)*\b/g;
+const stripTags = (t) => String(t).replace(TAG, (m) => (/\d/.test(m) || m === m.toUpperCase() || m.split("-")[1].length <= 2 ? "[tag removed]" : m));
 export const exportNote = (n, view) => ({
-  id: n.id, text: String(n.text).replace(/\b[A-Z]{1,6}-[A-Z0-9]{1,6}\b/g, "[tag removed]"), template: view.get(n.assetId)?.template ?? null, procedureId: n.procedureId ?? null, step: n.step ?? null,
+  id: n.id, text: stripTags(n.text), template: view.get(n.assetId)?.template ?? null, procedureId: n.procedureId ?? null, step: n.step ?? null,
   contributorRole: n.contributorRole ?? null, consentAt: n.consent.at,
   reviews: [{ role: n.verifierBasis?.role ?? null, at: n.verifiedAt }, { role: n.beyond.basis?.role ?? null, at: n.beyond.at }]
 });

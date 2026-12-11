@@ -118,3 +118,54 @@ test("the Ask route records the contributor's consent with each capture", async 
     assert.equal(d.json.captured[0].consent, "site");
   } finally { srv.close(); }
 });
+
+const cleared = (sys, id) => { const act = (a, p, who) => sys.actions.invoke({ action: a, params: p, actor: as(sys, who) }); act("verify_knowledge_note", { noteId: id, scope: "asset" }, "P-002"); act("review_beyond_site", { noteId: id }, "P-003"); };
+
+test("an agent never supplies consent beyond the site", () => {
+  const sys = system(), mid = mediaOf(sys, "P-028", "audio/ogg", "a");
+  const r = sys.actions.invoke({ action: "capture_knowledge", params: { mediaIds: [mid], contributorId: "P-028", text: SAID, consent: "beyond" }, actor: { kind: "agent", id: "Chat Intake", onBehalfOf: "P-028", clearance: "technician" }, autonomy: "act" });
+  assert.notEqual(r.status, "done");
+  assert.equal(sys.ont.list("KnowledgeNote").some((n) => n.consent?.scope === "beyond"), false);
+});
+
+test("the contributor withdraws consent after it is cleared: it stays on site and leaves no export", () => {
+  const sys = system(), id = capture(sys, "beyond"), act = (a, p, who) => sys.actions.invoke({ action: a, params: p, actor: as(sys, who) });
+  cleared(sys, id);
+  assert.equal(leavesSite(sys.ont.get(id), NOW), true);
+  assert.equal(act("withdraw_capture", { noteId: id, mode: "consent" }, "P-002").status, "refused"); // not the contributor's
+  assert.equal(act("withdraw_capture", { noteId: id, mode: "consent" }, "P-028").status, "done");
+  const n = sys.ont.get(id);
+  assert.equal(n.consent.scope, "site"); assert.ok(!n.beyond); assert.equal(leavesSite(n, NOW), false); assert.equal(!!n.verified, true, "the lesson stays on site");
+  assert.equal(act("withdraw_capture", { noteId: id, mode: "consent" }, "P-028").reason, `${id} was not shared for use beyond the site`);
+});
+
+test("re-verifying clears the second review: a fresh one is needed", () => {
+  const sys = system(), id = capture(sys, "beyond"), act = (a, p, who) => sys.actions.invoke({ action: a, params: p, actor: as(sys, who) });
+  cleared(sys, id);
+  sys.ont.upsert({ id, type: "KnowledgeNote", stale_after: "2026-10-01" }); // due again
+  assert.equal(act("verify_knowledge_note", { noteId: id, scope: "asset" }, "P-003").status, "done");
+  assert.ok(!sys.ont.get(id).beyond); assert.equal(leavesSite(sys.ont.get(id), NOW), false);
+  assert.equal(act("review_beyond_site", { noteId: id }, "P-003").reason, "a second reviewer is someone other than the engineer who verified it");
+  assert.equal(act("review_beyond_site", { noteId: id }, "P-002").status, "done");
+  assert.equal(leavesSite(sys.ont.get(id), NOW), true);
+});
+
+test("a note from before consent was recorded never reaches the export", async () => {
+  const sys = system(), id = capture(sys, "beyond"), { srv, call } = await serve(sys);
+  try {
+    cleared(sys, id);
+    sys.ont.upsert({ id, type: "KnowledgeNote", consent: null });
+    assert.equal(leavesSite(sys.ont.get(id), NOW), false);
+    assert.deepEqual((await call("/api/knowledge/beyond-site", { as: "P-001", method: "GET" })).json.notes, []);
+  } finally { srv.close(); }
+});
+
+test("the export strips whole tags, any case, with no residue", async () => {
+  const sys = system(), { srv, call } = await serve(sys), text = "PRT-HLP-B-01 and hlp-b near ast-85704, pos-77, SEN-12, WO-26013, ALT-9, PRP-3, 16UGH01 then re-check the step-by gap";
+  try {
+    const id = captureFrom(sys, { media: { id: mediaOf(sys, "P-028", "audio/ogg", "t") }, perception: null, contributor: as(sys, "P-028"), text: `HLP-B step 3: ${text}`, consent: "beyond" });
+    cleared(sys, id);
+    const out = (await call("/api/knowledge/beyond-site", { as: "P-001", method: "GET" })).json.notes[0].text;
+    assert.equal(out, "[tag removed] step 3: [tag removed] and [tag removed] near [tag removed], [tag removed], [tag removed], [tag removed], [tag removed], [tag removed], [tag removed] then re-check the step-by gap".replace("step-by", "[tag removed]"));
+  } finally { srv.close(); }
+});
