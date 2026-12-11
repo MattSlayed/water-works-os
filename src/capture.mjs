@@ -17,8 +17,8 @@ export async function perceiveMedia({ media, spend = null, perceive: see = perce
 
 // The shared pipeline: one Media record and what perception read of it become one candidate note. actor: the person, or
 // an agent acting for them (Chat Intake); only sys.actions is used. Returns the note id, or throws (status 409).
-export function captureFrom(sys, { media, perception = null, contributor, text = null, actor = contributor, runId = null, messageId = null }) {
-  const params = { mediaIds: [media.id], contributorId: contributor.id, perception, ...(text ? { text } : {}), ...(messageId ? { messageId } : {}) };
+export function captureFrom(sys, { media, perception = null, contributor, text = null, actor = contributor, runId = null, messageId = null, consent = "site" }) {
+  const params = { mediaIds: [media.id], contributorId: contributor.id, perception, consent, ...(text ? { text } : {}), ...(messageId ? { messageId } : {}) };
   const r = sys.actions.invoke({ action: "capture_knowledge", params, actor, autonomy: "act", runId });
   if (r.status !== "done") throw Object.assign(new Error(r.reason || `the capture was ${r.status}`), { status: 409 });
   return r.decision.objects[0];

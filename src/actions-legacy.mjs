@@ -14,6 +14,7 @@ import { applyOp, prefill, neededLevel, procedureLevel, refIds, aboutIds } from 
 import { subjectHash, policyId } from "@novatek/core/mcp-auth.mjs";
 import { packSources, renderPack, packHash, REF_VIEWER, draftHash } from "./context-pack.mjs";
 import { transcriptChunk } from "./capture.mjs";
+import { basisOf, beyondRefusal } from "./lessons.mjs";
 import { buildRollups } from "./rollup.mjs";
 
 import { ACTIONS, LEVELS, def, connectorId, catalogueAllows } from "@novatek/core/registry.mjs";
@@ -593,6 +594,8 @@ export const LEGACY_ACTIONS = {
   capture_knowledge: { ...def("act", "act", ["mediaIds", "contributorId"], (ont, p, ctx) => {
     const by = actorId(ctx);
     if (p.contributorId !== by) throw new Error("a capture is the sender's own");
+    const scope = p.consent ?? "site";
+    if (!["site", "beyond"].includes(scope)) throw new Error("consent is site or beyond");
     if (!Array.isArray(p.mediaIds) || !p.mediaIds.length || p.mediaIds.length > 10) throw new Error("mediaIds is a list of 1 to 10 media");
     const media = [...new Set(p.mediaIds.map(String))].map((id) => [id, ont.get(id)]).map(([id, m]) => {
       if (m?.type !== "Media" || m.contributorId !== by || m.state !== "live") throw new Error(`media ${id} not found`);
@@ -612,7 +615,7 @@ export const LEGACY_ACTIONS = {
     const kn = create(ont, { id: nextId("KN"), type: "KnowledgeNote", text: text || transcript || `Needs a transcript (${media[0].contentType})`, authorId: by, partId: p.partId || named.partId, assetId: asset?.id ?? null,
       procedureId: step != null ? proc?.id ?? null : null, step, executionId: null, messageId: p.messageId || null, status: "candidate", source: "capture", minClearance: who?.clearance ?? ctx.actor.clearance, mediaIds: media.map((m) => m.id), transcript, needsTranscript: !transcript,
       perception: seen ? { model: seen.model ?? null, language: seen.language ?? null, uncertain: Array.isArray(seen.uncertain) ? seen.uncertain.map(String) : [] } : null,
-      contributorId: by, contributorRole: who?.role ?? null, capturedAt: ctx.now(), stale_after: staleAfter(ctx.now()), sources: [{ id: "capture", resource: media[0].id, title: "Field capture" }], at: ctx.now() },
+      contributorId: by, contributorRole: who?.role ?? null, consent: { scope, at: ctx.now() }, capturedAt: ctx.now(), stale_after: staleAfter(ctx.now()), sources: [{ id: "capture", resource: media[0].id, title: "Field capture" }], at: ctx.now() },
     [["ABOUT", asset?.id], ...media.map((m) => ["FROM", m.id])]);
     for (const m of media) ont.upsert({ id: m.id, type: "Media", noteId: kn.id, assetId: kn.assetId });
     const chunk = transcript ? create(ont, transcriptChunk(kn)) : null;
@@ -668,9 +671,15 @@ export const LEGACY_ACTIONS = {
     if (again && !isStale(n, ctx.now())) throw new Error(`${n.id} is already verified`);
     const reach = noteReach(ont, n, scope), author = ont.get(n.authorId);
     const f = again ? null : create(ont, { id: nextId("FND"), type: "Finding", partId: n.partId, assetId: n.assetId, text: n.text, authorId: n.authorId, authorRole: author ? author.role : null, verified: true, verifiedBy: ctx.actor.id, fromNoteId: n.id, at: ctx.now().slice(0, 10) }, [["ABOUT", n.partId || n.assetId]]);
-    const undo = setProps(ont, n.id, { verified: [...(again ? n.verified : []), reviewEvent(ont.get(ctx.actor.id), ctx.now())], status: "stable", stale_after: staleAfter(ctx.now()), verifiedBy: ctx.actor.id, verifiedAt: ctx.now(), scope, reach, ...(f ? { promotedTo: f.id } : {}) });
+    const undo = setProps(ont, n.id, { verified: [...(again ? n.verified : []), reviewEvent(ont.get(ctx.actor.id), ctx.now())], status: "stable", stale_after: staleAfter(ctx.now()), verifiedBy: ctx.actor.id, verifiedAt: ctx.now(), verifierBasis: basisOf(ont, ctx.actor.id, ctx.now().slice(0, 10)), scope, reach, ...(f ? { promotedTo: f.id } : {}) });
     const told = tellReach(ont, ont.get(n.id), ctx);
     return { objects: [n.id, ...(f ? [f.id] : [])], revert: () => { undo(); if (f) setProps(ont, f.id, { verified: false }); for (const id of told) if (ont.get(id)) ont.remove(id); } };
+  }, "engineer"),
+  // The second review before a note leaves the site (eon-borrow R3): another engineer, not the contributor, with their basis recorded
+  review_beyond_site: def("act", "human", ["noteId"], (ont, p, ctx) => {
+    const n = ont.get(p.noteId), why = beyondRefusal(ont, n, ctx.actor.id, ctx.now());
+    if (why) throw new Error(why);
+    return { objects: [n.id], revert: setProps(ont, n.id, { beyond: { reviewedBy: ctx.actor.id, basis: basisOf(ont, ctx.actor.id, ctx.now().slice(0, 10)), at: ctx.now() } }) };
   }, "engineer"),
   // The plant dream (floor story design §8). Tier 1, derived: a similarity link (each pair once, from the lower id) and a
   // "possibly stale" flag, never on a verified note. Tier 2: merging unverified candidates. "draft" so the dream applies

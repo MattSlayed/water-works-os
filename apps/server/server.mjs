@@ -37,7 +37,7 @@ import { createBoardAgent, ASK_LIMIT, saToday } from "../../src/board-agent.mjs"
 import { projectIndicators } from "../../src/project-indicators.mjs";
 import { figureFor, figureSensors } from "../../src/figures.mjs";
 import { nOf, changedAreas } from "../../src/project-snapshot.mjs";
-import { lessonsAt, creditOf } from "../../src/lessons.mjs";
+import { lessonsAt, creditOf, beyondRefusal, leavesSite, exportNote, BEYOND_NOTICE } from "../../src/lessons.mjs";
 import { wordDream } from "../../src/dream.mjs";
 import { createMemoryBackend } from "@novatek/core/kg/backend-memory.mjs";
 import { connectMcp } from "../../src/timebase/mcp.mjs";
@@ -920,6 +920,7 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       const b = await body(req), q = b.question ?? "", ids = b.mediaIds ?? [];
       if (!Array.isArray(ids) || ids.length > 10 || ids.some((x) => typeof x !== "string")) throw new HttpError(400, "mediaIds is a list of up to 10 media ids");
       if (typeof q !== "string" || q.length > 500 || (!q.trim() && !ids.length)) throw new HttpError(400, "question must be 1-500 characters");
+      if (b.consentBeyond !== undefined && typeof b.consentBeyond !== "boolean") throw new HttpError(400, "consentBeyond is true or false");
       const mds = [...new Set(ids)].map((id) => {
         const md = ont.get(id);
         if (md?.type !== "Media" || md.contributorId !== v.id || md.state !== "live") throw new HttpError(404, `media ${id} not found`);
@@ -935,7 +936,8 @@ export function createServer(sys, { kgTools = createKgTools({ backend: createMem
       try {
         for (const md of mds) {
           const perception = await perceiveMedia({ media, spend: sys.spend, perceive: sys.perceive }, md);
-          captured.push({ noteId: captureFrom(sys, { media: md, perception, contributor: v, text: q.trim() || null, runId: run.id }), mediaId: md.id });
+          const consent = b.consentBeyond === true ? "beyond" : "site"; // the contributor's own choice; nothing an agent does supplies it
+          captured.push({ noteId: captureFrom(sys, { media: md, perception, contributor: v, text: q.trim() || null, runId: run.id, consent }), mediaId: md.id, consent });
         }
         // with no words, the transcripts are the question (the asker's own), else a plain one
         const question = q.trim() || captured.map((c) => ont.get(c.noteId)?.transcript).filter(Boolean).join(" ").slice(0, 500) || "I shared a field capture. What should I check first?";
@@ -982,12 +984,20 @@ ${q.trim()}`, out); }
       const notes = view.list("KnowledgeNote", (n) => n.state !== "withdrawn").sort((a, b) => String(b.at).localeCompare(String(a.at))).map((n) => ({
         id: n.id, text: n.text, status: n.status, sourceTag: n.assetId ? tag(n.assetId) : null, step: n.step ?? null, procedureId: n.procedureId || null, at: n.at,
         author: ont.get(n.authorId)?.name || n.authorLabel || null, group: !n.verified ? "verify" : isStale(n, now) ? "due" : "verified",
+        consent: n.consent?.scope ?? null, beyond: n.beyond ? { role: n.beyond.basis?.role ?? null, at: n.beyond.at } : null,
+        mayReviewBeyond: rank(v.clearance) >= rank("engineer") && beyondRefusal(ont, n, v.id, now) === null,
         scope: n.scope ? noteScopeText(view.get, n) : null, reach: n.reach ? n.reach.filter((id) => view.get(id)).length : null,
         scopes: ["asset", "family", "site"].filter((s) => s === "site" || (n.assetId && (s === "asset" || view.get(n.assetId)?.template))).map((s) => [s, noteScopeText(view.get, n, s)]),
         // a capture's provenance: its transcript, and each file by name with playback only for whom the raw route serves
         ...(n.source === "capture" ? { transcript: n.transcript ?? null, media: (n.mediaIds || []).map((id) => ont.get(id)).filter((md) => md?.type === "Media").map((md) => { const raw = mayPlay(v, md); return { id: md.id, name: raw ? md.name : null, contentType: md.contentType, raw }; }) } : {})
       }));
-      return { findings: view.list("Finding", (f) => f.state !== "withdrawn"), feedback: view.list("Feedback"), notes, corrections: view.list("Correction"), issues: view.list("Issue", (i) => !["done", "dropped"].includes(i.state)), canVerify: rank(v.clearance) >= rank("engineer") };
+      return { findings: view.list("Finding", (f) => f.state !== "withdrawn"), feedback: view.list("Feedback"), notes, corrections: view.list("Correction"), issues: view.list("Issue", (i) => !["done", "dropped"].includes(i.state)), canVerify: rank(v.clearance) >= rank("engineer"), canExport: rank(v.clearance) >= rank("manager") };
+    }],
+    // what may leave the site (eon-borrow R3): the employer's decision, so a manager's; roles, never names; verified, consented and reviewed twice
+    ["GET", /^\/api\/knowledge\/beyond-site$/, (v) => {
+      if (rank(v.clearance) < rank("manager")) throw new HttpError(403, "manager clearance needed");
+      const view = ont.view(v), now = tel.now();
+      return { at: now, notice: BEYOND_NOTICE, notes: view.list("KnowledgeNote", (n) => leavesSite(n, now)).sort((a, b) => String(a.id).localeCompare(String(b.id))).map((n) => exportNote(n, view)) };
     }],
     ["GET", /^\/api\/compliance$/, (v) => ({ items: dropPackEvidence(ctxFor(v)), submissions: ont.list("Submission") })],
     ["GET", /^\/api\/audit$/, (v) => { if (rank(v.clearance) < rank("supervisor")) throw new HttpError(403, "supervisor clearance needed for the audit log"); // an entry naming an object hidden from the reader (a board above them, its decisions) is left out

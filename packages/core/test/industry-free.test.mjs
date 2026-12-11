@@ -46,7 +46,7 @@ test("the core carries no water word", () => {
 
 // the executive overview and the twin-view logic move into modules later, so they are held to the same rule now
 test("the overview and twin-view logic carry no water word", () => {
-  for (const f of ["src/overview.mjs", "src/asset-health.mjs", "src/asset-classes.mjs", "src/asset-place.mjs", "src/asset-assessment.mjs"]) {
+  for (const f of ["src/overview.mjs", "src/asset-health.mjs", "src/asset-classes.mjs", "src/asset-place.mjs", "src/asset-assessment.mjs", "src/lessons.mjs"]) {
     if (!fs.existsSync(path.join(ROOT, f))) continue; // asset-classes.mjs arrives with the class view
     assert.deepEqual(scan(fs.readFileSync(path.join(ROOT, f), "utf8")).map((h) => `${f}:${h.line}: ${h.term}`), []);
   }
