@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import { inspect } from "node:util";
 import assert from "node:assert/strict";
 import { createOntology } from "../ontology.mjs";
 import { opcuaConfig, parseNodeMap } from "../opcua/config.mjs";
@@ -17,8 +18,8 @@ test("defaults are SignAndEncrypt and Basic256Sha256", () => {
   assert.equal(c.pollMs, 60000);
   assert.equal(c.staleAfter, 3);
   assert.equal(c.lab, false);
-  assert.equal(c.certificate, "CERT");
-  assert.equal(c.privateKey, "KEY");
+  assert.deepEqual(c.certificate, Buffer.from("CERT"));
+  assert.deepEqual(c.privateKey, Buffer.from("KEY"));
 });
 
 test("None is refused without the lab flag", () => {
@@ -34,6 +35,34 @@ test("unknown modes are refused", () => assert.throws(() => cfg({ WWOS_OPCUA_SEC
 test("weak policies are refused, strong ones accepted", () => {
   for (const p of ["Basic128Rsa15", "Basic256", "None", "nope"]) assert.throws(() => cfg({ WWOS_OPCUA_SECURITY_POLICY: p }), /WWOS_OPCUA_SECURITY_POLICY/);
   for (const p of ["Basic256Sha256", "Aes128_Sha256_RsaOaep", "Aes256_Sha256_RsaPss"]) assert.equal(cfg({ WWOS_OPCUA_SECURITY_POLICY: p }).securityPolicy, p);
+});
+
+test("endpoint refuses credentials, junk and a missing host, without echoing it", () => {
+  for (const e of ["opc.tcp://user:pass@host:4840", "opc.tcp://h junk", "opc.tcp://h:4840/x@y", "opc.tcp:///x"]) {
+    assert.throws(() => cfg({ WWOS_OPCUA_ENDPOINT: e }), (err) => /WWOS_OPCUA_ENDPOINT/.test(err.message) && !err.message.includes("pass") && !err.message.includes(e));
+  }
+  assert.equal(cfg({ WWOS_OPCUA_ENDPOINT: "opc.tcp://h:4840/path" }).endpoint, "opc.tcp://h:4840/path");
+});
+
+test("empty certificate, key or password files are refused", () => {
+  files["/empty"] = "";
+  for (const v of ["WWOS_OPCUA_CERT_FILE", "WWOS_OPCUA_KEY_FILE"]) assert.throws(() => cfg({ [v]: "/empty" }), new RegExp(v));
+  files["/nl"] = "\n";
+  for (const f of ["/empty", "/nl"]) assert.throws(() => cfg({ WWOS_OPCUA_USER: "svc", WWOS_OPCUA_PASSWORD_FILE: f }), /WWOS_OPCUA_PASSWORD_FILE/);
+});
+
+test("secrets never print: JSON, inspect, String and Object.keys carry none", () => {
+  const c = cfg({ WWOS_OPCUA_USER: "svc", WWOS_OPCUA_PASSWORD_FILE: "/p.txt" });
+  assert.equal(c.password, "s3cret!"); // still readable by the connector
+  const shown = [JSON.stringify(c), inspect(c, { showHidden: true, depth: 5 }), String(c), Object.keys(c).join(","), JSON.stringify({ c })];
+  for (const t of shown) for (const secret of ["s3cret!", "CERT", "KEY"]) assert.ok(!t.includes(secret), `${secret} leaked`);
+  assert.ok(!Object.keys(c).some((k) => ["password", "privateKey", "certificate"].includes(k)));
+});
+
+test("lab enabled is not the same as unencrypted", () => {
+  const c = cfg({ WWOS_OPCUA_LAB: "1" });
+  assert.equal(c.lab, true);
+  assert.equal(c.securityMode, "SignAndEncrypt");
 });
 
 test("only opc.tcp endpoints", () => {
