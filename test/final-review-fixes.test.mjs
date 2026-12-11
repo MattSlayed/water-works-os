@@ -14,7 +14,7 @@ const boot = () => { const sys = createSystem({ seed: 7 }); return { ...sys, sys
 
 test("I1: every permit-like kind meets the source gate and is stored as permit", () => {
   const { ont, actions, as } = boot();
-  for (const kind of ["ptw", "PTW", "permit-to-work", "permit_to_work", "Permit to work", "electrical", "chemical", "confined_space", "general"]) {
+  for (const kind of ["ptw", "PTW", "permit-to-work", "permit_to_work", "Permit to work", "work_permit", "hot_work_permit", "permit_form", "ptw_form", "permits", "electrical", "chemical", "confined_space", "general"]) {
     const r = actions.invoke({ action: "draft_document", params: { kind, title: "Permit draft", body: "Wear ear defenders.", aboutId: HLPB }, actor: as("P-008") });
     assert.equal(r.status, "refused", kind);
     const ok = actions.invoke({ action: "draft_document", params: { kind, title: "Permit draft", body: `Wear ear defenders.\nStop the pump ${SRC}.`, aboutId: HLPB }, actor: as("P-008") });

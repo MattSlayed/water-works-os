@@ -69,7 +69,7 @@ export const BASE_ACTIONS = {
     const old = p.supersede === true && p.aboutId ? ont.view({ id: actorId(ctx), clearance: ctx.actor.clearance }).list("Draft", (x) => x.kind === p.kind && x.aboutId === p.aboutId && x.state === "draft") : [];
     // source or silence: a permit draft keeps only the lines whose every cite opens for the drafter; the rest are kept apart, unread
     let body = p.body, data = p.data || null;
-    const k = String(p.kind).trim().toLowerCase(), permit = k === "permit" || /\b(ptw|permit)\b|permit[-_ ]?to[-_ ]?work/.test(k) || PERMIT_KINDS.includes(k); // every permit-like kind meets the gate
+    const k = String(p.kind).trim().toLowerCase(), permit = /(^|[^a-z])(ptw|permits?)([^a-z]|$)|permit[-_ ]?to[-_ ]?work/.test(k) || PERMIT_KINDS.includes(k); // every permit-like kind meets the gate
     if (permit) {
       const seen = ont.view({ id: actorId(ctx), clearance: ctx.actor.clearance });
       // a source opens when its record is visible, is no person, chat or message, and its #fragment (a chunk, a procedure step, a board card) exists
