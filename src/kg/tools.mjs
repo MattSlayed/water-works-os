@@ -312,7 +312,7 @@ export function createKgTools({ backend, ont, tel, crosswalk = {}, env = process
             .map((c) => ({ id: c.id, type: "Chunk", documentId: c.documentId, heading: c.heading, snippet: snip(c.text), cite: c.id, _text: `${c.heading}\n${c.text}` }));
           const steps = view.list("Procedure", (p) => !chunked.has(p.documentId) && (!about || about === p.id || about === p.documentId || governs.has(p.documentId))).flatMap((p) =>
             (p.steps || []).filter((st) => match(`${p.title}\n${st.text}`))
-              .map((st) => ({ id: p.id, type: "ProcedureStep", documentId: p.documentId, step: st.step, snippet: st.text, ...stepFields(st), cite: `${p.id}#${st.id}`, _text: `${p.title}\n${st.text}` })));
+              .map((st) => ({ id: p.id, type: "ProcedureStep", documentId: p.documentId, step: st.step, snippet: p.state === "candidate" ? `[unverified candidate taught on site, not a procedure to follow] ${st.text}` : st.text, ...stepFields(st), cite: `${p.id}#${st.id}`, _text: `${p.title}\n${st.text}` })));
           // a board is about itself and its aboutIds; conclusions first, then notes and comments, each newest first
           const boards = view.list("Board", (b) => !about || about === b.id || aboutIds(b).some((x) => near.has(x))).flatMap((b) => passagesOf(view, b))
             .filter((p) => match(`${p.heading}\n${p.text}`))

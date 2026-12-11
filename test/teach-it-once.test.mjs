@@ -15,6 +15,8 @@ import { expireCaptures } from "../src/capture.mjs";
 import { safetyPack } from "../src/safety.mjs";
 import { assetContext } from "../src/agents.mjs";
 import { jobBrief } from "../src/brief.mjs";
+import { createKgTools } from "../src/kg/tools.mjs";
+import { createMemoryBackend } from "@novatek/core/kg/backend-memory.mjs";
 
 for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WWOS_LLM", "WWOS_LLM_PROVIDER", "WWOS_GEMINI_API_KEY", "WWOS_GEMINI_PROVIDER", "WWOS_EMBED_URL"]) delete process.env[k];
 
@@ -210,15 +212,19 @@ test("with a verified taught procedure on an asset, copilot, safety and the brie
   const sys = system(), now = sys.tel.now(), view = sys.ont.view(as(sys, "P-002"));
   const id = taught(sys, [{ text: THREE[0] }, { text: THREE[1] }]).decision.objects[0];
   assert.equal(act(sys, "verify_taught_procedure", { procedureId: id }, "P-002").status, "done");
-  sys.ont.upsert({ id, type: "Procedure", stale_after: "2026-01-01T00:00:00.000Z", steps: sys.ont.get(id).steps.map((s) => ({ ...s, hazard: "Stored energy" })) });
+  sys.ont.upsert({ id, type: "Procedure", stale_after: "2026-01-01T00:00:00.000Z", steps: sys.ont.get(id).steps.map((s, i) => (i < 2 ? { ...s, hazard: "Stored energy" } : s)) });
   const sister = sys.ont.list("Asset", (a) => a.positionTag === "HLP-C")[0];
   sys.ont.upsert({ id: "WO-T4", type: "WorkOrder", assetId: sister.id, title: "Overhaul", state: "open", planned: now.slice(0, 10) });
   const CLASS = "PRC-CENTRIFUGAL_PUMP-v3";
   // safety pack cites the procedure it read
-  assert.ok(safetyPack(sys.ont, sys.ont.get(HLPB), { today: now.slice(0, 10) }).hazards.every((h) => h.cite.startsWith(id)) && safetyPack(sys.ont, sys.ont.get(HLPB), { today: now.slice(0, 10) }).hazards.length === 2);
-  assert.ok(safetyPack(sys.ont, sys.ont.get(sister.id), { today: now.slice(0, 10) }).hazards.every((h) => h.cite.startsWith(CLASS)));
+  // safety is the union: the taught hazards and the class SOP's, each citing its own procedure; a sister reads the class only
+  const cites = (a) => safetyPack(sys.ont, sys.ont.get(a), { today: now.slice(0, 10) }).hazards.map((h) => h.cite.split("#")[0]);
+  assert.ok(cites(HLPB).includes(id) && cites(HLPB).includes(CLASS));
+  assert.ok(cites(sister.id).every((c) => c === CLASS) && cites(sister.id).length === cites(HLPB).filter((c) => c === CLASS).length);
   // the asset context (Copilot, asset page, agents) lists the taught steps
-  assert.deepEqual(assetContext(sys.ont, as(sys, "P-002"), HLPB, { now }).procedure.steps.map((s) => s.text), [THREE[0], THREE[1]]);
+  const ctxSteps = assetContext(sys.ont, as(sys, "P-002"), HLPB, { now }).procedure.steps;
+  assert.deepEqual(ctxSteps.slice(0, 2).map((s) => s.text), [THREE[0], THREE[1]]);
+  assert.ok(ctxSteps.length > 2, "and the class hazards and readings after them");
   assert.equal(assetContext(sys.ont, as(sys, "P-002"), sister.id, { now }).procedure.id, CLASS);
   // the brief's review-date line names the procedure the job follows
   const woOn = (a) => sys.ont.list("WorkOrder", (w) => w.assetId === a && !["closed", "cancelled"].includes(w.state))[0].id;
@@ -231,4 +237,45 @@ test("with a verified taught procedure on an asset, copilot, safety and the brie
   assert.ok(here.answer.includes(`[${n}]`), here.answer);
   const there = await sys.copilot.open({ assetId: sister.id, step: 2, user: as(sys, "P-029") }).ask("what next?");
   assert.ok(!there.answer.includes(`[${n}]`));
+});
+
+test("a job on an asset with a verified taught procedure keeps the class hazards, reading gates and part scope; the verifier sees what the taught steps leave out", async () => {
+  const sys = system(), { srv, call } = await serve(sys);
+  try {
+    const id = taught(sys, [{ text: THREE[0] }]).decision.objects[0];
+    const view = async (who) => (await call(`/api/procedures/${id}`, { as: who, method: "GET" })).json.procedure;
+    const before = await view("P-002");
+    assert.ok(before.uncovered.some((s) => s.hazard) && before.uncovered.some((s) => s.reading), "the verifier sees the class steps with a hazard or a reading");
+    assert.equal(act(sys, "verify_taught_procedure", { procedureId: id }, "P-002").status, "done");
+    const cls = sys.ont.get("PRC-CENTRIFUGAL_PUMP-v3"), merged = procedureFor(sys.ont.list("Procedure"), { assetId: HLPB, title: "Overhaul" }, "centrifugal_pump");
+    assert.equal(merged.id, id);
+    assert.equal(merged.steps[0].text, THREE[0]);
+    for (const s of cls.steps.filter((x) => x.hazard || x.requires?.reading)) assert.ok(merged.steps.some((m) => m.text === s.text && m.hazard === s.hazard && JSON.stringify(m.requires) === JSON.stringify(s.requires) && m.partNames.join() === s.partNames.join()), `class step ${s.step} carried`);
+    assert.deepEqual(merged.steps.map((s) => s.step), merged.steps.map((_, i) => i + 1));
+    // the job's own execution holds the reading gate: a reading step is in it, and cannot be signed without the reading
+    const wo = sys.ont.get("WO-26043"), who = wo.assigneeId;
+    const started = act(sys, "start_execution", { workOrderId: wo.id, personId: who }, who);
+    assert.equal(started.status, "done", started.reason);
+    const ex = sys.ont.get(started.decision.objects[0]), gate = sys.ont.get(ex.procedureId).steps.find((s) => s.requires?.reading);
+    assert.ok(gate, "a reading gate came with the class steps");
+    assert.equal(ex.procedureId, id, "the job follows the taught procedure, with the class reading gate in it");
+    assert.ok(cls.steps.some((s) => JSON.stringify(s.requires.reading) === JSON.stringify(gate.requires.reading)));
+    assert.equal(act(sys, "complete_step", { executionId: ex.id, step: gate.step }, who).status, "refused", "no reading, no sign-off (and not out of order)");
+  } finally { srv.close(); }
+});
+
+test("only a released or verified procedure is a source for a permit draft; the Knowledge tools label a candidate", async () => {
+  const sys = system();
+  const id = taught(sys, [{ text: THREE[0] }]).decision.objects[0];
+  const draft = (cite) => act(sys, "draft_document", { kind: "permit", title: "Permit draft: HLP-B", body: `Stop the pump [${cite}].\nLock out the motor [PRC-CENTRIFUGAL_PUMP-v3#PRC-CENTRIFUGAL_PUMP-v3-S02].`, aboutId: HLPB }, "P-008");
+  const cand = draft(`${id}#${id}-S01`);
+  assert.equal(cand.status, "done");
+  assert.deepEqual(sys.ont.get(cand.decision.objects[0]).data.notWritten, [`Stop the pump [${id}#${id}-S01].`], "a candidate is no source");
+  assert.equal(act(sys, "verify_taught_procedure", { procedureId: id }, "P-002").status, "done");
+  assert.deepEqual(sys.ont.get(draft(`${id}#${id}-S01`).decision.objects[0]).data.notWritten, [], "verified, it is");
+  const id2 = taught(sys, [{ text: "Quokka step." }], "P-029").decision.objects[0];
+  const tools = createKgTools({ backend: createMemoryBackend(sys), ont: sys.ont, tel: sys.tel });
+  const r = await tools.find((x) => x.name === "documents").run({ aboutId: id2 }, { id: "P-002", clearance: "engineer" });
+  const steps = r.items.filter((i) => i.type === "ProcedureStep" && i.id === id2);
+  assert.ok(steps.length && steps.every((s) => s.snippet.startsWith("[unverified candidate")), "candidate steps are labelled, never plain procedure steps");
 });

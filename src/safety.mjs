@@ -55,7 +55,7 @@ export function safetyPack(src, asset, { workOrderId = null, today = new Date().
     isolation: points.map((x) => ({ id: x.id, order: x.order, point: x.point, kind: x.kind || null, applied: !!permit && !missing.has(x.id), verified: !!permit && !missing.has(x.id) && !unverified.has(x.id),
       verifiedIn: !!permit && pointIso(permit, x)?.verifiedBy === "ODOO" ? "Odoo" : null })), // no person: only where it was verified
     pid,
-    hazards: steps.filter((st) => st.hazard).map((st) => ({ step: st.step, hazard: st.hazard, permit: !!st.requires?.permit, isolation: !!st.requires?.isolation, cite: `${proc.id}#${st.id}` })),
+    hazards: steps.filter((st) => st.hazard).map((st) => ({ step: st.step, hazard: st.hazard, permit: !!st.requires?.permit, isolation: !!st.requires?.isolation, cite: `${st.procedureId ?? proc.id}#${st.id}` })),
     zoneHazard: src.get(asset.zoneId)?.hazard || null,
     jsa: jsaDoc ? { id: jsaDoc.id, title: jsaDoc.title, hazards: jsaLines.filter((x) => /^Hazard \d+:/.test(x)), cite: jsaChunk?.id || jsaDoc.id } : null,
     ppe: ppe ? { text: ppe.replace(/^PPE:\s*/, ""), cite: jsaChunk.id } : null,

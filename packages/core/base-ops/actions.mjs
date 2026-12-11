@@ -74,7 +74,7 @@ export const BASE_ACTIONS = {
       // a source opens when its record is visible, is no person, chat or message, and its #fragment (a chunk, a procedure step, a board card) exists
       const opens = (c) => {
         const [id, part] = c.split(/[@#]/), o = seen.get(id);
-        if (!o || PRIVATE.has(o.type) || o.type === "Message" || o.type === "Channel" || o.status === "deleted") return false;
+        if (!o || (o.type === "Procedure" && !["released", "verified"].includes(o.state)) || PRIVATE.has(o.type) || o.type === "Message" || o.type === "Channel" || o.status === "deleted") return false;
         if (part === undefined) return true;
         if (seen.get(c)) return true;
         const want = part.toLowerCase();

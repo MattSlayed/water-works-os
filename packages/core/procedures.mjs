@@ -13,7 +13,19 @@ export const currentProcedure = (procedures, template) => procedures.find((p) =>
 export const taughtOn = (procedures, assetId) => (assetId && procedures.filter((p) => p.source === "teach-it-once" && p.state === "verified" && p.assetId === assetId).sort((a, b) => String(b.verifiedAt).localeCompare(String(a.verifiedAt)))[0]) || null;
 // The one rule for "the procedure for this asset": its verified taught procedure when it has one, else its class's released one.
 // A reader with no asset in hand (a class page) keeps currentProcedure.
+// Safety is the union (controller ruling): the taught steps carry no hazard, reading or part scope of their own, so the
+// class procedure's steps that have one ride along after them, written into the procedure when it is verified (an execution
+// and its reading gates read the stored procedure, so the lookup and every other reader see one record), numbered on, each keeping its own id and its class step number.
+export const carriedSteps = (taught, cls) => (cls?.steps || []).filter((s) => (s.hazard || s.requires?.reading || s.partNames?.length) && !(taught.steps || []).some((t) => t.text === s.text));
+// the class steps with a hazard or a reading that no taught step covers, for the verifier to see
+export const uncoveredSteps = (taught, cls) => carriedSteps(taught, cls).filter((s) => s.hazard || s.requires?.reading).map((s) => ({ id: s.id, step: s.step, text: s.text, hazard: s.hazard || null, reading: s.requires?.reading || null }));
+export const withClassSafety = (taught, cls) => {
+  if (!taught || !cls) return taught;
+  const n = taught.steps.length;
+  return { ...taught, carriesClass: cls.id, steps: [...taught.steps, ...carriedSteps(taught, cls).map((s, i) => ({ ...s, step: n + i + 1, classStep: s.step, procedureId: cls.id }))] };
+};
 export const procedureOnAsset = (procedures, assetId, template) => taughtOn(procedures, assetId) || currentProcedure(procedures, template);
+
 
 // What a step needs before it can be signed off, from its text: a permit and isolation, and a reading for a measured part.
 export function stepRequires(text, intrusive, partNames, bandOf) {

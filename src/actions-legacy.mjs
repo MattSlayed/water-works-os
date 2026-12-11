@@ -1,7 +1,7 @@
 // Typed ontology actions, shared by people and agents (PRD §6.3, AD-02). The action service that applies them is the
 // core's (@novatek/core/actions.mjs).
 import { rank, PEOPLE } from "@novatek/core/ontology.mjs";
-import { currentProcedure, procedureOnAsset, procedureFor, stepLock, bandCheck, partNamesIn, stepRequires, staleAfter, reviewEvent, isStale, stepNamed, jobIsolation, competenceCounts } from "./functions.mjs";
+import { currentProcedure, procedureOnAsset, uncoveredSteps, withClassSafety, procedureFor, stepLock, bandCheck, partNamesIn, stepRequires, staleAfter, reviewEvent, isStale, stepNamed, jobIsolation, competenceCounts } from "./functions.mjs";
 import { packageHash, currentPlantModel, writePlant } from "./plant.mjs";
 import { specFor, specId, promotionGap, dreamPromotion, DREAM_NEVER, MODES } from "@novatek/core/harness.mjs";
 import { SETTINGS, V1_SKILL, releaseHash, releasedFor, casesFor, replayCases, skillFor, searchSettings, STALE_SUGGESTION, roleLabel } from "./agent-release.mjs";
@@ -490,10 +490,10 @@ export const LEGACY_ACTIONS = {
     const basis = basisOf(ont, by, today);
     if (!basis.competencies.length) throw new Error("a verifier needs a competence that counts today");
     const cls = currentProcedure(ont.list("Procedure"), pr.template), asset = ont.get(pr.assetId);
-    const undo = setProps(ont, pr.id, { state: "verified", status: "stable", scope: "asset", verified: [reviewEvent(ont.get(by), ctx.now())], verifiedBy: by, verifiedAt: ctx.now(), verifierBasis: basis, stale_after: staleAfter(ctx.now()), basedOn: cls?.id ?? null, reason: `Taught on site by a ${pr.contributorRole ?? "person"}; verified by an engineer` });
+    const undo = setProps(ont, pr.id, { state: "verified", status: "stable", scope: "asset", steps: withClassSafety(pr, cls)?.steps ?? pr.steps, carriesClass: cls?.id ?? null, verified: [reviewEvent(ont.get(by), ctx.now())], verifiedBy: by, verifiedAt: ctx.now(), verifierBasis: basis, stale_after: staleAfter(ctx.now()), basedOn: cls?.id ?? null, reason: `Taught on site by a ${pr.contributorRole ?? "person"}; verified by an engineer` });
     const message = `${ont.get(by)?.name || by} verified the procedure taught on ${asset?.positionTag || pr.assetId}. It serves that asset only; to change the class procedure, propose a version from it and release it from Work, Procedures.`;
     const notes = ont.list("Person", (x) => x.role === "works_manager").map((x) => create(ont, { id: nextId("NTF"), type: "Notification", to: [x.id], audience: [x.id], minClearance: null, message, aboutId: pr.id, at: ctx.now() }).id);
-    return { objects: [pr.id, ...notes], revert: () => { undo(); for (const n of notes) if (ont.get(n)) ont.remove(n); } };
+    return { objects: [pr.id, ...notes], uncovered: uncoveredSteps(pr, cls), revert: () => { undo(); for (const n of notes) if (ont.get(n)) ont.remove(n); } };
   }, "engineer"),
   // Digitised work: a job follows the procedure version released when it starts.
   start_execution: def("act", "act", ["workOrderId", "personId"], (ont, p, ctx) => {
@@ -514,7 +514,7 @@ export const LEGACY_ACTIONS = {
     // the job is held to the specs confirmed when it starts; a later change never moves it (job brief design §6)
     // a new version may reword the step (rev D did): then the step that takes this part's measure holds the spec (A2 review round 3)
     const byReading = (x) => proc.steps.find((st) => st.requires?.reading?.partName === x.partName && st.requires.reading.measure === x.measure);
-    const stepOf = (x) => (x.stepText ? proc.steps.find((st) => st.text === x.stepText) : proc.steps.find((st) => st.step === x.step)) || byReading(x);
+    const stepOf = (x) => (x.stepText ? proc.steps.find((st) => st.text === x.stepText) : proc.steps.find((st) => (proc.carriesClass ? st.classStep : st.step) === x.step)) || byReading(x);
     const specPins = ont.list("Spec", (x) => x.assetId === wo.assetId && x.step != null && stepOf(x))
       .map((x) => ({ specId: x.id, version: x.version, step: stepOf(x).step, partName: x.partName, measure: x.measure, unit: x.unit, lo: x.lo, hi: x.hi }));
     ont.upsert({ id: ex.id, type: "Execution", specPins });
