@@ -10,7 +10,8 @@ export function sourceOrSilence(body, resolves) {
   const kept = [], notWritten = [];
   let written = 0;
   for (const line of String(body).split("\n")) {
-    if (!line.trim() || /^\s*#/.test(line)) { kept.push(line); continue; }
+    // only a pure heading passes unsourced: "#"s, a space, a short title with no sentence or cite in it ("#1 isolate" is an instruction)
+    if (!line.trim() || /^\s{0,3}#{1,6}\s+[^.!?[\]]{1,80}$/.test(line)) { kept.push(line); continue; }
     const cites = [...line.matchAll(/\[([^\]]{1,400})\]/g)].flatMap((x) => x[1].split(/[;,]\s*/)).map((c) => c.trim()).filter((c) => c && !/\s/.test(c));
     if (cites.length && cites.every((c) => resolves(c))) { kept.push(line); written++; } else notWritten.push(line.trim());
   }

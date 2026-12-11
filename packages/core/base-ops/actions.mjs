@@ -4,6 +4,7 @@ import { def, VERIFIERS, SYSTEMS, SITE } from "../registry.mjs";
 import { rank } from "../ontology.mjs";
 import { neededLevel } from "../roles.mjs";
 import { pointIso, verifiedIso, sourceOrSilence } from "./functions.mjs";
+import { PRIVATE } from "../kg/privacy.mjs";
 import { nextId, create, setProps, actorId, cancelJobs, PATCHABLE, PERMIT_KINDS, noticeLevel, unwait, supervisorsFor, resolveLeftOpen, permitClosedBySystem, permitLeftOpen, competent, addReason, reconcileGrants, regate, boardAbout, mayHear } from "./write.mjs";
 
 export const BASE_ACTIONS = {
@@ -67,13 +68,24 @@ export const BASE_ACTIONS = {
     const old = p.supersede === true && p.aboutId ? ont.view({ id: actorId(ctx), clearance: ctx.actor.clearance }).list("Draft", (x) => x.kind === p.kind && x.aboutId === p.aboutId && x.state === "draft") : [];
     // source or silence: a permit draft keeps only the lines whose every cite opens for the drafter; the rest are kept apart, unread
     let body = p.body, data = p.data || null;
-    if (p.kind === "permit") {
+    const permit = String(p.kind).trim().toLowerCase() === "permit";
+    if (permit) {
       const seen = ont.view({ id: actorId(ctx), clearance: ctx.actor.clearance });
-      const r = sourceOrSilence(body, (c) => !!seen.get(c.split(/[@#]/)[0]));
+      // a source opens when its record is visible, is no person, chat or message, and its #fragment (a chunk, a procedure step, a board card) exists
+      const opens = (c) => {
+        const [id, part] = c.split(/[@#]/), o = seen.get(id);
+        if (!o || PRIVATE.has(o.type) || o.type === "Message" || o.type === "Channel" || o.status === "deleted") return false;
+        if (part === undefined) return true;
+        if (seen.get(c)) return true;
+        const want = part.toLowerCase();
+        return o.type === "Procedure" ? (o.steps || []).some((s) => s.id === part)
+          : o.type === "Board" ? (want === "conclusion" ? !!o.conclusion?.text : [...(o.cards || []), ...(o.archived || []).map((a) => a.item)].some((k) => String(k.id).toLowerCase() === want)) : false;
+      };
+      const r = sourceOrSilence(body, opens);
       if (!r.written) throw new Error("not written: no line of the permit draft cites a source you can open");
       body = r.body; data = { ...data, notWritten: r.notWritten };
     }
-    const d = create(ont, { id: nextId("DRF"), type: "Draft", minClearance: level, audience: Array.isArray(p.audience) ? p.audience.map(String) : null, kind: p.kind, title: p.title, body, data, aboutId: p.aboutId || null, assetId: p.assetId || null, ...(old.length ? { supersedes: old.map((x) => x.id) } : {}), created: ctx.now(), state: "draft" }, [["ABOUT", p.aboutId]]);
+    const d = create(ont, { id: nextId("DRF"), type: "Draft", minClearance: level, audience: Array.isArray(p.audience) ? p.audience.map(String) : null, kind: permit ? "permit" : p.kind, title: p.title, body, data, aboutId: p.aboutId || null, assetId: p.assetId || null, ...(old.length ? { supersedes: old.map((x) => x.id) } : {}), created: ctx.now(), state: "draft" }, [["ABOUT", p.aboutId]]);
     const undoOld = old.map((x) => setProps(ont, x.id, { state: "withdrawn", supersededBy: d.id }));
     return { objects: [d.id], revert: () => { setProps(ont, d.id, { state: "withdrawn" }); undoOld.forEach((f) => f()); } };
   }),

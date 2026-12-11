@@ -10,6 +10,9 @@ const BODY = ["# Permit to work: HLP-B", "", "Stop the pump, then confirm the pe
 const boot = () => {
   const { ont, actions } = createSystem({ seed: 7 });
   ont.upsert({ id: "DOC-T1", type: "Document", kind: "SOP", title: "Manager-only note", minClearance: "manager" });
+  ont.upsert({ id: "BRD-T1", type: "Board", title: "T1", cards: [{ id: "c1", kind: "note" }], minClearance: "operator" });
+  ont.upsert({ id: "CH-T1", type: "Channel", minClearance: "operator", audience: null });
+  ont.upsert({ id: "MSG-T1", type: "Message", channelId: "CH-T1", text: "hi", minClearance: "operator", audience: null });
   return { ont, actions, as: (id) => ({ kind: "person", id, clearance: ont.get(id).clearance }) };
 };
 
@@ -26,6 +29,12 @@ test("a permit draft keeps only the lines whose source opens for the drafter", (
   const none = draft("permit", "Wear ear defenders.", as("P-008"));
   assert.equal(none.status, "refused");
   assert.match(none.reason, /not written: no line of the permit draft cites a source you can open/);
+  // a fragment that does not exist, a person, a message and a chat are no source; a real step still is; the kind cannot dodge the gate by case
+  const bad = ["Step [PRC-CENTRIFUGAL_PUMP-v3#PRC-CENTRIFUGAL_PUMP-v3-S99].", "Board [BRD-T1#c99].", "Person [P-008].", "Skill [CMP-041].", "Chat [CH-T1].", "Message [MSG-T1].", "Open [PRC-CENTRIFUGAL_PUMP-v3#PRC-CENTRIFUGAL_PUMP-v3-S02]. Card [BRD-T1#c1]."];
+  const skipped = ont.get(draft(" Permit ", bad.join("\n"), as("P-001")).decision.objects[0]);
+  assert.equal(skipped.kind, "permit");
+  assert.deepEqual(skipped.data.notWritten, bad.slice(0, 6));
+  assert.equal(skipped.body, bad[6]);
   const h = ont.get(draft("handover", BODY, as("P-008")).decision.objects[0]);
   assert.equal(h.body, BODY); assert.equal(h.data, null);
 });
