@@ -54,10 +54,12 @@ export function beyondRefusal(ont, n, personId, now) {
 
 // What leaves: roles, the class, the step and the words, never a name or a person id. shortcut: a tag-shaped token only is
 // removed; an engineer still reads the words before they leave.
-// A whole tag token, any case: letters then hyphen segments (a position tag, an id of any record type), or a plant tag of
-// digits, letters, digits. A hyphenated word is left unless it has a digit, is all capitals, or ends in a 1-2 letter segment.
+// A whole tag token: letters then hyphen segments, or a plant tag of digits, letters, digits. A hyphenated token goes only
+// when it has a digit, is all capitals, or starts with a known tag prefix in any case; ordinary hyphenated words stay.
+// shortcut: the prefix list is written out (no single source in the ontology); extend it when a new record or position type appears.
+const TAG_PREFIX = new Set("PRT AST POS SEN WO ALT PRP PRC DOC PTW RWP BWP BLW CHL HLP SLP GEN DP CL RES".split(" "));
 const TAG = /\b[A-Za-z]{1,6}(?:-[A-Za-z0-9_]+)+\b|\b\d{1,3}[A-Za-z]{2,5}\d{1,4}(?:-[A-Za-z0-9]+)*\b/g;
-const stripTags = (t) => String(t).replace(TAG, (m) => (/\d/.test(m) || m === m.toUpperCase() || m.split("-")[1].length <= 2 ? "[tag removed]" : m));
+const stripTags = (t) => String(t).replace(TAG, (m) => (/\d/.test(m) || m === m.toUpperCase() || TAG_PREFIX.has(m.split("-")[0].toUpperCase()) ? "[tag removed]" : m));
 export const exportNote = (n, view) => ({
   id: n.id, text: stripTags(n.text), template: view.get(n.assetId)?.template ?? null, procedureId: n.procedureId ?? null, step: n.step ?? null,
   contributorRole: n.contributorRole ?? null, consentAt: n.consent.at,

@@ -161,11 +161,11 @@ test("a note from before consent was recorded never reaches the export", async (
 });
 
 test("the export strips whole tags, any case, with no residue", async () => {
-  const sys = system(), { srv, call } = await serve(sys), text = "PRT-HLP-B-01 and hlp-b near ast-85704, pos-77, SEN-12, WO-26013, ALT-9, PRP-3, 16UGH01 then re-check the step-by gap";
+  const sys = system(), { srv, call } = await serve(sys), text = "PRT-HLP-B-01 and hlp-b near ast-85704, pos-77, SEN-12, WO-26013, ALT-9, PRP-3, 16UGH01 then re-check, repeat step-by-step until up-to-date, built-in, end-to-end, pre-op";
   try {
     const id = captureFrom(sys, { media: { id: mediaOf(sys, "P-028", "audio/ogg", "t") }, perception: null, contributor: as(sys, "P-028"), text: `HLP-B step 3: ${text}`, consent: "beyond" });
     cleared(sys, id);
     const out = (await call("/api/knowledge/beyond-site", { as: "P-001", method: "GET" })).json.notes[0].text;
-    assert.equal(out, "[tag removed] step 3: [tag removed] and [tag removed] near [tag removed], [tag removed], [tag removed], [tag removed], [tag removed], [tag removed], [tag removed] then re-check the step-by gap".replace("step-by", "[tag removed]"));
+    assert.equal(out, "[tag removed] step 3: [tag removed] and [tag removed] near [tag removed], [tag removed], [tag removed], [tag removed], [tag removed], [tag removed], [tag removed] then re-check, repeat step-by-step until up-to-date, built-in, end-to-end, pre-op");
   } finally { srv.close(); }
 });
