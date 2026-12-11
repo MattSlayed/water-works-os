@@ -21,7 +21,8 @@
     "@anthropic-ai/sdk": "^1.1.0",
     "@anthropic-ai/vertex-sdk": "^1.1.2",
     "@huggingface/transformers": "4.3.2",
-    "node-opcua-client": "2.192.0"
+    "node-opcua-client": "2.192.0",
+    "node-opcua-common": "2.190.0"
   },
   "devDependencies": {
     "node-opcua-server": "2.192.0"

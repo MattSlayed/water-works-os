@@ -10,9 +10,13 @@ import { opcuaConfig } from "../opcua/config.mjs";
 const SRC = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "opcua", "node-opcua-session.mjs");
 const has = (name) => import(name).then(() => true, () => false);
 
-test("the adapter names no write, call or subscription API", () => {
+test("the adapter calls only connect, createSession, read, close and disconnect on the client and session", () => {
   const text = fs.readFileSync(SRC, "utf8");
-  assert.doesNotMatch(text, /\.write\(|writeSingleNode|\.call\(|callMethod|createSubscription|ClientSubscription|monitor|setValue|historyUpdate|addNodes|deleteNodes/i);
+  const members = [...text.matchAll(/\b(client|session)\??\.(\w+)/g)].map((m) => m[2]);
+  assert.ok(members.length >= 5);
+  assert.deepEqual([...new Set(members)].filter((n) => !["connect", "createSession", "read", "close", "disconnect"].includes(n)), []);
+  assert.doesNotMatch(text, /\b(client|session)\??\[/); // no bracket access, so no computed method names
+  assert.deepEqual([...text.matchAll(/\b(OPCUAClient)\.(\w+)/g)].map((m) => m[2]), ["create"]);
 });
 
 test("missing library gives the D1 message", async (t) => {
@@ -51,11 +55,13 @@ test("reads a real server with SignAndEncrypt, and never sends a write, call or 
     await server.start();
     const endpoint = server.getEndpointUrl().replace("localhost", "127.0.0.1");
 
+    const tmpBefore = fs.readdirSync(os.tmpdir()).sort();
     const cfg = opcuaConfig({ WWOS_OPCUA_ENDPOINT: endpoint, WWOS_OPCUA_USER: "operator", ...files });
     const session = await connectNodeOpcua(cfg, { clientCertificateManager: clientCm });
     const [r] = await session.read(["ns=1;s=V1"]);
     assert.deepEqual({ nodeId: r.nodeId, value: r.value, status: r.status }, { nodeId: "ns=1;s=V1", value: 42, status: "Good" });
     await session.close();
+    assert.deepEqual(fs.readdirSync(os.tmpdir()).sort(), tmpBefore); // the key and certificate never touch disk
 
     assert.ok(seen.includes("ReadRequest"));
     assert.deepEqual(seen.filter((n) => /^(Write|Call|CreateSubscription|CreateMonitoredItems|HistoryUpdate|AddNodes|DeleteNodes)/.test(n)), []);
@@ -65,10 +71,23 @@ test("reads a real server with SignAndEncrypt, and never sends a write, call or 
   }
 });
 
-test("a failed connect gives a fixed message and leaves no temp key behind", async (t) => {
+test("a failed connect gives a fixed message and no secret", async (t) => {
   if (!(await has("node-opcua-client"))) return t.skip("node-opcua-client is not installed");
-  const before = fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith("wwos-opcua-")).length;
-  const cfg = { securityMode: "SignAndEncrypt", securityPolicy: "Basic256Sha256", endpoint: "opc.tcp://127.0.0.1:1", user: "u", password: "hunter2", certificate: Buffer.from("x"), privateKey: Buffer.from("PRIVATE-KEY-BYTES") };
+  const cfg = { securityMode: "None", lab: true, endpoint: "opc.tcp://127.0.0.1:1", user: "u", password: "hunter2" };
   await assert.rejects(connectNodeOpcua(cfg), (e) => e.message === "OPC UA connect failed");
-  assert.equal(fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith("wwos-opcua-")).length, before);
+});
+
+test("a key that is not PEM is refused with a fixed message, never echoed", async (t) => {
+  if (!(await has("node-opcua-client"))) return t.skip("node-opcua-client is not installed");
+  const cfg = { securityMode: "SignAndEncrypt", securityPolicy: "Basic256Sha256", endpoint: "opc.tcp://127.0.0.1:1", certificate: Buffer.from("c"), privateKey: Buffer.from("PRIVATE-KEY-BYTES") };
+  await assert.rejects(connectNodeOpcua(cfg), (e) => e.message === "OPC UA connect failed");
+});
+
+test("auto-accepting server certificates is refused outside lab mode", async () => {
+  const cfg = { securityMode: "None", lab: false, endpoint: "opc.tcp://127.0.0.1:1" };
+  for (const v of ["true", "1", "TRUE"]) {
+    process.env.NODE_OPCUA_AUTO_ACCEPT_CERTS = v;
+    try { await assert.rejects(connectNodeOpcua(cfg), /NODE_OPCUA_AUTO_ACCEPT_CERTS is set outside lab mode/); }
+    finally { delete process.env.NODE_OPCUA_AUTO_ACCEPT_CERTS; }
+  }
 });

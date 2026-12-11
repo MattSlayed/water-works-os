@@ -15,7 +15,7 @@ const packDir = (f) => f.match(/^packages\/packs\/[^/]+/)[0];
 const inModules = files.filter((f) => /^packages\/modules\/[^/]+\//.test(f) && !/^packages\/modules\/[^/]+\/test\//.test(f));
 const moduleDir = (f) => f.match(/^packages\/modules\/[^/]+/)[0];
 const inside = (p, dir) => p === dir || p.startsWith(`${dir}/`);
-const external = (spec) => spec.startsWith("node:") || spec.startsWith("@anthropic-ai/") || spec === "@huggingface/transformers" || spec === "node-opcua-client";
+const external = (spec) => spec.startsWith("node:") || spec.startsWith("@anthropic-ai/") || spec === "@huggingface/transformers" || spec === "node-opcua-client" || spec === "node-opcua-common";
 
 // url and path references that leave `dir`, as `file: target`
 const escapes = (file, text, dir) => refsOf(text)
